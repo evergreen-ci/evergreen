@@ -59,6 +59,7 @@ func NewConfigModel() *APIAdminSettings {
 		Spawnhost:           &APISpawnHostConfig{},
 		Tracer:              &APITracerSettings{},
 		GitHubCheckRun:      &APIGitHubCheckRunConfig{},
+		GitHubRecoveryApp:   &APIGitHubRecoveryAppConfig{},
 		Sage:                &APISageConfig{},
 	}
 }
@@ -123,6 +124,7 @@ type APIAdminSettings struct {
 	Spawnhost               *APISpawnHostConfig           `json:"spawnhost,omitempty"`
 	Tracer                  *APITracerSettings            `json:"tracer,omitempty"`
 	GitHubCheckRun          *APIGitHubCheckRunConfig      `json:"github_check_run,omitempty"`
+	GitHubRecoveryApp       *APIGitHubRecoveryAppConfig   `json:"github_recovery_app,omitempty"`
 	ShutdownWaitSeconds     *int                          `json:"shutdown_wait_seconds,omitempty"`
 	Sage                    *APISageConfig                `json:"sage,omitempty"`
 }
@@ -797,6 +799,7 @@ type APIBucketsConfig struct {
 	TestResultsBucket                APIBucketConfig  `json:"test_results_bucket"`
 	SourceCacheBucket                APIBucketConfig  `json:"source_cache_bucket"`
 	SourceCacheOptOutProjects        []string         `json:"source_cache_opt_out_projects"`
+	GitHubFileCacheBucket            APIBucketConfig  `json:"github_file_cache_bucket"`
 	InternalBuckets                  []string         `json:"internal_buckets"`
 	Credentials                      APIS3Credentials `json:"credentials"`
 }
@@ -874,6 +877,7 @@ func (a *APIBucketsConfig) BuildFromService(h any) error {
 		a.LogBucketFailedTasks.buildFromService(v.LogBucketFailedTasks)
 		a.TestResultsBucket.buildFromService(v.TestResultsBucket)
 		a.SourceCacheBucket.buildFromService(v.SourceCacheBucket)
+		a.GitHubFileCacheBucket.buildFromService(v.GitHubFileCacheBucket)
 
 		a.LongRetentionProjects = v.LongRetentionProjects
 		a.SourceCacheOptOutProjects = v.SourceCacheOptOutProjects
@@ -918,6 +922,7 @@ func (a *APIBucketsConfig) ToService() (any, error) {
 		RetryFailedLogMoveMaxJobsPerRun: utility.FromIntPtr(a.RetryFailedLogMoveMaxJobsPerRun),
 		TestResultsBucket:               a.TestResultsBucket.ToService(),
 		SourceCacheBucket:               a.SourceCacheBucket.ToService(),
+		GitHubFileCacheBucket:           a.GitHubFileCacheBucket.ToService(),
 		Credentials:                     creds,
 	}, nil
 }
@@ -2171,6 +2176,7 @@ type APIServiceFlags struct {
 	PodDiagnosticsDisabled             bool `json:"pod_diagnostics_disabled"`
 	RetryFailedLogMoveEnabled          bool `json:"retry_failed_log_move_enabled"`
 	ProjectTranslationCacheEnabled     bool `json:"project_translation_cache_enabled"`
+	GitHubStatusResyncEnabled          bool `json:"github_status_resync_enabled"`
 	ContainerIsolationEnabled          bool `json:"container_isolation_enabled"`
 	SourceCacheAllProjectsEnabled      bool `json:"source_cache_all_projects_enabled"`
 	LiveArtifactCredentialsDisabled    bool `json:"live_artifact_credentials_disabled"`
@@ -2651,6 +2657,7 @@ func (as *APIServiceFlags) BuildFromService(h any) error {
 		as.PodDiagnosticsDisabled = v.PodDiagnosticsDisabled
 		as.RetryFailedLogMoveEnabled = v.RetryFailedLogMoveEnabled
 		as.ProjectTranslationCacheEnabled = v.ProjectTranslationCacheEnabled
+		as.GitHubStatusResyncEnabled = v.GitHubStatusResyncEnabled
 		as.ContainerIsolationEnabled = v.ContainerIsolationEnabled
 		as.SourceCacheAllProjectsEnabled = v.SourceCacheAllProjectsEnabled
 		as.LiveArtifactCredentialsDisabled = v.LiveArtifactCredentialsDisabled
@@ -2709,6 +2716,7 @@ func (as *APIServiceFlags) ToService() (any, error) {
 		PodDiagnosticsDisabled:               as.PodDiagnosticsDisabled,
 		RetryFailedLogMoveEnabled:            as.RetryFailedLogMoveEnabled,
 		ProjectTranslationCacheEnabled:       as.ProjectTranslationCacheEnabled,
+		GitHubStatusResyncEnabled:            as.GitHubStatusResyncEnabled,
 		ContainerIsolationEnabled:            as.ContainerIsolationEnabled,
 		SourceCacheAllProjectsEnabled:        as.SourceCacheAllProjectsEnabled,
 		LiveArtifactCredentialsDisabled:      as.LiveArtifactCredentialsDisabled,
@@ -3065,6 +3073,29 @@ func (c *APIGitHubCheckRunConfig) ToService() (any, error) {
 	}
 
 	return config, nil
+}
+
+type APIGitHubRecoveryAppConfig struct {
+	AppID      *int64  `json:"app_id"`
+	PrivateKey *string `json:"private_key"`
+}
+
+func (c *APIGitHubRecoveryAppConfig) BuildFromService(h any) error {
+	switch v := h.(type) {
+	case evergreen.GitHubRecoveryAppConfig:
+		c.AppID = utility.ToInt64Ptr(v.AppID)
+		c.PrivateKey = utility.ToStringPtr(v.PrivateKey)
+	default:
+		return errors.Errorf("programmatic error: expected GitHub recovery app config but got type %T", h)
+	}
+	return nil
+}
+
+func (c *APIGitHubRecoveryAppConfig) ToService() (any, error) {
+	return evergreen.GitHubRecoveryAppConfig{
+		AppID:      utility.FromInt64Ptr(c.AppID),
+		PrivateKey: utility.FromStringPtr(c.PrivateKey),
+	}, nil
 }
 
 type APITaskLimitsConfig struct {
