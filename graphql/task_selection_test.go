@@ -197,9 +197,16 @@ func TestGetUnschedulableTasks(t *testing.T) {
 
 	for testName, testCase := range map[string]struct {
 		tasks            []task.Task
+		abort            bool
 		expectedIDs      []string
 		expectedErrorIDs []string
 	}{
+		"RunningTaskIsNotAnErrorWhenAborting": {
+			tasks:            []task.Task{scheduled, running, finished},
+			abort:            true,
+			expectedIDs:      []string{"scheduled"},
+			expectedErrorIDs: []string{"finished"},
+		},
 		"ScheduledTaskIsUnschedulable": {
 			tasks:       []task.Task{scheduled},
 			expectedIDs: []string{"scheduled"},
@@ -219,7 +226,7 @@ func TestGetUnschedulableTasks(t *testing.T) {
 		},
 	} {
 		t.Run(testName, func(t *testing.T) {
-			unschedulable, taskErrors := getUnschedulableTasks(testCase.tasks)
+			unschedulable, taskErrors := getUnschedulableTasks(testCase.tasks, testCase.abort)
 			ids := []string{}
 			for _, u := range unschedulable {
 				ids = append(ids, u.Id)

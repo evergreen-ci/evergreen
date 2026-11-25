@@ -52,7 +52,6 @@ func resolveTasksByFilter(ctx context.Context, versionID string, f TaskFilterOpt
 	return tasks, nil
 }
 
-// getSchedulableTasks returns the tasks that can be scheduled and an error for each task that can't be.
 func getSchedulableTasks(tasks []task.Task) ([]task.Task, []*TaskError) {
 	schedulable := make([]task.Task, 0, len(tasks))
 	taskErrors := []*TaskError{}
@@ -112,12 +111,15 @@ func scheduleSelectedTasks(ctx context.Context, selectedTasks []task.Task) (*Bul
 	return result, nil
 }
 
-// getUnschedulableTasks returns the tasks that can be unscheduled and an error for each task that can't be.
-func getUnschedulableTasks(tasks []task.Task) ([]task.Task, []*TaskError) {
+func getUnschedulableTasks(tasks []task.Task, abort bool) ([]task.Task, []*TaskError) {
 	unschedulable := make([]task.Task, 0, len(tasks))
 	taskErrors := []*TaskError{}
 	for _, t := range tasks {
 		isScheduled := t.Activated && t.Status == evergreen.TaskUndispatched
+		isInProgress := utility.StringSliceContains(evergreen.TaskInProgressStatuses, t.Status)
+		if abort && isInProgress {
+			continue
+		}
 		if !isScheduled {
 			taskErrors = append(taskErrors, &TaskError{TaskID: t.Id, Reason: "task is not scheduled"})
 			continue
@@ -128,8 +130,7 @@ func getUnschedulableTasks(tasks []task.Task) ([]task.Task, []*TaskError) {
 }
 
 // unscheduleSelectedTasks unschedules the unschedulable tasks among the selected tasks and reports the rest as task
-// errors. If abort is true, the selected tasks that are already running are also aborted, as when unscheduling a whole
-// version.
+// errors. If abort is true, the selected tasks that are already running are also aborted.
 func unscheduleSelectedTasks(ctx context.Context, selectedTasks []task.Task, abort bool) (*BulkTaskOperationResult, error) {
 	result := &BulkTaskOperationResult{
 		ModifiedTasks: []*restModel.APITask{},
@@ -151,7 +152,7 @@ func unscheduleSelectedTasks(ctx context.Context, selectedTasks []task.Task, abo
 		return nil, err
 	}
 
-	tasksToUnschedule, taskErrors := getUnschedulableTasks(tasks)
+	tasksToUnschedule, taskErrors := getUnschedulableTasks(tasks, abort)
 	result.TaskErrors = taskErrors
 	if len(tasksToUnschedule) > 0 {
 		logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl

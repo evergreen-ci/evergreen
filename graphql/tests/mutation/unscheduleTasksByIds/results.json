@@ -54,12 +54,7 @@
         "data": {
           "unscheduleTasksByIds": {
             "modifiedTasks": [],
-            "taskErrors": [
-              {
-                "taskId": "running_task",
-                "reason": "task is not scheduled"
-              }
-            ]
+            "taskErrors": []
           }
         }
       }

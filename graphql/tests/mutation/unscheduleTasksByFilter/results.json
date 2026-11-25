@@ -59,12 +59,7 @@
                 "activated": false
               }
             ],
-            "taskErrors": [
-              {
-                "taskId": "abort_running_task",
-                "reason": "task is not scheduled"
-              }
-            ]
+            "taskErrors": []
           }
         }
       }
