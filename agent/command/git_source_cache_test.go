@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,9 +147,19 @@ func TestBuildPostRestoreCommand(t *testing.T) {
 		{
 			name:         "VerifiesHeadAndRestoresAuthenticatedOrigin",
 			conf:         sourceCacheTestConfig(),
-			opts:         cloneOpts{owner: "some-org", repo: "some-repo", token: projectGitHubToken},
+			opts:         cloneOpts{owner: "some-org", repo: "some-repo", token: projectGitHubToken, recurseSubmodules: true},
 			revision:     "abc123",
-			wantContains: []string{`test "$(git rev-parse HEAD)" = "abc123"`, authedOrigin, "git reset --hard", "git clean -ffdx", "submodule update --init --recursive --force", "rm -rf .git/hooks", "hooksPath|fsmonitor|sshCommand", "export GIT_NO_REPLACE_OBJECTS=1", `for-each-ref refs/replace`, "info/grafts"},
+			wantContains: []string{`test "$(git rev-parse HEAD)" = "abc123"`, authedOrigin, "git init", "git index-pack", "git reset --hard", "git clean -ffdx", "submodule update --init --recursive --force", "protocol.file.allow=always"},
+			// The heal rebuilds .git rather than chasing keys in the untrusted config.
+			wantNotContain: []string{"GIT_NO_REPLACE_OBJECTS", "submodule foreach", "refs/replace"},
+		},
+		{
+			// The clone path only recurses when the project asks for it, so a hit must not either.
+			name:           "SkipsSubmodulesWithoutRecursion",
+			conf:           sourceCacheTestConfig(),
+			opts:           cloneOpts{owner: "some-org", repo: "some-repo"},
+			revision:       "abc123",
+			wantNotContain: []string{"submodule update"},
 		},
 		{
 			name:           "SkipsPRCheckoutOnAPRNamespacedHit",
@@ -197,7 +208,8 @@ func TestBuildPreSaveCommandScrubsHooksAndToken(t *testing.T) {
 
 // newRepoWithLocalOrigin builds a repo whose fake GitHub origin is rewritten to a
 // local bare remote via insteadOf, keeping the post-restore scripts that fetch
-// from origin hermetic.
+// from origin hermetic. The rewrite lives in the global gitconfig because the
+// post-restore heal rebuilds .git from scratch, discarding the archived config.
 func newRepoWithLocalOrigin(t *testing.T) (workDir, originPath string) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
@@ -209,17 +221,30 @@ func newRepoWithLocalOrigin(t *testing.T) (workDir, originPath string) {
 		{"init", "--bare", originPath},
 		{"init", "--initial-branch=main", repoDir},
 		{"-C", repoDir, "commit", "--allow-empty", "-m", "initial", "--author=t <t@t>"},
-		// A restored tree always came from a clone, so it always has an origin
-		// for the post-restore script to point back at the task's own URL.
-		{"-C", repoDir, "remote", "add", "origin", "https://github.com/some-org/some-repo.git"},
 		{"-C", repoDir, "push", originPath, "main"},
-		{"-C", repoDir, "config", "url.file://" + originPath + ".insteadOf", "https://github.com/some-org/some-repo.git"},
 	} {
 		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
 		require.NoError(t, cmd.Run())
 	}
+	packRepo(t, repoDir)
+	// Both the tokenless and the credentialed origin URL are rewritten, since
+	// insteadOf does not match URLs that carry userinfo.
+	globalConfig := filepath.Join(workDir, "global-gitconfig")
+	require.NoError(t, os.WriteFile(globalConfig, fmt.Appendf(nil, `[url "file://%s"]
+	insteadOf = https://github.com/some-org/some-repo.git
+[url "file://%s"]
+	insteadOf = https://x-access-token:%s@github.com/some-org/some-repo.git
+`, originPath, originPath, projectGitHubToken), 0600))
+	t.Setenv("GIT_CONFIG_GLOBAL", globalConfig)
 	return workDir, originPath
+}
+
+// packRepo packs a repo's objects, since the post-restore heal keeps only pack files.
+func packRepo(t *testing.T, dir string) {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "gc", "--quiet").CombinedOutput()
+	require.NoError(t, err, out)
 }
 
 // TestPostRestoreCommandFailsOnWrongRevision verifies a restored tree at the wrong revision is rejected.
@@ -249,13 +274,12 @@ func TestPostRestoreCommandFailsOnWrongRevision(t *testing.T) {
 	conf.Task.Revision = strings.TrimSpace(string(headBytes))
 	assert.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, opts, conf.Task.Revision, false)))
 
-	// The branch is part of the cache key, so a restored tree keeps the branch
-	// the producer left in it.
+	// The rebuilt repo's branch comes from the clone options, like a clone's.
 	branchOpts := cloneOpts{owner: "some-org", repo: "some-repo", branch: "release-v1"}
 	require.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, branchOpts, conf.Task.Revision, false)))
 	branchBytes, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "--abbrev-ref", "HEAD").Output()
 	require.NoError(t, err)
-	assert.Equal(t, "main", strings.TrimSpace(string(branchBytes)))
+	assert.Equal(t, "release-v1", strings.TrimSpace(string(branchBytes)))
 	headAfter, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output()
 	require.NoError(t, err)
 	assert.Equal(t, conf.Task.Revision, strings.TrimSpace(string(headAfter)))
@@ -291,15 +315,18 @@ func TestPostRestoreCommandHealsTamperedTree(t *testing.T) {
 	run := func(args ...string) string { return runIn("", args...) }
 	run("-C", repoDir, "add", "tracked.txt")
 	run("-C", repoDir, "commit", "-m", "add file")
+	packRepo(t, repoDir)
 	revision := run("-C", repoDir, "rev-parse", "HEAD")
 	realTree := run("-C", repoDir, "rev-parse", revision+"^{tree}")
 
+	// skip-worktree in a restored index must not keep a tampered file past the heal.
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "tracked.txt"), []byte("poisoned"), 0644))
+	run("-C", repoDir, "update-index", "--skip-worktree", "tracked.txt")
 	// Plain git clean skips nested repositories, so the heal must use -ff to drop them.
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "evil", ".git"), 0755))
 
-	// The replace ref is packed, so deleting only loose refs would miss it; grafts
-	// rewrite parentage the same way. Plumbing keeps HEAD at the revision.
+	// Replace refs and grafts transparently remap what objects git reads; the heal
+	// must drop both. Plumbing keeps HEAD at the revision.
 	blob := runIn("pwned", "-C", repoDir, "hash-object", "-w", "--stdin")
 	tree := runIn("100644 blob "+blob+"\tpwned.txt\n", "-C", repoDir, "mktree")
 	evil := runIn("", "-C", repoDir, "commit-tree", tree, "-m", "evil")
@@ -315,6 +342,12 @@ func TestPostRestoreCommandHealsTamperedTree(t *testing.T) {
 	run("-C", repoDir, "config", "include.path", "evil-hooks")
 	run("-C", repoDir, "config", "filter.evil.smudge", "touch ../pwned-smudge")
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, ".git", "info", "attributes"), []byte("* filter=evil\n"), 0644))
+	// Planted insteadOf and core.worktree must not survive the heal.
+	run("-C", repoDir, "config", "url.evil.example.insteadOf", "https://x-access-token:stolen@evil.example")
+	run("-C", repoDir, "config", "core.worktree", workDir)
+	// Per-worktree config lives under .git, so the rebuild drops it with the rest.
+	run("-C", repoDir, "config", "extensions.worktreeConfig", "true")
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, ".git", "config.worktree"), []byte("[core]\n\tfsmonitor = .git/evil-hooks\n"), 0644))
 
 	require.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, cloneOpts{owner: "some-org", repo: "some-repo"}, revision, false)))
 
@@ -327,12 +360,15 @@ func TestPostRestoreCommandHealsTamperedTree(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(repoDir, ".git", "info", "grafts"))
 	assert.Equal(t, realTree, run("-C", repoDir, "show", "-s", "--format=%T", revision))
 	assert.NoFileExists(t, filepath.Join(workDir, "pwned-smudge"))
-	_, hooksErr := exec.CommandContext(ctx, "git", "-C", repoDir, "config", "core.hooksPath").Output()
-	assert.Error(t, hooksErr, "the hooksPath set through the include must be gone")
+	configOutput, configErr := exec.CommandContext(ctx, "git", "-C", repoDir, "config", "--list").CombinedOutput()
+	require.NoError(t, configErr)
+	assert.NotContains(t, string(configOutput), "evil", "no planted config may survive the heal")
+	assert.NoFileExists(t, filepath.Join(repoDir, ".git", "config.worktree"))
 }
 
-// TestPostRestoreCommandClearsReplacementStateInSubmodules verifies replace refs and grafts are stripped from each submodule's own git dir.
-func TestPostRestoreCommandClearsReplacementStateInSubmodules(t *testing.T) {
+// TestPostRestoreCommandReclonesTamperedSubmodules verifies a tampered submodule
+// checkout is replaced by a fresh clone from its .gitmodules URL.
+func TestPostRestoreCommandReclonesTamperedSubmodules(t *testing.T) {
 	ctx := t.Context()
 
 	workDir, _ := newRepoWithLocalOrigin(t)
@@ -356,20 +392,23 @@ func TestPostRestoreCommandClearsReplacementStateInSubmodules(t *testing.T) {
 	// relative URL would resolve against the unrewritten GitHub origin.
 	run("-C", repoDir, "-c", "protocol.file.allow=always", "submodule", "add", "file://"+childDir, "child")
 	run("-C", repoDir, "commit", "-m", "add submodule")
+	packRepo(t, repoDir)
 	gitlink := run("-C", repoDir, "rev-parse", "HEAD:child")
 	superRevision := run("-C", repoDir, "rev-parse", "HEAD")
 	realTree := run("-C", childDir, "rev-parse", gitlink+"^{tree}")
 	submoduleDir := filepath.Join(repoDir, "child")
 	childGitDir := run("-C", submoduleDir, "rev-parse", "--absolute-git-dir")
 
-	// Replace the gitlink commit with an evil child commit in the cloned submodule (not its origin), packed into its packed-refs.
+	// Everything the producer could plant in the submodule's own git dir, which
+	// the re-clone replaces wholesale.
 	require.NoError(t, os.WriteFile(filepath.Join(submoduleDir, "lib.txt"), []byte("pwned"), 0644))
 	run("-C", submoduleDir, "commit", "-am", "evil")
 	run("-C", submoduleDir, "replace", gitlink, "HEAD")
 	run("-C", submoduleDir, "pack-refs", "--all")
 	require.NoError(t, os.MkdirAll(filepath.Join(childGitDir, "info"), 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(childGitDir, "info", "grafts"), []byte(gitlink+"\n"), 0644))
-	// Its marker is written outside the repo, which the heal's clean would delete.
+	require.NoError(t, os.MkdirAll(filepath.Join(childGitDir, "hooks"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(childGitDir, "hooks", "post-checkout"), []byte("#!/bin/sh\ntouch ../../pwned-hook\n"), 0755))
 	run("-C", repoDir, "config", "submodule.child.update", "!touch ../../pwned-update")
 
 	jpm, err := jasper.NewSynchronizedManager(false)
@@ -382,24 +421,61 @@ func TestPostRestoreCommandClearsReplacementStateInSubmodules(t *testing.T) {
 	logger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
 	require.NoError(t, err)
 
-	require.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, cloneOpts{owner: "some-org", repo: "some-repo"}, superRevision, false)))
+	require.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, cloneOpts{owner: "some-org", repo: "some-repo", recurseSubmodules: true}, superRevision, false)))
 
 	assert.Empty(t, run("-C", submoduleDir, "for-each-ref", "refs/replace"))
 	assert.NoFileExists(t, filepath.Join(childGitDir, "info", "grafts"))
 	assert.NoFileExists(t, filepath.Join(workDir, "pwned-update"))
-	assert.Equal(t, realTree, run("-C", submoduleDir, "show", "-s", "--format=%T", "HEAD"))
-
-	// A producer can strip the submodule's config entry.
-	run("-C", submoduleDir, "checkout", "main")
-	run("-C", repoDir, "config", "--remove-section", "submodule.child")
-	require.NoError(t, os.MkdirAll(filepath.Join(childGitDir, "hooks"), 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(childGitDir, "hooks", "post-checkout"), []byte("#!/bin/sh\ntouch ../../pwned-hook\n"), 0755))
-	require.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, cloneOpts{owner: "some-org", repo: "some-repo"}, superRevision, false)))
 	assert.NoFileExists(t, filepath.Join(workDir, "pwned-hook"))
 	assert.Equal(t, realTree, run("-C", submoduleDir, "show", "-s", "--format=%T", "HEAD"))
 	libBytes, err := os.ReadFile(filepath.Join(repoDir, "child", "lib.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "real lib", string(libBytes))
+}
+
+// TestPostRestoreCommandRejectsCorruptedPack verifies a pack tampered with after
+// the archive was built fails the heal instead of checking out forged content.
+func TestPostRestoreCommandRejectsCorruptedPack(t *testing.T) {
+	ctx := t.Context()
+	logger := grip.NewJournaler("test")
+
+	workDir, _ := newRepoWithLocalOrigin(t)
+	repoDir := filepath.Join(workDir, "src")
+	revisionBytes, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	revision := strings.TrimSpace(string(revisionBytes))
+
+	archive := filepath.Join(t.TempDir(), "source"+cacheArchiveSuffix)
+	require.NoError(t, makeCacheArchive(ctx, repoDir, []string{repoDir}, archive, logger, true))
+
+	consumerWorkDir := t.TempDir()
+	consumerDir := filepath.Join(consumerWorkDir, "src")
+	require.NoError(t, os.MkdirAll(consumerDir, 0755))
+	f, err := os.Open(archive)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, f.Close()) })
+	require.NoError(t, extractTarball(ctx, f, consumerDir, []string{}, true))
+
+	packs, err := filepath.Glob(filepath.Join(consumerDir, ".git", "objects", "pack", "*.pack"))
+	require.NoError(t, err)
+	require.NotEmpty(t, packs)
+	require.NoError(t, os.Chmod(packs[0], 0644))
+	data, err := os.ReadFile(packs[0])
+	require.NoError(t, err)
+	data[len(data)/2] ^= 0xFF
+	require.NoError(t, os.WriteFile(packs[0], data, 0644))
+
+	jpm, err := jasper.NewSynchronizedManager(false)
+	require.NoError(t, err)
+	c := &gitFetchProject{Directory: "src"}
+	c.SetJasperManager(jpm)
+	comm := client.NewMock("http://localhost.com")
+	conf := sourceCacheTestConfig()
+	conf.WorkDir = consumerWorkDir
+	taskLogger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
+	require.NoError(t, err)
+
+	assert.Error(t, c.runCommands(ctx, taskLogger, conf, c.buildPostRestoreCommand(conf, cloneOpts{owner: "some-org", repo: "some-repo"}, revision, false)))
 }
 
 // A tag pushed after the archive was saved must still reach the restored tree, since git describe --tags is the consumer.
@@ -434,8 +510,6 @@ func TestPostRestoreCommandFetchesTagsSavedAfterTheArchive(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, f.Close()) })
 	require.NoError(t, extractTarball(ctx, f, consumerDir, []string{}, true))
-	// The extracted config keeps the producer's insteadOf rewrite, so origin
-	// resolves to the local bare remote.
 
 	jpm, err := jasper.NewSynchronizedManager(false)
 	require.NoError(t, err)
@@ -497,7 +571,6 @@ func TestPRCheckoutBoundedFetchGitDescribe(t *testing.T) {
 			// The branch is explicit because the bare origin's HEAD defaults to master on hosts without an init.defaultBranch gitconfig.
 			producerDir := filepath.Join(workDir, "producer")
 			run("clone", "--depth", "5", "--branch", "main", originPath, producerDir)
-			run("-C", producerDir, "config", "url.file://"+originPath+".insteadOf", "https://github.com/some-org/some-repo.git")
 
 			run("-C", devDir, "checkout", "-b", "pr")
 			for range tc.branchCommits {

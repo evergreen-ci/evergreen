@@ -781,10 +781,18 @@ func (c *gitFetchProject) saveSourceCache(ctx context.Context, comm client.Commu
 // buildPostRestoreCommand heals a restored tree, restores this task's credentials,
 // and optionally checks out a PR.
 func (c *gitFetchProject) buildPostRestoreCommand(conf *internal.TaskConfig, opts cloneOpts, revision string, runPRCheckout bool) []string {
-	cmds := c.buildPostRestoreHealCommands(revision)
+	cmds := c.buildPostRestoreHealCommands(opts, revision)
 	cmds = append(cmds, setOriginURLCommands(opts)...)
-	// The archive was scrubbed of the producer's credentials, so a restored
-	// tree needs this task's own put into the submodule remotes.
+	// Submodules re-clone from the verified .gitmodules rather than reuse any restored
+	// checkout; relative URLs resolve against origin, which now carries this task's
+	// token, and the file transport is allowed only because the URLs come from the
+	// verified tree.
+	if opts.recurseSubmodules {
+		cmds = append(cmds, "git -c protocol.file.allow=always submodule update --init --recursive --force")
+	}
+	// Submodule configs exist only once the update has run, and the archive was
+	// scrubbed of the producer's credentials, so this task's own goes back in for
+	// the task's later submodule fetches.
 	cmds = append(cmds, restoreGitConfigCredentialsCommands(opts.token)...)
 	if runPRCheckout {
 		cmds = append(cmds, prCheckoutCommands(conf, opts.cloneDepth)...)
@@ -792,83 +800,62 @@ func (c *gitFetchProject) buildPostRestoreCommand(conf *internal.TaskConfig, opt
 	return append(cmds, "git log --oneline -n 10")
 }
 
-// buildPostRestoreHealCommands deletes replacement state, scrubs producer-controlled
-// execution, verifies HEAD against the revision, and rewrites the tree and submodules
-// from the commit objects. Reusable so restored module caches heal the same way.
-func (c *gitFetchProject) buildPostRestoreHealCommands(revision string) []string {
-	// The export covers this script's git commands; deleting the refs covers the
-	// task's later git commands, which outlive it.
-	prologue := append([]string{"export GIT_NO_REPLACE_OBJECTS=1"}, clearGitReplacementStateCommands()...)
-	cmds := c.scriptInProjectDir(prologue...)
-	cmds = append(cmds, fmt.Sprintf(`test "$(git rev-parse HEAD)" = "%s"`, revision))
-	cmds = append(cmds, scrubGitExecutionCommands(".git/hooks")...)
-	cmds = append(cmds,
-		"git reset --hard",
-		// -ff so a planted nested repository is removed too, which plain clean skips.
-		"git clean -ffdx",
-		submoduleForeachScrubCommand(clearGitReplacementStateCommands()...),
-		// --init re-pins submodules a producer deinitialized from config; the
-		// hooksPath override keeps the update's checkouts from firing unscrubbed hooks.
-		"git -c core.hooksPath=/dev/null submodule update --init --recursive --force",
-		submoduleForeachScrubCommand("git reset --hard && git clean -ffdx"),
-	)
-	return cmds
-}
+// buildPostRestoreHealCommands rebuilds the restored .git from the archived objects and
+// rewrites the tree from those verified objects, so only the objects and the shallow
+// boundary survive as producer inputs, the latter kept so shallow restores still resolve.
+// Reusable so restored module caches heal the same way.
+func (c *gitFetchProject) buildPostRestoreHealCommands(opts cloneOpts, revision string) []string {
+	// The precheck only fails fast; rev-parse is safe over the untrusted repo, and the rebuild does the real verification.
+	cmds := c.scriptInProjectDir(fmt.Sprintf(`test "$(git rev-parse HEAD)" = "%s"`, revision))
 
-// scrubGitExecutionCommands strips one repository of producer-controlled
-// execution: its hooks and the config settings that can invoke commands.
-func scrubGitExecutionCommands(hooksDir string) []string {
-	return append([]string{fmt.Sprintf("rm -rf %s", hooksDir)},
-		// Includes can re-arm the values below, so they go first; the rest remove
-		// config that executes planted commands on checkout or fetch, and the
-		// attributes file activates planted filters.
-		removeConfigSectionsCommand("^include"),
-		removeConfigSectionsCommand("^alias\\."),
-		unsetConfigKeysCommand("^core\\.(hooksPath|fsmonitor|sshCommand)$"),
-		removeConfigSectionsCommand(`^filter\.`),
-		removeConfigSectionsCommand(`^credential(\..*)?\.helper$`),
-		unsetConfigKeysCommand(`^submodule\..*\.update$`),
-		unsetConfigKeysCommand(`^protocol\..*\.allow$`),
-		`rm -f "$(git rev-parse --git-path info/attributes)"`,
-	)
-}
-
-// removeConfigSectionsCommand returns the shell that removes every config
-// section owning a key matching the pattern; git config has no wildcard unset.
-func removeConfigSectionsCommand(pattern string) string {
-	// The doubled %% renders the shell's ${k%.*}, which strips a key down to its owning section.
-	return fmt.Sprintf(`for k in $(git config --name-only --get-regexp %q 2>/dev/null); do git config --remove-section "${k%%.*}" 2>/dev/null || true; done`, pattern)
-}
-
-// unsetConfigKeysCommand returns the shell that unsets every config key matching
-// the pattern, leaving the rest of their sections intact.
-func unsetConfigKeysCommand(pattern string) string {
-	return fmt.Sprintf(`for k in $(git config --name-only --get-regexp %q 2>/dev/null); do git config --unset-all "$k" 2>/dev/null || true; done`, pattern)
-}
-
-// submoduleForeachScrubCommand runs the execution scrub in each submodule, followed
-// by extras; hooks resolve through the submodule's own git dir, not always under .git.
-func submoduleForeachScrubCommand(extras ...string) string {
-	return gitSubmoduleForeachCommand(strings.Join(append(
-		scrubGitExecutionCommands(`"$(git rev-parse --git-common-dir)/hooks"`),
-		extras...,
-	), "; "))
-}
-
-// clearGitReplacementStateCommands deletes replace refs (loose and packed) and the
-// grafts file, which transparently remap any object git reads and never arrive in a
-// genuine clone. The planted .git/shallow stays: legitimate restores are shallow, and
-// it only truncates history. Double-quoted to survive the submodule foreach quoting.
-func clearGitReplacementStateCommands() []string {
-	return []string{
-		`git for-each-ref refs/replace --format="delete %(refname)" | git update-ref --stdin`,
-		`rm -f "$(git rev-parse --git-path info/grafts)"`,
+	// Stash what survives the rebuild. The staging dir lives in the project
+	// directory so the moves are renames.
+	stash := []string{
+		"heal_dir=$(mktemp -d .evg-heal-XXXXXX)",
+		`mv .git/objects "$heal_dir/objects"`,
+		`mv .git/shallow "$heal_dir/shallow" 2>/dev/null || true`,
 	}
-}
 
-// gitSubmoduleForeachCommand wraps a script so git runs it once per submodule, recursively.
-func gitSubmoduleForeachCommand(script string) string {
-	return fmt.Sprintf(`git submodule foreach --recursive '%s'`, script)
+	// The rebuilt repo is created fresh, so nothing producer-written outside the
+	// object store survives the heal.
+	rebuild := []string{
+		"rm -rf .git",
+		"git init --quiet",
+		fmt.Sprintf("git remote add origin %s", thirdparty.FormGitURLForApp(opts.owner, opts.repo, "")),
+		"rm -rf .git/objects", // git init pre-creates the object store dirs
+		`mv "$heal_dir/objects" .git/objects`,
+		"rm -rf .git/objects/info", // no object sources outside the stashed store are carried over
+		`mv "$heal_dir/shallow" .git/shallow 2>/dev/null || true`,
+		`rm -rf "$heal_dir"`,
+	}
+
+	// index-pack and fsck re-hash every restored object, so only objects matching
+	// their IDs are kept.
+	verify := []string{
+		`for pack in .git/objects/pack/*.pack; do [ -e "$pack" ] || continue; git index-pack "$pack"; done`,
+		"git fsck --no-dangling --no-progress",
+		fmt.Sprintf(`test "$(git rev-parse --verify "%s^{commit}")" = "%s"`, revision, revision),
+	}
+
+	cmds = append(cmds, stash...)
+	cmds = append(cmds, rebuild...)
+	cmds = append(cmds, verify...)
+
+	if opts.branch != "" {
+		// A clone leaves HEAD attached at this task's branch, so the rebuilt repo does too.
+		cmds = append(cmds, fmt.Sprintf("git symbolic-ref HEAD %s", util.ShellQuote("refs/heads/"+opts.branch)))
+	}
+
+	// reset rewrites the tree from the verified objects, and -ff clean drops planted
+	// nested repositories. The restored submodule checkouts also come out, so the
+	// later re-clone starts from empty directories; their paths come from the verified
+	// tree, which fsck has already checked for traversal sequences.
+	checkout := []string{
+		fmt.Sprintf("git reset --hard %s", util.ShellQuote(revision)),
+		"git clean -ffdx",
+		`git ls-tree -rz HEAD | tr '\0' '\n' | awk -F'\t' '$1 ~ /^160000/ {print $2}' | while IFS= read -r sub; do rm -rf "$sub"; done`,
+	}
+	return append(cmds, checkout...)
 }
 
 // gitRevisionRegexp restricts revisions interpolated into tag refresh shell scripts to git commit SHAs.
