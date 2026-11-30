@@ -724,6 +724,141 @@ worker pools were tasks execute. As a result much of the available
 configuration that controls how tasks execute occurs at the distro
 level. For more information about available distro choices see [Guidelines around Evergreen distros](https://wiki.corp.mongodb.com/x/CZ7yBg)
 
+### IaC-Managed Distros
+
+Distro configuration can be managed as code instead of through the UI. Each
+distro is either **IaC-managed** or **unmanaged**.
+
+| | IaC-managed | Unmanaged |
+| --- | --- | --- |
+| Source of truth | Templates in `10gen/distro-settings` | The Evergreen UI |
+| Changing settings | PR against the templates | Edit the distro in the UI |
+| UI edits | Reverted the next time the templates are synced | Kept, and copied into the templates |
+| Template edits | Applied when the PR merges | Ignored, and replaced with the UI values |
+| If deleted in the UI | Recreated from its template | Gone (dropped from the templates) |
+| History and review | Every change is a reviewed commit | UI audit log only |
+
+**If you edit an IaC-managed distro in the UI, your change will be reverted.**
+Edits aren't rejected. They are short lived until the next sync, which
+runs whenever the templates change. Evergreen shows a warning on the distro
+settings page when a distro is IaC-managed. To change one, open a PR against
+[`distro-settings`](https://github.com/10gen/distro-settings) instead; changes
+take effect when the PR merges to `main`.
+
+Two cases work differently:
+
+- **Host allocator settings:** UI edits to these are kept. Evergreen's current
+  values win unless a PR changes that field in the template.
+- **Regions:** templates hold one set of settings per distro, taken from
+  `us-east-1`. Once a distro is IaC-managed, every region gets the `us-east-1`
+  settings (excluding AMIs), and per-region differences made in the UI are overwritten.
+
+#### What this means for you
+
+- **Using a distro in a project:** nothing changes. `run_on`, aliases and task
+  configuration work the same for both kinds.
+- **Needing a change to a distro:** for an IaC-managed distro, open a PR against
+  `distro-settings` or a ticket with the DEVPROD Build team. For an unmanaged distro, 
+  change it in the UI; a PR that edits only its template has no effect unless it also 
+  sets `"is_iac_managed": true`.
+- **Seeing what changed and when:** for IaC-managed distros, the `distro-settings`
+  commit history is the change log.
+- **Creating a distro:** add it to the templates (it is IaC-managed by default),
+  or create it in the UI. A distro created in the UI is added to the templates
+  within a weekday, as unmanaged unless you tick "IaC-managed".
+- **Turning IaC management on:** tick "IaC-managed" in the UI, or set
+  `"is_iac_managed": true` in the template. A distro ticked in the UI is adopted
+  with its current UI settings.
+- **Turning IaC management off:** set `"is_iac_managed": false` in the template
+  and merge. Unticking it in the UI doesn't stick; the next sync turns it back on.
+  This also deletes the distro's `-compliant` copy, if it has one.
+- **Deleting a distro:** set `"delete": true` on it in the templates and merge,
+  whether it's IaC-managed or not. Removing its template doesn't delete it.
+  Deleting a distro also deletes its `-compliant` copy.
+- **AMI updates:** new AMIs are deployed automatically to every distro for the
+  image, IaC-managed or not.
+
+The REST API exposes `is_iac_managed` and GraphQL exposes `isIaCManaged` on each distro.
+
+#### Managed fields
+
+Templates manage only the fields below, which use the names from the
+[REST API distro model](../API/REST-V2-Usage). The list comes from
+[`payload_definitions.json`](https://github.com/10gen/distro-settings/blob/main/definitions/payload_definitions.json).
+Fields that aren't listed, such as `planner_settings`, `icecream_settings`,
+`cost_data` and `task_host_overrides`, are never sent from the templates, so
+they keep whatever is set in the UI.
+
+| Area | Fields |
+| --- | --- |
+| General | `name`, `aliases`, `arch`, `image_id`, `note`, `warning_note`, `disabled`, `admin_only`, `user_spawn_allowed`, `valid_projects`, `single_task_distro`, `is_cluster`, `is_virtual_workstation`, `is_iac_managed` |
+| Provider | `provider`, `provider_account`, `provider_settings` (see below) |
+| Host setup | `setup`, `setup_as_sudo`, `user`, `exec_user`, `work_dir`, `authorized_keys_file`, `ssh_options`, `expansions`, `mountpoints`, `disable_shallow_clone`, `container_pool` |
+| `bootstrap_settings` | `method`, `communication`, `client_dir`, `jasper_binary_dir`, `jasper_credentials_path`, `root_dir`, `service_user`, `shell_path`, `env`, `precondition_scripts`, `resource_limits` (`num_files`, `num_processes`, `num_tasks`, `locked_memory`, `virtual_memory`) |
+| Scheduling | `finder_settings.version`, `dispatcher_settings.version` |
+| `host_allocator_settings` | `version`, `minimum_hosts`, `maximum_hosts`, `auto_tune_maximum_hosts`, `acceptable_host_idle_time`, `future_host_fraction`, `rounding_rule`, `feedback_rule`, `hosts_overallocated_rule` |
+| `home_volume_settings` | `format_command` |
+
+Each entry in `provider_settings` can set `region`, `ami`, `instance_type`,
+`user_data`, `merge_user_data_parts`, `mount_points` (`device_name`,
+`virtual_name`, `volume_type`, `size`, `iops`, `throughput`), `is_vpc`,
+`vpc_name`, `subnet_id`, `subnet_tag_name`, `subnet_tag_value`,
+`security_group_ids`, `do_not_assign_public_ipv4_address`,
+`elastic_ips_enabled`, `enable_nested_virtualization`,
+`iam_instance_profile_arn`, `key_name`, `hosts` (static hosts),
+`build_type`, `image_url` and `docker_registry_user`.
+
+For distros with `auto_tune_maximum_hosts`, Evergreen sets `maximum_hosts`
+itself, so the templates leave it out.
+
+#### Private-subnet (`-compliant`) distros
+
+Some IaC-managed distros have a parallel copy named `<distro>-compliant`, for
+example `ubuntu2204-small-compliant`. Hosts for these distros launch in private
+subnets without public IPv4 addresses. The original distro is unchanged, so
+nothing moves until you switch your workflow's `run_on` to the copy.
+
+A copy follows its original: AMI deploys, setup scripts, instance type and
+deletion all carry over. These settings differ:
+
+| Setting | On the copy |
+| --- | --- |
+| Regions | `us-east-1` only, because the private subnets only exist there |
+| Networking | A private subnet, chosen per distro. No public IPv4, no Elastic IPs, and no VPC subnet prefix |
+| Aliases | None. Tasks that run on the original through an alias don't run on the copy, so name the copy in `run_on` |
+| Spawn hosts | Not allowed unless enabled for that distro |
+| IaC management | Always IaC-managed |
+| Host allocator settings | Start as the original's, with `minimum_hosts` set to 0 (see below) |
+
+How copies work:
+
+- **Getting a copy:** a distro gets a copy once it's IaC-managed and its family
+  is in the rollout. You can't opt a distro out. Static-host distros (macOS,
+  POWER, zSeries) never get copies, and neither do distros in another AWS
+  account or with a provider other than `ec2-fleet` or `ec2-ondemand`.
+- **Host allocator settings:** a new copy keeps no idle hosts, so it doesn't use
+  private-subnet capacity before workflows switch to it. After it's created, it
+  keeps its own UI values, so you can tune it separately in the UI. A PR that
+  changes the original's host allocator settings changes the copy's as well,
+  except for `minimum_hosts`. To set a copy's `minimum_hosts`, use the UI.
+- **Turning IaC management off on the original** deletes its copy in the same
+  sync.
+- **Deleting the original** (`"delete": true`) deletes the copy first, then the
+  original. If an unmanaged original is deleted in the UI, its copy is deleted
+  automatically.
+- **Other edits:** apart from host allocator settings, don't edit a copy in the
+  UI. It is generated from its original and IaC-managed, so UI edits are
+  reverted. Change the original instead.
+- **Names ending in `-compliant` are reserved.** A distro you create in the UI
+  with that suffix isn't picked up by the templates.
+
+Limitation: tasks that create hosts with `host.create` can't use a copy yet,
+because that command always requests a public IPv4 address.
+
+For how to change templates, see the
+[`distro-settings` README](https://github.com/10gen/distro-settings/blob/main/README.md).
+Questions: #ask-devprod-evergreen.
+
 ### Scheduler Options
 
 The process of scheduling tasks contains a number of distinct phases
