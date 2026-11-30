@@ -28,6 +28,7 @@ input BucketsConfigInput {
   retryFailedLogMoveMaxJobsPerRun: Int
   testResultsBucket: BucketConfigInput
   sourceCacheBucket: BucketConfigInput
+  githubFileCacheBucket: BucketConfigInput
   sourceCacheOptOutProjects: [String!]
   internalBuckets: [String!]
   credentials: S3CredentialsInput @redactSecrets
@@ -44,6 +45,7 @@ type BucketsConfig {
   retryFailedLogMoveMaxJobsPerRun: Int
   testResultsBucket: BucketConfig
   sourceCacheBucket: BucketConfig
+  githubFileCacheBucket: BucketConfig
   sourceCacheOptOutProjects: [String!]
   internalBuckets: [String!]
   credentials: S3Credentials @requireAdmin
@@ -55,6 +57,16 @@ input GitHubCheckRunConfigInput {
 
 type GitHubCheckRunConfig {
   checkRunLimit: Int
+}
+
+input GitHubRecoveryAppConfigInput {
+  appId: Int @redactSecrets
+  privateKey: String @redactSecrets
+}
+
+type GitHubRecoveryAppConfig {
+  appId: Int @requireAdmin
+  privateKey: String @requireAdmin
 }
 
 input HostJasperConfigInput {

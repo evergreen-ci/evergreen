@@ -28,6 +28,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	yaml2 "gopkg.in/yaml.v2"
 	"gopkg.in/yaml.v3"
 )
 
@@ -131,7 +132,19 @@ type ParserProject struct {
 	// structs that were defined in more than one YAML file. It is
 	// intentionally unexported so that it's never persisted to the DB and it only exists in memory.
 	redefinedProjectConfigSettings []string
+	// parseWarnings records user-facing warnings encountered while parsing. It
+	// is intentionally unexported so that it's never persisted to the DB and it
+	// only exists in memory.
+	parseWarnings []string
 } // End of ParserProject mergeable fields (this comment is used by the linter).
+
+// ParseWarnings returns the user-facing warnings recorded while parsing.
+func (pp *ParserProject) ParseWarnings() []string {
+	if pp == nil {
+		return nil
+	}
+	return pp.parseWarnings
+}
 
 type parserTaskGroup struct {
 	Name                     string            `yaml:"name,omitempty" bson:"name,omitempty"`
@@ -947,11 +960,10 @@ func LoadProjectInto(ctx context.Context, data []byte, opts *GetProjectOpts, pro
 	if opts != nil {
 		unmarshalStrict = opts.UnmarshalStrict
 	}
-	intermediateProject, decodeErr, err := createIntermediateProject(data, unmarshalStrict, registry)
+	intermediateProject, err := createIntermediateProject(data, unmarshalStrict, registry)
 	if err != nil {
 		return nil, errors.Wrapf(err, LoadProjectError)
 	}
-	logDecodeErrorWithOpts(ctx, projectID, "", "LoadProjectInto", decodeErr, opts)
 
 	if !slices.Contains(priorityBypassProjects, projectID) {
 		capParserPriorities(intermediateProject)
@@ -982,30 +994,6 @@ func LoadProjectInto(ctx context.Context, data []byte, opts *GetProjectOpts, pro
 	intermediateProject.Include = nil
 
 	return intermediateProject, errors.Wrapf(err, LoadProjectError)
-}
-
-func logDecodeErrorWithOpts(ctx context.Context, projectID, filename, caller string, decodeErr error, opts *GetProjectOpts) {
-	if decodeErr == nil {
-		return
-	}
-	logFields := message.Fields{
-		"message":        "anchor preamble parsing failed",
-		"ticket":         "DEVPROD-19220",
-		"project_id":     projectID,
-		"read_file_from": ReadFromGithub, // this is the default if unspecified
-	}
-	if opts != nil {
-		if opts.ReadFileFrom != "" {
-			logFields["read_file_from"] = opts.ReadFileFrom
-		}
-		if opts.PatchOpts != nil && opts.PatchOpts.patch != nil {
-			logFields["patch_id"] = opts.PatchOpts.patch.Id.Hex()
-		}
-	}
-	if filename != "" {
-		logFields["filename"] = filename
-	}
-	grip.Debug(ctx, message.WrapError(decodeErr, logFields))
 }
 
 // loadTranslateProject translates the post-merge intermediate project, optionally serving the
@@ -1110,12 +1098,15 @@ func mergeIncludes(ctx context.Context, projectID string, intermediateProject *P
 			return errors.WithStack(errors.Errorf("yaml was nil in map for %s, but it never should be", path.FileName))
 		}
 
-		add, decodeErr, err := createIntermediateProject(yamlMap[path.FileName], opts.UnmarshalStrict, anchorRegistry)
+		add, err := createIntermediateProject(yamlMap[path.FileName], opts.UnmarshalStrict, anchorRegistry)
 		if err != nil {
 			// Return intermediateProject even if we run into issues to show merge progress.
 			return errors.Wrapf(err, "%s: loading file '%s'", LoadProjectError, path.FileName)
 		}
-		logDecodeErrorWithOpts(ctx, projectID, path.FileName, "mergeIncludes", decodeErr, opts)
+
+		for i, warning := range add.parseWarnings {
+			add.parseWarnings[i] = fmt.Sprintf("included file '%s': %s", path.FileName, warning)
+		}
 
 		if err = intermediateProject.mergeMultipleParserProjects(add); err != nil {
 			// Return intermediateProject even if we run into issues to show merge progress.
@@ -1677,57 +1668,16 @@ func GetProjectFromFile(ctx context.Context, opts GetProjectOpts, settings *ever
 // Uses decodeWithAnchors to collect anchors from each file into the registry.
 // If the registry already has entries, a preamble is prepended so aliases from
 // prior files resolve.
-func createIntermediateProject(parseBytes []byte, unmarshalStrict bool, anchorRegistry *anchorRegistry) (pp *ParserProject, decodeErr error, err error) {
-	var combined []byte
+func createIntermediateProject(parseBytes []byte, unmarshalStrict bool, anchorRegistry *anchorRegistry) (*ParserProject, error) {
+	combined := parseBytes
 	if anchorRegistry.Length() > 0 {
-		var preamble []byte
-		preamble, decodeErr = buildAnchorPreamble(anchorRegistry)
-		if decodeErr == nil {
-			combined = append(preamble, normalizeForPreamble(parseBytes)...)
-		}
-	}
-	if decodeErr == nil {
-		if combined == nil {
-			combined = parseBytes
-		}
-		pp, decodeErr = decodeWithAnchors(combined, unmarshalStrict, anchorRegistry)
-		if decodeErr == nil {
-			return pp, nil, nil
-		}
-	}
-	pp, err = standardUnmarshal(parseBytes, unmarshalStrict)
-	return pp, decodeErr, err
-}
-
-func standardUnmarshal(parseBytes []byte, unmarshalStrict bool) (*ParserProject, error) {
-	p := ParserProject{}
-	if unmarshalStrict {
-		strictProjectWithVariables := struct {
-			ParserProject       `yaml:"pp,inline"`
-			ProjectConfigFields `yaml:"pc,inline"`
-			// Variables is only used to suppress yaml unmarshalling errors related
-			// to a non-existent variables field.
-			Variables any `yaml:"variables,omitempty" bson:"-"`
-		}{}
-		if err := util.UnmarshalYAMLStrictWithFallback(parseBytes, &strictProjectWithVariables); err != nil {
-			return nil, errors.Wrap(err, "unmarshalling parser project from YAML")
-		}
-		p = strictProjectWithVariables.ParserProject
-		if !strictProjectWithVariables.ProjectConfigFields.isEmpty() {
-			p.projectConfigFields = &strictProjectWithVariables.ProjectConfigFields
-		}
-	} else {
-		if err := util.UnmarshalYAMLWithFallback(parseBytes, &p); err != nil {
-			return nil, errors.Wrap(err, "unmarshalling parser project from YAML")
-		}
-		if err := p.setProjectConfigFields(parseBytes); err != nil {
+		preamble, err := buildAnchorPreamble(anchorRegistry)
+		if err != nil {
 			return nil, err
 		}
+		combined = append(preamble, normalizeForPreamble(parseBytes)...)
 	}
-	if p.Functions == nil {
-		p.Functions = map[string]*YAMLCommandSet{}
-	}
-	return &p, nil
+	return decodeWithAnchors(combined, unmarshalStrict, anchorRegistry)
 }
 
 func (pp *ParserProject) setProjectConfigFields(parseBytes []byte) error {
@@ -1774,7 +1724,10 @@ func decodeWithAnchors(parseBytes []byte, unmarshalStrict bool, anchorRegistry *
 		return &ParserProject{}, nil
 	}
 
-	stripEvgAnchorsKey(&node)
+	// A top-level _evg_anchors key in a file parsed without a prepended
+	// preamble can only be user content, since Evergreen did not put it there.
+	// It is still removed, but warn that the user-defined key is being ignored.
+	strippedUserEvgAnchorsKey := stripEvgAnchorsKey(&node) && anchorRegistry.Length() == 0
 
 	var p ParserProject
 	if unmarshalStrict {
@@ -1792,13 +1745,19 @@ func decodeWithAnchors(parseBytes []byte, unmarshalStrict bool, anchorRegistry *
 		}
 		p = strictProjectWithVariables.ParserProject
 	} else {
+		// Fall back to v2 for legacy configs, and warn users that their usage is outdated.
 		if err := node.Decode(&p); err != nil {
-			yamlErr := thirdparty.YAMLFormatError{Message: err.Error()}
-			return nil, errors.Wrap(yamlErr, "unmarshalling parser project from YAML")
+			if err2 := yaml2.Unmarshal(parseBytes, &p); err2 != nil {
+				yamlErr := thirdparty.YAMLFormatError{Message: err.Error()}
+				return nil, errors.Wrap(yamlErr, "unmarshalling parser project from YAML")
+			}
+			p.parseWarnings = append(p.parseWarnings, fmt.Sprintf("this config was parsed with the legacy yaml v2 fallback because yaml v3 rejected it: %s", err.Error()))
 		}
 	}
-	// The unexported projectConfigFields are not populated by the decodes above,
-	// so always set them from the raw bytes, matching standardUnmarshal.
+	if strippedUserEvgAnchorsKey {
+		p.parseWarnings = append(p.parseWarnings, fmt.Sprintf("ignoring top-level YAML key '%s'; this key is reserved for Evergreen's internal use when applying cross-file YAML anchors", evgAnchorsKey))
+	}
+	// The unexported projectConfigFields are not populated by the decodes above, so always set them from the raw bytes.
 	if err := p.setProjectConfigFields(parseBytes); err != nil {
 		return nil, err
 	}

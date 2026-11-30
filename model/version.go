@@ -493,6 +493,7 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 			"total_adjusted_ebs_throughput":  bson.M{"$sum": "$" + taskCostKey + "." + cost.AdjustedEBSThroughputCostKey},
 			"total_on_demand_ebs_storage":    bson.M{"$sum": "$" + taskCostKey + "." + cost.OnDemandEBSStorageCostKey},
 			"total_adjusted_ebs_storage":     bson.M{"$sum": "$" + taskCostKey + "." + cost.AdjustedEBSStorageCostKey},
+			"total_adjusted_engflow":         bson.M{"$sum": "$" + taskCostKey + "." + cost.AdjustedEngFlowCostKey},
 			// Predicted per-task costs (all components including S3).
 			"expected_on_demand":                          bson.M{"$sum": "$" + taskPredictedCostKey + "." + taskOnDemandCostKey},
 			"expected_adjusted":                           bson.M{"$sum": "$" + taskPredictedCostKey + "." + taskAdjustedCostKey},
@@ -524,6 +525,7 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 		TotalAdjustedEBSThroughput float64 `bson:"total_adjusted_ebs_throughput"`
 		TotalOnDemandEBSStorage    float64 `bson:"total_on_demand_ebs_storage"`
 		TotalAdjustedEBSStorage    float64 `bson:"total_adjusted_ebs_storage"`
+		TotalAdjustedEngFlow       float64 `bson:"total_adjusted_engflow"`
 		// Predicted costs (summed from task predicted_cost).
 		PredictedOnDemand              float64 `bson:"expected_on_demand"`
 		PredictedAdjusted              float64 `bson:"expected_adjusted"`
@@ -553,6 +555,7 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 		total.AdjustedEBSThroughputCost = results[0].TotalAdjustedEBSThroughput
 		total.OnDemandEBSStorageCost = results[0].TotalOnDemandEBSStorage
 		total.AdjustedEBSStorageCost = results[0].TotalAdjustedEBSStorage
+		total.AdjustedEngFlowCost = results[0].TotalAdjustedEngFlow
 
 		predicted.OnDemandEC2Cost = results[0].PredictedOnDemand
 		predicted.AdjustedEC2Cost = results[0].PredictedAdjusted
@@ -595,6 +598,7 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedEBSThroughputCostKey): total.AdjustedEBSThroughputCost,
 			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandEBSStorageCostKey):    total.OnDemandEBSStorageCost,
 			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedEBSStorageCostKey):    total.AdjustedEBSStorageCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedEngFlowCostKey):       total.AdjustedEngFlowCost,
 		},
 	}); err != nil {
 		return errors.Wrap(err, "updating version aggregated task costs")
@@ -878,17 +882,31 @@ func GetMainlineCommitVersionsWithOptions(ctx context.Context, projectId string,
 
 // GetVersionsOptions is a struct that holds the options for retrieving a list of versions
 type GetVersionsOptions struct {
-	Start          int       `json:"start"`
-	RevisionEnd    int       `json:"revision_end"`
-	Requesters     []string  `json:"requesters"`
-	Limit          int       `json:"limit"`
-	Skip           int       `json:"skip"`
-	IncludeBuilds  bool      `json:"include_builds"`
-	IncludeTasks   bool      `json:"include_tasks"`
-	ByBuildVariant string    `json:"by_build_variant"`
-	ByTask         string    `json:"by_task"`
-	CreatedAfter   time.Time `json:"created_after"`
-	CreatedBefore  time.Time `json:"created_before"`
+	// Start is the version revision order number to start at; returns versions older than it (for pagination).
+	Start int `json:"start"`
+	// RevisionEnd returns versions with revision order numbers greater than or equal to it.
+	RevisionEnd int `json:"revision_end"`
+	// Requesters returns versions for these requesters only.
+	Requesters []string `json:"requesters"`
+	// Limit is the number of versions to return per page; defaults to 5 and cannot exceed 100.
+	Limit int `json:"limit"`
+	// Skip is the number of versions to skip before the page begins; applied on every request, so do not combine
+	// with Start when following the Link header. Cannot exceed 1000 when include_builds is set.
+	Skip int `json:"skip"`
+	// IncludeBuilds returns some information for each build in the version.
+	IncludeBuilds bool `json:"include_builds"`
+	// IncludeTasks returns some information for each task in the included builds; requires IncludeBuilds.
+	IncludeTasks bool `json:"include_tasks"`
+	// ByBuildVariant only includes information for this build, and only returns versions with this build activated;
+	// requires IncludeBuilds.
+	ByBuildVariant string `json:"by_build_variant"`
+	// ByTask only includes information for this task, and only returns versions with this task activated; requires
+	// IncludeTasks.
+	ByTask string `json:"by_task"`
+	// CreatedAfter returns versions created at or after this time.
+	CreatedAfter time.Time `json:"created_after"`
+	// CreatedBefore returns versions created at or before this time.
+	CreatedBefore time.Time `json:"created_before"`
 }
 
 // MaxVersionsScannedWithBuilds bounds how many versions past the skip one GetVersionsWithOptions call joins
