@@ -5,7 +5,10 @@ import (
 	"fmt"
 
 	"github.com/99designs/gqlgen/graphql"
+	"github.com/evergreen-ci/evergreen"
 	"github.com/vektah/gqlparser/v2/ast"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // DetectDeprecatedFields surfaces deprecated fields in "extensions" in the GraphQL response.
@@ -46,11 +49,14 @@ func (d *DetectDeprecatedFields) InterceptResponse(ctx context.Context, next gra
 	deprecationVisitor.recursivelyWalkSelections(rc.Operation.SelectionSet)
 
 	deprecated := make([]deprecatedField, 0, len(deprecationVisitor.found))
+	fieldNames := make([]string, 0, len(deprecationVisitor.found))
 	for field, reason := range deprecationVisitor.found {
 		deprecated = append(deprecated, deprecatedField{Field: field, Reason: reason})
+		fieldNames = append(fieldNames, field)
 	}
 	if len(deprecated) > 0 {
 		graphql.RegisterExtension(ctx, "deprecatedFields", deprecated)
+		trace.SpanFromContext(ctx).SetAttributes(attribute.StringSlice(evergreen.GraphQLDeprecatedFieldsOtelAttribute, fieldNames))
 	}
 	return next(ctx)
 }

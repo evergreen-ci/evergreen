@@ -660,6 +660,8 @@ const (
 	GraphQLAIAgentOtelAttribute    = "evergreen.graphql.ai_agent"
 	AggregationNameOtelAttribute   = "db.aggregationName"
 
+	GraphQLDeprecatedFieldsOtelAttribute = "evergreen.graphql.deprecated_fields"
+
 	// HTTP request otel attributes.
 	HTTPClientAuthOtelAttribute  = "evergreen.http.client_auth"
 	HTTPCLIVersionOtelAttribute  = "evergreen.http.cli_version"
