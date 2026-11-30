@@ -283,6 +283,20 @@ func buildSourceCachePlan(ctx context.Context, t *task.Task, pRef *model.Project
 			Message:    "task has no revision to key the source cache object on",
 		}
 	}
+	// The tenant is the server-assigned project id, which no project admin can
+	// choose to collide with, so a project declaring another project's owner/repo
+	// cannot reach that project's artifacts. The repo ref id is deliberately not
+	// used even for attached projects: it is settable through project settings
+	// updates, which would make the tenant claimable again.
+	tenant := pRef.Id
+	// Legacy project ids can contain dots, so a tenant that could widen or escape
+	// the key and IAM resource pattern is refused outright.
+	if tenant == "." || tenant == ".." || !sourceCacheRepoComponentRegexp.MatchString(tenant) {
+		return nil, &gimlet.ErrorResponse{
+			StatusCode: http.StatusConflict,
+			Message:    fmt.Sprintf("project '%s' has an id that cannot appear in a source cache artifact", t.Project),
+		}
+	}
 	namespace := sourceCacheNamespaceForTask(t)
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheNamespaceAttribute, namespace))
 	prRevision, err := sourceCachePRRevision(ctx, t)
@@ -306,7 +320,7 @@ func buildSourceCachePlan(ctx context.Context, t *task.Task, pRef *model.Project
 	saveRevision := candidates[0].revision
 	plan := &sourceCachePlan{}
 	for i, candidate := range candidates {
-		key := evergreen.SourceCacheObjectKey(pRef.Owner, pRef.Repo, candidate.namespace, req.Branch, candidate.revision, req.CloneDepth, req.RecurseSubmodules)
+		key := evergreen.SourceCacheObjectKey(tenant, pRef.Owner, pRef.Repo, candidate.namespace, req.Branch, candidate.revision, req.CloneDepth, req.RecurseSubmodules)
 		// A restore key whose tree is not the tested revision needs the PR checked
 		// out over it, so the agent never re-derives that from the key pair.
 		restoreKey := apimodels.SourceCacheRestoreKey{Revision: candidate.revision, Key: key, PRCheckout: candidate.revision != saveRevision, TagTriggered: tagTriggered}
