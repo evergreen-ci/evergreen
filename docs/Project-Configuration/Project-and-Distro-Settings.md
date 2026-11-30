@@ -730,13 +730,13 @@ Distro configuration can be managed as code instead of through the UI. Each
 distro is either **IaC-managed** or **unmanaged**. IaC-managed distros are
 defined in an internal repository maintained by the DEVPROD Build team.
 
-| | IaC-managed | Unmanaged |
-| --- | --- | --- |
-| Source of truth | The Build team's distro configuration | The Evergreen UI |
-| Changing settings | File a DEVPROD ticket for the Build team | Edit the distro in the UI, or file a DEVPROD ticket |
-| UI edits | Reverted at the next sync | Kept |
-| If deleted in the UI | Recreated at the next sync | Gone |
-| History and review | Every change is reviewed and recorded by the Build team | UI audit log only |
+|                      | IaC-managed                                             | Unmanaged                                           |
+| -------------------- | ------------------------------------------------------- | --------------------------------------------------- |
+| Source of truth      | The Build team's distro configuration                   | The Evergreen UI                                    |
+| Changing settings    | File a DEVPROD ticket for the Build team                | Edit the distro in the UI, or file a DEVPROD ticket |
+| UI edits             | Reverted at the next sync                               | Kept                                                |
+| If deleted in the UI | Recreated at the next sync                              | Gone                                                |
+| History and review   | Every change is reviewed and recorded by the Build team | UI audit log only                                   |
 
 **If you edit an IaC-managed distro in the UI, your change will be reverted.**
 Edits aren't rejected, so they can appear to work until the next sync, which
@@ -794,14 +794,14 @@ nothing moves until you switch your workflow's `run_on` to the copy.
 A copy follows its original: AMI deploys, setup scripts, instance type and
 deletion all carry over. These settings differ:
 
-| Setting | On the copy |
-| --- | --- |
-| Regions | `us-east-1` only, because the private subnets only exist there |
-| Networking | A private subnet, chosen per distro. No public IPv4, no Elastic IPs, and no VPC subnet prefix |
-| Aliases | None. Tasks that run on the original through an alias don't run on the copy, so name the copy in `run_on` |
-| Spawn hosts | Not supported yet |
-| IaC management | Always IaC-managed |
-| Host allocator settings | Start as the original's, with `minimum_hosts` set to 0 (see below) |
+| Setting                 | On the copy                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------------- |
+| Regions                 | `us-east-1` only, because the private subnets only exist there                                            |
+| Networking              | A private subnet, chosen per distro. No public IPv4, no Elastic IPs, and no VPC subnet prefix             |
+| Aliases                 | None. Tasks that run on the original through an alias don't run on the copy, so name the copy in `run_on` |
+| Spawn hosts             | Not supported yet                                                                                         |
+| IaC management          | Always IaC-managed                                                                                        |
+| Host allocator settings | Start as the original's, with `minimum_hosts` set to 0 (see below)                                        |
 
 How copies work:
 
