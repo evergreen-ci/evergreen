@@ -784,11 +784,9 @@ func (c *gitFetchProject) buildPostRestoreCommand(conf *internal.TaskConfig, opt
 	cmds := c.buildPostRestoreHealCommands(opts, revision)
 	cmds = append(cmds, setOriginURLCommands(opts)...)
 	// Submodules re-clone from the verified .gitmodules rather than reuse any restored
-	// checkout; relative URLs resolve against origin, which now carries this task's
-	// token, and the file transport is allowed only because the URLs come from the
-	// verified tree.
+	// checkout; relative URLs resolve against origin, which now carries this task's token.
 	if opts.recurseSubmodules {
-		cmds = append(cmds, "git -c protocol.file.allow=always submodule update --init --recursive --force")
+		cmds = append(cmds, "git submodule update --init --recursive --force")
 	}
 	// Submodule configs exist only once the update has run, and the archive was
 	// scrubbed of the producer's credentials, so this task's own goes back in for
@@ -841,17 +839,32 @@ func (c *gitFetchProject) buildPostRestoreHealCommands(opts cloneOpts, revision 
 	cmds = append(cmds, verify...)
 
 	if opts.branch != "" {
-		// A clone leaves HEAD attached at this task's branch, so the rebuilt repo does too.
-		cmds = append(cmds, fmt.Sprintf("git symbolic-ref HEAD %s", util.ShellQuote("refs/heads/"+opts.branch)))
+		// A clone leaves HEAD attached at this task's branch with origin/<branch>
+		// pointing at the revision, and tasks diff against the remote-tracking ref.
+		cmds = append(cmds,
+			fmt.Sprintf("git symbolic-ref HEAD %s", util.ShellQuote("refs/heads/"+opts.branch)),
+			fmt.Sprintf("git update-ref %s %s", util.ShellQuote("refs/heads/"+opts.branch), util.ShellQuote(revision)),
+			fmt.Sprintf("git update-ref %s %s", util.ShellQuote("refs/remotes/origin/"+opts.branch), util.ShellQuote(revision)),
+		)
+	} else {
+		// The tree materialization below resolves HEAD, so with no branch to
+		// attach it to, HEAD detaches at the revision instead.
+		cmds = append(cmds, fmt.Sprintf("git update-ref --no-deref HEAD %s", util.ShellQuote(revision)))
 	}
 
-	// reset rewrites the tree from the verified objects, and -ff clean drops planted
-	// nested repositories. The restored submodule checkouts also come out, so the
-	// later re-clone starts from empty directories; their paths come from the verified
-	// tree, which fsck has already checked for traversal sequences.
+	// The tree is materialized from the verified objects without reset --hard,
+	// whose diff against the fresh empty index makes it the slowest step of the
+	// heal; checkout-index rewrites every file from the verified blobs, so a
+	// tampered tree is healed. -ff clean drops planted nested repositories and
+	// the restored submodule checkouts first, so the later re-clone starts from
+	// empty directories; their paths come from the verified tree, which
+	// index-pack has already checked for traversal sequences.
 	checkout := []string{
-		fmt.Sprintf("git reset --hard %s", util.ShellQuote(revision)),
+		fmt.Sprintf("git read-tree %s", util.ShellQuote(revision)),
+		// update-index exits nonzero when a file differs from the index, the tampered state this heal rewrites.
+		"git update-index -q --really-refresh || true",
 		"git clean -ffdx",
+		"git checkout-index -f -a -q",
 		`git ls-tree -rz HEAD | tr '\0' '\n' | awk -F'\t' '$1 ~ /^160000/ {print $2}' | while IFS= read -r sub; do rm -rf "$sub"; done`,
 	}
 	return append(cmds, checkout...)
@@ -861,8 +874,7 @@ func (c *gitFetchProject) buildPostRestoreHealCommands(opts cloneOpts, revision 
 var gitRevisionRegexp = regexp.MustCompile("^[0-9a-f]{40}$")
 
 // refreshTagsWindowCap bounds the commit list the tag refresh matches against,
-// since shallow restores hold no more commits than their clone depth but a
-// full-clone restore would otherwise make the match list unbounded.
+// so a full-clone restore keeps the ls-remote match list a bounded argument.
 const refreshTagsWindowCap = 5000
 
 // refreshTagsOnRestoredSource fetches tags pushed after the producer archived
@@ -940,25 +952,19 @@ func (c *gitFetchProject) recordPRFetchIsland(ctx context.Context, logger client
 // as a failure, so a tag-triggered build cannot pass on a tree that will not
 // describe.
 func (c *gitFetchProject) buildRefreshTagsCommand(revision string, failOnNoMatch bool) []string {
-	// The window is the commits the restored tree holds, capped so a full-clone
-	// restore keeps the ls-remote match list a bounded argument. Annotated tags
-	// list both the tag object and a "^{}" line holding the peeled commit, so
-	// match the peeled commit and report the plain tag name. Refspecs are
-	// printed as tag:tag so the fetch overwrites stale local tags.
-	mustRev := 0
-	if failOnNoMatch {
-		mustRev = 1
-	}
-	listTags := fmt.Sprintf(`git ls-remote origin 'refs/tags/*' | awk -v rev='%s' -v mustRev=%d -v revs=",$(git rev-list --max-count=%d HEAD | tr '\n' ',')" '
-		function plain(t) { return substr(t, length(t) - 2) == "^{}" ? substr(t, 1, length(t) - 3) : t }
-		$1 == rev { revMatched = 1 }
-		$1 == rev || index(revs, "," $1 ",") != 0 { t = plain($2); print t ":" t }
-		END { if (mustRev && !revMatched) exit 1 }
-	' | sort -u`, revision, mustRev, refreshTagsWindowCap)
+	// Annotated tags list both the tag object and a "^{}" line holding the peeled
+	// commit, so match the peeled commit and report the plain tag name. Refspecs
+	// are printed as tag:tag so the fetch overwrites stale local tags.
 	noMatchExit := 0
 	if failOnNoMatch {
 		noMatchExit = 1
 	}
+	listTags := fmt.Sprintf(`git ls-remote origin 'refs/tags/*' | awk -v rev='%s' -v revs=",$(git rev-list --max-count=%d HEAD | tr '\n' ',')" '
+		function plain(t) { return substr(t, length(t) - 2) == "^{}" ? substr(t, 1, length(t) - 3) : t }
+		$1 == rev { revMatched = 1 }
+		$1 == rev || index(revs, "," $1 ",") != 0 { t = plain($2); print t ":" t }
+		END { if (!revMatched) exit %d }
+	' | sort -u`, revision, refreshTagsWindowCap, noMatchExit)
 	return c.scriptInProjectDir(
 		`set -o pipefail`,
 		fmt.Sprintf(`matching=$(%s) || exit 1`, listTags),
