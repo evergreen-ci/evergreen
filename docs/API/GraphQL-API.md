@@ -53,7 +53,7 @@ Deprecated fields will be included in the GraphQL response from Evergreen under 
   "data": { ... },
   "extensions": {
     "deprecatedFields": [
-      { "field": "host.distroId", "reason": "Use distro.id instead" }
+      { "field": "Host.distroId", "reason": "Use distro.id instead" }
     ]
   }
 }
