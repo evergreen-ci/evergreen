@@ -760,9 +760,14 @@ Two cases work differently:
   Say which distro and which settings need to change.
 - **Creating a distro:** a distro created in the UI is picked up within a
   weekday, as unmanaged unless "Mark distro as managed by IaC" is ticked.
-- **Deleting a distro:** deleting an IaC-managed distro in the UI doesn't work,
-  because it's recreated at the next sync. Deleting a distro also deletes its
-  `-compliant` copy.
+- **Turning IaC management on or off:** tick "Mark distro as managed by IaC"
+  in the UI to opt in; the distro is adopted with its current UI settings. To
+  opt out, file a ticket. Unticking it in the UI doesn't stick, because the next
+  sync turns it back on. Turning it off also deletes the distro's `-compliant`
+  copy, if it has one.
+- **Deleting a distro:** file a ticket. Deleting an IaC-managed distro in the
+  UI doesn't work, because it's recreated at the next sync. Deleting a distro
+  also deletes its `-compliant` copy.
 - **AMI updates:** new AMIs are deployed automatically to every distro for the
   image, IaC-managed or not.
 
