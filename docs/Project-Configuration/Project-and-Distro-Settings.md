@@ -758,17 +758,11 @@ Two cases work differently:
   configuration work the same for both kinds.
 - **Needing a change to a distro:** file a DEVPROD ticket for the Build team.
   Say which distro and which settings need to change.
-- **Creating a distro:** file a DEVPROD ticket for the Build team. A distro
-  created in the UI is picked up within a weekday, as unmanaged unless
-  "IaC-managed" is ticked.
-- **Turning IaC management on:** tick "IaC-managed" in the UI, or ask the Build
-  team. A distro ticked in the UI is adopted with its current UI settings.
-- **Turning IaC management off:** file a DEVPROD ticket for the Build team.
-  Unticking "IaC-managed" in the UI doesn't stick; the next sync turns it back
-  on. Turning it off also deletes the distro's `-compliant` copy, if it has one.
-- **Deleting a distro:** file a DEVPROD ticket for the Build team. Deleting an
-  IaC-managed distro in the UI doesn't work, because it's recreated at the next
-  sync. Deleting a distro also deletes its `-compliant` copy.
+- **Creating a distro:** a distro created in the UI is picked up within a
+  weekday, as unmanaged unless "Mark distro as managed by IaC" is ticked.
+- **Deleting a distro:** deleting an IaC-managed distro in the UI doesn't work,
+  because it's recreated at the next sync. Deleting a distro also deletes its
+  `-compliant` copy.
 - **AMI updates:** new AMIs are deployed automatically to every distro for the
   image, IaC-managed or not.
 
@@ -821,8 +815,7 @@ How copies work:
   unmanaged original is deleted in the UI, its copy is deleted automatically.
 - **Other edits:** apart from host allocator settings, don't edit a copy in the
   UI. It is generated from its original and IaC-managed, so UI edits are
-  reverted. To change it, file a DEVPROD ticket for the Build team to change the
-  original.
+  reverted. To change it, change the original.
 - **Names ending in `-compliant` are reserved.** Don't create a distro with
   that suffix in the UI.
 
