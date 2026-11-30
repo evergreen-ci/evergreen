@@ -283,11 +283,11 @@ func buildSourceCachePlan(ctx context.Context, t *task.Task, pRef *model.Project
 			Message:    "task has no revision to key the source cache object on",
 		}
 	}
-	// The tenant is the server-assigned project id, which no project admin can
-	// choose to collide with, so a project declaring another project's owner/repo
-	// cannot reach that project's artifacts. The repo ref id is deliberately not
-	// used even for attached projects: it is settable through project settings
-	// updates, which would make the tenant claimable again.
+	// The tenant is the project's own id: unique across the instance and immutable
+	// after creation, so a project declaring another project's owner/repo cannot
+	// reach that project's artifacts. The repo ref id is deliberately not used
+	// even for attached projects: it is settable through project settings updates,
+	// which would make the tenant claimable again.
 	tenant := pRef.Id
 	// Legacy project ids can contain dots, so a tenant that could widen or escape
 	// the key and IAM resource pattern is refused outright.
@@ -306,7 +306,6 @@ func buildSourceCachePlan(ctx context.Context, t *task.Task, pRef *model.Project
 	// A git-tag build's own git describe --tags only works on a tree that has
 	// the trigger tag, so the agent must know a refresh failure cost it the tag.
 	tagTriggered := evergreen.IsGitTagRequester(t.Requester)
-
 	candidates := []sourceCacheCandidate{{revision: t.Revision, namespace: namespace}}
 	if prRevision != "" && prRevision != t.Revision {
 		candidates = []sourceCacheCandidate{
