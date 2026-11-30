@@ -880,9 +880,6 @@ func (h *reportS3UsageHandler) Run(ctx context.Context) gimlet.Responder {
 
 	t := MustHaveTask(ctx)
 
-	// Non-zero S3Usage on a system-failed task means the crash path already called TrackVersionS3CostForTask.
-	crashPathAlreadyTracked := !t.S3Usage.IsZero() && t.Status == evergreen.TaskSystemFailed
-
 	t.S3Usage = h.s3Usage
 
 	bucketsConfig := &evergreen.BucketsConfig{}
@@ -916,7 +913,7 @@ func (h *reportS3UsageHandler) Run(ctx context.Context) gimlet.Responder {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "saving S3 usage for task '%s'", h.taskID))
 	}
 
-	if h.final && !crashPathAlreadyTracked {
+	if h.final {
 		grip.Error(ctx, errors.Wrapf(model.TrackVersionS3CostForTask(ctx, t.Id, t.Version, evergreen.TaskSucceeded, t.TaskCost, t.S3Usage),
 			"tracking version S3 cost for task '%s'", h.taskID))
 	}
