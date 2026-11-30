@@ -724,7 +724,7 @@ worker pools were tasks execute. As a result much of the available
 configuration that controls how tasks execute occurs at the distro
 level. For more information about available distro choices see [Guidelines around Evergreen distros](https://wiki.corp.mongodb.com/x/CZ7yBg)
 
-### Distros managed by IaC (IaC-Managed Distros)
+### Distros managed by IaC
 
 Distro configuration can be managed as code instead of through the UI. Each
 distro is either **IaC-managed** or **unmanaged**. IaC-managed distros are
