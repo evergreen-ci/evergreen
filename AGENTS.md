@@ -65,6 +65,11 @@ Whenever modifying the `agent/` package, increment `AgentVersion` in `config.go`
 rollover. The format is the calendar date (`YYYY-MM-DD`); append a letter suffix (e.g. `2026-05-20a`)
 if there are multiple changes on the same day.
 
+### GraphQL Changes
+
+Do not suddenly remove or delete GraphQL fields. Fields should be marked for removal by adding a `@deprecated` 
+directive to them. Deprecated fields can be removed once a 14-day grace period has elapsed.
+
 ### Swag Annotations (REST v2)
 
 REST v2 routes are documented with swag annotations; CI verifies formatting (`verify-swaggo-fmt`) and
