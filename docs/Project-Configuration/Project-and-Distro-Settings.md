@@ -724,6 +724,111 @@ worker pools were tasks execute. As a result much of the available
 configuration that controls how tasks execute occurs at the distro
 level. For more information about available distro choices see [Guidelines around Evergreen distros](https://wiki.corp.mongodb.com/x/CZ7yBg)
 
+### Distros managed by IaC
+
+Distro configuration can be managed as code instead of through the UI. Each
+distro is either **IaC-managed** or **unmanaged**. IaC-managed distros are
+defined in an internal repository maintained by the DEVPROD Build team.
+
+|                      | IaC-managed                                             | Unmanaged                                           |
+| -------------------- | ------------------------------------------------------- | --------------------------------------------------- |
+| Source of truth      | The Build team's distro configuration                   | The Evergreen UI                                    |
+| Changing settings    | File a DEVPROD ticket for the Build team                | Edit the distro in the UI, or file a DEVPROD ticket |
+| UI edits             | Reverted at the next sync                               | Kept                                                |
+| If deleted in the UI | Recreated at the next sync                              | Gone                                                |
+| History and review   | Every change is reviewed and recorded by the Build team | UI audit log only                                   |
+
+**If you edit an IaC-managed distro in the UI, your change will be reverted.**
+Edits aren't rejected, so they can appear to work until the next sync, which
+runs whenever the Build team's configuration changes. When a distro is
+IaC-managed, Evergreen shows a warning in the save modal. To change one, file a
+DEVPROD ticket for the Build team instead.
+
+Two cases work differently:
+
+- **Host allocator settings:** UI edits to these are kept. Evergreen's current
+  values are kept unless the Build team changes that field.
+- **Regions:** an IaC-managed distro has one set of settings, taken from
+  `us-east-1`. Every region gets the `us-east-1` settings (excluding AMIs), and
+  per-region differences made in the UI are overwritten.
+
+#### What this means for you
+
+- **Using a distro in a project:** nothing changes. `run_on`, aliases and task
+  configuration work the same for both kinds.
+- **Needing a change to a distro:** file a DEVPROD ticket for the Build team.
+  Say which distro and which settings need to change.
+- **Creating a distro:** a distro created in the UI is picked up within a
+  weekday, as unmanaged unless "Mark distro as managed by IaC" is ticked.
+- **Turning IaC management on or off:** tick "Mark distro as managed by IaC"
+  in the UI to opt in; the distro is adopted with its current UI settings. To
+  opt out, file a ticket. Unticking it in the UI doesn't stick, because the next
+  sync turns it back on. Turning it off also deletes the distro's `-compliant`
+  copy, if it has one.
+- **Deleting a distro:** file a ticket. Deleting an IaC-managed distro in the
+  UI doesn't work, because it's recreated at the next sync. Deleting a distro
+  also deletes its `-compliant` copy.
+- **AMI updates:** new AMIs are deployed automatically to every distro for the
+  image, IaC-managed or not.
+
+The REST API exposes `is_iac_managed` and GraphQL exposes `isIaCManaged` on each
+distro, so you can check whether a distro is IaC-managed.
+
+#### Managed fields
+
+IaC management covers most distro settings, including the provider settings,
+AMIs, instance types, setup scripts, bootstrap settings and expansions.
+
+The main exception is `host_allocator_settings`. Changes made to these in the UI
+are kept, unless the Build team changes the same field. A few other fields, such
+as `planner_settings`, `icecream_settings` and `task_host_overrides`, aren't
+managed either, so they keep whatever is set in the UI.
+
+#### Private-subnet (`-compliant`) distros
+
+Some IaC-managed distros have a parallel copy named `<distro>-compliant`, for
+example `ubuntu2204-small-compliant`. Hosts for these distros launch in private
+subnets without public IPv4 addresses. The original distro is unchanged, so
+nothing moves until you switch your workflow's `run_on` to the copy.
+
+A copy follows its original: AMI deploys, setup scripts, instance type and
+deletion all carry over. These settings differ:
+
+| Setting                 | On the copy                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------------- |
+| Regions                 | `us-east-1` only, because the private subnets only exist there                                            |
+| Networking              | A private subnet, chosen per distro. No public IPv4, no Elastic IPs, and no VPC subnet prefix             |
+| Aliases                 | None. Tasks that run on the original through an alias don't run on the copy, so name the copy in `run_on` |
+| Spawn hosts             | Not supported yet                                                                                         |
+| IaC management          | Always IaC-managed                                                                                        |
+| Host allocator settings | Start as the original's, with `minimum_hosts` set to 0 (see below)                                        |
+
+How copies work:
+
+- **Getting a copy:** a distro gets a copy once it's IaC-managed and its family
+  is in the rollout. You can't opt a distro out. Static-host distros (macOS,
+  POWER, zSeries) never get copies, and neither do distros in another AWS
+  account or with a provider other than `ec2-fleet` or `ec2-ondemand`.
+- **Host allocator settings:** a new copy keeps no idle hosts, so it doesn't use
+  private-subnet capacity before workflows switch to it. After it's created, it
+  keeps its own UI values, so it can be tuned separately in the UI. A change the
+  Build team makes to the original's host allocator settings applies to the copy
+  as well, except for `minimum_hosts`. To set a copy's `minimum_hosts`, use the
+  UI.
+- **Turning IaC management off on the original** deletes its copy.
+- **Deleting the original** deletes the copy first, then the original. If an
+  unmanaged original is deleted in the UI, its copy is deleted automatically.
+- **Other edits:** apart from host allocator settings, don't edit a copy in the
+  UI. It is generated from its original and IaC-managed, so UI edits are
+  reverted. To change it, change the original.
+- **Names ending in `-compliant` are reserved.** Don't create a distro with
+  that suffix in the UI.
+
+Limitation: tasks that create hosts with `host.create` can't use a copy yet,
+because that command always requests a public IPv4 address.
+
+Questions: #ask-devprod.
+
 ### Scheduler Options
 
 The process of scheduling tasks contains a number of distinct phases
