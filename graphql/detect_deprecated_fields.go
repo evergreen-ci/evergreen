@@ -67,10 +67,7 @@ func (v *deprecationVisitor) recordIfDeprecated(pathToField string, directives a
 	if directive == nil {
 		return
 	}
-	reason, ok := directive.ArgumentMap(nil)["reason"].(string)
-	if !ok {
-		reason = "this field is no longer supported"
-	}
+	reason, _ := directive.ArgumentMap(nil)["reason"].(string)
 	v.found[pathToField] = reason
 }
 
@@ -88,7 +85,7 @@ func (v *deprecationVisitor) recursivelyWalkSelections(sels ast.SelectionSet) {
 		// Base case that covers top-level queries, mutations, and fields.
 		case *ast.Field:
 			if s.Definition == nil || s.ObjectDefinition == nil {
-				return
+				continue
 			}
 			v.recordIfDeprecated(fmt.Sprintf("%s.%s", s.ObjectDefinition.Name, s.Name), s.Definition.Directives)
 			v.recursivelyWalkFieldArguments(s)
