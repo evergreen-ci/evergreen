@@ -98,6 +98,11 @@ func TestDetectDeprecatedFieldsInterceptResponse(t *testing.T) {
 			}},
 			expected: []deprecatedField{{Field: "Filter.oldName", Reason: "Use name."}},
 		},
+		"DeprecatedInputFieldInSingleObjectCoercedToListVariable": {
+			query:     `query($fs: [Filter!]) { task(filters: $fs) { id } }`,
+			variables: map[string]any{"fs": []map[string]any{{"oldName": "x"}}},
+			expected:  []deprecatedField{{Field: "Filter.oldName", Reason: "Use name."}},
+		},
 		"DeprecatedInputFieldInNestedInputObject": {
 			query:     `query($f: Filter) { task(filter: $f) { id } }`,
 			variables: map[string]any{"f": map[string]any{"nested": map[string]any{"oldInner": "x"}}},

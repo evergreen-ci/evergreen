@@ -127,5 +127,9 @@ func (v *deprecationVisitor) recursivelyWalkInputValue(expectedType *ast.Type, v
 		for _, item := range typedValue {
 			v.recursivelyWalkInputValue(expectedType, item)
 		}
+	case []map[string]any:
+		for _, item := range typedValue {
+			v.recursivelyWalkInputValue(expectedType, item)
+		}
 	}
 }
