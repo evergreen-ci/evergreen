@@ -861,6 +861,11 @@ func (c *gitFetchProject) buildPostRestoreHealCommands(opts cloneOpts, revision 
 // gitRevisionRegexp restricts revisions interpolated into tag refresh shell scripts to git commit SHAs.
 var gitRevisionRegexp = regexp.MustCompile("^[0-9a-f]{40}$")
 
+// refreshTagsWindowCap bounds the commit list the tag refresh matches against,
+// since shallow restores hold no more commits than their clone depth but a
+// full-clone restore would otherwise make the match list unbounded.
+const refreshTagsWindowCap = 5000
+
 // refreshTagsOnRestoredSource fetches tags pushed after the producer archived
 // that point at the restored revision. Bounded and non-fatal except on a
 // tag-triggered build, whose restored tree is useless without the tag.
@@ -927,17 +932,30 @@ func (c *gitFetchProject) recordPRFetchIsland(ctx context.Context, logger client
 	}
 }
 
-// buildRefreshTagsCommand refreshes tags pushed after the producer archived, so
-// git describe --tags sees the tag that triggered the build. ls-remote lists
-// refs without downloading objects, so the fetch stays scoped to tags that peel
-// to the revision rather than unshallowing every tag's history on a shallow clone.
-// failOnNoMatch treats an empty match as a failure, so a tag-triggered build
-// cannot pass on a tree that will not describe.
+// buildRefreshTagsCommand restores the tags a clone of this tree would have: the
+// tag that triggered the build, and every tag landing on a commit the restored
+// tree already holds, so git describe --tags works the same on a hit as on the
+// clone path. ls-remote lists refs without downloading objects, and fetched tags
+// cost only their tag object because their commits are already local, so the
+// fetch cannot unshallow the tree. failOnNoMatch treats a missing revision tag
+// as a failure, so a tag-triggered build cannot pass on a tree that will not
+// describe.
 func (c *gitFetchProject) buildRefreshTagsCommand(revision string, failOnNoMatch bool) []string {
-	// Annotated tags list both the tag object and a "^{}" line holding the
-	// peeled commit, so match on either and report the plain tag name.
-	// Refspecs are printed as tag:tag so the fetch overwrites stale local tags.
-	listTags := fmt.Sprintf(`git ls-remote origin 'refs/tags/*' | awk -v rev='%s' '$1 == rev { tag = $2; if (substr(tag, length(tag) - 2) == "^{}") tag = substr(tag, 1, length(tag) - 3); print tag ":" tag }' | sort -u`, revision)
+	// The window is the commits the restored tree holds, capped so a full-clone
+	// restore keeps the ls-remote match list a bounded argument. Annotated tags
+	// list both the tag object and a "^{}" line holding the peeled commit, so
+	// match the peeled commit and report the plain tag name. Refspecs are
+	// printed as tag:tag so the fetch overwrites stale local tags.
+	mustRev := 0
+	if failOnNoMatch {
+		mustRev = 1
+	}
+	listTags := fmt.Sprintf(`git ls-remote origin 'refs/tags/*' | awk -v rev='%s' -v mustRev=%d -v revs=",$(git rev-list --max-count=%d HEAD | tr '\n' ',')" '
+		function plain(t) { return substr(t, length(t) - 2) == "^{}" ? substr(t, 1, length(t) - 3) : t }
+		$1 == rev { revMatched = 1 }
+		$1 == rev || index(revs, "," $1 ",") != 0 { t = plain($2); print t ":" t }
+		END { if (mustRev && !revMatched) exit 1 }
+	' | sort -u`, revision, mustRev, refreshTagsWindowCap)
 	noMatchExit := 0
 	if failOnNoMatch {
 		noMatchExit = 1
