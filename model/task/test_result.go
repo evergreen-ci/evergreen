@@ -112,7 +112,7 @@ func appendTestSelectionResults(ctx context.Context, svc TestResultsService, t *
 		if existing.TestSelectionCheckedTests != nil {
 			update.CheckedTests = existing.TestSelectionCheckedTests.Clone()
 		} else {
-			update.CheckedTests = testresult.NewTestNameFilter(len(checkedTests))
+			update.CheckedTests = testresult.NewTestNameFilter(ctx, len(checkedTests))
 		}
 		update.CheckedTests.Add(checkedTests...)
 		if existing.TestSelectionCheckedTests != nil && bytes.Equal(existing.TestSelectionCheckedTests.Bits, update.CheckedTests.Bits) {

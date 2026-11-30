@@ -825,7 +825,7 @@ func TestAppendTestSelectionResults(t *testing.T) {
 	}
 
 	checkedTestsFilter := func(names ...string) *testresult.TestNameFilter {
-		filter := testresult.NewTestNameFilter(len(names))
+		filter := testresult.NewTestNameFilter(ctx, len(names))
 		filter.Add(names...)
 		return filter
 	}
