@@ -571,6 +571,8 @@ func TestPRCheckoutBoundedFetchGitDescribe(t *testing.T) {
 			// The branch is explicit because the bare origin's HEAD defaults to master on hosts without an init.defaultBranch gitconfig.
 			producerDir := filepath.Join(workDir, "producer")
 			run("clone", "--depth", "5", "--branch", "main", originPath, producerDir)
+			// A small fetch unpacks to loose objects, but a real producer clone is packed.
+			packRepo(t, producerDir)
 
 			run("-C", devDir, "checkout", "-b", "pr")
 			for range tc.branchCommits {

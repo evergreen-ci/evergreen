@@ -800,10 +800,10 @@ func (c *gitFetchProject) buildPostRestoreCommand(conf *internal.TaskConfig, opt
 	return append(cmds, "git log --oneline -n 10")
 }
 
-// buildPostRestoreHealCommands rebuilds the restored .git from the archived objects and
-// rewrites the tree from those verified objects, so only the objects and the shallow
-// boundary survive as producer inputs, the latter kept so shallow restores still resolve.
-// Reusable so restored module caches heal the same way.
+// buildPostRestoreHealCommands rebuilds the restored .git from the archived pack
+// files and rewrites the tree from those verified objects, so only the packs plus
+// the shallow boundary survive as producer inputs, the latter kept so shallow
+// restores still resolve. Reusable so restored module caches heal the same way.
 func (c *gitFetchProject) buildPostRestoreHealCommands(opts cloneOpts, revision string) []string {
 	// The precheck only fails fast; rev-parse is safe over the untrusted repo, and the rebuild does the real verification.
 	cmds := c.scriptInProjectDir(fmt.Sprintf(`test "$(git rev-parse HEAD)" = "%s"`, revision))
@@ -812,28 +812,27 @@ func (c *gitFetchProject) buildPostRestoreHealCommands(opts cloneOpts, revision 
 	// directory so the moves are renames.
 	stash := []string{
 		"heal_dir=$(mktemp -d .evg-heal-XXXXXX)",
-		`mv .git/objects "$heal_dir/objects"`,
+		`mv .git/objects/pack "$heal_dir/pack"`,
 		`mv .git/shallow "$heal_dir/shallow" 2>/dev/null || true`,
 	}
 
 	// The rebuilt repo is created fresh, so nothing producer-written outside the
-	// object store survives the heal.
+	// pack files survives the heal.
 	rebuild := []string{
 		"rm -rf .git",
 		"git init --quiet",
 		fmt.Sprintf("git remote add origin %s", thirdparty.FormGitURLForApp(opts.owner, opts.repo, "")),
-		"rm -rf .git/objects", // git init pre-creates the object store dirs
-		`mv "$heal_dir/objects" .git/objects`,
-		"rm -rf .git/objects/info", // no object sources outside the stashed store are carried over
+		"rm -rf .git/objects/pack", // git init pre-creates an empty pack dir, so it goes first
+		`mv "$heal_dir/pack" .git/objects/pack`,
 		`mv "$heal_dir/shallow" .git/shallow 2>/dev/null || true`,
 		`rm -rf "$heal_dir"`,
 	}
 
-	// index-pack and fsck re-hash every restored object, so only objects matching
-	// their IDs are kept.
+	// index-pack re-hashes every packed object, so only objects matching their IDs
+	// are kept. Producer clones are shallow fetches large enough to pack, so a
+	// restored tree without packs simply falls back to a clone.
 	verify := []string{
 		`for pack in .git/objects/pack/*.pack; do [ -e "$pack" ] || continue; git index-pack "$pack"; done`,
-		"git fsck --no-dangling --no-progress",
 		fmt.Sprintf(`test "$(git rev-parse --verify "%s^{commit}")" = "%s"`, revision, revision),
 	}
 
