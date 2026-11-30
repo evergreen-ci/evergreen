@@ -90,7 +90,7 @@ func scheduleSelectedTasks(ctx context.Context, selectedTasks []task.Task) (*Bul
 		return result, nil
 	}
 	if len(taskIDs) > maxTasksToModify {
-		return nil, InputValidationError.Send(ctx, fmt.Sprintf("cannot modify more than %d tasks at once, but the selection contains %d tasks; narrow the selection", maxTasksToModify, len(taskIDs)))
+		return nil, InputValidationError.Send(ctx, fmt.Sprintf("cannot schedule more than %d tasks at once, but the selection contains %d tasks; narrow the selection", maxTasksToModify, len(taskIDs)))
 	}
 	tasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
@@ -145,7 +145,7 @@ func unscheduleSelectedTasks(ctx context.Context, selectedTasks []task.Task, abo
 		return result, nil
 	}
 	if len(taskIDs) > maxTasksToModify {
-		return nil, InputValidationError.Send(ctx, fmt.Sprintf("cannot modify more than %d tasks at once, but the selection contains %d tasks; narrow the selection", maxTasksToModify, len(taskIDs)))
+		return nil, InputValidationError.Send(ctx, fmt.Sprintf("cannot unschedule more than %d tasks at once, but the selection contains %d tasks; narrow the selection", maxTasksToModify, len(taskIDs)))
 	}
 	tasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
