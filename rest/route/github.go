@@ -806,7 +806,7 @@ func (gh *githubHookApi) handleMergeGroupDestroyed(ctx context.Context, event *g
 	}
 	model.EmitMergeQueueDestroyedSpans(ctx, updatedPatchIDs, org, repo, headSHA, event.GetMergeGroup().GetHeadRef(), reason)
 
-	model.EmitMergeQueueCompletionMetricsFromWebhook(ctx, updatedPatchIDs)
+	model.EmitMergeQueueCompletionMetricsOnRemoval(ctx, updatedPatchIDs, patch.MergeQueueEndTimeSourceGitHubWebhookDestroyed)
 
 	// Start a new job to collect metrics about the item if it wasn't merged.
 	if rootPatchIdx := slices.IndexFunc(updatedPatches, func(p patch.Patch) bool { return !p.IsChild() }); rootPatchIdx >= 0 && reason != thirdparty.MergeQueueReasonMerged {

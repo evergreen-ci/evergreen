@@ -220,7 +220,8 @@ type GithubMergeGroup struct {
 	RemovedFromQueueAt time.Time `bson:"removed_from_queue_at,omitempty"`
 	// RemovalReason indicates why the patch was removed from the queue.
 	// Possible values: "merged" (successfully merged), "invalidated" (tests failed),
-	// or "dequeued" (manually removed by user).
+	// "dequeued" (manually removed by user), or "recovered" (Evergreen found the
+	// merge group missing from GitHub's merge queue without a removal webhook).
 	RemovalReason string `bson:"removal_reason,omitempty"`
 
 	// GitRefNotFound indicates that a git operation failed because the merge queue
@@ -2260,9 +2261,14 @@ func GetCheckRun(ctx context.Context, owner, repo string, checkRunID int64) (*gi
 	return checkRun, nil
 }
 
-type mergeQueueFrontEntryResponse struct {
+// mergeQueueEntriesPageSize is how many merge queue entries to fetch per GraphQL page.
+const mergeQueueEntriesPageSize = 100
+
+// mergeQueueEntriesResponse is one page of merge queue entries from the GraphQL API.
+type mergeQueueEntriesResponse struct {
 	Repository struct {
-		MergeQueue struct {
+		// MergeQueue is null when the branch has no merge queue.
+		MergeQueue *struct {
 			Entries struct {
 				Nodes []struct {
 					BaseCommit struct {
@@ -2275,69 +2281,6 @@ type mergeQueueFrontEntryResponse struct {
 						Number int `json:"number"`
 					} `json:"pullRequest"`
 				} `json:"nodes"`
-			} `json:"entries"`
-		} `json:"mergeQueue"`
-	} `json:"repository"`
-}
-
-// GetMergeQueueFrontEntry returns the head ref and head commit SHA of the merge group at the
-// front of the GitHub merge queue (queue position 1) for the given branch. It returns ok=false if
-// the queue is currently empty. There is no REST API with a notion of queue position, so this
-// queries the GraphQL API's mergeQueue.entries field instead, which is position-ordered.
-func GetMergeQueueFrontEntry(ctx context.Context, owner, repo, baseBranch string) (headRef, headSHA string, ok bool, err error) {
-	caller := "GetMergeQueueFrontEntry"
-	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
-		attribute.String(githubOwnerAttribute, owner),
-		attribute.String(githubRepoAttribute, repo),
-	))
-	defer span.End()
-
-	token, err := getInstallationToken(ctx, owner, repo, nil)
-	if err != nil {
-		return "", "", false, errors.Wrap(err, "getting installation token")
-	}
-
-	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
-	defer githubClient.Close()
-
-	query := `query($owner: String!, $repo: String!, $branch: String!) {
-		repository(owner: $owner, name: $repo) {
-			mergeQueue(branch: $branch) {
-				entries(first: 1) {
-					nodes { baseCommit { oid } headCommit { oid } pullRequest { number } }
-				}
-			}
-		}
-	}`
-	var parsed mergeQueueFrontEntryResponse
-	if err := postGitHubGraphQL(ctx, githubClient.Client.Client(), query, map[string]any{"owner": owner, "repo": repo, "branch": baseBranch}, &parsed); err != nil {
-		return "", "", false, err
-	}
-
-	nodes := parsed.Repository.MergeQueue.Entries.Nodes
-	if len(nodes) == 0 {
-		return "", "", false, nil
-	}
-
-	node := nodes[0]
-	// Merge group refs naming scheme.
-	headRef = fmt.Sprintf("refs/heads/gh-readonly-queue/%s/pr-%d-%s", baseBranch, node.PullRequest.Number, node.BaseCommit.Oid)
-	return headRef, node.HeadCommit.Oid, true, nil
-}
-
-// MergeQueueEntriesPageSize is how many merge queue entries to fetch per GraphQL page.
-const mergeQueueEntriesPageSize = 100
-
-// MergeQueueEntriesResponse is one page of merge queue entries from the GraphQL API.
-type mergeQueueEntriesResponse struct {
-	Repository struct {
-		MergeQueue struct {
-			Entries struct {
-				Nodes []struct {
-					HeadCommit struct {
-						Oid string `json:"oid"`
-					} `json:"headCommit"`
-				} `json:"nodes"`
 				PageInfo struct {
 					HasNextPage bool   `json:"hasNextPage"`
 					EndCursor   string `json:"endCursor"`
@@ -2347,9 +2290,17 @@ type mergeQueueEntriesResponse struct {
 	} `json:"repository"`
 }
 
-// GetMergeQueueEntries returns the head commit SHAs of the merge groups currently in the GitHub merge queue for the given branch, in position order.
-// An empty slice is returned when the queue is currently empty.
-func GetMergeQueueEntries(ctx context.Context, owner, repo, baseBranch string) ([]string, error) {
+// MergeQueueEntry is one merge group in a GitHub merge queue.
+type MergeQueueEntry struct {
+	HeadRef string
+	HeadSHA string
+}
+
+// GetMergeQueueEntries returns the merge groups currently in the GitHub merge queue for the given
+// branch, in position order, so the first entry is the front of the queue. It returns ok=false if
+// the branch has no merge queue. There is no REST API with a notion of queue position, so this
+// queries the GraphQL API's mergeQueue.entries field instead, which is position-ordered.
+func GetMergeQueueEntries(ctx context.Context, owner, repo, baseBranch string) (entries []MergeQueueEntry, ok bool, err error) {
 	caller := "GetMergeQueueEntries"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubOwnerAttribute, owner),
@@ -2359,7 +2310,7 @@ func GetMergeQueueEntries(ctx context.Context, owner, repo, baseBranch string) (
 
 	token, err := getInstallationToken(ctx, owner, repo, nil)
 	if err != nil {
-		return nil, errors.Wrap(err, "getting installation token")
+		return nil, false, errors.Wrap(err, "getting installation token")
 	}
 
 	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
@@ -2369,15 +2320,13 @@ func GetMergeQueueEntries(ctx context.Context, owner, repo, baseBranch string) (
 		repository(owner: $owner, name: $repo) {
 			mergeQueue(branch: $branch) {
 				entries(first: $first, after: $after) {
-					nodes { headCommit { oid } }
+					nodes { baseCommit { oid } headCommit { oid } pullRequest { number } }
 					pageInfo { hasNextPage endCursor }
 				}
 			}
 		}
 	}`
 
-	// Paginate until the queue is exhausted.
-	shas := []string{}
 	var after any
 	for {
 		variables := map[string]any{
@@ -2389,18 +2338,26 @@ func GetMergeQueueEntries(ctx context.Context, owner, repo, baseBranch string) (
 		}
 		var parsed mergeQueueEntriesResponse
 		if err := postGitHubGraphQL(ctx, githubClient.Client.Client(), query, variables, &parsed); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		entries := parsed.Repository.MergeQueue.Entries
-		for _, node := range entries.Nodes {
-			if node.HeadCommit.Oid != "" {
-				shas = append(shas, node.HeadCommit.Oid)
+		if parsed.Repository.MergeQueue == nil {
+			return nil, false, nil
+		}
+		page := parsed.Repository.MergeQueue.Entries
+		for _, node := range page.Nodes {
+			if node.HeadCommit.Oid == "" {
+				continue
 			}
+			entries = append(entries, MergeQueueEntry{
+				// Merge group refs naming scheme.
+				HeadRef: fmt.Sprintf("refs/heads/gh-readonly-queue/%s/pr-%d-%s", baseBranch, node.PullRequest.Number, node.BaseCommit.Oid),
+				HeadSHA: node.HeadCommit.Oid,
+			})
 		}
-		if !entries.PageInfo.HasNextPage || entries.PageInfo.EndCursor == "" {
-			return shas, nil
+		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" {
+			return entries, true, nil
 		}
-		after = entries.PageInfo.EndCursor
+		after = page.PageInfo.EndCursor
 	}
 }
 

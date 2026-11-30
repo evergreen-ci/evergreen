@@ -5,8 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evergreen-ci/evergreen"
+	"github.com/evergreen-ci/evergreen/db"
+	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
+	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/thirdparty"
+	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/amboy"
 	"github.com/mongodb/amboy/pool"
@@ -150,6 +155,62 @@ func TestGetStaleQueueItems(t *testing.T) {
 			assert.Equal(t, tc.expected, getStaleQueueItems(tc.patches, tc.githubEntries, now))
 		})
 	}
+}
+
+func TestRemoveStalePatches(t *testing.T) {
+	t.Cleanup(func() { require.NoError(t, db.ClearCollections(patch.Collection)) })
+	require.NoError(t, db.ClearCollections(patch.Collection))
+
+	now := time.Now()
+	projectRef := &model.ProjectRef{Id: "project", Owner: "evergreen-ci", Repo: "evergreen", Branch: "main"}
+	newPatch := func(headSHA string, headCommitDate time.Time) patch.Patch {
+		return patch.Patch{
+			Id:         mgobson.NewObjectId(),
+			Project:    projectRef.Id,
+			Alias:      evergreen.CommitQueueAlias,
+			Status:     evergreen.VersionCreated,
+			CreateTime: now.Add(-time.Hour),
+			GithubMergeData: thirdparty.GithubMergeGroup{
+				Org:            projectRef.Owner,
+				Repo:           projectRef.Repo,
+				BaseBranch:     projectRef.Branch,
+				HeadSHA:        headSHA,
+				HeadCommitDate: headCommitDate,
+			},
+		}
+	}
+	stale := newPatch("stale-sha", now.Add(-2*minQueueAge))
+	queued := newPatch("queued-sha", now.Add(-2*minQueueAge))
+	fresh := newPatch("fresh-sha", now.Add(-time.Minute))
+	for _, p := range []patch.Patch{stale, queued, fresh} {
+		require.NoError(t, db.Insert(t.Context(), patch.Collection, p))
+	}
+
+	j, ok := NewMergeQueuePatchRecoveryJob().(*mergeQueuePatchRecoveryJob)
+	require.True(t, ok)
+	entries := []thirdparty.MergeQueueEntry{{HeadSHA: "queued-sha"}}
+	require.NoError(t, j.removeStalePatches(t.Context(), projectRef, entries))
+
+	dbStale, err := patch.FindOneId(t.Context(), stale.Id.Hex())
+	require.NoError(t, err)
+	require.NotNil(t, dbStale)
+	assert.False(t, utility.IsZeroTime(dbStale.GithubMergeData.RemovedFromQueueAt))
+	assert.Equal(t, thirdparty.MergeQueueReasonRecovered, dbStale.GithubMergeData.RemovalReason)
+
+	for _, id := range []string{queued.Id.Hex(), fresh.Id.Hex()} {
+		dbPatch, err := patch.FindOneId(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, dbPatch)
+		assert.True(t, utility.IsZeroTime(dbPatch.GithubMergeData.RemovedFromQueueAt), id)
+	}
+
+	t.Run("SecondRunLeavesRemovedPatchUnchanged", func(t *testing.T) {
+		require.NoError(t, j.removeStalePatches(t.Context(), projectRef, entries))
+		dbStaleAgain, err := patch.FindOneId(t.Context(), stale.Id.Hex())
+		require.NoError(t, err)
+		require.NotNil(t, dbStaleAgain)
+		assert.True(t, dbStale.GithubMergeData.RemovedFromQueueAt.Equal(dbStaleAgain.GithubMergeData.RemovedFromQueueAt))
+	})
 }
 
 func TestIsMergeIntentInFlight(t *testing.T) {

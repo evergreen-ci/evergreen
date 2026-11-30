@@ -35,7 +35,7 @@ const (
 	// timeout, after which the merge group is removed from the queue anyway.
 	unprocessedIntentLookback = 6 * time.Hour
 	// minQueueAge is how long a patch must have been in the merge queue per the database before the job polls GitHub
-	//to verify that its merge group is still queued.
+	// to verify that its merge group is still queued.
 	minQueueAge = 10 * time.Minute
 )
 
@@ -103,23 +103,35 @@ func (j *mergeQueuePatchRecoveryJob) Run(ctx context.Context) {
 	}
 
 	for i := range projectRefs {
-		if err := j.recoverProject(ctx, &projectRefs[i], pending); err != nil {
+		if err := j.syncProject(ctx, &projectRefs[i], pending); err != nil {
 			grip.Error(ctx, message.WrapError(err, message.Fields{
-				"message":    "recovering missing merge queue patches for project",
-				"project_id": projectRefs[i].Id,
-				"job_id":     j.ID(),
-			}))
-			j.AddRetryableError(err)
-		}
-		if err := j.syncProjectQueue(ctx, &projectRefs[i]); err != nil {
-			grip.Error(ctx, message.WrapError(err, message.Fields{
-				"message":    "syncing merge queue patches with GitHub queue entries for project",
+				"message":    "syncing merge queue patches with GitHub merge queue for project",
 				"project_id": projectRefs[i].Id,
 				"job_id":     j.ID(),
 			}))
 			j.AddRetryableError(err)
 		}
 	}
+}
+
+// syncProject fetches the project's GitHub merge queue once, then recovers a missing patch for the
+// front entry and removes patches that GitHub no longer shows as queued.
+func (j *mergeQueuePatchRecoveryJob) syncProject(ctx context.Context, projectRef *model.ProjectRef, pending map[string]bool) error {
+	entries, ok, err := thirdparty.GetMergeQueueEntries(ctx, projectRef.Owner, projectRef.Repo, projectRef.Branch)
+	if err != nil {
+		return errors.Wrap(err, "getting merge queue entries")
+	}
+	// Without a merge queue on the branch, every patch would look stale, so there is nothing to sync.
+	if !ok {
+		return nil
+	}
+
+	catcher := grip.NewSimpleCatcher()
+	if len(entries) > 0 {
+		catcher.Wrap(j.recoverProject(ctx, projectRef, entries[0], pending), "recovering merge queue front entry")
+	}
+	catcher.Wrap(j.removeStalePatches(ctx, projectRef, entries), "removing patches missing from the merge queue")
+	return catcher.Resolve()
 }
 
 // isMergeIntentInFlight returns whether an unprocessed merge intent may still be
@@ -135,12 +147,9 @@ func isMergeIntentInFlight(ctx context.Context, q amboy.Queue, intent patch.Unpr
 
 // recoverProject creates a patch for the merge group at the front of the project's GitHub merge
 // queue (queue position 1) if it has neither an active patch nor a pending intent.
-func (j *mergeQueuePatchRecoveryJob) recoverProject(ctx context.Context, projectRef *model.ProjectRef, pending map[string]bool) error {
-	frontRef, frontSHA, ok, err := thirdparty.GetMergeQueueFrontEntry(ctx, projectRef.Owner, projectRef.Repo, projectRef.Branch)
-	if err != nil {
-		return errors.Wrap(err, "getting merge queue front entry")
-	}
-	if !ok || pending[frontSHA] {
+func (j *mergeQueuePatchRecoveryJob) recoverProject(ctx context.Context, projectRef *model.ProjectRef, front thirdparty.MergeQueueEntry, pending map[string]bool) error {
+	frontRef, frontSHA := front.HeadRef, front.HeadSHA
+	if pending[frontSHA] {
 		return nil
 	}
 
@@ -203,64 +212,27 @@ func (j *mergeQueuePatchRecoveryJob) recoverMergeGroup(ctx context.Context, proj
 	return nil
 }
 
-// MergeQueueItem identifies one GitHub merge queue.
-type MergeQueueItem struct {
-	org        string
-	repo       string
-	baseBranch string
-}
-
-// syncProjectQueue removes merge queue patches that the database still shows as queued but
-// that GitHub's merge queue does not show.
-func (j *mergeQueuePatchRecoveryJob) syncProjectQueue(ctx context.Context, projectRef *model.ProjectRef) error {
+// removeStalePatches marks the project's merge queue patches that GitHub's merge queue no longer
+// shows as removed from the queue and cancels their tasks.
+func (j *mergeQueuePatchRecoveryJob) removeStalePatches(ctx context.Context, projectRef *model.ProjectRef, entries []thirdparty.MergeQueueEntry) error {
 	patches, err := patch.FindMergeQueuePatchesByProject(ctx, projectRef.Id)
 	if err != nil {
-		return errors.Wrapf(err, "finding merge queue patches for project '%s'", projectRef.Id)
-	}
-	if len(patches) == 0 {
-		return nil
-	}
-
-	// Patches missing queue metadata cannot be matched to a GitHub merge queue.
-	queuePatches := make(map[MergeQueueItem][]patch.Patch)
-	for i := range patches {
-		p := patches[i]
-		if p.GithubMergeData.Org == "" || p.GithubMergeData.Repo == "" || p.GithubMergeData.BaseBranch == "" {
-			continue
-		}
-		key := MergeQueueItem{
-			org:        p.GithubMergeData.Org,
-			repo:       p.GithubMergeData.Repo,
-			baseBranch: p.GithubMergeData.BaseBranch,
-		}
-		queuePatches[key] = append(queuePatches[key], p)
-	}
-
-	catcher := grip.NewSimpleCatcher()
-	for key, queuePatchList := range queuePatches {
-		if err := j.reconcileQueue(ctx, projectRef.Id, key, queuePatchList); err != nil {
-			catcher.Wrapf(err, "syncing merge queue for org '%s', repo '%s', branch '%s'", key.org, key.repo, key.baseBranch)
-		}
-	}
-	return catcher.Resolve()
-}
-
-// reconcileQueue polls GitHub for the entries of one merge queue and updates stale ones.
-func (j *mergeQueuePatchRecoveryJob) reconcileQueue(ctx context.Context, projectID string, key MergeQueueItem, queuePatches []patch.Patch) error {
-	entries, err := thirdparty.GetMergeQueueEntries(ctx, key.org, key.repo, key.baseBranch)
-	if err != nil {
-		return errors.Wrapf(err, "getting merge queue entries for org '%s', repo '%s', branch '%s'", key.org, key.repo, key.baseBranch)
+		return errors.Wrap(err, "finding merge queue patches")
 	}
 	githubEntries := make(map[string]bool, len(entries))
-	for _, sha := range entries {
-		githubEntries[sha] = true
+	for _, entry := range entries {
+		githubEntries[entry.HeadSHA] = true
 	}
 
+	reason := thirdparty.MergeQueueReasonRecovered
 	catcher := grip.NewSimpleCatcher()
-	for _, headSHA := range getStaleQueueItems(queuePatches, githubEntries, time.Now()) {
-		updatedPatches, err := patch.MarkMergeQueuePatchesRemovedFromQueue(ctx, key.org, key.repo, headSHA, thirdparty.MergeQueueReasonRecovered)
+	for _, headSHA := range getStaleQueueItems(patches, githubEntries, time.Now()) {
+		updatedPatches, err := patch.MarkMergeQueuePatchesRemovedFromQueue(ctx, projectRef.Owner, projectRef.Repo, headSHA, reason)
 		if err != nil {
 			catcher.Wrapf(err, "marking merge queue patches with head SHA '%s' as removed", headSHA)
+			continue
+		}
+		if len(updatedPatches) == 0 {
 			continue
 		}
 
@@ -275,12 +247,26 @@ func (j *mergeQueuePatchRecoveryJob) reconcileQueue(ctx context.Context, project
 			}
 			catcher.Wrapf(model.CancelPatch(ctx, p, task.AbortInfo{User: evergreen.GithubMergeUser}), "cancelling patch '%s'", p.Id.Hex())
 		}
+
+		// Emit even if a cancellation failed: the patches are already marked removed, so a later run won't revisit them.
+		headRef := updatedPatches[0].GithubMergeData.HeadBranch
+		model.EmitMergeQueueDestroyedSpans(ctx, patchIDs, projectRef.Owner, projectRef.Repo, headSHA, headRef, reason)
+		model.EmitMergeQueueCompletionMetricsOnRemoval(ctx, patchIDs, patch.MergeQueueEndTimeSourceQueueSync)
+
+		grip.Info(ctx, message.Fields{
+			"message":         "removed merge queue patches missing from GitHub merge queue",
+			"project_id":      projectRef.Id,
+			"head_sha":        headSHA,
+			"head_ref":        headRef,
+			"patches_updated": len(updatedPatches),
+			"job_id":          j.ID(),
+		})
 	}
 	return catcher.Resolve()
 }
 
-// getStaleQueueItems returns the distinct head SHAs of Evergreen patches that the database that claims they are
-// in the merge queue but is not.
+// getStaleQueueItems returns the distinct head SHAs of patches that the database shows as in the merge
+// queue but that are missing from GitHub's merge queue entries and have been queued for at least minQueueAge.
 func getStaleQueueItems(patches []patch.Patch, githubEntries map[string]bool, now time.Time) []string {
 	var stale []string
 	seen := make(map[string]bool, len(patches))
@@ -293,7 +279,7 @@ func getStaleQueueItems(patches []patch.Patch, githubEntries map[string]bool, no
 		seen[headSHA] = true
 
 		queueEntryTime := p.GithubMergeData.HeadCommitDate
-		if queueEntryTime.IsZero() {
+		if utility.IsZeroTime(queueEntryTime) {
 			queueEntryTime = p.CreateTime
 		}
 		if now.Sub(queueEntryTime) >= minQueueAge {

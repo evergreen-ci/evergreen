@@ -2121,7 +2121,7 @@ func EmitMergeQueueDestroyedSpans(ctx context.Context, updatedPatchIDs []string,
 
 	for rootID, p := range rootPatches {
 		projectRef, err := FindBranchProjectRef(ctx, p.Project)
-		if err != nil {
+		if err != nil || projectRef == nil {
 			continue
 		}
 		baseBranch := p.GithubMergeData.BaseBranch
@@ -2140,8 +2140,9 @@ func EmitMergeQueueDestroyedSpans(ctx context.Context, updatedPatchIDs []string,
 	}
 }
 
-// EmitMergeQueueCompletionMetricsFromWebhook emits the patch_completed span for merge queue patches using the webhook's removal time as the end time.
-func EmitMergeQueueCompletionMetricsFromWebhook(ctx context.Context, updatedPatchIDs []string) {
+// EmitMergeQueueCompletionMetricsOnRemoval emits the patch_completed span for merge queue patches using their removal-from-queue
+// time as the end time. endTimeSource records what detected the removal.
+func EmitMergeQueueCompletionMetricsOnRemoval(ctx context.Context, updatedPatchIDs []string, endTimeSource string) {
 	for _, patchID := range updatedPatchIDs {
 		p, err := patch.FindOneId(ctx, patchID)
 		if err != nil || p == nil {
@@ -2156,7 +2157,7 @@ func EmitMergeQueueCompletionMetricsFromWebhook(ctx context.Context, updatedPatc
 			_ = patch.SetMergeQueueMetricsEmitStatus(ctx, p.Id, patch.MergeQueueMetricsEmitStatusFailed)
 			continue
 		}
-		if err := EmitMergeQueueCompletionMetrics(ctx, p, v, p.Status, p.GithubMergeData.RemovedFromQueueAt, patch.MergeQueueEndTimeSourceGitHubWebhookDestroyed); err != nil {
+		if err := EmitMergeQueueCompletionMetrics(ctx, p, v, p.Status, p.GithubMergeData.RemovedFromQueueAt, endTimeSource); err != nil {
 			_ = patch.SetMergeQueueMetricsEmitStatus(ctx, p.Id, patch.MergeQueueMetricsEmitStatusFailed)
 			grip.Debug(ctx, message.WrapError(err, message.Fields{
 				"message":  "error emitting merge queue completion metrics from webhook",
