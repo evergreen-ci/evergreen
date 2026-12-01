@@ -3,9 +3,13 @@ package operations
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
+	"github.com/evergreen-ci/evergreen/util"
 	"github.com/mongodb/grip"
 	"github.com/pkg/errors"
 	"github.com/urfave/cli"
@@ -137,6 +141,10 @@ func addModuleToPatch(ctx context.Context, params *patchParams, args cli.Args, c
 		return err
 	}
 
+	if !params.IncludeModules {
+		warnIfModuleChangesEvergreenConfig(ctx, modulePath, module.Name, diffData.base, ref, args...)
+	}
+
 	if !params.SkipConfirm {
 		grip.Infof(ctx, "Using branch '%s' for module '%s'.", module.Branch, module.Name)
 		if diffData.patchSummary != "" {
@@ -168,6 +176,53 @@ func addModuleToPatch(ctx context.Context, params *patchParams, args cli.Args, c
 	}
 	grip.Infof(ctx, "Module '%s' updated, base commit is '%s' (and will override the manifest).", module.Name, diffData.base)
 	return nil
+}
+
+// warnIfModuleChangesEvergreenConfig warns when a module diff changes Evergreen
+// config files, since set-module doesn't reload the patch's project config, so
+// changes to files that the project includes from the module won't apply.
+func warnIfModuleChangesEvergreenConfig(ctx context.Context, modulePath, moduleName, base, ref string, extraArgs ...string) {
+	diffArgs := append([]string{"--name-only", "--diff-filter=d"}, extraArgs...)
+	out, err := gitDiff(modulePath, base, ref, "", diffArgs...)
+	if err != nil {
+		return
+	}
+	root, err := gitCmdWithDir("rev-parse", modulePath, "--show-toplevel")
+	if err != nil {
+		return
+	}
+	configFiles := getEvergreenConfigFiles(strings.TrimSpace(root), strings.Split(strings.TrimSpace(out), "\n"))
+	if len(configFiles) == 0 {
+		return
+	}
+	grip.Warningf(ctx, "Module '%s' changes Evergreen config files:\n\t%s\n"+
+		"set-module doesn't update the patch's project config, so if the project includes these files, "+
+		"the changes won't apply. To test them, create the patch with 'evergreen patch --include-modules' instead.",
+		moduleName, strings.Join(configFiles, "\n\t"))
+}
+
+// getEvergreenConfigFiles returns the files, relative to root, that look like
+// Evergreen project config.
+func getEvergreenConfigFiles(root string, files []string) []string {
+	var configFiles []string
+	for _, file := range files {
+		if ext := filepath.Ext(file); ext != ".yml" && ext != ".yaml" {
+			continue
+		}
+		yml, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			continue
+		}
+		pp := model.ParserProject{}
+		if err := util.UnmarshalYAMLWithFallback(yml, &pp); err != nil {
+			continue
+		}
+		if len(pp.Tasks) > 0 || len(pp.BuildVariants) > 0 || len(pp.TaskGroups) > 0 || len(pp.Functions) > 0 ||
+			pp.Pre != nil || pp.Post != nil || pp.Timeout != nil {
+			configFiles = append(configFiles, file)
+		}
+	}
+	return configFiles
 }
 
 func PatchRemoveModule() cli.Command {
