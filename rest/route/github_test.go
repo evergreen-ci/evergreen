@@ -758,6 +758,122 @@ func TestAddIntentForPRCommenterAuthorization(t *testing.T) {
 	})
 }
 
+func TestReopenedPREventAuthorizesSender(t *testing.T) {
+	require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection))
+	owner := "evergreen-ci"
+	repoName := "evergreen"
+	fullName := owner + "/" + repoName
+	branch := "main"
+	prNum := 42
+	headSHA := "abc123"
+	prUser := "pr-author"
+	sender := "triage-user"
+	require.NoError(t, (&model.ProjectRef{
+		Id: "test-project", Owner: owner, Repo: repoName, Branch: branch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
+	}).Insert(t.Context()))
+
+	checkedCommenter := ""
+	gh := &githubHookApi{
+		sc:        &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
+		settings:  &evergreen.Settings{GithubPRCreatorOrg: "mongodb", Ui: evergreen.UIConfig{StagingEnvironment: "test"}},
+		eventType: "pull_request",
+		event: &github.PullRequestEvent{
+			Action: utility.ToStringPtr(githubActionReopened),
+			Repo:   &github.Repository{Name: &repoName, Owner: &github.User{Login: &owner}},
+			Sender: &github.User{Login: &sender},
+			PullRequest: &github.PullRequest{
+				Number: &prNum,
+				User:   &github.User{Login: &prUser},
+				Base:   &github.PullRequestBranch{Ref: &branch, Repo: &github.Repository{FullName: &fullName, Name: &repoName}, User: &github.User{Login: &owner}},
+				Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &branch},
+			},
+		},
+		isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
+			checkedCommenter = commenter
+			return false, nil
+		},
+	}
+
+	resp := gh.Run(t.Context())
+	assert.Equal(t, http.StatusOK, resp.Status())
+	assert.Equal(t, sender, checkedCommenter)
+	count, err := db.CountQ(t.Context(), patch.IntentCollection, db.Query(bson.M{}))
+	require.NoError(t, err)
+	assert.Zero(t, count)
+}
+
+func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
+	owner := "evergreen-ci"
+	repoName := "evergreen"
+	fullName := owner + "/" + repoName
+	branch := "main"
+	prNum := 42
+	headSHA := "abc123"
+	sender := "triage-user"
+	makeEvent := func() *github.PullRequestEvent {
+		return &github.PullRequestEvent{
+			Action: utility.ToStringPtr(githubActionLabeled),
+			Sender: &github.User{Login: &sender},
+			PullRequest: &github.PullRequest{
+				Number: &prNum,
+				Base:   &github.PullRequestBranch{Ref: &branch, Repo: &github.Repository{FullName: &fullName, Name: &repoName, Owner: &github.User{Login: &owner}}},
+				Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &branch},
+			},
+		}
+	}
+	setup := func(t *testing.T, insertPatch bool) {
+		require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.Collection))
+		require.NoError(t, (&model.ProjectRef{
+			Id: "test-project", Owner: owner, Repo: repoName, Branch: branch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
+		}).Insert(t.Context()))
+		if insertPatch {
+			require.NoError(t, (&patch.Patch{
+				Id:      mgobson.NewObjectId(),
+				Project: "test-project",
+				Version: "missing-version",
+				GithubPatchData: thirdparty.GithubPatch{
+					PRNumber: prNum, BaseOwner: owner, BaseRepo: repoName, HeadHash: headSHA,
+				},
+			}).Insert(t.Context()))
+		}
+	}
+	makeHook := func(authorized bool, checkedCommenter *string) *githubHookApi {
+		return &githubHookApi{
+			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
+			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
+			isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
+				*checkedCommenter = commenter
+				return authorized, nil
+			},
+		}
+	}
+
+	t.Run("UnauthorizedSenderIsRejected", func(t *testing.T) {
+		setup(t, true)
+		checkedCommenter := ""
+		gh := makeHook(false, &checkedCommenter)
+		assert.NoError(t, gh.handlePRLabeled(t.Context(), makeEvent()))
+		assert.Equal(t, sender, checkedCommenter)
+	})
+	t.Run("AuthorizedSenderProceeds", func(t *testing.T) {
+		setup(t, true)
+		checkedCommenter := ""
+		gh := makeHook(true, &checkedCommenter)
+		// The version lookup after the authorization check fails because the patch's version does not exist.
+		err := gh.handlePRLabeled(t.Context(), makeEvent())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "missing-version")
+		assert.Equal(t, sender, checkedCommenter)
+	})
+	t.Run("NoFinalizedPatchSkipsCheck", func(t *testing.T) {
+		setup(t, false)
+		checkedCommenter := ""
+		gh := makeHook(false, &checkedCommenter)
+		assert.NoError(t, gh.handlePRLabeled(t.Context(), makeEvent()))
+		assert.Empty(t, checkedCommenter)
+	})
+}
+
 func TestGitHubWebhookLag(t *testing.T) {
 	receivedAt := time.Now()
 	sentAt := receivedAt.Add(-30 * time.Second)

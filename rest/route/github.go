@@ -351,7 +351,14 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 				break
 			}
 
-			if err := gh.AddIntentForPR(ctx, event.PullRequest, event.PullRequest.GetUser().GetLogin(), patch.AutomatedCaller, "", "", false); err != nil {
+			// Reopening is an action by the sender, not a push by the PR author, so the sender
+			// must be authorized to trigger CI like a commenter. Opened and synchronize events
+			// are gated downstream on the PR author instead.
+			sender := ""
+			if action == githubActionReopened {
+				sender = event.GetSender().GetLogin()
+			}
+			if err := gh.AddIntentForPR(ctx, event.PullRequest, event.PullRequest.GetUser().GetLogin(), patch.AutomatedCaller, "", sender, false); err != nil {
 				grip.Error(ctx, message.WrapError(err, message.Fields{
 					"source":    "GitHub hook",
 					"msg_id":    gh.msgID,
@@ -398,6 +405,8 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 				"pr_number": event.GetPullRequest().GetNumber(),
 				"label":     event.GetLabel().GetName(),
 				"hash":      event.GetPullRequest().GetHead().GetSHA(),
+				"user":      event.GetSender().GetLogin(),
+				"user_id":   event.GetSender().GetID(),
 				"message":   "PR labeled, checking for newly applicable aliases",
 			})
 			if err := gh.handlePRLabeled(ctx, event); err != nil {
@@ -1370,8 +1379,8 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 
 // handlePRLabeled processes a GitHub PR "labeled" event by finding the existing
 // patch version for the PR's head SHA and injecting tasks from any aliases that
-// are now applicable due to the label. If no finalized patch exists for the SHA,
-// this is a no-op.
+// are now applicable due to the label. If no finalized patch exists for the SHA
+// or the sender is not authorized to trigger CI, this is a no-op.
 func (gh *githubHookApi) handlePRLabeled(ctx context.Context, event *github.PullRequestEvent) error {
 	pr := event.GetPullRequest()
 	if pr == nil || pr.Base == nil || pr.Base.Repo == nil || pr.Head == nil {
@@ -1407,6 +1416,13 @@ func (gh *githubHookApi) handlePRLabeled(ctx context.Context, event *github.Pull
 			"head_sha":  headSHA,
 		})
 		return nil
+	}
+
+	// Labeling is an action by the sender, not the PR author, so the sender must be
+	// authorized to trigger CI like a commenter.
+	authorized, err := gh.authorizeCommenter(ctx, owner, repo, prNumber, event.GetSender().GetLogin())
+	if !authorized {
+		return err
 	}
 
 	v, err := model.VersionFindOneId(ctx, existingPatch.Version)
