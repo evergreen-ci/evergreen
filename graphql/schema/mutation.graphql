@@ -1,39 +1,12 @@
 # This file lists all of the mutations. The mutation definitions can be found in the corresponding files in the resolvers folder.
 type Mutation {
   # annotations
-  bbCreateTicket(
-    taskId: String! # Permissions are checked in the resolver.
-    execution: Int
-  ): Boolean!
-  addAnnotationIssue(
-    taskId: String! # Permissions are checked in the resolver.
-    execution: Int!
-    apiIssue: IssueLinkInput!
-    isIssue: Boolean!
-  ): Boolean!
-  editAnnotationNote(
-    taskId: String! # Permissions are checked in the resolver.
-    execution: Int!
-    originalMessage: String!
-    newMessage: String!
-  ): Boolean!
-  moveAnnotationIssue(
-    taskId: String! # Permissions are checked in the resolver.
-    execution: Int!
-    apiIssue: IssueLinkInput!
-    isIssue: Boolean!
-  ): Boolean!
-  removeAnnotationIssue(
-    taskId: String! # Permissions are checked in the resolver.
-    execution: Int!
-    apiIssue: IssueLinkInput!
-    isIssue: Boolean!
-  ): Boolean!
-  setAnnotationMetadataLinks(
-    taskId: String! # Permissions are checked in the resolver.
-    execution: Int!
-    metadataLinks: [MetadataLinkInput!]!
-  ): Boolean!
+  bbCreateTicket(opts: BbCreateTicketInput!): Boolean! # Permissions are checked in the resolver.
+  addAnnotationIssue(opts: AddAnnotationIssueInput!): Boolean! # Permissions are checked in the resolver.
+  editAnnotationNote(opts: EditAnnotationNoteInput!): Boolean! # Permissions are checked in the resolver.
+  moveAnnotationIssue(opts: MoveAnnotationIssueInput!): Boolean! # Permissions are checked in the resolver.
+  removeAnnotationIssue(opts: RemoveAnnotationIssueInput!): Boolean! # Permissions are checked in the resolver.
+  setAnnotationMetadataLinks(opts: SetAnnotationMetadataLinksInput!): Boolean! # Permissions are checked in the resolver.
 
   # config
   saveAdminSettings(adminSettings: AdminSettingsInput!): AdminSettings! @requireAdmin

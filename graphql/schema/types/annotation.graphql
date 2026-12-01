@@ -1,3 +1,43 @@
+###### INPUTS ######
+input BbCreateTicketInput {
+  taskId: String!
+  execution: Int!
+}
+
+input AddAnnotationIssueInput {
+  taskId: String!
+  execution: Int!
+  apiIssue: IssueLinkInput!
+  isIssue: Boolean!
+}
+
+input EditAnnotationNoteInput {
+  taskId: String!
+  execution: Int!
+  originalMessage: String!
+  newMessage: String!
+}
+
+input MoveAnnotationIssueInput {
+  taskId: String!
+  execution: Int!
+  issueKey: String!
+  isIssue: Boolean!
+}
+
+input RemoveAnnotationIssueInput {
+  taskId: String!
+  execution: Int!
+  issueKey: String!
+  isIssue: Boolean!
+}
+
+input SetAnnotationMetadataLinksInput {
+  taskId: String!
+  execution: Int!
+  metadataLinks: [MetadataLinkInput!]!
+}
+
 ###### TYPES ######
 """
 Annotation models the metadata that a user can add to a task.
