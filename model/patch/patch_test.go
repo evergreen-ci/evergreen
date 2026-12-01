@@ -580,3 +580,47 @@ func TestIsPendingGithubPRAuthorization(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateGithash(t *testing.T) {
+	for testName, testCase := range map[string]struct {
+		githash  string
+		expected bool
+	}{
+		"EmptyShouldBeValid":              {githash: "", expected: true},
+		"CommitSHAShouldBeValid":          {githash: "0123456789abcdef0123456789abcdef01234567", expected: true},
+		"BranchNameShouldBeValid":         {githash: "main", expected: true},
+		"HEADShouldBeValid":               {githash: "HEAD", expected: true},
+		"SlashedBranchShouldBeValid":      {githash: "release/v9.0", expected: true},
+		"UnderscoredBranchShouldBeValid":  {githash: "md_passthru8", expected: true},
+		"ShellInjectionPayloadShouldFail": {githash: "HEAD';touch /tmp/pwned;echo '", expected: false},
+		"SingleQuoteShouldFail":           {githash: "ab'cd", expected: false},
+		"DoubleQuoteShouldFail":           {githash: `ab"cd`, expected: false},
+		"CommandSubstitutionShouldFail":   {githash: "$(id)", expected: false},
+		"BacktickShouldFail":              {githash: "`id`", expected: false},
+		"SemicolonShouldFail":             {githash: "ab;cd", expected: false},
+		"NewlineShouldFail":               {githash: "ab\ncd", expected: false},
+		"SpaceShouldFail":                 {githash: "ab cd", expected: false},
+		"PipeShouldFail":                  {githash: "ab|cd", expected: false},
+		"BackslashShouldFail":             {githash: `ab\cd`, expected: false},
+		"LeadingDashShouldFail":           {githash: "-dashbranch", expected: false},
+		"DotDotShouldFail":                {githash: "ab..cd", expected: false},
+		"BraceExpansionShouldFail":        {githash: "${HOME}", expected: false},
+		"LeadingDotShouldFail":            {githash: ".hidden", expected: false},
+		"TrailingDotLockShouldFail":       {githash: "branch.lock", expected: false},
+		"TildeShouldFail":                 {githash: "HEAD~1", expected: false},
+		"CaretShouldFail":                 {githash: "HEAD^", expected: false},
+		"ColonShouldFail":                 {githash: "HEAD:main", expected: false},
+		"LeadingSlashShouldFail":          {githash: "/main", expected: false},
+		"TrailingSlashShouldFail":         {githash: "main/", expected: false},
+		"ControlCharacterShouldFail":      {githash: "ab\x01cd", expected: false},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			err := ValidateGithash(testCase.githash)
+			if testCase.expected {
+				assert.NoError(t, err)
+			} else {
+				assert.Error(t, err)
+			}
+		})
+	}
+}

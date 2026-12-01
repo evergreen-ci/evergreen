@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -144,6 +145,41 @@ type ModulePatch struct {
 	ModuleName string   `bson:"name"`
 	Githash    string   `bson:"githash"`
 	PatchSet   PatchSet `bson:"patch_set"`
+}
+
+// githashForbiddenChars holds shell metacharacters and the characters git's
+// check-ref-format forbids in ref names. Module githashes are interpolated
+// into single-quoted git commands by the agent, so a stored value must never
+// be able to alter those commands.
+const githashForbiddenChars = " \t\v\f\n\r'\"`$;&|()<>\\!?{}~^:[]"
+
+// ValidateGithash checks that a module patch githash is safe to store: it must
+// be empty or a valid git ref (a commit SHA, branch, or tag name) with no
+// shell metacharacters. An empty githash is allowed and means the module diff
+// has no explicit base commit.
+func ValidateGithash(githash string) error {
+	if githash == "" {
+		return nil
+	}
+
+	catcher := grip.NewBasicCatcher()
+	catcher.NewWhen(strings.ContainsAny(githash, githashForbiddenChars),
+		"githash must not contain shell metacharacters, whitespace, or characters invalid in git refs")
+	catcher.NewWhen(strings.Contains(githash, ".."), "githash must not contain '..'")
+	catcher.NewWhen(strings.Contains(githash, "@{"), "githash must not contain '@{'")
+	catcher.NewWhen(strings.HasPrefix(githash, "-"), "githash must not begin with '-'")
+	catcher.NewWhen(strings.HasPrefix(githash, "."), "githash must not begin with '.'")
+	catcher.NewWhen(strings.HasPrefix(githash, "/"), "githash must not begin with '/'")
+	catcher.NewWhen(strings.HasSuffix(githash, ".lock"), "githash must not end with '.lock'")
+	catcher.NewWhen(strings.HasSuffix(githash, "."), "githash must not end with '.'")
+	catcher.NewWhen(strings.HasSuffix(githash, "/"), "githash must not end with '/'")
+	for _, r := range githash {
+		if r < 0x20 || r == 0x7f {
+			catcher.New("githash must not contain control characters")
+			break
+		}
+	}
+	return catcher.Resolve()
 }
 
 // PatchSet stores information about the actual patch
@@ -663,6 +699,10 @@ func (p *Patch) SetPatchVisibility(ctx context.Context, hidden bool) error {
 
 // UpdateModulePatch adds or updates a module within a patch.
 func (p *Patch) UpdateModulePatch(ctx context.Context, modulePatch ModulePatch) error {
+	if err := ValidateGithash(modulePatch.Githash); err != nil {
+		return errors.Wrapf(err, "validating githash for module '%s'", modulePatch.ModuleName)
+	}
+
 	// update the in-memory patch
 	patchFound := false
 	for i, patch := range p.Patches {
