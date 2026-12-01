@@ -1,13 +1,39 @@
----
+version: "2"
+run:
+  relative-path-mode: wd
 linters:
-  disable-all: true
+  default: none
   enable:
     - asciicheck
     - errcheck
-    - ineffassign
-    - goimports
-    - gosimple
     - govet
+    - ineffassign
     - misspell
+    - staticcheck
     - unconvert
     - unused
+  settings:
+    staticcheck:
+      checks:
+        # Preserve the gosimple checks enabled in v1.
+        - 'S*'
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+formatters:
+  enable:
+    - goimports
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

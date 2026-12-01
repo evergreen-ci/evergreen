@@ -538,7 +538,8 @@ func (s *execCmdSuite) TestConcurrentBackgroundFailuresSendToChannel() {
 	timeout := time.After(5 * time.Second)
 	for received < numProcs {
 		select {
-		case <-bgFailures:
+		case err := <-bgFailures:
+			s.Require().Error(err)
 			received++
 		case <-timeout:
 			s.Failf("timed out", "received %d of %d expected background failures", received, numProcs)
