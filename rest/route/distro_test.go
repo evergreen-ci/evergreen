@@ -1296,7 +1296,7 @@ func (s *DistroPatchByIDSuite) TestValidFindAndReplaceFullDocument() {
 					}],
 				"setup_as_sudo" : false,
 				"setup" : "~Set-up script",
-				"user" : "~root",
+				"user" : "root",
 				"bootstrap_settings": {
 					"method": "legacy-ssh",
 					"communication": "legacy-ssh",
@@ -1394,7 +1394,7 @@ func (s *DistroPatchByIDSuite) TestValidFindAndReplaceFullDocument() {
 	s.Require().Len(apiDistro.BootstrapSettings.PreconditionScripts, 1)
 	s.Equal(utility.ToStringPtr("/tmp/foo"), apiDistro.BootstrapSettings.PreconditionScripts[0].Path)
 	s.Equal(utility.ToStringPtr("echo foo"), apiDistro.BootstrapSettings.PreconditionScripts[0].Script)
-	s.Equal(utility.ToStringPtr("~root"), apiDistro.User)
+	s.Equal(utility.ToStringPtr("root"), apiDistro.User)
 	s.Equal([]string{"~StrictHostKeyChecking=no", "~BatchMode=no", "~ConnectTimeout=10"}, apiDistro.SSHOptions)
 	s.False(apiDistro.UserSpawnAllowed)
 
