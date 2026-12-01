@@ -673,6 +673,7 @@ const (
 	ArtifactSignOtelSpanName                    = "artifact.sign"
 	ArtifactCredentialsLoadOtelSpanName         = "artifact.credentials.load"
 	ArtifactPresignBucketOtelAttribute          = "evergreen.artifact.presign.bucket"
+	ArtifactPresignRegionOtelAttribute          = "evergreen.artifact.presign.region"
 	ArtifactPresignDurationSecondsOtelAttribute = "evergreen.artifact.presign.duration_seconds"
 	ArtifactPresignCredsSourceOtelAttribute     = "evergreen.artifact.presign.creds_source"
 	ArtifactSignStatusCodeOtelAttribute         = "evergreen.artifact.sign.status_code"

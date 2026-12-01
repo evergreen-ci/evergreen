@@ -473,6 +473,41 @@ func TestPresignFileDuration(t *testing.T) {
 	}
 }
 
+func TestPresignFileRegion(t *testing.T) {
+	resolver := func(context.Context, File) (*Credentials, error) {
+		return &Credentials{AWSKey: "AKIAFAKEKEY", AWSSecret: "fake-secret"}, nil
+	}
+
+	for name, testCase := range map[string]struct {
+		region         string
+		expectedRegion string
+	}{
+		"UnsetUsesUSEast1": {
+			expectedRegion: "us-east-1",
+		},
+		"ConfiguredRegionIsUsed": {
+			region:         "us-east-2",
+			expectedRegion: "us-east-2",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			presignedURL, err := PresignFile(t.Context(), File{
+				Name:       "Binaries",
+				Bucket:     "bucket",
+				Region:     testCase.region,
+				FileKey:    "key",
+				Visibility: Signed,
+			}, resolver)
+			require.NoError(t, err)
+
+			parsed, err := url.Parse(presignedURL)
+			require.NoError(t, err)
+			assert.Contains(t, parsed.Query().Get("X-Amz-Credential"), "/"+testCase.expectedRegion+"/s3/")
+			assert.Equal(t, "bucket.s3."+testCase.expectedRegion+".amazonaws.com", parsed.Host)
+		})
+	}
+}
+
 func TestValidatePresignDuration(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		duration     time.Duration
