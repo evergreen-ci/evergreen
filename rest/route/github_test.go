@@ -697,7 +697,7 @@ func TestGetOtherPatchesWithHash(t *testing.T) {
 	})
 }
 
-func TestAddIntentForPRCommenterAuthorization(t *testing.T) {
+func TestAddIntentForPRSenderAuthorization(t *testing.T) {
 	owner := "evergreen-ci"
 	repoName := "evergreen"
 	fullName := owner + "/" + repoName
@@ -719,37 +719,37 @@ func TestAddIntentForPRCommenterAuthorization(t *testing.T) {
 		}).Insert(t.Context()))
 	}
 
-	t.Run("UnauthorizedCommenterIsRejected", func(t *testing.T) {
+	t.Run("UnauthorizedSenderIsRejected", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(model.ProjectRefCollection))
 		insertProjectRef(t)
 		gh := &githubHookApi{
 			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
 				return false, nil
 			},
 		}
 		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AllCallers, "", "attacker", true)
 		assert.NoError(t, err)
 	})
-	t.Run("AuthorizedCommenterProceeds", func(t *testing.T) {
+	t.Run("AuthorizedSenderProceeds", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(model.ProjectRefCollection))
 		insertProjectRef(t)
 		gh := &githubHookApi{
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
 				return true, nil
 			},
 		}
 		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AllCallers, "", "member", true)
 		assert.Error(t, err)
 	})
-	t.Run("EmptyCommenterSkipsCheck", func(t *testing.T) {
+	t.Run("EmptySenderSkipsCheck", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(model.ProjectRefCollection))
 		gh := &githubHookApi{
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
-				t.Error("should not be called for empty commenter")
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
+				t.Error("should not be called for empty sender")
 				return false, nil
 			},
 		}
@@ -772,7 +772,7 @@ func TestReopenedPREventAuthorizesSender(t *testing.T) {
 		Id: "test-project", Owner: owner, Repo: repoName, Branch: branch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
 	}).Insert(t.Context()))
 
-	checkedCommenter := ""
+	checkedSender := ""
 	gh := &githubHookApi{
 		sc:        &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
 		settings:  &evergreen.Settings{GithubPRCreatorOrg: "mongodb", Ui: evergreen.UIConfig{StagingEnvironment: "test"}},
@@ -788,15 +788,15 @@ func TestReopenedPREventAuthorizesSender(t *testing.T) {
 				Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &branch},
 			},
 		},
-		isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
-			checkedCommenter = commenter
+		isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
+			checkedSender = sender
 			return false, nil
 		},
 	}
 
 	resp := gh.Run(t.Context())
 	assert.Equal(t, http.StatusOK, resp.Status())
-	assert.Equal(t, sender, checkedCommenter)
+	assert.Equal(t, sender, checkedSender)
 	count, err := db.CountQ(t.Context(), patch.IntentCollection, db.Query(bson.M{}))
 	require.NoError(t, err)
 	assert.Zero(t, count)
@@ -837,12 +837,12 @@ func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
 			}).Insert(t.Context()))
 		}
 	}
-	makeHook := func(authorized bool, checkedCommenter *string) *githubHookApi {
+	makeHook := func(authorized bool, checkedSender *string) *githubHookApi {
 		return &githubHookApi{
 			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
-				*checkedCommenter = commenter
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
+				*checkedSender = sender
 				return authorized, nil
 			},
 		}
@@ -850,27 +850,27 @@ func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
 
 	t.Run("UnauthorizedSenderIsRejected", func(t *testing.T) {
 		setup(t, true)
-		checkedCommenter := ""
-		gh := makeHook(false, &checkedCommenter)
+		checkedSender := ""
+		gh := makeHook(false, &checkedSender)
 		assert.NoError(t, gh.handlePRLabeled(t.Context(), makeEvent()))
-		assert.Equal(t, sender, checkedCommenter)
+		assert.Equal(t, sender, checkedSender)
 	})
 	t.Run("AuthorizedSenderProceeds", func(t *testing.T) {
 		setup(t, true)
-		checkedCommenter := ""
-		gh := makeHook(true, &checkedCommenter)
+		checkedSender := ""
+		gh := makeHook(true, &checkedSender)
 		// The version lookup after the authorization check fails because the patch's version does not exist.
 		err := gh.handlePRLabeled(t.Context(), makeEvent())
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "missing-version")
-		assert.Equal(t, sender, checkedCommenter)
+		assert.Equal(t, sender, checkedSender)
 	})
 	t.Run("NoFinalizedPatchSkipsCheck", func(t *testing.T) {
 		setup(t, false)
-		checkedCommenter := ""
-		gh := makeHook(false, &checkedCommenter)
+		checkedSender := ""
+		gh := makeHook(false, &checkedSender)
 		assert.NoError(t, gh.handlePRLabeled(t.Context(), makeEvent()))
-		assert.Empty(t, checkedCommenter)
+		assert.Empty(t, checkedSender)
 	})
 }
 
@@ -1009,7 +1009,7 @@ func TestRecordWebhookLag(t *testing.T) {
 	})
 }
 
-func TestHandleCommentDefinitionsCommenterAuthorization(t *testing.T) {
+func TestHandleCommentDefinitionsSenderAuthorization(t *testing.T) {
 	owner := "evergreen-ci"
 	repoName := "evergreen"
 	prNum := 42
@@ -1019,7 +1019,7 @@ func TestHandleCommentDefinitionsCommenterAuthorization(t *testing.T) {
 			Issue:   &github.Issue{Number: &prNum, PullRequestLinks: &github.PullRequestLinks{}},
 			Comment: &github.IssueComment{Body: &body},
 			Repo:    &github.Repository{Name: &repoName, Owner: &github.User{Login: &owner}},
-			Sender:  &github.User{Login: utility.ToStringPtr("commenter")},
+			Sender:  &github.User{Login: utility.ToStringPtr("sender")},
 		}
 	}
 	insertPatch := func(t *testing.T, repeatPatchID string) patch.Patch {
@@ -1040,7 +1040,7 @@ func TestHandleCommentDefinitionsCommenterAuthorization(t *testing.T) {
 		return &githubHookApi{
 			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
 				return authorized, nil
 			},
 		}
