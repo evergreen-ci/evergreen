@@ -4724,7 +4724,25 @@ func taskCostSetFields(prefix string, c cost.Cost, m bson.M) {
 
 // calculateRuntimeCost sets the EC2 cost fields on TaskCost based on the task's runtime and distro pricing.
 func (t *Task) calculateRuntimeCost(financeConfig evergreen.CostConfig, costData distro.CostData) {
+	// The EngFlow cost is reported by the task itself, so it is not part of the runtime cost and must
+	// survive the runtime cost being recalculated when the task ends.
+	engFlowCost := t.TaskCost.AdjustedEngFlowCost
 	t.TaskCost = CalculateTaskCost(t.TimeTaken.Seconds(), costData, financeConfig)
+	t.TaskCost.AdjustedEngFlowCost = engFlowCost
+}
+
+// SetEngFlowCost overwrites the EngFlow cost of the task's current execution. Only the EngFlow cost
+// field is written, so the task's other cost fields are untouched, and it can be called while the
+// task is running or after it finished.
+func (t *Task) SetEngFlowCost(ctx context.Context, engFlowCost float64) error {
+	update := bson.M{"$set": bson.M{
+		bsonutil.GetDottedKeyName(TaskCostKey, cost.AdjustedEngFlowCostKey): engFlowCost,
+	}}
+	if err := UpdateOne(ctx, t.currentExecutionQuery(false), update); err != nil {
+		return errors.Wrapf(err, "setting EngFlow cost of task '%s' execution %d", t.Id, t.Execution)
+	}
+	t.TaskCost.AdjustedEngFlowCost = engFlowCost
+	return nil
 }
 
 // bucketExpirationLookup resolves the S3 lifecycle expiration days for a given bucket and file key.
