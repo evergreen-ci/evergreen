@@ -169,13 +169,19 @@ func SaveSubscriptions(ctx context.Context, u *user.DBUser, owner string, subscr
 
 // authorizeSubscription checks for subscription permissions. In particular, if
 // it's a webhook or Jira ticket subscription, the user must have project
-// settings edit permissions because those subscriptions send detailed resource
-// information.
+// settings edit permissions and the owner must be the project itself (i.e. it
+// can't be a personal subscription for the user).
 func authorizeSubscription(ctx context.Context, u *user.DBUser, sub event.Subscription) error {
 	if sub.Subscriber.Type != event.EvergreenWebhookSubscriberType && sub.Subscriber.Type != event.JIRAIssueSubscriberType {
 		return nil
 	}
 
+	if sub.OwnerType != event.OwnerTypeProject {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusBadRequest,
+			Message:    fmt.Sprintf("subscriber type '%s' is only supported for project-level subscriptions", sub.Subscriber.Type),
+		}
+	}
 	if sub.Filter.Project == "" {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,

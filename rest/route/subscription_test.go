@@ -240,7 +240,7 @@ func (s *SubscriptionRouteSuite) TestPostUnauthorizedUser() {
 	s.Equal("cannot change subscriptions for anyone other than yourself", respErr.Message)
 }
 
-func (s *SubscriptionRouteSuite) TestPostWebhookSubscriptionWithoutProjectSettingsEditIsUnauthorized() {
+func (s *SubscriptionRouteSuite) TestPostPersonalWebhookSubscriptionIsRejected() {
 	pRef := dbModel.ProjectRef{
 		Id: "restricted-project",
 	}
@@ -276,7 +276,7 @@ func (s *SubscriptionRouteSuite) TestPostWebhookSubscriptionWithoutProjectSettin
 	s.Require().NoError(s.postHandler.Parse(ctx, request))
 
 	resp := s.postHandler.Run(ctx)
-	s.Equal(http.StatusUnauthorized, resp.Status())
+	s.Equal(http.StatusBadRequest, resp.Status())
 
 	dbSubscriptions, err := event.FindSubscriptionsByOwner(s.T().Context(), u.Id, event.OwnerTypePerson)
 	s.NoError(err)

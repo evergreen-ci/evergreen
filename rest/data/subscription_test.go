@@ -754,89 +754,119 @@ func TestSaveSubscriberAuthorization(t *testing.T) {
 	}
 
 	for tName, tCase := range map[string]struct {
-		asAdmin        bool
-		isProjectOwner bool
-		subscription   restModel.APISubscription
-		expectedStatus int
+		asAdmin            bool
+		ownerProject       string
+		viaProjectSettings bool
+		subscription       restModel.APISubscription
+		expectedStatus     int
 	}{
-		"WebhookForProjectWithSettingsEditSucceeds": {
+		"PersonalWebhookFails": {
 			asAdmin: true,
 			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
 				event.SelectorProject: adminProject,
 			}),
+			expectedStatus: http.StatusBadRequest,
 		},
-		"WebhookForProjectWithoutSettingsEditFails": {
+		"PersonalJiraIssueFails": {
+			asAdmin: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.JIRAIssueSubscriberType, map[string]string{
+				event.SelectorProject: adminProject,
+			}),
+			expectedStatus: http.StatusBadRequest,
+		},
+		"ProjectWebhookWithSettingsEditSucceeds": {
+			asAdmin:      true,
+			ownerProject: adminProject,
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorProject: adminProject,
+			}),
+		},
+		"ProjectWebhookViaProjectSettingsWithSettingsEditSucceeds": {
+			asAdmin:            true,
+			ownerProject:       adminProject,
+			viaProjectSettings: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorProject: adminProject,
+			}),
+		},
+		"ProjectWebhookWithoutSettingsEditFails": {
+			ownerProject: viewableProject,
 			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
 				event.SelectorProject: viewableProject,
 			}),
 			expectedStatus: http.StatusUnauthorized,
 		},
-		"WebhookForRepoWithRepoSettingsEditSucceeds": {
-			asAdmin: true,
+		"ProjectWebhookForOtherProjectWithoutSettingsEditFails": {
+			asAdmin:            true,
+			ownerProject:       adminProject,
+			viaProjectSettings: true,
 			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
-				event.SelectorProject: repoID,
-			}),
-		},
-		"WebhookForRepoWithoutRepoSettingsEditFails": {
-			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
-				event.SelectorProject: repoID,
+				event.SelectorProject: viewableProject,
 			}),
 			expectedStatus: http.StatusUnauthorized,
 		},
-		"WebhookForNonexistentProjectFails": {
-			asAdmin: true,
+		"RepoWebhookWithRepoSettingsEditSucceeds": {
+			asAdmin:            true,
+			ownerProject:       repoID,
+			viaProjectSettings: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorProject: repoID,
+			}),
+		},
+		"ProjectWebhookForNonexistentProjectFails": {
+			asAdmin:      true,
+			ownerProject: adminProject,
 			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
 				event.SelectorProject: "nonexistent-project",
 			}),
 			expectedStatus: http.StatusNotFound,
 		},
-		"WebhookWithoutProjectSelectorFails": {
-			asAdmin: true,
+		"ProjectWebhookWithoutProjectSelectorFails": {
+			asAdmin:      true,
+			ownerProject: adminProject,
 			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
 				event.SelectorID: viewableProject + "-task",
 			}),
 			expectedStatus: http.StatusBadRequest,
 		},
-		"WebhookForProjectWithSettingsEditAndTaskInOtherProjectSucceeds": {
-			asAdmin: true,
+		"ProjectWebhookWithSettingsEditAndTaskInOtherProjectSucceeds": {
+			asAdmin:      true,
+			ownerProject: adminProject,
 			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
 				event.SelectorProject: adminProject,
 				event.SelectorID:      viewableProject + "-task",
 			}),
 		},
-		"ProjectWebhookForOtherProjectWithoutSettingsEditFails": {
-			asAdmin:        true,
-			isProjectOwner: true,
-			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
-				event.SelectorProject: viewableProject,
-			}),
-			expectedStatus: http.StatusUnauthorized,
-		},
-		"JiraIssueForProjectWithSettingsEditSucceeds": {
-			asAdmin: true,
-			subscription: makeSubscription(event.ResourceTypeTask, event.JIRAIssueSubscriberType, map[string]string{
+		"ProjectJiraIssueWithSettingsEditSucceeds": {
+			asAdmin:      true,
+			ownerProject: adminProject,
+			subscription: makeSubscription(event.ResourceTypeVersion, event.JIRAIssueSubscriberType, map[string]string{
 				event.SelectorProject: adminProject,
 			}),
 		},
-		"JiraIssueForProjectWithoutSettingsEditFails": {
-			subscription: makeSubscription(event.ResourceTypeTask, event.JIRAIssueSubscriberType, map[string]string{
+		"ProjectJiraIssueForOtherProjectWithoutSettingsEditFails": {
+			asAdmin:            true,
+			ownerProject:       adminProject,
+			viaProjectSettings: true,
+			subscription: makeSubscription(event.ResourceTypeVersion, event.JIRAIssueSubscriberType, map[string]string{
 				event.SelectorProject: viewableProject,
 			}),
 			expectedStatus: http.StatusUnauthorized,
 		},
-		"JiraIssueWithoutProjectSelectorFails": {
-			asAdmin: true,
-			subscription: makeSubscription(event.ResourceTypeTask, event.JIRAIssueSubscriberType, map[string]string{
-				event.SelectorID: viewableProject + "-task",
+		"ProjectJiraIssueWithoutProjectSelectorFails": {
+			asAdmin:      true,
+			ownerProject: adminProject,
+			subscription: makeSubscription(event.ResourceTypeVersion, event.JIRAIssueSubscriberType, map[string]string{
+				event.SelectorRequester: evergreen.RepotrackerVersionRequester,
 			}),
 			expectedStatus: http.StatusBadRequest,
 		},
-		"EmailForProjectWithoutSettingsEditSucceeds": {
+		"PersonalEmailForProjectWithoutSettingsEditSucceeds": {
 			subscription: makeSubscription(event.ResourceTypeTask, event.EmailSubscriberType, map[string]string{
 				event.SelectorProject: viewableProject,
 			}),
 		},
-		"SlackForTaskWithoutSettingsEditSucceeds": {
+		"PersonalSlackForTaskWithoutSettingsEditSucceeds": {
 			subscription: makeSubscription(event.ResourceTypeTask, event.SlackSubscriberType, map[string]string{
 				event.SelectorID: viewableProject + "-task",
 			}),
@@ -848,14 +878,22 @@ func TestSaveSubscriberAuthorization(t *testing.T) {
 			if tCase.asAdmin {
 				u = admin
 			}
+
+			subscription := tCase.subscription
 			owner := u.Id
 			ownerType := event.OwnerTypePerson
-			if tCase.isProjectOwner {
-				owner = adminProject
+			if tCase.ownerProject != "" {
+				owner = tCase.ownerProject
 				ownerType = event.OwnerTypeProject
+				subscription.Owner = utility.ToStringPtr(owner)
+				subscription.OwnerType = utility.ToStringPtr(string(ownerType))
+			}
+			callerOwner := u.Id
+			if tCase.viaProjectSettings {
+				callerOwner = tCase.ownerProject
 			}
 
-			err := SaveSubscriptions(t.Context(), u, owner, []restModel.APISubscription{tCase.subscription}, tCase.isProjectOwner)
+			err := SaveSubscriptions(t.Context(), u, callerOwner, []restModel.APISubscription{subscription}, tCase.viaProjectSettings)
 			subs, findErr := event.FindSubscriptionsByOwner(t.Context(), owner, ownerType)
 			require.NoError(t, findErr)
 			if tCase.expectedStatus == 0 {
