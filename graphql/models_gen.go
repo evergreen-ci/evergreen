@@ -56,7 +56,8 @@ type AdminTasksToRestartPayload struct {
 // BuildVariantOptions is an input to the mainlineCommits query.
 // It stores values for statuses, tasks, and variants which are used to filter for matching versions.
 type BuildVariantOptions struct {
-	IncludeBaseTasks           *bool    `json:"includeBaseTasks,omitempty"`
+	IncludeBaseTasks *bool `json:"includeBaseTasks,omitempty"`
+	// Ignored by the mainlineCommits query, which always includes never-activated tasks.
 	IncludeNeverActivatedTasks *bool    `json:"includeNeverActivatedTasks,omitempty"`
 	Statuses                   []string `json:"statuses,omitempty"`
 	Tasks                      []string `json:"tasks,omitempty"`
@@ -574,6 +575,8 @@ type Subscriber struct {
 
 // TaskCountOptions defines the parameters that are used when counting tasks from a Version.
 type TaskCountOptions struct {
+	// Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+	// effect with generated tasks.
 	IncludeNeverActivatedTasks *bool `json:"includeNeverActivatedTasks,omitempty"`
 }
 
@@ -591,8 +594,10 @@ type TaskFiles struct {
 
 // TaskFilterOptions defines the parameters that are used when fetching tasks from a Version.
 type TaskFilterOptions struct {
-	BaseStatuses               []string     `json:"baseStatuses,omitempty"`
-	ExcludeTaskIds             []string     `json:"excludeTaskIds,omitempty"`
+	BaseStatuses   []string `json:"baseStatuses,omitempty"`
+	ExcludeTaskIds []string `json:"excludeTaskIds,omitempty"`
+	// Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+	// effect with generated tasks.
 	IncludeNeverActivatedTasks *bool        `json:"includeNeverActivatedTasks,omitempty"`
 	Limit                      *int         `json:"limit,omitempty"`
 	Page                       *int         `json:"page,omitempty"`
