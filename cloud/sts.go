@@ -16,11 +16,6 @@ import (
 	"github.com/pkg/errors"
 )
 
-const (
-	debugExternalIDPrefix     = model.DebugExternalIDPrefix
-	untrackedExternalIDPrefix = model.UntrackedExternalIDPrefix
-)
-
 // STSManager is an interface which handles STS operations.
 // It's main purpose is to expose a friendly API for our own API server.
 type STSManager interface {
@@ -169,14 +164,14 @@ func (s *stsManagerImpl) GetCallerIdentityARN(ctx context.Context) (string, erro
 func CreateExternalID(task *task.Task, projectRef *model.ProjectRef, isDebug bool) string {
 	externalID := createExternalIDHelper(task, projectRef)
 	if isDebug {
-		return debugExternalIDPrefix + externalID
+		return model.DebugExternalIDPrefix + externalID
 	}
 	return externalID
 }
 
 func createExternalIDHelper(task *task.Task, projectRef *model.ProjectRef) string {
 	if projectRef.IsUntracked() {
-		return fmt.Sprintf("%s%s-%s", untrackedExternalIDPrefix, projectRef.RepoRefId, task.Requester)
+		return fmt.Sprintf("%s%s-%s", model.UntrackedExternalIDPrefix, projectRef.RepoRefId, task.Requester)
 	}
 	return fmt.Sprintf("%s-%s", task.Project, task.Requester)
 

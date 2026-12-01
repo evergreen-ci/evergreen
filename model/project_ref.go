@@ -3188,16 +3188,16 @@ const (
 	UntrackedExternalIDPrefix = "untracked-"
 )
 
-// ReservedProjectIDPrefixes are the prefixes Evergreen puts on AssumeRole
-// external IDs before the project ID/identifier. Project IDs and identifiers
-// must not start with one of them.
-var ReservedProjectIDPrefixes = []string{DebugExternalIDPrefix, UntrackedExternalIDPrefix}
+// reservedProjectIDPrefixes are the prefixes Evergreen puts on AssumeRole
+// external IDs before the project ID. Project IDs must not start with one of
+// them; identifiers never appear in external IDs.
+var reservedProjectIDPrefixes = []string{DebugExternalIDPrefix, UntrackedExternalIDPrefix}
 
-// ValidateReservedProjectIDPrefix returns an error if the given project ID or
-// identifier starts with a reserved prefix. The check is case-insensitive.
+// ValidateReservedProjectIDPrefix returns an error if the given project ID
+// starts with a reserved prefix. The check is case-insensitive.
 func ValidateReservedProjectIDPrefix(id string) error {
 	lowerID := strings.ToLower(id)
-	for _, prefix := range ReservedProjectIDPrefixes {
+	for _, prefix := range reservedProjectIDPrefixes {
 		if strings.HasPrefix(lowerID, prefix) {
 			return fmt.Errorf("project ID '%s' cannot start with reserved prefix '%s'", id, prefix)
 		}
@@ -3208,9 +3208,6 @@ func ValidateReservedProjectIDPrefix(id string) error {
 func (p *ProjectRef) ValidateIdentifier(ctx context.Context) error {
 	if p.Id == p.Identifier { // we already know the id is unique
 		return nil
-	}
-	if err := ValidateReservedProjectIDPrefix(p.Identifier); err != nil {
-		return err
 	}
 	count, err := CountProjectRefsWithIdentifier(ctx, p.Identifier)
 	if err != nil {
