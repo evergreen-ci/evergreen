@@ -795,12 +795,7 @@ func TestEnsureHasValidPlannerSettingsMergeQueueTargetTime(t *testing.T) {
 	}
 }
 
-func TestEnsureHasRequiredFieldsLoginUser(t *testing.T) {
-	ctx := t.Context()
-
-	env := testutil.NewEnvironment(ctx, t)
-	conf := env.Settings()
-
+func TestEnsureValidLoginUser(t *testing.T) {
 	for testName, testCase := range map[string]struct {
 		user      string
 		expectErr bool
@@ -810,17 +805,12 @@ func TestEnsureHasRequiredFieldsLoginUser(t *testing.T) {
 		"LeadingDashIsInvalid":          {user: "-oProxyCommand=pwned", expectErr: true},
 		"ShellMetacharactersAreInvalid": {user: "root$(id)", expectErr: true},
 		"BacktickIsInvalid":             {user: "root`id`", expectErr: true},
+		"GlobCharacterIsInvalid":        {user: "ro*ot", expectErr: true},
 		"WhitespaceIsInvalid":           {user: "root root", expectErr: true},
 	} {
 		t.Run(testName, func(t *testing.T) {
-			d := &distro.Distro{
-				Id:       "d",
-				Arch:     "linux_amd64",
-				User:     testCase.user,
-				WorkDir:  "/",
-				Provider: evergreen.ProviderNameMock,
-			}
-			errs := ensureHasRequiredFields(ctx, d, conf)
+			d := &distro.Distro{Id: "d", User: testCase.user}
+			errs := ensureValidLoginUser(t.Context(), d, nil)
 			if testCase.expectErr {
 				assert.Contains(t, errs.String(), "login user")
 			} else {

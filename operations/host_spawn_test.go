@@ -342,6 +342,13 @@ func TestBuildSSHArgs(t *testing.T) {
 			url:      "ec2-1-2-3-4.example.com",
 			expected: []string{"ssh", "-tt", "--", "-oProxyCommand=pwned@ec2-1-2-3-4.example.com"},
 		},
+		"WithKeyAndExtraArgs": {
+			user:      "root",
+			url:       "ec2-1-2-3-4.example.com",
+			key:       "~/.ssh/id_rsa",
+			extraArgs: []string{"-vvv", "echo hello world"},
+			expected:  []string{"ssh", "-tt", "-i", "~/.ssh/id_rsa", "root@ec2-1-2-3-4.example.com", "-vvv", "echo hello world"},
+		},
 	} {
 		t.Run(testName, func(t *testing.T) {
 			assert.Equal(t, testCase.expected, buildSSHArgs(testCase.user, testCase.url, testCase.key, testCase.extraArgs))

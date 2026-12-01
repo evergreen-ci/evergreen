@@ -22,7 +22,7 @@ const (
 
 // invalidUserChars matches a distro login user that is unsafe to place on a
 // command line.
-var invalidUserChars = regexp.MustCompile(`^-|[[:space:]\x60$;&'"\\<>()|]`)
+var invalidUserChars = regexp.MustCompile(`^-|[[:space:]\x60$;&'"\\<>()|*?\[\]{}~#]`)
 
 type distroValidator func(context.Context, *distro.Distro, *evergreen.Settings) ValidationErrors
 
@@ -30,6 +30,7 @@ type distroValidator func(context.Context, *distro.Distro, *evergreen.Settings) 
 var distroSyntaxValidators = []distroValidator{
 	ensureHasNonZeroID,
 	ensureHasRequiredFields,
+	ensureValidLoginUser,
 	ensureValidSSHOptions,
 	ensureValidExpansions,
 	ensureStaticHostsAreNotSpawnable,
@@ -112,11 +113,6 @@ func ensureHasRequiredFields(ctx context.Context, d *distro.Distro, _ *evergreen
 	if d.User == "" {
 		errs = append(errs, ValidationError{
 			Message: fmt.Sprintf("distro '%v' cannot be blank", distro.UserKey),
-			Level:   Error,
-		})
-	} else if invalidUserChars.MatchString(d.User) {
-		errs = append(errs, ValidationError{
-			Message: fmt.Sprintf("distro '%v' login user '%s' is invalid: it cannot start with '-' or contain whitespace or shell metacharacters", d.Id, d.User),
 			Level:   Error,
 		})
 	}
@@ -318,6 +314,17 @@ func ensureHasNonZeroID(ctx context.Context, d *distro.Distro, s *evergreen.Sett
 func ensureHasNoUnauthorizedCharacters(ctx context.Context, d *distro.Distro, s *evergreen.Settings) ValidationErrors {
 	if strings.ContainsAny(d.Id, unauthorizedDistroCharacters) {
 		message := fmt.Sprintf("distro '%v' contains unauthorized characters (%v)", d.Id, unauthorizedDistroCharacters)
+		return ValidationErrors{{Error, message}}
+	}
+	return nil
+}
+
+// ensureValidLoginUser checks that the distro's login user cannot be parsed as
+// a command-line option or metacharacter wherever it is placed on a command
+// line. A blank user is reported by ensureHasRequiredFields.
+func ensureValidLoginUser(ctx context.Context, d *distro.Distro, s *evergreen.Settings) ValidationErrors {
+	if d.User != "" && invalidUserChars.MatchString(d.User) {
+		message := fmt.Sprintf("distro '%v' login user '%s' is invalid: it cannot start with '-' or contain whitespace or shell metacharacters", d.Id, d.User)
 		return ValidationErrors{{Error, message}}
 	}
 	return nil
