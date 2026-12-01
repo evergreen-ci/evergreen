@@ -196,7 +196,10 @@ func (h *hostModifyHandler) Run(ctx context.Context) gimlet.Responder {
 			return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding volume '%s'", h.options.AttachVolume))
 		}
 		if v == nil {
-			return gimlet.MakeJSONErrorResponder(errors.Errorf("volume '%s' does not exist", h.options.AttachVolume))
+			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+				StatusCode: http.StatusNotFound,
+				Message:    fmt.Sprintf("volume '%s' not found", h.options.AttachVolume),
+			})
 		}
 		if user.Id != v.CreatedBy {
 			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{

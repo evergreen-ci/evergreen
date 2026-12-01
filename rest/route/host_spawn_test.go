@@ -642,7 +642,7 @@ func TestHostModifyHandlers(t *testing.T) {
 
 			resp := rh.Run(ctx)
 			require.NotZero(t, resp)
-			assert.Equal(t, http.StatusBadRequest, resp.Status())
+			assert.Equal(t, http.StatusNotFound, resp.Status())
 			checkSpawnHostModifyQueueGroup(t, env, 0)
 		},
 	} {
