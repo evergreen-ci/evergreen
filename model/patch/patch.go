@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -147,9 +148,10 @@ type ModulePatch struct {
 	PatchSet   PatchSet `bson:"patch_set"`
 }
 
-// githashForbiddenChars holds shell metacharacters and the characters git's check-ref-format
-// forbids in ref names; module githashes are interpolated into quoted git commands by the agent.
-const githashForbiddenChars = " \t\v\f\n\r'\"`$;&|()<>\\!?{}~^:[]"
+// githashRegexp matches the safe charset for stored module githashes: no shell
+// metacharacters, whitespace, or control characters, since the agent interpolates
+// them into quoted git commands.
+var githashRegexp = regexp.MustCompile(`^[^\s'"\x60\x00-\x1f\x7f$;&|()<>\\!?{}~^:\[\]]+$`)
 
 // ValidateGithash checks that a module patch githash is safe to store: it must
 // be empty or a valid git ref (a commit SHA, branch, or tag name) with no
@@ -160,24 +162,18 @@ func ValidateGithash(githash string) error {
 		return nil
 	}
 
-	catcher := grip.NewBasicCatcher()
-	catcher.NewWhen(strings.ContainsAny(githash, githashForbiddenChars),
-		"githash must not contain shell metacharacters, whitespace, or characters invalid in git refs")
-	catcher.NewWhen(strings.Contains(githash, ".."), "githash must not contain '..'")
-	catcher.NewWhen(strings.Contains(githash, "@{"), "githash must not contain '@{'")
-	catcher.NewWhen(strings.HasPrefix(githash, "-"), "githash must not begin with '-'")
-	catcher.NewWhen(strings.HasPrefix(githash, "."), "githash must not begin with '.'")
-	catcher.NewWhen(strings.HasPrefix(githash, "/"), "githash must not begin with '/'")
-	catcher.NewWhen(strings.HasSuffix(githash, ".lock"), "githash must not end with '.lock'")
-	catcher.NewWhen(strings.HasSuffix(githash, "."), "githash must not end with '.'")
-	catcher.NewWhen(strings.HasSuffix(githash, "/"), "githash must not end with '/'")
-	for _, r := range githash {
-		if r < 0x20 || r == 0x7f {
-			catcher.New("githash must not contain control characters")
-			break
-		}
+	if !githashRegexp.MatchString(githash) ||
+		strings.Contains(githash, "..") ||
+		strings.Contains(githash, "@{") ||
+		strings.HasPrefix(githash, "-") ||
+		strings.HasPrefix(githash, ".") ||
+		strings.HasPrefix(githash, "/") ||
+		strings.HasSuffix(githash, ".lock") ||
+		strings.HasSuffix(githash, ".") ||
+		strings.HasSuffix(githash, "/") {
+		return errors.New("githash must be a valid git ref (commit SHA, branch, or tag name)")
 	}
-	return catcher.Resolve()
+	return nil
 }
 
 // PatchSet stores information about the actual patch
