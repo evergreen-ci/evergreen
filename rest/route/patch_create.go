@@ -225,7 +225,7 @@ func createPatchFromIntent(ctx context.Context, env evergreen.Environment, usr *
 		if err = patch.ValidateGithash(m.Githash); err != nil {
 			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
 				StatusCode: http.StatusBadRequest,
-				Message:    errors.Wrapf(err, "module '%s'", m.ModuleName).Error(),
+				Message:    errors.Wrapf(err, "validating githash for module '%s'", m.ModuleName).Error(),
 			})
 		}
 		if err = restData.UpdatePatchModule(ctx, patchID.Hex(), m.ModuleName, m.Githash, m.Patch); err != nil {
