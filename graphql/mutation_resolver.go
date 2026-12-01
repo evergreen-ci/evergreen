@@ -485,32 +485,18 @@ func (r *mutationResolver) CreateProject(ctx context.Context, project restModel.
 	}
 	u := gimlet.GetUser(ctx).(*user.DBUser)
 
-	// A project created with a repo ref joins the repo's scopes and inherits its
-	// settings and variables, so only admins of that repo may create one.
-	if dbProjectRef.RepoRefId != "" {
-		repoRef, err := model.FindOneRepoRef(ctx, dbProjectRef.RepoRefId)
-		if err != nil {
-			return nil, InternalServerError.Send(ctx, fmt.Sprintf("finding repo ref '%s': %s", dbProjectRef.RepoRefId, err.Error()))
-		}
-		if repoRef == nil {
-			return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("repo ref '%s' not found", dbProjectRef.RepoRefId))
-		}
-		if !u.HasPermission(ctx, gimlet.PermissionOpts{
-			Resource:      repoRef.Id,
-			ResourceType:  evergreen.ProjectResourceType,
-			Permission:    evergreen.PermissionProjectSettings,
-			RequiredLevel: evergreen.ProjectSettingsEdit.Value,
-		}) {
-			return nil, Forbidden.Send(ctx, fmt.Sprintf("user '%s' is not an admin of repo '%s/%s'", u.Username(), repoRef.Owner, repoRef.Repo))
-		}
-	}
-
 	if created, err := data.CreateProject(ctx, evergreen.GetEnvironment(), dbProjectRef, u); err != nil {
 		if !created {
 			apiErr, ok := err.(gimlet.ErrorResponse)
 			if ok {
 				if apiErr.StatusCode == http.StatusBadRequest {
 					return nil, InputValidationError.Send(ctx, apiErr.Message)
+				}
+				if apiErr.StatusCode == http.StatusForbidden {
+					return nil, Forbidden.Send(ctx, apiErr.Message)
+				}
+				if apiErr.StatusCode == http.StatusNotFound {
+					return nil, ResourceNotFound.Send(ctx, apiErr.Message)
 				}
 			}
 			return nil, InternalServerError.Send(ctx, err.Error())
@@ -542,6 +528,9 @@ func (r *mutationResolver) CopyProject(ctx context.Context, project restModel.Co
 		if ok {
 			if apiErr.StatusCode == http.StatusBadRequest {
 				return nil, InputValidationError.Send(ctx, apiErr.Message)
+			}
+			if apiErr.StatusCode == http.StatusForbidden {
+				return nil, Forbidden.Send(ctx, apiErr.Message)
 			}
 			// StatusNotFound and other error codes are really internal errors bc we determine this input
 			return nil, InternalServerError.Send(ctx, apiErr.Message)
