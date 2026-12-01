@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"regexp"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -134,15 +133,6 @@ func CreateProject(ctx context.Context, env evergreen.Environment, projectRef *m
 	return true, warningCatcher.Resolve()
 }
 
-// projectIDRegexp includes all the allowed characters in a project
-// ID/identifier (i.e. those that do not require percent encoding for URLs).
-// These are listed in RFC-3986:
-// https://www.rfc-editor.org/rfc/rfc3986#section-2.3
-// Note that this also includes parentheses and spaces, which may actually
-// require percent encoding, for backward compatibility because some projects
-// have already chosen to use those characters in their project ID/identifier.
-var projectIDRegexp = regexp.MustCompile(`^[0-9a-zA-Z-._~\(\) ]*$`)
-
 // ValidateProjectName checks that a project ID / identifier is not already in use
 // and has only valid characters.
 func ValidateProjectName(ctx context.Context, name string) error {
@@ -161,7 +151,7 @@ func ValidateProjectName(ctx context.Context, name string) error {
 		return errors.Wrapf(err, "Database error verifying project '%s' doesn't already exist", name)
 	}
 
-	if !projectIDRegexp.MatchString(name) {
+	if !model.ValidProjectIdentifier(name) {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
 			Message:    fmt.Sprintf("project name '%s' contains invalid characters", name),
