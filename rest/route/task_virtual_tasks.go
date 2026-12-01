@@ -379,6 +379,9 @@ func (h *completeVirtualTasksHandler) setSignedArtifactFields(file *artifact.Fil
 		}
 	}
 	catcher.NewWhen(a.AWSRoleARN != "" && presignDuration != 0, "cannot combine aws_role_arn with presign_duration")
+	if a.Region != "" {
+		catcher.Wrapf(artifact.ValidateRegion(a.Region), "validating region for artifact '%s'", a.Name)
+	}
 
 	if catcher.HasErrors() {
 		return errors.Wrapf(catcher.Resolve(), "validating signed artifact '%s'", a.Name)
@@ -386,6 +389,7 @@ func (h *completeVirtualTasksHandler) setSignedArtifactFields(file *artifact.Fil
 
 	file.Bucket = a.Bucket
 	file.FileKey = a.FileKey
+	file.Region = a.Region
 	file.AWSKeyVarName = a.AWSKeyVarName
 	file.AWSSecretVarName = a.AWSSecretVarName
 	file.AWSRoleARN = a.AWSRoleARN

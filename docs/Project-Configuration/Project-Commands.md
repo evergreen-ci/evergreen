@@ -2026,6 +2026,7 @@ Fields:
     (`aws_key_var_name` and `aws_secret_var_name`), or an `aws_role_arn` to
     assume for presigning. If using project variables for presigning,
     `presign_duration` optionally sets how long a presigned URL stays valid (in
-    Go duration syntax, e.g. `1h`).
+    Go duration syntax, e.g. `1h`). If the bucket isn't in us-east-1, set
+    `region` to the bucket's AWS region (e.g. `us-east-2`).
 - `external_metadata`: optional metadata identifying the external execution
   that produced the results.
