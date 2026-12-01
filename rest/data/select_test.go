@@ -340,8 +340,8 @@ func TestGetTestsQuarantineStatus(t *testing.T) {
 
 // assertCheckedTests asserts that the filter holds exactly the given tests out
 // of the tests named test0 through test9.
-func assertCheckedTests(t *testing.T, filter *testresult.TestNameFilter, expected []string) {
-	require.NotNil(t, filter)
+func assertCheckedTests(t *testing.T, filter testresult.TestNameFilters, expected []string) {
+	require.NotEmpty(t, filter)
 	for i := range 10 {
 		name := fmt.Sprintf("test%d", i)
 		assert.Equal(t, slices.Contains(expected, name), filter.Contains(name), "test '%s'", name)
@@ -900,6 +900,45 @@ func TestRecordTestSelection(t *testing.T) {
 
 		assert.Equal(t, int64(1), countRecords(t))
 		assertCheckedTests(t, findRecord(t).TestSelectionCheckedTests, []string{"test0", "test1", "test2"})
+	})
+
+	t.Run("DuplicateOnlyRequestShouldNotAddFilter", func(t *testing.T) {
+		setupTask(t)
+		newTSSServer(t, nil, nil)
+
+		req := baseReq
+		req.Tests = []string{"test0", "test1"}
+		require.NoError(t, RecordTestSelection(ctx, env, req, req.Tests))
+		req.Tests = []string{"test1"}
+		require.NoError(t, RecordTestSelection(ctx, env, req, req.Tests))
+
+		assert.Len(t, findRecord(t).TestSelectionCheckedTests, 1)
+	})
+
+	t.Run("RequestsPastFirstFilterSizeShouldKeepFalsePositivesLow", func(t *testing.T) {
+		setupTask(t)
+		newTSSServer(t, nil, nil)
+
+		const numRequests, testsPerRequest = 3, 8000
+		req := baseReq
+		for i := range numRequests {
+			req.Tests = nil
+			for j := range testsPerRequest {
+				req.Tests = append(req.Tests, fmt.Sprintf("jstests/core/test%d_%d.js", i, j))
+			}
+			require.NoError(t, RecordTestSelection(ctx, env, req, req.Tests))
+		}
+
+		checkedTests := findRecord(t).TestSelectionCheckedTests
+		assert.Len(t, checkedTests, numRequests)
+		assert.True(t, checkedTests.Contains("jstests/core/test0_0.js"))
+		falsePositives := 0
+		for i := range testsPerRequest {
+			if checkedTests.Contains(fmt.Sprintf("jstests/core/other%d.js", i)) {
+				falsePositives++
+			}
+		}
+		assert.Less(t, float64(falsePositives)/testsPerRequest, 0.05)
 	})
 
 	t.Run("KnownTestsPathUsesVariantState", func(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -108,16 +109,18 @@ func appendTestSelectionResults(ctx context.Context, svc TestResultsService, t *
 		PrevCheckedTests: existing.TestSelectionCheckedTests,
 		QuarantinedTests: newQuarantinedTests,
 	}
-	if len(checkedTests) > 0 {
-		if existing.TestSelectionCheckedTests != nil {
-			update.CheckedTests = existing.TestSelectionCheckedTests.Clone()
-		} else {
-			update.CheckedTests = testresult.NewTestNameFilter(ctx, len(checkedTests))
+	var newCheckedTests []string
+	for _, name := range checkedTests {
+		if !existing.TestSelectionCheckedTests.Contains(name) {
+			newCheckedTests = append(newCheckedTests, name)
 		}
-		update.CheckedTests.Add(checkedTests...)
-		if existing.TestSelectionCheckedTests != nil && bytes.Equal(existing.TestSelectionCheckedTests.Bits, update.CheckedTests.Bits) {
-			update.CheckedTests = nil
-		}
+	}
+	if len(newCheckedTests) > 0 {
+		// Each request's new tests get their own filter so that a filter
+		// sized for an earlier request doesn't fill up.
+		filter := testresult.NewTestNameFilter(ctx, len(newCheckedTests))
+		filter.Add(newCheckedTests...)
+		update.CheckedTests = append(slices.Clone(existing.TestSelectionCheckedTests), *filter)
 	}
 	if update.CheckedTests == nil && len(newQuarantinedTests) == 0 {
 		return 0, nil

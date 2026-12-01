@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/evergreen-ci/evergreen/model/testresult"
-	"github.com/mongodb/anser/bsonutil"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -24,9 +23,9 @@ type TestSelectionResultsUpdate struct {
 	// PrevCheckedTests are the checked tests that the record is expected to
 	// have. If the record has different ones, the update fails with
 	// errTestSelectionResultsConflict.
-	PrevCheckedTests *testresult.TestNameFilter
+	PrevCheckedTests testresult.TestNameFilters
 	// CheckedTests, if set, replaces the record's checked tests.
-	CheckedTests *testresult.TestNameFilter
+	CheckedTests testresult.TestNameFilters
 	// QuarantinedTests are appended to the record's quarantined-tests
 	// snapshot.
 	QuarantinedTests []testresult.QuarantinedTest
@@ -51,7 +50,7 @@ func appendTestSelectionResultsQuery(id any, update TestSelectionResultsUpdate) 
 	if update.PrevCheckedTests == nil {
 		query[testresult.TestSelectionCheckedTestsKey] = bson.M{"$exists": false}
 	} else {
-		query[bsonutil.GetDottedKeyName(testresult.TestSelectionCheckedTestsKey, testresult.TestNameFilterBitsKey)] = update.PrevCheckedTests.Bits
+		query[testresult.TestSelectionCheckedTestsKey] = update.PrevCheckedTests
 	}
 	return query
 }

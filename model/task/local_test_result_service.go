@@ -138,7 +138,7 @@ type localDbTaskTestResults struct {
 
 	QuarantinedTestsCount     int                          `bson:"quarantined_tests_count,omitempty"`
 	QuarantinedTests          []testresult.QuarantinedTest `bson:"quarantined_tests,omitempty"`
-	TestSelectionCheckedTests *testresult.TestNameFilter   `bson:"test_selection_checked_tests,omitempty"`
+	TestSelectionCheckedTests testresult.TestNameFilters   `bson:"test_selection_checked_tests,omitempty"`
 }
 
 type dbTaskTestResultsID struct {

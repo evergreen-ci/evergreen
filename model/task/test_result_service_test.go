@@ -824,10 +824,10 @@ func TestAppendTestSelectionResults(t *testing.T) {
 		return allTaskResults[0]
 	}
 
-	checkedTestsFilter := func(names ...string) *testresult.TestNameFilter {
+	checkedTestsFilter := func(names ...string) testresult.TestNameFilters {
 		filter := testresult.NewTestNameFilter(ctx, len(names))
 		filter.Add(names...)
-		return filter
+		return testresult.TestNameFilters{*filter}
 	}
 	checkedTests := checkedTestsFilter("c0", "q0", "q1")
 

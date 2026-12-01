@@ -22,7 +22,7 @@ type TaskTestResults struct {
 	QuarantinedTests      []QuarantinedTest    `json:"quarantined_tests,omitempty"`
 	// TestSelectionCheckedTests holds the tests that test selection checked
 	// during the task run.
-	TestSelectionCheckedTests *TestNameFilter `json:"-"`
+	TestSelectionCheckedTests TestNameFilters `json:"-"`
 }
 
 // TaskTestResultsStats represents basic statistics of a set of test results.

@@ -33,7 +33,7 @@ type DbTaskTestResults struct {
 	// TestSelectionCheckedTests holds the tests that test selection checked
 	// during the task run. Only these tests can be quarantined from the task
 	// run's results.
-	TestSelectionCheckedTests *TestNameFilter `bson:"test_selection_checked_tests,omitempty"`
+	TestSelectionCheckedTests TestNameFilters `bson:"test_selection_checked_tests,omitempty"`
 	Results                   []TestResult    `bson:"-"`
 }
 
@@ -75,7 +75,6 @@ var (
 	QuarantinedTestsCountKey          = bsonutil.MustHaveTag(DbTaskTestResults{}, "QuarantinedTestsCount")
 	QuarantinedTestsKey               = bsonutil.MustHaveTag(DbTaskTestResults{}, "QuarantinedTests")
 	TestSelectionCheckedTestsKey      = bsonutil.MustHaveTag(DbTaskTestResults{}, "TestSelectionCheckedTests")
-	TestNameFilterBitsKey             = bsonutil.MustHaveTag(TestNameFilter{}, "Bits")
 	TestResultsInfoTaskIDKey          = bsonutil.MustHaveTag(TestResultsInfo{}, "TaskID")
 	TestResultsInfoExecutionKey       = bsonutil.MustHaveTag(TestResultsInfo{}, "Execution")
 	QuarantinedTestNameKey            = bsonutil.MustHaveTag(QuarantinedTest{}, "TestName")
