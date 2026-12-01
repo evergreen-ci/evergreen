@@ -193,6 +193,15 @@ func TestGetArtifactFolderName(t *testing.T) {
 			},
 			expected: "artifacts-abcde1-variant_display",
 		},
+		"PathTraversalInNamesShouldBeSanitized": {
+			task: restModel.APITask{
+				BuildVariant: utility.ToStringPtr("../variant"),
+				Requester:    utility.ToStringPtr(evergreen.PatchVersionRequester),
+				Order:        123,
+				DisplayName:  utility.ToStringPtr("../../display"),
+			},
+			expected: "artifacts-patch-123_.._variant_.._.._display",
+		},
 	}
 
 	for name, tc := range testCases {
