@@ -1487,7 +1487,6 @@ tasks:
 }
 
 func (s *AgentSuite) TestEndTaskResponse() {
-	s.tc.setCurrentCommand(s.ctx, command.NewInitialSetup())
 	s.Require().NotNil(s.tc.taskConfig)
 
 	const systemFailureDescription = "failure message"
@@ -2134,6 +2133,7 @@ func (s *AgentSuite) TestSetupInitialWithTaskDataLoadingErrorResultsInSystemFail
 	s.Zero(taskDir, "should not have created a task working directory")
 
 	s.checkTaskSystemFailed()
+	s.Equal("initial task setup", s.mockCommunicator.EndTaskResult.Detail.FailingCommand)
 }
 
 func (s *AgentSuite) TestSetupInitialWithLoggingSetupErrorResultsInSystemFailure() {
