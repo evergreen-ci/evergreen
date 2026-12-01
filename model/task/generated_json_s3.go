@@ -32,9 +32,12 @@ func newGeneratedJSONS3Storage(ctx context.Context, ppConf evergreen.ParserProje
 
 // Find finds the generated JSON files from S3 for the given task.
 func (s *generatedJSONS3Storage) Find(ctx context.Context, t *Task) (GeneratedJSONFiles, error) {
-	// List only keys under this task's own prefix, since task IDs may share prefixes.
+	// pail's List normalizes the prefix with filepath.Join, which drops any
+	// trailing slash, so S3 lists the bare task ID prefix and can return files
+	// for other tasks whose IDs share this prefix. The exact-prefix filter
+	// below is what restricts results to this task's own files.
 	listPrefix := t.Id + "/"
-	it, err := s.bucket.List(ctx, listPrefix)
+	it, err := s.bucket.List(ctx, t.Id)
 	if err != nil {
 		return nil, errors.Wrapf(err, "getting generated JSON files for task '%s'", t.Id)
 	}
@@ -42,7 +45,6 @@ func (s *generatedJSONS3Storage) Find(ctx context.Context, t *Task) (GeneratedJS
 	var files GeneratedJSONFiles
 	for it.Next(ctx) {
 		item := it.Item()
-		// Defensively filter keys too, in case a future key layout change reintroduces the collision.
 		if !strings.HasPrefix(item.Name(), listPrefix) {
 			continue
 		}
