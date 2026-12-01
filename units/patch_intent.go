@@ -343,7 +343,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		patchedProjectConfig = patchConfig.PatchedProjectConfig
 	}
 	vErrs := validator.CheckProjectErrors(ctx, patchedProject)
-	vErrs = append(vErrs, validator.CheckProjectMixedValidations(patchedProject).AtLevel(validator.Error)...)
+	vErrs = append(vErrs, validator.CheckProjectMixedValidations(ctx, patchedProject).AtLevel(validator.Error)...)
 	if len(vErrs) != 0 {
 		validationCatcher.Errorf("invalid patched config syntax: %s", validator.ValidationErrorsToString(vErrs))
 	}

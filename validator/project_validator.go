@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -275,7 +277,7 @@ func WarningsToValidationErrors(warnings []string) ValidationErrors {
 func CheckProject(ctx context.Context, project *model.Project, config *model.ProjectConfig, ref *model.ProjectRef, projectRefId string, projectRefErr error) ValidationErrors {
 	isConfigDefined := config != nil
 	verrs := CheckProjectErrors(ctx, project)
-	verrs = append(verrs, CheckProjectMixedValidations(project)...)
+	verrs = append(verrs, CheckProjectMixedValidations(ctx, project)...)
 	verrs = append(verrs, CheckProjectWarnings(project)...)
 	if config != nil {
 		verrs = append(verrs, CheckProjectConfigErrors(ctx, config)...)
@@ -324,11 +326,13 @@ func CheckProjectWarnings(project *model.Project) ValidationErrors {
 
 // CheckProjectMixedValidations returns validation errors about the project
 // configuration that can be at any validation level.
-func CheckProjectMixedValidations(project *model.Project) ValidationErrors {
+func CheckProjectMixedValidations(ctx context.Context, project *model.Project) ValidationErrors {
 	validationErrs := ValidationErrors{}
 	for _, mixedValidator := range projectMixedValidators {
+		_, span := startValidatorSpan(ctx, mixedValidator)
 		validationErrs = append(validationErrs,
 			mixedValidator(project)...)
+		span.End()
 	}
 	return validationErrs
 }
@@ -349,8 +353,10 @@ func CheckProjectErrors(ctx context.Context, project *model.Project) ValidationE
 	validationErrs := ValidationErrors{}
 
 	for _, projectErrorValidator := range projectErrorValidators {
+		_, span := startValidatorSpan(ctx, projectErrorValidator)
 		validationErrs = append(validationErrs,
 			projectErrorValidator(project)...)
+		span.End()
 	}
 
 	return validationErrs
@@ -379,8 +385,10 @@ func CheckProjectConfigErrors(ctx context.Context, projectConfig *model.ProjectC
 		return validationErrs
 	}
 	for _, projectConfigErrorValidator := range projectConfigErrorValidators {
+		validatorCtx, span := startValidatorSpan(ctx, projectConfigErrorValidator)
 		validationErrs = append(validationErrs,
-			projectConfigErrorValidator(ctx, projectConfig)...)
+			projectConfigErrorValidator(validatorCtx, projectConfig)...)
+		span.End()
 	}
 
 	return validationErrs
@@ -391,22 +399,30 @@ func CheckProjectConfigErrors(ctx context.Context, projectConfig *model.ProjectC
 func CheckProjectSettings(ctx context.Context, settings *evergreen.Settings, p *model.Project, ref *model.ProjectRef, isConfigDefined bool) ValidationErrors {
 	var validationErrs ValidationErrors
 	for _, validateSettings := range projectSettingsValidators {
-		validationErrs = append(validationErrs, validateSettings(ctx, settings, p, ref, isConfigDefined)...)
+		validatorCtx, span := startValidatorSpan(ctx, validateSettings)
+		validationErrs = append(validationErrs, validateSettings(validatorCtx, settings, p, ref, isConfigDefined)...)
+		span.End()
 	}
 
 	return validationErrs
 }
 
+// startValidatorSpan starts a span named after the validator function.
+func startValidatorSpan(ctx context.Context, validator any) (context.Context, trace.Span) {
+	name := runtime.FuncForPC(reflect.ValueOf(validator).Pointer()).Name()
+	return tracer.Start(ctx, name[strings.LastIndex(name, ".")+1:])
+}
+
 // CheckProjectConfigurationIsValid checks if the project configuration has errors
 func CheckProjectConfigurationIsValid(ctx context.Context, settings *evergreen.Settings, project *model.Project, pref *model.ProjectRef) error {
-	_, span := tracer.Start(ctx, "check-configuration", trace.WithAttributes(
+	ctx, span := tracer.Start(ctx, "check-configuration", trace.WithAttributes(
 		attribute.String(evergreen.ProjectIDOtelAttribute, pref.Id),
 		attribute.String(evergreen.ProjectIdentifierOtelAttribute, pref.Identifier),
 	))
 	defer span.End()
 	catcher := grip.NewBasicCatcher()
 	projectErrors := CheckProjectErrors(ctx, project)
-	projectErrors = append(projectErrors, CheckProjectMixedValidations(project).AtLevel(Error)...)
+	projectErrors = append(projectErrors, CheckProjectMixedValidations(ctx, project).AtLevel(Error)...)
 	if len(projectErrors) != 0 {
 		if errs := projectErrors.AtLevel(Error); len(errs) != 0 {
 			catcher.Errorf("project contains errors: %s", ValidationErrorsToString(errs))
