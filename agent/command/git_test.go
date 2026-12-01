@@ -1462,6 +1462,17 @@ func TestBuildModuleCloneCommandCloneDepth(t *testing.T) {
 		assert.Contains(t, joined, "git checkout 'main'")
 	})
 
+	t.Run("ShallowCloneQuotesInjectedRef", func(t *testing.T) {
+		opts := baseOpts
+		opts.cloneDepth = 5
+		injected := "HEAD';touch /tmp/pwned;echo '"
+		cmds, err := c.buildModuleCloneCommand(conf, opts, injected, nil)
+		require.NoError(t, err)
+		joined := strings.Join(cmds, "\n")
+		assert.Contains(t, joined, `git rev-parse -q --verify 'HEAD'\'';touch /tmp/pwned;echo '\''^{commit}'`)
+		assert.Contains(t, joined, `git checkout 'HEAD'\'';touch /tmp/pwned;echo '\'''`)
+	})
+
 	t.Run("UnsetDepthClonesInFullWithoutAFallback", func(t *testing.T) {
 		cmds, err := c.buildModuleCloneCommand(conf, baseOpts, "main", nil)
 		require.NoError(t, err)
