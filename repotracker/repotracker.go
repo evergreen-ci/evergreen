@@ -275,8 +275,7 @@ func (repoTracker *RepoTracker) StoreRevisions(ctx context.Context, revisions []
 		var versionErrs *VersionErrors
 		pInfo, err := repoTracker.GetProjectConfig(ctx, revision, resolver)
 		if err != nil {
-			// A projectConfigError means the config is invalid or GitHub failed to serve it. Either way, create a stub
-			// version that stores the error.
+			// If the project configuration is invalid or unavailable, create a stub version that records the error.
 			projErr, isProjErr := err.(projectConfigError)
 			if isProjErr {
 				versionErrs = &VersionErrors{
