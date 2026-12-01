@@ -2979,6 +2979,15 @@ func TestFindOneProjectRefWithCommitQueueByOwnerRepoAndBranch(t *testing.T) {
 	assert.Nil(projectRef)
 }
 
+func TestValidateReservedProjectIDPrefix(t *testing.T) {
+	for _, prefix := range reservedProjectIDPrefixes {
+		require.Error(t, ValidateReservedProjectIDPrefix(prefix+"example"))
+		require.Error(t, ValidateReservedProjectIDPrefix(strings.ToUpper(prefix)+"example"))
+	}
+	require.NoError(t, ValidateReservedProjectIDPrefix("example"))
+	require.NoError(t, ValidateReservedProjectIDPrefix("debugexample"))
+}
+
 func TestValidateEnabledRepotracker(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
