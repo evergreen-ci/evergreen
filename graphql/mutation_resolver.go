@@ -41,7 +41,7 @@ import (
 
 // BbCreateTicket is the resolver for the bbCreateTicket field.
 func (r *mutationResolver) BbCreateTicket(ctx context.Context, opts BbCreateTicketInput) (bool, error) {
-	err := annotationPermissionHelper(ctx, opts.TaskID, utility.ToIntPtr(opts.Execution))
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
@@ -55,7 +55,7 @@ func (r *mutationResolver) BbCreateTicket(ctx context.Context, opts BbCreateTick
 
 // AddAnnotationIssue is the resolver for the addAnnotationIssue field.
 func (r *mutationResolver) AddAnnotationIssue(ctx context.Context, opts AddAnnotationIssueInput) (bool, error) {
-	err := annotationPermissionHelper(ctx, opts.TaskID, utility.ToIntPtr(opts.Execution))
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
@@ -79,7 +79,7 @@ func (r *mutationResolver) AddAnnotationIssue(ctx context.Context, opts AddAnnot
 
 // EditAnnotationNote is the resolver for the editAnnotationNote field.
 func (r *mutationResolver) EditAnnotationNote(ctx context.Context, opts EditAnnotationNoteInput) (bool, error) {
-	err := annotationPermissionHelper(ctx, opts.TaskID, utility.ToIntPtr(opts.Execution))
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
@@ -92,7 +92,7 @@ func (r *mutationResolver) EditAnnotationNote(ctx context.Context, opts EditAnno
 
 // MoveAnnotationIssue is the resolver for the moveAnnotationIssue field.
 func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, opts MoveAnnotationIssueInput) (bool, error) {
-	err := annotationPermissionHelper(ctx, opts.TaskID, utility.ToIntPtr(opts.Execution))
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
@@ -105,7 +105,7 @@ func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, opts MoveAnn
 
 // RemoveAnnotationIssue is the resolver for the removeAnnotationIssue field.
 func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, opts RemoveAnnotationIssueInput) (bool, error) {
-	err := annotationPermissionHelper(ctx, opts.TaskID, utility.ToIntPtr(opts.Execution))
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
@@ -124,7 +124,7 @@ func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, opts Remov
 
 // SetAnnotationMetadataLinks is the resolver for the setAnnotationMetadataLinks field.
 func (r *mutationResolver) SetAnnotationMetadataLinks(ctx context.Context, opts SetAnnotationMetadataLinksInput) (bool, error) {
-	err := annotationPermissionHelper(ctx, opts.TaskID, utility.ToIntPtr(opts.Execution))
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
