@@ -1133,7 +1133,7 @@ func startVersionCompletionSpan(ctx context.Context, v *Version, project string,
 		attribute.Int(evergreen.VersionHighestExecutionTaskOtelAttribute, highestExecutionTask),
 	}
 
-	if monitoredMakespan, ok := task.GetMakespanForTag(tasks, evergreen.MonitoredWorkloadTag); ok {
+	if monitoredMakespan, ok := task.GetMonitoredWorkloadMakespan(tasks); ok {
 		attrs = append(attrs, attribute.Int(evergreen.VersionMonitoredWorkloadMakespanSecondsOtelAttribute, int(monitoredMakespan.Seconds())))
 	}
 

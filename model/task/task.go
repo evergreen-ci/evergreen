@@ -4103,14 +4103,15 @@ func GetTimeSpent(tasks []Task) (time.Duration, time.Duration) {
 	return timeTaken, latestFinishTime.Sub(earliestStartTime)
 }
 
-// GetMakespanForTag returns the makespan of the tasks sharing the tag. It
-// returns false if no task with the tag has valid completed timings.
-// Display-only tasks and tasks with missing or invalid timings are excluded.
-func GetMakespanForTag(tasks []Task, tag string) (time.Duration, bool) {
+// GetMonitoredWorkloadMakespan returns the makespan of the tasks carrying the
+// monitored_workload tag. It returns false if no tagged task has valid
+// completed timings. Display-only tasks and tasks with missing or invalid
+// timings are excluded.
+func GetMonitoredWorkloadMakespan(tasks []Task) (time.Duration, bool) {
 	var earliestStart, latestFinish time.Time
 	found := false
 	for _, t := range tasks {
-		if t.DisplayOnly || !slices.Contains(t.Tags, tag) ||
+		if t.DisplayOnly || !slices.Contains(t.Tags, evergreen.MonitoredWorkloadTag) ||
 			utility.IsZeroTime(t.StartTime) || utility.IsZeroTime(t.FinishTime) ||
 			t.FinishTime.Before(t.StartTime) {
 			continue

@@ -2162,7 +2162,7 @@ func TestGetTimeSpent(t *testing.T) {
 	assert.EqualValues(0, makespan)
 }
 
-func TestGetMakespanForTag(t *testing.T) {
+func TestGetMonitoredWorkloadMakespan(t *testing.T) {
 	start := time.Unix(1136239445, 0)
 	monitored := func(offset, duration time.Duration) Task {
 		return Task{
@@ -2182,7 +2182,7 @@ func TestGetMakespanForTag(t *testing.T) {
 			},
 		}
 
-		makespan, ok := GetMakespanForTag(tasks, evergreen.MonitoredWorkloadTag)
+		makespan, ok := GetMonitoredWorkloadMakespan(tasks)
 		assert.True(t, ok)
 		assert.Equal(t, 70*time.Minute, makespan)
 	})
@@ -2196,16 +2196,16 @@ func TestGetMakespanForTag(t *testing.T) {
 		notStarted.StartTime = utility.ZeroTime
 		invalid := monitored(0, -time.Minute)
 
-		makespan, ok := GetMakespanForTag([]Task{
+		makespan, ok := GetMonitoredWorkloadMakespan([]Task{
 			monitored(0, 30*time.Minute),
 			display, unfinished, notStarted, invalid,
-		}, evergreen.MonitoredWorkloadTag)
+		})
 		assert.True(t, ok)
 		assert.Equal(t, 30*time.Minute, makespan)
 	})
 
 	t.Run("NoEligibleTasksReturnsFalse", func(t *testing.T) {
-		makespan, ok := GetMakespanForTag(nil, evergreen.MonitoredWorkloadTag)
+		makespan, ok := GetMonitoredWorkloadMakespan(nil)
 		assert.False(t, ok)
 		assert.Zero(t, makespan)
 
@@ -2213,7 +2213,7 @@ func TestGetMakespanForTag(t *testing.T) {
 			StartTime:  start,
 			FinishTime: start.Add(time.Hour),
 		}
-		makespan, ok = GetMakespanForTag([]Task{notTagged}, evergreen.MonitoredWorkloadTag)
+		makespan, ok = GetMonitoredWorkloadMakespan([]Task{notTagged})
 		assert.False(t, ok)
 		assert.Zero(t, makespan)
 	})
