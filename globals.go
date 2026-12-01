@@ -3,6 +3,7 @@ package evergreen
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -453,7 +454,7 @@ var TaskUnstartedStatuses = []string{
 }
 
 func IsUnstartedTaskStatus(status string) bool {
-	return utility.StringSliceContains(TaskUnstartedStatuses, status)
+	return slices.Contains(TaskUnstartedStatuses, status)
 }
 
 func IsFinishedTaskStatus(status string) bool {
@@ -466,7 +467,7 @@ func IsFinishedTaskStatus(status string) bool {
 }
 
 func IsFailedTaskStatus(status string) bool {
-	return utility.StringSliceContains(TaskFailureStatuses, status)
+	return slices.Contains(TaskFailureStatuses, status)
 }
 
 func IsValidTaskEndStatus(status string) bool {
@@ -631,6 +632,7 @@ const (
 	VersionAdjustedS3LogPutCostOtelAttribute     = "evergreen.version.s3_cost.adjusted_log_put_cost"
 	VersionOnDemandS3LogStorageCostOtelAttribute = "evergreen.version.s3_cost.on_demand_log_storage_cost"
 	VersionAdjustedS3LogStorageCostOtelAttribute = "evergreen.version.s3_cost.adjusted_log_storage_cost"
+	VersionAdjustedEngFlowCostOtelAttribute      = "evergreen.version.engflow_cost.adjusted_cost"
 
 	// patch otel attributes
 	PatchIsReconfiguredOtelAttribute = "evergreen.patch.is_reconfigured"
@@ -658,6 +660,8 @@ const (
 	HostInstanceTypeOtelAttribute  = "evergreen.host.instance_type"
 	GraphQLAIAgentOtelAttribute    = "evergreen.graphql.ai_agent"
 	AggregationNameOtelAttribute   = "db.aggregationName"
+
+	GraphQLDeprecatedFieldsOtelAttribute = "evergreen.graphql.deprecated_fields"
 
 	// HTTP request otel attributes.
 	HTTPClientAuthOtelAttribute  = "evergreen.http.client_auth"
@@ -860,7 +864,7 @@ type UserRequester string
 
 // Validate checks that the user-facing requester type is valid.
 func (r UserRequester) Validate() error {
-	if !utility.StringSliceContains(AllRequesterTypes, UserRequesterToInternalRequester(r)) {
+	if !slices.Contains(AllRequesterTypes, UserRequesterToInternalRequester(r)) {
 		return errors.Errorf("invalid user requester '%s'", r)
 	}
 	return nil
@@ -1246,7 +1250,7 @@ func FindEvergreenHome() string {
 
 // IsSystemActivator returns true when the task activator is Evergreen.
 func IsSystemActivator(caller string) bool {
-	return utility.StringSliceContains(SystemActivators, caller)
+	return slices.Contains(SystemActivators, caller)
 }
 
 // IsTimeBasedActivator returns true when the task activator is an automatic

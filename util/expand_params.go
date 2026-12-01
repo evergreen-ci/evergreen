@@ -2,9 +2,9 @@ package util
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
-	"github.com/evergreen-ci/utility"
 	"github.com/pkg/errors"
 )
 
@@ -104,7 +104,7 @@ func expandStruct(inputVal reflect.Value, expansions *Expansions) error {
 		tagParts := strings.Split(fieldTag, ",")
 
 		// see if the field is expandable
-		if !utility.StringSliceContains(tagParts, pluginExpandAllowed) {
+		if !slices.Contains(tagParts, pluginExpandAllowed) {
 			continue
 		}
 

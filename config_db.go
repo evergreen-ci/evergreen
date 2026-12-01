@@ -97,6 +97,7 @@ var (
 	podDiagnosticsDisabledKey               = bsonutil.MustHaveTag(ServiceFlags{}, "PodDiagnosticsDisabled")
 	retryFailedLogMoveEnabledKey            = bsonutil.MustHaveTag(ServiceFlags{}, "RetryFailedLogMoveEnabled")
 	projectTranslationCacheEnabledKey       = bsonutil.MustHaveTag(ServiceFlags{}, "ProjectTranslationCacheEnabled")
+	githubStatusResyncEnabledKey            = bsonutil.MustHaveTag(ServiceFlags{}, "GitHubStatusResyncEnabled")
 	secondaryReadsDisabledKey               = bsonutil.MustHaveTag(ServiceFlags{}, "SecondaryReadsDisabled")
 	apiRateLimiterDisabledKey               = bsonutil.MustHaveTag(ServiceFlags{}, "APIRateLimiterDisabled")
 	graphqlComplexityLimiterDisabledKey     = bsonutil.MustHaveTag(ServiceFlags{}, "GraphQLComplexityLimiterDisabled")
@@ -106,6 +107,7 @@ var (
 	sourceCacheAllProjectsEnabledKey        = bsonutil.MustHaveTag(ServiceFlags{}, "SourceCacheAllProjectsEnabled")
 	taskQueueAutoUnscheduleDisabledKey      = bsonutil.MustHaveTag(ServiceFlags{}, "TaskQueueAutoUnscheduleDisabled")
 	virtualTasksDisabledKey                 = bsonutil.MustHaveTag(ServiceFlags{}, "VirtualTasksDisabled")
+	githubTokenReadOnlyEnabledKey           = bsonutil.MustHaveTag(ServiceFlags{}, "GitHubTokenReadOnlyEnabled")
 
 	// DiagnosticsConfig keys
 	diagnosticsS3BucketNameKey = bsonutil.MustHaveTag(DiagnosticsConfig{}, "S3BucketName")

@@ -187,7 +187,6 @@ var projectSettingsValidators = []projectSettingsValidator{
 	validateTimeoutLimits,
 	validateReferentialIntegrity,
 	validateGitHubAppCheckRuns,
-	validateSourceCacheMode,
 }
 
 func (vr ValidationError) Error() string {
@@ -223,13 +222,13 @@ func getDistrosForProject(ctx context.Context, projectID string) (ids, aliases, 
 		return nil, nil, nil, nil, err
 	}
 	for _, d := range distros {
-		if projectID == "" || len(d.ValidProjects) == 0 || utility.StringSliceContains(d.ValidProjects, projectID) {
+		if projectID == "" || len(d.ValidProjects) == 0 || slices.Contains(d.ValidProjects, projectID) {
 			if d.SingleTaskDistro {
 				singleTaskDistroIDs = append(singleTaskDistroIDs, d.Id)
 			}
 			ids = append(ids, d.Id)
 			for _, alias := range d.Aliases {
-				if !utility.StringSliceContains(aliases, alias) {
+				if !slices.Contains(aliases, alias) {
 					aliases = append(aliases, alias)
 				}
 			}
@@ -251,6 +250,19 @@ func addDistroWarning(distroWarnings map[string]string, distroName, warningNote 
 		return
 	}
 	distroWarnings[distroName] = fmt.Sprintf("\t%s\n\t%s", distroWarnings[distroName], warningNote)
+}
+
+// WarningsToValidationErrors converts user-facing parse warnings into
+// warning-level validation errors.
+func WarningsToValidationErrors(warnings []string) ValidationErrors {
+	var errs ValidationErrors
+	for _, warning := range warnings {
+		errs = append(errs, ValidationError{
+			Level:   Warning,
+			Message: warning,
+		})
+	}
+	return errs
 }
 
 // CheckProject calls the validating logic for a Project's configuration.
@@ -460,7 +472,7 @@ func validateProjectConfigAliases(ctx context.Context, pc *model.ProjectConfig) 
 	pc.SetInternalAliases()
 	errs = append(errs, model.ValidateProjectAliases(pc.GitHubPRAliases, "GitHub PR Aliases")...)
 	errs = append(errs, model.ValidateProjectAliases(pc.GitHubChecksAliases, "GitHub Checks Aliases")...)
-	errs = append(errs, model.ValidateProjectAliases(pc.CommitQueueAliases, "Commit Queue Aliases")...)
+	errs = append(errs, model.ValidateProjectAliases(pc.CommitQueueAliases, "Merge Queue Aliases")...)
 	errs = append(errs, model.ValidateProjectAliases(pc.PatchAliases, "Patch Aliases")...)
 	errs = append(errs, model.ValidateProjectAliases(pc.GitTagAliases, "Git Tag Aliases")...)
 
@@ -765,7 +777,7 @@ func validateProjectFields(project *model.Project) ValidationErrors {
 	errs := ValidationErrors{}
 
 	if project.CommandType != "" {
-		if !utility.StringSliceContains(evergreen.ValidCommandTypes, project.CommandType) {
+		if !slices.Contains(evergreen.ValidCommandTypes, project.CommandType) {
 			errs = append(errs,
 				ValidationError{
 					Level:   Error,
@@ -855,7 +867,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 			runOnHasDistro := false
 			runOnHasContainer := false
 			for _, name := range task.RunOn {
-				if !utility.StringSliceContains(distroIDs, name) && !utility.StringSliceContains(distroAliases, name) {
+				if !slices.Contains(distroIDs, name) && !slices.Contains(distroAliases, name) {
 					errs = append(errs,
 						ValidationError{
 							Message: fmt.Sprintf("task '%s' in buildvariant '%s' references a nonexistent distro or container named '%s'",
@@ -885,7 +897,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 				}
 				if validateSingleTaskDistros {
 					// Single task distros cannot use generate tasks
-					if utility.StringSliceContains(generateTasks, task.Name) {
+					if slices.Contains(generateTasks, task.Name) {
 						errs = append(errs,
 							ValidationError{
 								Message: fmt.Sprintf("task '%s' in buildvariant '%s' runs on a single task distro '%s' and cannot use the generate tasks command",
@@ -906,7 +918,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 						},
 					)
 				}
-				if utility.StringSliceContains(distroIDs, name) {
+				if slices.Contains(distroIDs, name) {
 					runOnHasDistro = true
 				}
 			}
@@ -928,7 +940,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 		runOnHasDistro := false
 		runOnHasContainer := false
 		for _, name := range buildVariant.RunOn {
-			if !utility.StringSliceContains(distroIDs, name) && !utility.StringSliceContains(distroAliases, name) {
+			if !slices.Contains(distroIDs, name) && !slices.Contains(distroAliases, name) {
 				errs = append(errs,
 					ValidationError{
 						Message: fmt.Sprintf("buildvariant '%s' references a nonexistent distro or container named '%s'",
@@ -957,7 +969,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 			if shouldValidateSingleTaskDistros {
 				// Verify tasks that inherit the bv single task distros do not use generate tasks.
 				for _, task := range buildVariant.Tasks {
-					if task.RunOn == nil && utility.StringSliceContains(generateTasks, task.Name) {
+					if task.RunOn == nil && slices.Contains(generateTasks, task.Name) {
 						errs = append(errs,
 							ValidationError{
 								Message: fmt.Sprintf("task '%s' in buildvariant '%s' runs on a single task distro '%s' and cannot use the generate tasks command",
@@ -979,7 +991,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 					},
 				)
 			}
-			if utility.StringSliceContains(distroIDs, name) {
+			if slices.Contains(distroIDs, name) {
 				runOnHasDistro = true
 			}
 		}
@@ -1097,16 +1109,6 @@ func validateGitHubAppCheckRuns(ctx context.Context, settings *evergreen.Setting
 		})
 	}
 	return errs
-}
-
-func validateSourceCacheMode(_ context.Context, _ *evergreen.Settings, _ *model.Project, ref *model.ProjectRef, _ bool) ValidationErrors {
-	if ref.SourceCacheMode != "" && ref.SourceCacheMode != model.SourceCacheModeAll && ref.SourceCacheMode != model.SourceCacheModeWaterfall && ref.SourceCacheMode != model.SourceCacheModeDisabled {
-		return ValidationErrors{{
-			Message: fmt.Sprintf("invalid source_cache_mode '%s'", ref.SourceCacheMode),
-			Level:   Error,
-		}}
-	}
-	return nil
 }
 
 func validateIncludeLimits(_ context.Context, settings *evergreen.Settings, project *model.Project, _ *model.ProjectRef, _ bool) ValidationErrors {
@@ -1560,7 +1562,7 @@ func validateCommands(section, taskName, tgName string, project *model.Project, 
 				errs = append(errs, ValidationError{Message: fmt.Sprintf("%s section%s in %s: %s", section, formattedTaskMsg, commandName, err)})
 			}
 			if cmd.Type != "" {
-				if !utility.StringSliceContains(evergreen.ValidCommandTypes, cmd.Type) {
+				if !slices.Contains(evergreen.ValidCommandTypes, cmd.Type) {
 					msg := fmt.Sprintf("%s section%s in %s: invalid command type: '%s'", section, formattedTaskMsg, commandName, cmd.Type)
 					errs = append(errs, ValidationError{Message: msg})
 				}
@@ -1822,7 +1824,7 @@ func validateStatusesForTaskDependencies(project *model.Project) ValidationError
 	for _, bvtu := range project.FindAllBuildVariantTasks() {
 		for _, d := range bvtu.DependsOn {
 			validDepStatuses := []string{evergreen.TaskSucceeded, evergreen.TaskFailed, model.AllStatuses, ""}
-			if !utility.StringSliceContains(validDepStatuses, d.Status) {
+			if !slices.Contains(validDepStatuses, d.Status) {
 				errs = append(errs,
 					ValidationError{
 						Level:   Error,
@@ -2024,7 +2026,7 @@ func validateTaskGroups(p *model.Project) ValidationErrors {
 		// validate that attach commands aren't used in the teardown_group phase
 		if tg.TeardownGroup != nil {
 			for _, cmd := range tg.TeardownGroup.List() {
-				if utility.StringSliceContains(evergreen.AttachCommands, cmd.Command) {
+				if slices.Contains(evergreen.AttachCommands, cmd.Command) {
 					errs = append(errs, ValidationError{
 						Message: fmt.Sprintf("%s cannot be used in the group teardown stage", cmd.Command),
 						Level:   Error,

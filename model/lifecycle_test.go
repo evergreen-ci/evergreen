@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -1277,7 +1278,7 @@ func TestCreateBuildFromVersion(t *testing.T) {
 			So(build.Id, ShouldNotEqual, "")
 			So(len(tasks), ShouldEqual, 4)
 			for _, t := range tasks {
-				if utility.StringSliceContains(batchTimeTasks, t.DisplayName) {
+				if slices.Contains(batchTimeTasks, t.DisplayName) {
 					So(t.Activated, ShouldBeFalse)
 				} else {
 					So(t.Activated, ShouldBeTrue)

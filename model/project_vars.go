@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,7 +20,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/gimlet"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/anser/bsonutil"
 	adb "github.com/mongodb/anser/db"
 	"github.com/mongodb/grip"
@@ -740,7 +740,7 @@ func (projectVars *ProjectVars) GetVars(ctx context.Context, t *task.Task) map[s
 // GitHub PRs and the merge queue never get admin-only variables because they run config from the
 // contributor's commit.
 func shouldGetAdminOnlyVars(ctx context.Context, t *task.Task) bool {
-	if utility.StringSliceContains(evergreen.SystemVersionRequesterTypes, t.Requester) {
+	if slices.Contains(evergreen.SystemVersionRequesterTypes, t.Requester) {
 		return true
 	}
 	if evergreen.IsGitHubPatchRequester(t.Requester) {

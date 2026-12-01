@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -899,7 +900,7 @@ func (r *mutationResolver) SpawnHost(ctx context.Context, spawnHostInput *SpawnH
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting Evergreen configuration: %s", err.Error()))
 	}
 	availableRegions := d.GetRegionsList(ctx, settings.Providers.AWS.AllowedRegions)
-	if !utility.StringSliceContains(availableRegions, options.Region) {
+	if !slices.Contains(availableRegions, options.Region) {
 		return nil, InputValidationError.Send(ctx, fmt.Sprintf("distro '%s' only supports spawn hosts in the following regions: %s", options.DistroID, strings.Join(availableRegions, ", ")))
 	}
 
@@ -1610,6 +1611,24 @@ func (r *mutationResolver) ScheduleUndispatchedBaseTasks(ctx context.Context, ve
 	})
 
 	return scheduledTasks, nil
+}
+
+// ScheduleTasksByIds is the resolver for the scheduleTasksByIds field.
+func (r *mutationResolver) ScheduleTasksByIds(ctx context.Context, taskIds []string) (*BulkTaskOperationResult, error) {
+	selectedTasks, err := resolveTasksByIDs(ctx, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	return scheduleSelectedTasks(ctx, selectedTasks)
+}
+
+// ScheduleTasksByFilter is the resolver for the scheduleTasksByFilter field.
+func (r *mutationResolver) ScheduleTasksByFilter(ctx context.Context, versionID string, filter TaskFilterOptions) (*BulkTaskOperationResult, error) {
+	selectedTasks, err := resolveTasksByFilter(ctx, versionID, filter)
+	if err != nil {
+		return nil, err
+	}
+	return scheduleSelectedTasks(ctx, selectedTasks)
 }
 
 // SetVersionPriority is the resolver for the setVersionPriority field.

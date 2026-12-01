@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -183,7 +184,7 @@ func (h *userPermissionsPostHandler) Parse(ctx context.Context, r *http.Request)
 	if err := utility.ReadJSON(r.Body, &permissions); err != nil {
 		return errors.Wrap(err, "reading permissions from JSON request body")
 	}
-	if !utility.StringSliceContains(evergreen.ValidResourceTypes, permissions.ResourceType) && permissions.ResourceType != repoResourceType {
+	if !slices.Contains(evergreen.ValidResourceTypes, permissions.ResourceType) && permissions.ResourceType != repoResourceType {
 		return errors.Errorf("invalid resource type '%s'", permissions.ResourceType)
 	}
 	if len(permissions.Resources) == 0 {
@@ -294,7 +295,7 @@ func (h *userPermissionsDeleteHandler) Parse(ctx context.Context, r *http.Reques
 	}
 	h.resourceType = request.ResourceType
 	h.resourceId = request.ResourceId
-	if !utility.StringSliceContains(evergreen.ValidResourceTypes, h.resourceType) && h.resourceType != allResourceType && h.resourceType != repoResourceType {
+	if !slices.Contains(evergreen.ValidResourceTypes, h.resourceType) && h.resourceType != allResourceType && h.resourceType != repoResourceType {
 		return errors.Errorf("invalid resource type '%s'", h.resourceType)
 	}
 	if h.resourceType != allResourceType && h.resourceId == "" {
@@ -336,7 +337,7 @@ func (h *userPermissionsDeleteHandler) Run(ctx context.Context) gimlet.Responder
 			// cannot modify them.
 			continue
 		}
-		if utility.StringSliceContains(evergreen.GeneralAccessRoles, r.ID) {
+		if slices.Contains(evergreen.GeneralAccessRoles, r.ID) {
 			// Don't check basic/superuser access since those are internally
 			// maintained.
 			continue
@@ -398,6 +399,9 @@ type UsersPermissionsInput struct {
 	ResourceId string `json:"resource_id"`
 	// The resource type
 	ResourceType string `json:"resource_type"`
+	// ExcludeRepoGrants returns independently assigned project permissions,
+	// omitting access that comes from repo grants or a repo's admin list.
+	ExcludeRepoGrants bool `json:"exclude_repo_grants,omitempty"`
 }
 
 // UserPermissionsResult is a map from userId to their highest permission for the resource
@@ -440,7 +444,7 @@ func (h *allUsersPermissionsGetHandler) Parse(ctx context.Context, r *http.Reque
 	if err != nil {
 		return errors.Wrap(err, "reading permissions request from JSON request body")
 	}
-	if !utility.StringSliceContains(evergreen.ValidResourceTypes, h.input.ResourceType) {
+	if !slices.Contains(evergreen.ValidResourceTypes, h.input.ResourceType) {
 		return errors.Errorf("invalid resource type '%s'", h.input.ResourceType)
 	}
 	if h.input.ResourceId == "" {
@@ -463,8 +467,11 @@ func (h *allUsersPermissionsGetHandler) Run(ctx context.Context) gimlet.Responde
 	roleIds := []string{}
 	permissionsMap := map[string]gimlet.Permissions{}
 	for _, role := range roles {
+		if h.input.ExcludeRepoGrants && (isRepoPermissionRole(role) || isNativeRepoAdminRole(role)) {
+			continue
+		}
 		// Don't return internal roles.
-		if !utility.StringSliceContains(evergreen.GeneralAccessRoles, role.ID) {
+		if !slices.Contains(evergreen.GeneralAccessRoles, role.ID) {
 			roleIds = append(roleIds, role.ID)
 			permissionsMap[role.ID] = role.Permissions
 		}
@@ -726,7 +733,7 @@ func (h *userPermissionDetailsGetHandler) Run(ctx context.Context) gimlet.Respon
 		// Service users or users who only have explicit permissions may not have
 		// this role, so we must check their original roles first.
 		mergedPerms := gimlet.Permissions{}
-		if utility.StringSliceContains(u.SystemRoles, evergreen.BasicProjectAccessRole) {
+		if slices.Contains(u.SystemRoles, evergreen.BasicProjectAccessRole) {
 			baselineRoles, err := h.rm.GetRoles(ctx, []string{evergreen.BasicProjectAccessRole})
 			if err != nil {
 				return gimlet.NewJSONInternalErrorResponse(errors.Wrapf(err, "finding baseline role '%s'", evergreen.BasicProjectAccessRole))

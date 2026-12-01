@@ -139,8 +139,8 @@ func findAllTasksByIds(ctx context.Context, taskIDs ...string) ([]task.Task, err
 	return tasks, nil
 }
 
+// TODO: Deprecate this function in favor of setTasksScheduled. Depends on DEVPROD-44506.
 func setManyTasksScheduled(ctx context.Context, url string, isActive bool, taskIDs ...string) ([]*restModel.APITask, error) {
-	usr := mustHaveUser(ctx)
 	tasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
 		return nil, err
@@ -150,17 +150,26 @@ func setManyTasksScheduled(ctx context.Context, url string, isActive bool, taskI
 			return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually scheduled.")
 		}
 	}
-	if err = model.SetActiveState(ctx, usr.Username(), isActive, tasks...); err != nil {
+	return setTasksScheduled(ctx, url, isActive, tasks)
+}
+
+func setTasksScheduled(ctx context.Context, url string, isActive bool, tasks []task.Task) ([]*restModel.APITask, error) {
+	usr := mustHaveUser(ctx)
+	if err := model.SetActiveState(ctx, usr.Username(), isActive, tasks...); err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
 
 	// Get the modified tasks back out of the db
-	tasks, err = findAllTasksByIds(ctx, taskIDs...)
+	taskIDs := make([]string, 0, len(tasks))
+	for _, t := range tasks {
+		taskIDs = append(taskIDs, t.Id)
+	}
+	updatedTasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
 		return nil, err
 	}
 	apiTasks := []*restModel.APITask{}
-	for _, t := range tasks {
+	for _, t := range updatedTasks {
 		apiTask := restModel.APITask{}
 		err = apiTask.BuildFromService(ctx, &t, &restModel.APITaskArgs{
 			LogURL: url,
@@ -379,7 +388,7 @@ func canRestartTask(ctx context.Context, t *task.Task) bool {
 	// It is possible to restart blocked display tasks. Later tasks in a display task could be blocked on
 	// earlier tasks in the display task, in which case restarting the entire display task may unblock them.
 	return (t.GetDisplayStatus() == evergreen.TaskStatusBlocked && t.DisplayOnly) ||
-		!utility.StringSliceContains(evergreen.TaskUncompletedStatuses, t.Status)
+		!slices.Contains(evergreen.TaskUncompletedStatuses, t.Status)
 }
 
 func canScheduleTask(ctx context.Context, t *task.Task) bool {
@@ -396,7 +405,7 @@ func canScheduleTask(ctx context.Context, t *task.Task) bool {
 func removeGeneralSubscriptions(usr *user.DBUser, subscriptions []event.Subscription) []string {
 	filteredSubscriptions := make([]string, 0, len(subscriptions))
 	for _, subscription := range subscriptions {
-		if !utility.StringSliceContains(usr.GeneralSubscriptionIDs(), subscription.ID) {
+		if !slices.Contains(usr.GeneralSubscriptionIDs(), subscription.ID) {
 			filteredSubscriptions = append(filteredSubscriptions, subscription.ID)
 		}
 	}
@@ -699,7 +708,7 @@ func groupProjects(ctx context.Context, projects []model.ProjectRef, onlyDefault
 // It returns an empty array if all is included as one of the entries
 func getValidTaskStatusesFilter(statuses []string) []string {
 	filteredStatuses := []string{}
-	if utility.StringSliceContains(statuses, evergreen.TaskAll) {
+	if slices.Contains(statuses, evergreen.TaskAll) {
 		return filteredStatuses
 	}
 	filteredStatuses = utility.StringSliceIntersection(evergreen.TaskStatuses, statuses)
@@ -1329,7 +1338,7 @@ func getProjectPermissionLevel(projectPermission ProjectPermission, access Acces
 func isPatchAuthorForTask(ctx context.Context, obj *restModel.APITask) (bool, error) {
 	authUser := gimlet.GetUser(ctx)
 	patchID := utility.FromStringPtr(obj.Version)
-	if utility.StringSliceContains(evergreen.PatchRequesters, utility.FromStringPtr(obj.Requester)) {
+	if slices.Contains(evergreen.PatchRequesters, utility.FromStringPtr(obj.Requester)) {
 		p, err := loaders.GetPatch(ctx, patchID)
 		if err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("finding patch '%s': %s", patchID, err.Error()), err)
@@ -1810,4 +1819,27 @@ func requiresDBRead(ctx context.Context, availableFields []string) bool {
 		}
 	}
 	return false
+}
+
+// getTasksByVersionOptions converts task filter options into the query options for fetching a version's tasks.
+func getTasksByVersionOptions(ctx context.Context, v *model.Version, f TaskFilterOptions) (task.GetTasksByVersionOptions, error) {
+	opts := task.GetTasksByVersionOptions{
+		Statuses:       getValidTaskStatusesFilter(f.Statuses),
+		BaseStatuses:   getValidTaskStatusesFilter(f.BaseStatuses),
+		Variants:       []string{utility.FromStringPtr(f.Variant)},
+		TaskNames:      []string{utility.FromStringPtr(f.TaskName)},
+		TaskTags:       f.TaskTags,
+		VariantTags:    f.VariantTags,
+		ExcludeTaskIDs: f.ExcludeTaskIds,
+		// If the version is mainline, include never-activated tasks regardless of the user's preference.
+		IncludeNeverActivatedTasks: utility.FromBoolPtr(f.IncludeNeverActivatedTasks) || !evergreen.IsPatchRequester(v.Requester),
+	}
+	baseVersion, err := v.FindBaseVersion(ctx, false)
+	if err != nil {
+		return task.GetTasksByVersionOptions{}, InternalServerError.Send(ctx, fmt.Sprintf("finding base version for version '%s': %s", v.Id, err.Error()))
+	}
+	if baseVersion != nil {
+		opts.BaseVersionID = baseVersion.Id
+	}
+	return opts, nil
 }

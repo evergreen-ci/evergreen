@@ -14,10 +14,10 @@ than running on a host, see [Virtual Tasks](Virtual-Tasks).
 
 Before a task actually runs, it has to run some initial steps to prepare to run
 the task, such as gathering task data, setting up logging for the task, and
-creating a working directory. This setup is called `setup.initial`. If
-`setup.initial` encounters an issue, your task may system fail. Since this setup
-is not directly configurable by users, any failures caused by `setup.initial`
-are issues on Evergreen's end.
+creating a working directory. A task that fails here shows "initial task
+setup" as its failing command and may system fail. Since this setup is not
+directly configurable by users, any failures during initial task setup are
+issues on Evergreen's end.
 
 ## Command Block Execution
 

@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -324,7 +325,7 @@ func TryResetTask(ctx context.Context, settings *evergreen.Settings, taskId, use
 
 	// If we've reached the max number of executions for this task, mark it as finished and failed.
 	// Restarting from the UI/API bypasses the restart cap.
-	if t.Execution >= maxExecution && !utility.StringSliceContains(evergreen.UserTriggeredOrigins, origin) {
+	if t.Execution >= maxExecution && !slices.Contains(evergreen.UserTriggeredOrigins, origin) {
 		if !t.IsFinished() {
 			if detail != nil {
 				if t.DisplayOnly {
@@ -360,7 +361,7 @@ func TryResetTask(ctx context.Context, settings *evergreen.Settings, taskId, use
 	// only allow re-execution for failed or successful tasks
 	if !t.IsFinished() {
 		// this is to disallow terminating running tasks via the UI
-		if utility.StringSliceContains(evergreen.UserTriggeredOrigins, origin) {
+		if slices.Contains(evergreen.UserTriggeredOrigins, origin) {
 			if t.DisplayOnly {
 				execTasks := map[string]string{}
 				for _, et := range t.ExecutionTasks {
@@ -395,7 +396,7 @@ func TryResetTask(ctx context.Context, settings *evergreen.Settings, taskId, use
 	}
 
 	caller := origin
-	if utility.StringSliceContains(evergreen.UserTriggeredOrigins, origin) || user == evergreen.AutoRestartActivator {
+	if slices.Contains(evergreen.UserTriggeredOrigins, origin) || user == evergreen.AutoRestartActivator {
 		caller = user
 	}
 	if t.IsPartOfSingleHostTaskGroup() {
@@ -1147,6 +1148,7 @@ func getVersionCtxForTracing(ctx context.Context, v *Version, project string, p 
 			attribute.Float64(evergreen.VersionAdjustedS3LogPutCostOtelAttribute, v.Cost.AdjustedS3LogPutCost),
 			attribute.Float64(evergreen.VersionOnDemandS3LogStorageCostOtelAttribute, v.Cost.OnDemandS3LogStorageCost),
 			attribute.Float64(evergreen.VersionAdjustedS3LogStorageCostOtelAttribute, v.Cost.AdjustedS3LogStorageCost),
+			attribute.Float64(evergreen.VersionAdjustedEngFlowCostOtelAttribute, v.Cost.AdjustedEngFlowCost),
 			attribute.Float64(evergreen.VersionTotalAdjustedCostOtelAttribute, v.Cost.AdjustedTotal()),
 		)
 	}
@@ -2634,7 +2636,7 @@ func FixStaleTask(ctx context.Context, settings *evergreen.Settings, t *task.Tas
 			if dbErr != nil {
 				return errors.Wrap(dbErr, "confirming display task status")
 			}
-			if utility.StringSliceContains(evergreen.TaskCompletedStatuses, dt.Status) {
+			if slices.Contains(evergreen.TaskCompletedStatuses, dt.Status) {
 				return errors.Wrap(err, "resetting heartbeat task")
 			}
 		}

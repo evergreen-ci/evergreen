@@ -1937,7 +1937,7 @@ tasks:
 	s.NoError(err)
 
 	s.Empty(p.Triggers.ChildPatches)
-	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}))
+	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, ""))
 
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
 	s.NoError(err)
@@ -2022,7 +2022,7 @@ tasks:
 	s.Require().Len(projectRef.PatchTriggerAliases, 1)
 	projectRef.PatchTriggerAliases[0].DownstreamRevision = "abc"
 
-	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}))
+	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, ""))
 
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
 	s.NoError(err)
@@ -2253,7 +2253,7 @@ tasks:
 	s.NoError(err)
 
 	s.Empty(p.Triggers.ChildPatches)
-	s.Error(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}), "should error if no tasks/variants match")
+	s.Error(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, ""), "should error if no tasks/variants match")
 	s.Len(p.Triggers.ChildPatches, 1)
 
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
@@ -2322,7 +2322,7 @@ tasks:
 
 	s.Empty(p.Triggers.ChildPatches)
 
-	err = processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"})
+	err = processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, "")
 	s.Error(err, "should error when user doesn't have adequate permissions")
 	s.Contains(err.Error(), "not authorized to submit patches on child project")
 
@@ -3527,5 +3527,40 @@ func TestResolveGitHubPRAuthor(t *testing.T) {
 		resolvedUser, err := resolveGitHubPRAuthor(t.Context(), 12345)
 		assert.NoError(t, err)
 		assert.Equal(t, "github-user", resolvedUser.GetLogin())
+	})
+}
+
+func TestResolveCliPatchBaseRevision(t *testing.T) {
+	env := &mock.Environment{}
+	require.NoError(t, env.Configure(t.Context()))
+	testutil.ConfigureIntegrationTest(t, env.Settings())
+
+	const tagCommit = "da7cb3cbbce495e7bb66602d2c4cd79ae64ce668"
+	projectRef := &model.ProjectRef{Id: "evergreen", Owner: "evergreen-ci", Repo: "evergreen"}
+
+	t.Run("TagShouldResolveToCommit", func(t *testing.T) {
+		sha, err := resolveCliPatchBaseRevision(t.Context(), projectRef, "v1")
+		require.NoError(t, err)
+		assert.Equal(t, tagCommit, sha)
+	})
+	t.Run("ShortSHAShouldFallBackToGitHubAPI", func(t *testing.T) {
+		sha, err := resolveCliPatchBaseRevision(t.Context(), projectRef, tagCommit[:7])
+		require.NoError(t, err)
+		assert.Equal(t, tagCommit, sha)
+	})
+	t.Run("BranchShouldTakePrecedenceOverTagLikeGitHubAPI", func(t *testing.T) {
+		// commit-queue-sandbox has both a branch and a tag named demo that
+		// point to different commits.
+		sandboxRef := &model.ProjectRef{Id: "commit-queue-sandbox", Owner: "evergreen-ci", Repo: "commit-queue-sandbox"}
+		sha, err := resolveCliPatchBaseRevision(t.Context(), sandboxRef, "demo")
+		require.NoError(t, err)
+
+		commit, err := thirdparty.GetCommitEvent(t.Context(), sandboxRef.Owner, sandboxRef.Repo, "demo")
+		require.NoError(t, err)
+		assert.Equal(t, commit.GetSHA(), sha)
+	})
+	t.Run("NonexistentRefShouldError", func(t *testing.T) {
+		_, err := resolveCliPatchBaseRevision(t.Context(), projectRef, "nonexistent-ref")
+		assert.Error(t, err)
 	})
 }

@@ -44,6 +44,9 @@ type ServiceFlags struct {
 	PodDiagnosticsDisabled             bool `bson:"pod_diagnostics_disabled" json:"pod_diagnostics_disabled"`
 	RetryFailedLogMoveEnabled          bool `bson:"retry_failed_log_move_enabled" json:"retry_failed_log_move_enabled"`
 	ProjectTranslationCacheEnabled     bool `bson:"project_translation_cache_enabled" json:"project_translation_cache_enabled"`
+	// GitHubStatusResyncEnabled lets Evergreen resend GitHub statuses that
+	// failed to send.
+	GitHubStatusResyncEnabled bool `bson:"github_status_resync_enabled" json:"github_status_resync_enabled"`
 	// TaskQueueAutoUnscheduleDisabled stops the scheduler from unscheduling the patch tasks in a
 	// distro queue that has reached set threshold.
 	TaskQueueAutoUnscheduleDisabled bool `bson:"task_queue_auto_unschedule_disabled" json:"task_queue_auto_unschedule_disabled"`
@@ -55,8 +58,8 @@ type ServiceFlags struct {
 	// every distro runs in host mode regardless of its container isolation
 	// configuration.
 	ContainerIsolationEnabled bool `bson:"container_isolation_enabled" json:"container_isolation_enabled"`
-	// SourceCacheAllProjectsEnabled is a fleet-wide flag that forces the source
-	// cache on for all projects, overriding each project's source_cache_mode.
+	// SourceCacheAllProjectsEnabled is a fleet-wide flag that turns the source
+	// cache on for all projects.
 	SourceCacheAllProjectsEnabled bool `bson:"source_cache_all_projects_enabled" json:"source_cache_all_projects_enabled"`
 
 	// Notification Flags
@@ -72,7 +75,9 @@ type ServiceFlags struct {
 	APIRateLimiterDisabled               bool `bson:"api_rate_limiter_disabled" json:"api_rate_limiter_disabled"`
 	GraphQLComplexityLimiterDisabled     bool `bson:"graphql_complexity_limiter_disabled" json:"graphql_complexity_limiter_disabled"`
 	GraphQLComplexityRateLimiterDisabled bool `bson:"graphql_complexity_rate_limiter_disabled" json:"graphql_complexity_rate_limiter_disabled"`
-	VirtualTasksDisabled                 bool `bson:"virtual_tasks_disabled" json:"virtual_tasks_disabled"`
+
+	VirtualTasksDisabled       bool `bson:"virtual_tasks_disabled" json:"virtual_tasks_disabled"`
+	GitHubTokenReadOnlyEnabled bool `bson:"github_token_read_only_enabled" json:"github_token_read_only_enabled"`
 }
 
 func (c *ServiceFlags) SectionId() string { return "service_flags" }
@@ -123,6 +128,7 @@ func (c *ServiceFlags) Set(ctx context.Context) error {
 			podDiagnosticsDisabledKey:               c.PodDiagnosticsDisabled,
 			retryFailedLogMoveEnabledKey:            c.RetryFailedLogMoveEnabled,
 			projectTranslationCacheEnabledKey:       c.ProjectTranslationCacheEnabled,
+			githubStatusResyncEnabledKey:            c.GitHubStatusResyncEnabled,
 			secondaryReadsDisabledKey:               c.SecondaryReadsDisabled,
 			apiRateLimiterDisabledKey:               c.APIRateLimiterDisabled,
 			graphqlComplexityLimiterDisabledKey:     c.GraphQLComplexityLimiterDisabled,
@@ -132,6 +138,7 @@ func (c *ServiceFlags) Set(ctx context.Context) error {
 			liveArtifactCredentialsDisabledKey:      c.LiveArtifactCredentialsDisabled,
 			taskQueueAutoUnscheduleDisabledKey:      c.TaskQueueAutoUnscheduleDisabled,
 			virtualTasksDisabledKey:                 c.VirtualTasksDisabled,
+			githubTokenReadOnlyEnabledKey:           c.GitHubTokenReadOnlyEnabled,
 		}}), "updating config section '%s'", c.SectionId(),
 	)
 }

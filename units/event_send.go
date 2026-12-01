@@ -117,7 +117,7 @@ func (j *eventSendJob) Run(ctx context.Context) {
 	}
 
 	if !j.IsRetry && !utility.IsZeroTime(n.SentAt) {
-		j.AddError(errors.Errorf("notification '%s' has already been processed", n.ID))
+		// An earlier job already sent the notification, so there is nothing left to do.
 		return
 	}
 
@@ -197,7 +197,11 @@ func markGitHubStatusResync(ctx context.Context, n *notification.Notification, s
 	if n.Metadata.PatchID == "" || isRejectedGitHubSend(sendErr) {
 		return nil
 	}
-	return patch.MarkGitHubStatusResync(ctx, n.Metadata.PatchID, n.Subscriber.Type == event.GithubMergeSubscriberType)
+	status, ok := n.Payload.(*message.GithubStatus)
+	if !ok || status == nil || status.Context == "" {
+		return nil
+	}
+	return patch.MarkGitHubStatusResync(ctx, n.Metadata.PatchID, n.Subscriber.Type == event.GithubMergeSubscriberType, status.Context)
 }
 
 // isGitHubRateLimit returns whether GitHub refused the request with a status

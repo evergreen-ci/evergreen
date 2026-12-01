@@ -56,11 +56,19 @@ type AdminTasksToRestartPayload struct {
 // BuildVariantOptions is an input to the mainlineCommits query.
 // It stores values for statuses, tasks, and variants which are used to filter for matching versions.
 type BuildVariantOptions struct {
-	IncludeBaseTasks           *bool    `json:"includeBaseTasks,omitempty"`
+	IncludeBaseTasks *bool `json:"includeBaseTasks,omitempty"`
+	// Ignored by the mainlineCommits query, which always includes never-activated tasks.
 	IncludeNeverActivatedTasks *bool    `json:"includeNeverActivatedTasks,omitempty"`
 	Statuses                   []string `json:"statuses,omitempty"`
 	Tasks                      []string `json:"tasks,omitempty"`
 	Variants                   []string `json:"variants,omitempty"`
+}
+
+// BulkTaskOperationResult is the result of an operation applied to a set of tasks. Tasks that could not be modified are
+// reported in taskErrors rather than failing the whole operation.
+type BulkTaskOperationResult struct {
+	ModifiedTasks []*model.APITask `json:"modifiedTasks"`
+	TaskErrors    []*TaskError     `json:"taskErrors"`
 }
 
 type ChildPatchAlias struct {
@@ -172,12 +180,6 @@ type EditSpawnHostInput struct {
 	ServicePassword     *string                 `json:"servicePassword,omitempty"`
 	SleepSchedule       *host.SleepScheduleInfo `json:"sleepSchedule,omitempty"`
 	VolumeID            *string                 `json:"volumeId,omitempty"`
-}
-
-// ExecutionTasksFilterOptions is an input for the task.executionTasksFull field.
-// It's used to filter a display task's execution tasks.
-type ExecutionTasksFilterOptions struct {
-	Statuses []string `json:"statuses,omitempty"`
 }
 
 type ExternalLinkForMetadata struct {
@@ -390,6 +392,21 @@ type ProjectBuildVariant struct {
 	Tasks       []string `json:"tasks"`
 }
 
+type ProjectCommits struct {
+	Pagination *ProjectCommitsPagination `json:"pagination"`
+	Versions   []*model1.Version         `json:"versions"`
+}
+
+type ProjectCommitsOptions struct {
+	Limit    *int `json:"limit,omitempty"`
+	MaxOrder *int `json:"maxOrder,omitempty"`
+}
+
+type ProjectCommitsPagination struct {
+	HasNextPage   bool `json:"hasNextPage"`
+	NextPageOrder int  `json:"nextPageOrder"`
+}
+
 // ProjectEvents contains project event log entries that concern the history of changes related to project
 // settings.
 // Although RepoSettings uses RepoRef in practice to have stronger types, this can't be enforced
@@ -558,7 +575,14 @@ type Subscriber struct {
 
 // TaskCountOptions defines the parameters that are used when counting tasks from a Version.
 type TaskCountOptions struct {
+	// Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+	// effect with generated tasks.
 	IncludeNeverActivatedTasks *bool `json:"includeNeverActivatedTasks,omitempty"`
+}
+
+type TaskError struct {
+	TaskID string `json:"taskId"`
+	Reason string `json:"reason"`
 }
 
 // TaskFiles is the return value for the taskFiles query.
@@ -570,14 +594,19 @@ type TaskFiles struct {
 
 // TaskFilterOptions defines the parameters that are used when fetching tasks from a Version.
 type TaskFilterOptions struct {
-	BaseStatuses               []string     `json:"baseStatuses,omitempty"`
+	BaseStatuses   []string `json:"baseStatuses,omitempty"`
+	ExcludeTaskIds []string `json:"excludeTaskIds,omitempty"`
+	// Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+	// effect with generated tasks.
 	IncludeNeverActivatedTasks *bool        `json:"includeNeverActivatedTasks,omitempty"`
 	Limit                      *int         `json:"limit,omitempty"`
 	Page                       *int         `json:"page,omitempty"`
 	Sorts                      []*SortOrder `json:"sorts,omitempty"`
 	Statuses                   []string     `json:"statuses,omitempty"`
 	TaskName                   *string      `json:"taskName,omitempty"`
+	TaskTags                   []string     `json:"taskTags,omitempty"`
 	Variant                    *string      `json:"variant,omitempty"`
+	VariantTags                []string     `json:"variantTags,omitempty"`
 }
 
 type TaskHistory struct {

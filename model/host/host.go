@@ -803,11 +803,11 @@ func (h *Host) GetSubnetID() string {
 }
 
 func (h *Host) IsEphemeral() bool {
-	return utility.StringSliceContains(evergreen.ProviderSpawnable, h.Provider)
+	return slices.Contains(evergreen.ProviderSpawnable, h.Provider)
 }
 
 func (h *Host) IsContainer() bool {
-	return utility.StringSliceContains(evergreen.ProviderContainer, h.Provider)
+	return slices.Contains(evergreen.ProviderContainer, h.Provider)
 }
 
 // CanUpdateSpawnHost is a shared utility function to determine a user's permissions to modify a spawn host.
@@ -1329,7 +1329,7 @@ func (h *Host) GenerateJasperCredentials(ctx context.Context, env evergreen.Envi
 		return nil, errors.Wrap(err, "deleting existing Jasper credentials")
 	}
 	addToSet := func(set []string, val string) []string {
-		if utility.StringSliceContains(set, val) {
+		if slices.Contains(set, val) {
 			return set
 		}
 		return append(set, val)
@@ -1673,7 +1673,7 @@ func (h *Host) UpdateStartingToRunning(ctx context.Context) error {
 func (h *Host) SetNeedsToRestartJasper(ctx context.Context, user string) error {
 	// Ignore hosts that are not provisioned by us (e.g. hosts spawned by
 	// tasks) and legacy SSH hosts.
-	if utility.StringSliceContains([]string{distro.BootstrapMethodNone, distro.BootstrapMethodLegacySSH}, h.Distro.BootstrapSettings.Method) {
+	if slices.Contains([]string{distro.BootstrapMethodNone, distro.BootstrapMethodLegacySSH}, h.Distro.BootstrapSettings.Method) {
 		return nil
 	}
 
@@ -1701,11 +1701,11 @@ func (h *Host) setAwaitingJasperRestart(ctx context.Context, user string) error 
 	}
 
 	allowedStatuses := []string{evergreen.HostProvisioning, evergreen.HostRunning}
-	if !utility.StringSliceContains(allowedStatuses, h.Status) {
+	if !slices.Contains(allowedStatuses, h.Status) {
 		return errors.Errorf("cannot restart Jasper when host status is '%s'", h.Status)
 	}
 	allowedBootstrapMethods := []string{distro.BootstrapMethodSSH, distro.BootstrapMethodUserData}
-	if !utility.StringSliceContains(allowedBootstrapMethods, h.Distro.BootstrapSettings.Method) {
+	if !slices.Contains(allowedBootstrapMethods, h.Distro.BootstrapSettings.Method) {
 		return errors.Errorf("cannot restart Jasper when host is provisioned as '%s'", h.Distro.BootstrapSettings.Method)
 	}
 
@@ -1749,7 +1749,7 @@ func (h *Host) setAwaitingJasperRestart(ctx context.Context, user string) error 
 func (h *Host) SetNeedsReprovisionToNew(ctx context.Context, user string) error {
 	// Ignore hosts that are not provisioned by us (e.g. hosts spawned by
 	// tasks) and legacy SSH hosts.
-	if utility.StringSliceContains([]string{distro.BootstrapMethodNone, distro.BootstrapMethodLegacySSH}, h.Distro.BootstrapSettings.Method) {
+	if slices.Contains([]string{distro.BootstrapMethodNone, distro.BootstrapMethodLegacySSH}, h.Distro.BootstrapSettings.Method) {
 		return nil
 	}
 
@@ -1775,12 +1775,12 @@ func (h *Host) setAwaitingReprovisionToNew(ctx context.Context, user string) err
 	}
 
 	allowedStatuses := []string{evergreen.HostProvisioning, evergreen.HostRunning}
-	if !utility.StringSliceContains(allowedStatuses, h.Status) {
+	if !slices.Contains(allowedStatuses, h.Status) {
 		return errors.Errorf("cannot convert provisioning when host status is '%s'", h.Status)
 	}
 
 	allowedBootstrapMethods := []string{distro.BootstrapMethodSSH, distro.BootstrapMethodUserData}
-	if !utility.StringSliceContains(allowedBootstrapMethods, h.Distro.BootstrapSettings.Method) {
+	if !slices.Contains(allowedBootstrapMethods, h.Distro.BootstrapSettings.Method) {
 		return errors.Errorf("cannot convert provisioning when host is provisioned as '%s'", h.Distro.BootstrapSettings.Method)
 	}
 
@@ -1824,7 +1824,7 @@ func (h *Host) setAwaitingReprovisionToNew(ctx context.Context, user string) err
 // reprovisioned immediately.
 func (h *Host) MarkAsReprovisioning(ctx context.Context) error {
 	allowedStatuses := []string{evergreen.HostProvisioning, evergreen.HostRunning}
-	if !utility.StringSliceContains(allowedStatuses, h.Status) {
+	if !slices.Contains(allowedStatuses, h.Status) {
 		return errors.Errorf("cannot reprovision a host when host status is '%s'", h.Status)
 	}
 
@@ -2396,7 +2396,7 @@ func (h *Host) AddSSHKeyName(ctx context.Context, name string) error {
 		return errors.WithStack(err)
 	}
 
-	if !utility.StringSliceContains(h.SSHKeyNames, name) {
+	if !slices.Contains(h.SSHKeyNames, name) {
 		h.SSHKeyNames = append(h.SSHKeyNames, name)
 	}
 
@@ -2896,7 +2896,7 @@ func (hosts HostGroup) Uphosts() HostGroup {
 	out := HostGroup{}
 
 	for _, h := range hosts {
-		if utility.StringSliceContains(evergreen.UpHostStatus, h.Status) {
+		if slices.Contains(evergreen.UpHostStatus, h.Status) {
 			out = append(out, h)
 		}
 	}
@@ -2909,7 +2909,7 @@ func (hosts HostGroup) ProvisioningHosts() HostGroup {
 	out := HostGroup{}
 
 	for _, h := range hosts {
-		if utility.StringSliceContains(evergreen.ProvisioningHostStatus, h.Status) && h.RunningTask == "" {
+		if slices.Contains(evergreen.ProvisioningHostStatus, h.Status) && h.RunningTask == "" {
 			out = append(out, h)
 		}
 	}
@@ -4147,7 +4147,7 @@ func (h *Host) IsSleepScheduleEnabled() bool {
 	if !h.NoExpiration {
 		return false
 	}
-	if !utility.StringSliceContains(evergreen.SleepScheduleStatuses, h.Status) {
+	if !slices.Contains(evergreen.SleepScheduleStatuses, h.Status) {
 		return false
 	}
 	if h.SleepSchedule.IsExempt(time.Now()) {
