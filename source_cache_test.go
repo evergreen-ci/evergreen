@@ -10,7 +10,7 @@ import (
 )
 
 func TestSourceCacheExternalIDCannotBeForgedByAProjectID(t *testing.T) {
-	// Kept in sync with ProjectIDRegexp in model/project_ref.go, which importing
+	// Kept in sync with projectIDRegexp in model/project_ref.go, which importing
 	// here would be a cycle.
 	projectIDRegexp := regexp.MustCompile(`^[0-9a-zA-Z-._~\(\) ]+$`)
 	// The ExternalId pattern from the STS AssumeRole API.

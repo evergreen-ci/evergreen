@@ -3205,24 +3205,24 @@ func ValidateReservedProjectIDPrefix(id string) error {
 	return nil
 }
 
-// ProjectIDRegexp matches the characters allowed in a project ID/identifier:
+// projectIDRegexp matches the characters allowed in a project ID/identifier:
 // RFC-3986 unreserved characters (https://www.rfc-editor.org/rfc/rfc3986#section-2.3),
 // plus parentheses and spaces for backward compatibility.
-var ProjectIDRegexp = regexp.MustCompile(`^[0-9a-zA-Z-._~\(\) ]+$`)
+var projectIDRegexp = regexp.MustCompile(`^[0-9a-zA-Z-._~\(\) ]+$`)
 
 // ValidProjectIdentifier reports whether the identifier is safe to use in file
 // paths and URLs: only allowed characters, and never empty or a dot-only name.
 func ValidProjectIdentifier(identifier string) bool {
-	return identifier != "." && identifier != ".." && ProjectIDRegexp.MatchString(identifier)
+	return identifier != "." && identifier != ".." && projectIDRegexp.MatchString(identifier)
 }
 
 func (p *ProjectRef) ValidateIdentifier(ctx context.Context) error {
-	if p.Id == p.Identifier { // we already know the id is unique
-		return nil
-	}
 	// The identifier names files in tooling like "admin all-configs", so it must not contain path separators.
 	if !ValidProjectIdentifier(p.Identifier) {
 		return errors.Errorf("identifier '%s' contains invalid characters", p.Identifier)
+	}
+	if p.Id == p.Identifier { // we already know the id is unique
+		return nil
 	}
 	count, err := CountProjectRefsWithIdentifier(ctx, p.Identifier)
 	if err != nil {

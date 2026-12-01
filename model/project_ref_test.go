@@ -4561,7 +4561,7 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 }
 
 func TestValidateIdentifier(t *testing.T) {
-	for _, identifier := range []string{"../evil", "a/b", `/windows\path`, "new\nline", ".", "..", ""} {
+	for _, identifier := range []string{"../evil", "a/b", `a\b`, "new\nline", ".", "..", ""} {
 		ref := &ProjectRef{Id: "project", Identifier: identifier}
 		require.ErrorContains(t, ref.ValidateIdentifier(t.Context()), "invalid characters", "identifier %q should be rejected", identifier)
 	}
@@ -4570,6 +4570,8 @@ func TestValidateIdentifier(t *testing.T) {
 	assert.NoError(t, ref.ValidateIdentifier(t.Context()))
 
 	require.NoError(t, db.ClearCollections(ProjectRefCollection))
-	ref = &ProjectRef{Id: "project", Identifier: "new_identifier"}
-	assert.NoError(t, ref.ValidateIdentifier(t.Context()))
+	for _, identifier := range []string{"new_identifier", "legacy project (fork)"} {
+		ref = &ProjectRef{Id: "project", Identifier: identifier}
+		assert.NoError(t, ref.ValidateIdentifier(t.Context()), "identifier %q should be accepted", identifier)
+	}
 }
