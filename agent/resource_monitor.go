@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"time"
 
@@ -61,16 +62,20 @@ func (rm *resourceMonitor) start(ctx context.Context) {
 }
 
 func (rm *resourceMonitor) sample(ctx context.Context) {
-	// CPU percent is measured over a 200ms interval. This call will block,
-	// so it should be kept low to avoid long delays. We expect exactly 1
-	// result because we pass percpu=false.
-	cpuPercents, err := cpu.PercentWithContext(ctx, 200*time.Millisecond, false)
-	if err != nil {
-		rm.logger.Debug(ctx, errors.Wrap(err, "sampling CPU usage"))
-	} else if len(cpuPercents) > 0 {
-		rm.recordCPU(cpuPercents[0])
-	} else {
-		rm.logger.Warning(ctx, "CPU usage sampling returned empty result")
+	// CPU usage requires CGO on macOS, which the agent is built without, so
+	// it always fails there (see instrumentMeter).
+	if runtime.GOOS != "darwin" {
+		// CPU percent is measured over a 200ms interval. This call will block,
+		// so it should be kept low to avoid long delays. We expect exactly 1
+		// result because we pass percpu=false.
+		cpuPercents, err := cpu.PercentWithContext(ctx, 200*time.Millisecond, false)
+		if err != nil {
+			rm.logger.Debug(ctx, errors.Wrap(err, "sampling CPU usage"))
+		} else if len(cpuPercents) > 0 {
+			rm.recordCPU(cpuPercents[0])
+		} else {
+			rm.logger.Warning(ctx, "CPU usage sampling returned empty result")
+		}
 	}
 
 	memStat, err := mem.VirtualMemoryWithContext(ctx)

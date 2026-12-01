@@ -3,6 +3,8 @@ package agent
 import (
 	"testing"
 
+	"github.com/evergreen-ci/evergreen/agent/internal/client"
+	"github.com/mongodb/grip/send"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -118,6 +120,16 @@ func TestResourceMonitorRecordMemory(t *testing.T) {
 		rm.mu.Unlock()
 		assert.InDelta(t, 88.0, peak, 0.01)
 	})
+}
+
+func TestResourceMonitorSampleLogsNothing(t *testing.T) {
+	sender := send.MakeInternalLogger()
+	rm := newResourceMonitor(client.NewSingleChannelLogHarness("test", sender).Execution())
+
+	rm.sample(t.Context())
+
+	msg, ok := sender.GetMessageSafe()
+	assert.False(t, ok, "unexpected log message: %v", msg)
 }
 
 func TestResourceMonitorBothConstrained(t *testing.T) {
