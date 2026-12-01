@@ -231,7 +231,7 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 			assert.Equal(t, evergreen.SourceCacheExternalID, creds.ExternalID)
 			require.NotEmpty(t, creds.RestoreKeys)
 			assert.Equal(t, creds.RestoreKeys[0], creds.SaveKey)
-			assert.True(t, strings.HasPrefix(creds.SaveKey.Key, "source_cache/v1/some-org/some-repo/"))
+			assert.True(t, strings.HasPrefix(creds.SaveKey.Key, "source_cache/v1/source_cache_project/some-org/some-repo/"))
 			assert.True(t, strings.HasSuffix(creds.SaveKey.Key, ".tgz"))
 			for i, want := range tCase.wantRestoreKeys {
 				namespace, revision := sourceCachePlanKeyParts(creds.RestoreKeys[i].Key)
@@ -240,6 +240,41 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The key's tenant is the project's own identity, not the self-declared owner/repo
+// an attacker can copy, so one project cannot read or overwrite another's cache.
+func TestSourceCacheKeysAreIsolatedPerProject(t *testing.T) {
+	ctx := t.Context()
+	settings := sourceCacheTestSettings()
+	flags := evergreen.ServiceFlags{SourceCacheAllProjectsEnabled: true}
+	require.NoError(t, flags.Set(ctx))
+	t.Cleanup(func() {
+		require.NoError(t, (&evergreen.ServiceFlags{}).Set(context.Background()))
+	})
+	handler := setupSourceCacheCredentialsHandler(t, settings)
+
+	getSaveKey := func(t *testing.T, projectID, taskID, versionID string) string {
+		tsk := task.Task{Id: taskID, Project: projectID, Requester: evergreen.RepotrackerVersionRequester, Version: versionID, Revision: "abc123"}
+		require.NoError(t, tsk.Insert(ctx))
+		pRef := model.ProjectRef{Id: projectID, Owner: "some-org", Repo: "some-repo"}
+		require.NoError(t, pRef.Insert(ctx))
+
+		request, err := http.NewRequest(http.MethodPost, "/task/"+taskID+"/source_cache/credentials", strings.NewReader(`{}`))
+		require.NoError(t, err)
+		request = gimlet.SetURLVars(request, map[string]string{"task_id": taskID})
+		request.Header.Set(evergreen.HostHeader, sourceCacheHostID)
+		require.NoError(t, handler.Parse(ctx, request))
+		resp := handler.Run(ctx)
+		require.Equal(t, http.StatusOK, resp.Status(), resp.Data())
+		creds, ok := resp.Data().(apimodels.SourceCacheCredentialsResponse)
+		require.True(t, ok)
+		return creds.SaveKey.Key
+	}
+
+	first := getSaveKey(t, "first_project", "first_task", "first_5bedc62ee4055d31f0340b1d")
+	second := getSaveKey(t, "second_project", "second_task", "second_5bedc62ee4055d31f0340b1d")
+	assert.NotEqual(t, first, second)
 }
 
 func TestSourceCacheNamespaceForTask(t *testing.T) {
@@ -350,8 +385,9 @@ func TestSourceCacheSessionPolicy(t *testing.T) {
 
 // sourceCachePlanKeyParts returns the namespace and revision the key's object sits under.
 func sourceCachePlanKeyParts(key string) (namespace, revision string) {
+	// source_cache/v1/<tenant>/<owner>/<repo>/<namespace>/<revision>/<hash>.tgz
 	parts := strings.Split(key, "/")
-	return parts[4], parts[5]
+	return parts[5], parts[6]
 }
 
 func TestSourceCachePlan(t *testing.T) {
