@@ -129,28 +129,34 @@ func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, taskID *stri
 
 // RemoveAnnotationIssue is the resolver for the removeAnnotationIssue field.
 func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *restModel.APIIssueLink, isIssue *bool, opts *RemoveAnnotationIssueInput) (bool, error) {
+	var issueMatch any
 	if opts == nil {
 		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
 			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
 		}
-		opts = &RemoveAnnotationIssueInput{TaskID: *taskID, Execution: *execution, IssueKey: utility.FromStringPtr(apiIssue.IssueKey), URL: apiIssue.URL, IsIssue: *isIssue}
+		// The deprecated arguments keep matching on every field of the given issue, so old callers don't remove other copies of the same key.
+		issueMatch = *restModel.APIIssueLinkToService(*apiIssue)
+		opts = &RemoveAnnotationIssueInput{TaskID: *taskID, Execution: *execution, IsIssue: *isIssue}
 	}
 	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
-	url := utility.FromStringPtr(opts.URL)
-	if opts.IssueKey == "" && url == "" {
-		return false, InputValidationError.Send(ctx, "issue key or URL is required")
+	if issueMatch == nil {
+		url := utility.FromStringPtr(opts.URL)
+		if opts.IssueKey == "" && url == "" {
+			return false, InputValidationError.Send(ctx, "issue key or URL is required")
+		}
+		issueMatch = annotations.ByIssueKeyOrURL(opts.IssueKey, url)
 	}
 	if opts.IsIssue {
-		if err := task.RemoveIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, opts.IssueKey, url); err != nil {
+		if err := task.RemoveIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, issueMatch); err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting issue: %s", err.Error()))
 		}
 		return true, nil
 	}
 
-	if err := annotations.RemoveSuspectedIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, opts.IssueKey, url); err != nil {
+	if err := annotations.RemoveSuspectedIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, issueMatch); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting suspected issue: %s", err.Error()))
 	}
 	return true, nil

@@ -99,8 +99,8 @@ func TestRemoveSuspectedIssueFromAnnotation(t *testing.T) {
 	a := TaskAnnotation{TaskId: "t1", SuspectedIssues: []IssueLink{issue1, issue1Copy, issue2, keylessIssue}}
 	assert.NoError(t, a.Upsert(t.Context()))
 
-	assert.NoError(t, RemoveSuspectedIssueFromAnnotation(t.Context(), "t1", 0, "EVG-1234", "https://issuelink.com"))
-	assert.NoError(t, RemoveSuspectedIssueFromAnnotation(t.Context(), "t1", 0, "", "https://keyless.issuelink.com"))
+	assert.NoError(t, RemoveSuspectedIssueFromAnnotation(t.Context(), "t1", 0, ByIssueKeyOrURL("EVG-1234", "https://issuelink.com")))
+	assert.NoError(t, RemoveSuspectedIssueFromAnnotation(t.Context(), "t1", 0, ByIssueKeyOrURL("", "https://keyless.issuelink.com")))
 	annotationFromDB, err := FindOneByTaskIdAndExecution(t.Context(), "t1", 0)
 	assert.NoError(t, err)
 	assert.NotNil(t, annotationFromDB)

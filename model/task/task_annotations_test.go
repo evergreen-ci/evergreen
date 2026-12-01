@@ -61,7 +61,7 @@ func TestRemoveIssueFromAnnotation(t *testing.T) {
 	assert.NoError(t, task.Insert(t.Context()))
 
 	// Removing a key should remove every copy of it, and the task should still have annotations.
-	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, "EVG-1234", "https://issuelink.com"))
+	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, annotations.ByIssueKeyOrURL("EVG-1234", "https://issuelink.com")))
 	annotationFromDB, err := annotations.FindOneByTaskIdAndExecution(t.Context(), "t1", 0)
 	assert.NoError(t, err)
 	assert.NotNil(t, annotationFromDB)
@@ -74,7 +74,7 @@ func TestRemoveIssueFromAnnotation(t *testing.T) {
 	assert.Equal(t, evergreen.TaskKnownIssue, dbTask.DisplayStatusCache)
 
 	// Removing the keyless issue by URL should mark the task as no longer having annotations.
-	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, "", "https://keyless.issuelink.com"))
+	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, annotations.ByIssueKeyOrURL("", "https://keyless.issuelink.com")))
 	annotationFromDB, err = annotations.FindOneByTaskIdAndExecution(t.Context(), "t1", 0)
 	assert.NoError(t, err)
 	assert.NotNil(t, annotationFromDB)
