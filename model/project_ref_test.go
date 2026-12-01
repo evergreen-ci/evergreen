@@ -4561,20 +4561,15 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 }
 
 func TestValidateIdentifier(t *testing.T) {
-	// Identifiers outside the project ID allow-list must be rejected before any uniqueness check.
 	for _, identifier := range []string{"../evil", "a/b", `/windows\path`, "new\nline"} {
 		ref := &ProjectRef{Id: "project", Identifier: identifier}
-		err := ref.ValidateIdentifier(t.Context())
-		require.Error(t, err, "identifier %q should be rejected", identifier)
-		assert.Contains(t, err.Error(), "invalid characters")
+		require.ErrorContains(t, ref.ValidateIdentifier(t.Context()), "invalid characters", "identifier %q should be rejected", identifier)
 	}
 
-	// Renaming an identifier to the project's own ID short-circuits validation.
 	ref := &ProjectRef{Id: "project", Identifier: "project"}
 	assert.NoError(t, ref.ValidateIdentifier(t.Context()))
 
-	// A valid new identifier with no conflicting project passes.
-	assert.NoError(t, db.ClearCollections(ProjectRefCollection))
+	require.NoError(t, db.ClearCollections(ProjectRefCollection))
 	ref = &ProjectRef{Id: "project", Identifier: "new_identifier"}
 	assert.NoError(t, ref.ValidateIdentifier(t.Context()))
 }

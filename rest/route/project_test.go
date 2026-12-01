@@ -171,7 +171,6 @@ func (s *ProjectPatchByIDSuite) TestRunInvalidIdentifierChange() {
 	s.Contains(err.Error(), "project ID is immutable")
 }
 
-// Renaming to an identifier with path-traversal characters must be rejected.
 func (s *ProjectPatchByIDSuite) TestRunRejectsPathCharactersInIdentifier() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

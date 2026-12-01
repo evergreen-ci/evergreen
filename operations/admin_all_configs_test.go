@@ -13,8 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestFetchAndWriteConfigsSkipsUnsafeIdentifiers checks that an identifier from
-// the server can never choose a traversal path for the output file.
 func TestFetchAndWriteConfigsSkipsUnsafeIdentifiers(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/projects/") && strings.HasSuffix(r.URL.Path, "/versions") {
@@ -45,7 +43,6 @@ func TestFetchAndWriteConfigsSkipsUnsafeIdentifiers(t *testing.T) {
 	require.Len(t, entries, 1)
 	assert.Equal(t, "safe_project.yml", entries[0].Name())
 
-	// Nothing escaped the target directory.
 	parent := filepath.Dir(dir)
 	siblings, err := os.ReadDir(parent)
 	require.NoError(t, err)
