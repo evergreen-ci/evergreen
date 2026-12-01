@@ -472,7 +472,7 @@ func validateProjectConfigAliases(ctx context.Context, pc *model.ProjectConfig) 
 	pc.SetInternalAliases()
 	errs = append(errs, model.ValidateProjectAliases(pc.GitHubPRAliases, "GitHub PR Aliases")...)
 	errs = append(errs, model.ValidateProjectAliases(pc.GitHubChecksAliases, "GitHub Checks Aliases")...)
-	errs = append(errs, model.ValidateProjectAliases(pc.CommitQueueAliases, "Commit Queue Aliases")...)
+	errs = append(errs, model.ValidateProjectAliases(pc.CommitQueueAliases, "Merge Queue Aliases")...)
 	errs = append(errs, model.ValidateProjectAliases(pc.PatchAliases, "Patch Aliases")...)
 	errs = append(errs, model.ValidateProjectAliases(pc.GitTagAliases, "Git Tag Aliases")...)
 

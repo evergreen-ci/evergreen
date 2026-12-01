@@ -81,4 +81,15 @@ merge_queue_aliases:
 	require.NotNil(t, pp.projectConfigFields)
 	assert.Len(t, pp.projectConfigFields.CommitQueueAliases, 2)
 	assert.Empty(t, pp.projectConfigFields.MergeQueueAliases)
+
+	projYml = `
+merge_queue_aliases:
+  - variant: "^lint$"
+    task: ".*"
+`
+	pc, err = CreateProjectConfig([]byte(projYml), "")
+	assert.NoError(t, err)
+	require.NotNil(t, pc)
+	require.Len(t, pc.CommitQueueAliases, 1)
+	assert.Equal(t, "^lint$", pc.CommitQueueAliases[0].Variant)
 }
