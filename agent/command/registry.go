@@ -46,7 +46,6 @@ func init() {
 		"s3Copy.copy":                           s3CopyFactory,
 		evergreen.ShellExecCommandName:          shellExecFactory,
 		"subprocess.exec":                       subprocessExecFactory,
-		"setup.initial":                         initialSetupFactory,
 		"test_selection.get":                    testSelectionGetFactory,
 		"timeout.update":                        timeoutUpdateFactory,
 		"virtual_tasks.complete":                completeVirtualTasksFactory,

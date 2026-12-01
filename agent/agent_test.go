@@ -262,9 +262,7 @@ func (s *AgentSuite) SetupTest() {
 	}})
 	s.ranCommandCleanupsSetupGroup = 0
 
-	factory, ok := command.GetCommandFactory("setup.initial")
-	s.True(ok)
-	s.tc.setCurrentCommand(ctx, factory())
+	s.tc.setCurrentCommand(ctx, command.NewInitialSetup())
 	sender, err := s.a.GetSender(ctx, globals.LogOutputStdout, "agent", "task_id", 2)
 	s.Require().NoError(err)
 	s.a.SetDefaultLogger(sender)
@@ -1489,9 +1487,7 @@ tasks:
 }
 
 func (s *AgentSuite) TestEndTaskResponse() {
-	factory, ok := command.GetCommandFactory("setup.initial")
-	s.Require().True(ok)
-	s.tc.setCurrentCommand(s.ctx, factory())
+	s.tc.setCurrentCommand(s.ctx, command.NewInitialSetup())
 	s.Require().NotNil(s.tc.taskConfig)
 
 	const systemFailureDescription = "failure message"
