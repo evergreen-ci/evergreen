@@ -73,12 +73,19 @@ func CreateProject(ctx context.Context, env evergreen.Environment, projectRef *m
 				Message:    fmt.Sprintf("repo ref '%s' not found", projectRef.RepoRefId),
 			}
 		}
-		if !u.HasPermission(ctx, gimlet.PermissionOpts{
+		isRepoAdmin, err := u.HasPermissionErr(ctx, gimlet.PermissionOpts{
 			Resource:      repoRef.Id,
 			ResourceType:  evergreen.ProjectResourceType,
 			Permission:    evergreen.PermissionProjectSettings,
 			RequiredLevel: evergreen.ProjectSettingsEdit.Value,
-		}) {
+		})
+		if err != nil {
+			return false, gimlet.ErrorResponse{
+				StatusCode: http.StatusInternalServerError,
+				Message:    errors.Wrapf(err, "checking repo admin permission for repo '%s'", repoRef.Id).Error(),
+			}
+		}
+		if !isRepoAdmin {
 			return false, gimlet.ErrorResponse{
 				StatusCode: http.StatusForbidden,
 				Message:    fmt.Sprintf("user '%s' is not an admin of repo '%s/%s'", u.Username(), repoRef.Owner, repoRef.Repo),

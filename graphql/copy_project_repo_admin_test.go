@@ -108,7 +108,7 @@ func TestCopyProjectRequiresSourceRepoAdmin(t *testing.T) {
 	require.NoError(t, usr.AddRole(t.Context(), model.GetRepoAdminRole(repoRef.Id)))
 
 	errors = runCopyProject()
-	require.Empty(t, errors, "response errors: %v", errors)
+	require.Empty(t, errors)
 
 	copied, err = model.FindBranchProjectRef(t.Context(), "copied_project_identifier")
 	require.NoError(t, err)

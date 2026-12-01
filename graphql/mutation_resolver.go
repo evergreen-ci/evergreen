@@ -532,7 +532,13 @@ func (r *mutationResolver) CopyProject(ctx context.Context, project restModel.Co
 			if apiErr.StatusCode == http.StatusForbidden {
 				return nil, Forbidden.Send(ctx, apiErr.Message)
 			}
-			// StatusNotFound and other error codes are really internal errors bc we determine this input
+			// A not-found from a nested create (e.g. the copied project's repo ref no
+			// longer exists) is a genuine 404; a missing source project is still
+			// treated as an internal error because the source was already authorized.
+			if apiErr.StatusCode == http.StatusNotFound && strings.HasPrefix(apiErr.Message, "repo ref") {
+				return nil, ResourceNotFound.Send(ctx, apiErr.Message)
+			}
+			// Other error codes are really internal errors bc we determine this input
 			return nil, InternalServerError.Send(ctx, apiErr.Message)
 		}
 		return nil, InternalServerError.Send(ctx, err.Error())
