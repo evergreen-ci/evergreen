@@ -67,12 +67,8 @@ func TestGeneratedJSONS3Storage(t *testing.T) {
 			fileStorage, err := newGeneratedJSONS3Storage(ctx, env.Settings().Providers.AWS.ParserProject)
 			require.NoError(t, err)
 
-			// Pre-stage files for a task whose ID has this task's ID as a prefix.
-			attackerStorage, err := newGeneratedJSONS3Storage(ctx, env.Settings().Providers.AWS.ParserProject)
-			require.NoError(t, err)
 			attackerTaskID := tsk.Id + "_prefix_collision"
-			attackerFile := `{"injected": true}`
-			require.NoError(t, attackerStorage.bucket.Put(ctx, attackerStorage.bucket.Join(attackerTaskID, "0"), bytes.NewBufferString(attackerFile)))
+			require.NoError(t, fileStorage.bucket.Put(ctx, fileStorage.bucket.Join(attackerTaskID, "0"), bytes.NewBufferString(`{"injected": true}`)))
 
 			files := GeneratedJSONFiles{`{"key": "value"}`}
 			assert.NoError(t, fileStorage.Insert(ctx, tsk, files))
