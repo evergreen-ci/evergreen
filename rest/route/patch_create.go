@@ -145,6 +145,17 @@ func createPatchFromIntent(ctx context.Context, env evergreen.Environment, usr *
 		return errResp
 	}
 
+	// Validate module githashes before anything is created, so a bad githash
+	// doesn't leave a draft patch behind.
+	for _, m := range args.modules {
+		if err := patch.ValidateGithash(m.Githash); err != nil {
+			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+				StatusCode: http.StatusBadRequest,
+				Message:    errors.Wrapf(err, "validating githash for module '%s'", m.ModuleName).Error(),
+			})
+		}
+	}
+
 	args.intentParams.User = author
 	args.intentParams.SubmittedBy = usr.Id
 	args.intentParams.Project = pref.Id
@@ -222,12 +233,6 @@ func createPatchFromIntent(ctx context.Context, env evergreen.Environment, usr *
 	}
 
 	for _, m := range args.modules {
-		if err = patch.ValidateGithash(m.Githash); err != nil {
-			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
-				StatusCode: http.StatusBadRequest,
-				Message:    errors.Wrapf(err, "validating githash for module '%s'", m.ModuleName).Error(),
-			})
-		}
 		if err = restData.UpdatePatchModule(ctx, patchID.Hex(), m.ModuleName, m.Githash, m.Patch); err != nil {
 			return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "adding diff for module '%s'", m.ModuleName))
 		}

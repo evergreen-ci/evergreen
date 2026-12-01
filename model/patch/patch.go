@@ -150,8 +150,9 @@ type ModulePatch struct {
 
 // githashRegexp matches the safe charset for stored module githashes: no shell
 // metacharacters, whitespace, or control characters, since the agent interpolates
-// them into quoted git commands.
-var githashRegexp = regexp.MustCompile(`^[^\s'"\x60\x00-\x1f\x7f$;&|()<>\\!?{}~^:\[\]]+$`)
+// them into quoted git commands. Git revision syntax like `~` and `^` is allowed
+// so older patches that stored it stay cloneable.
+var githashRegexp = regexp.MustCompile(`^[^\s'"\x60\x00-\x1f\x7f$;&|()<>\\]+$`)
 
 // ValidateGithash checks that a module patch githash is safe to store: it must
 // be empty or a valid git ref (a commit SHA, branch, or tag name) with no
