@@ -262,9 +262,7 @@ func (s *AgentSuite) SetupTest() {
 	}})
 	s.ranCommandCleanupsSetupGroup = 0
 
-	factory, ok := command.GetCommandFactory("setup.initial")
-	s.True(ok)
-	s.tc.setCurrentCommand(ctx, factory())
+	s.tc.setCurrentCommand(ctx, command.NewInitialSetup())
 	sender, err := s.a.GetSender(ctx, globals.LogOutputStdout, "agent", "task_id", 2)
 	s.Require().NoError(err)
 	s.a.SetDefaultLogger(sender)
@@ -1489,9 +1487,6 @@ tasks:
 }
 
 func (s *AgentSuite) TestEndTaskResponse() {
-	factory, ok := command.GetCommandFactory("setup.initial")
-	s.Require().True(ok)
-	s.tc.setCurrentCommand(s.ctx, factory())
 	s.Require().NotNil(s.tc.taskConfig)
 
 	const systemFailureDescription = "failure message"
@@ -2138,6 +2133,7 @@ func (s *AgentSuite) TestSetupInitialWithTaskDataLoadingErrorResultsInSystemFail
 	s.Zero(taskDir, "should not have created a task working directory")
 
 	s.checkTaskSystemFailed()
+	s.Equal("initial task setup", s.mockCommunicator.EndTaskResult.Detail.FailingCommand)
 }
 
 func (s *AgentSuite) TestSetupInitialWithLoggingSetupErrorResultsInSystemFailure() {

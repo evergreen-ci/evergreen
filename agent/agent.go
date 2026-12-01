@@ -514,13 +514,8 @@ func (a *Agent) setupTask(agentCtx, setupCtx context.Context, initialTC *taskCon
 
 	// If the heartbeat aborts the task immediately, we should report that
 	// the task failed during initial task setup.
-	factory, ok := command.GetCommandFactory("setup.initial")
-	if !ok {
-		grip.Alert(setupCtx, errors.New("setup.initial command is not registered"))
-	}
-	if factory != nil {
-		tc.setCurrentCommand(setupCtx, factory())
-	}
+	initialSetup := command.NewInitialSetup()
+	tc.setCurrentCommand(setupCtx, initialSetup)
 
 	a.comm.UpdateLastMessageTime()
 
@@ -599,9 +594,7 @@ func (a *Agent) setupTask(agentCtx, setupCtx context.Context, initialTC *taskCon
 	}
 
 	// We are only calling this again to get the log for the current command after logging has been set up.
-	if factory != nil {
-		tc.setCurrentCommand(setupCtx, factory())
-	}
+	tc.setCurrentCommand(setupCtx, initialSetup)
 
 	tc.logger.Task().Infof(setupCtx, "Task logger initialized (agent version '%s' from Evergreen build revision '%s').", evergreen.AgentVersion, evergreen.BuildRevision)
 	tc.logger.Execution().Info(setupCtx, "Execution logger initialized.")
