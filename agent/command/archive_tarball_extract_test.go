@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/evergreen-ci/evergreen/agent/internal"
@@ -69,7 +68,29 @@ func TestArchiveTarballExtractExecute(t *testing.T) {
 		"SucceedsAndIsIdempotent": func(ctx context.Context, t *testing.T, cmd *tarballExtract, client *client.Mock, logger client.LoggerProducer, conf *internal.TaskConfig) {
 			require.NoError(t, cmd.Execute(ctx, client, logger, conf))
 
-			checkCommonExtractedArchiveContents(t, cmd.TargetDirectory)
+			var extracted []string
+			require.NoError(t, filepath.WalkDir(cmd.TargetDirectory, func(path string, _ fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				relPath, err := filepath.Rel(cmd.TargetDirectory, path)
+				if err != nil {
+					return err
+				}
+				if relPath != "." {
+					extracted = append(extracted, relPath)
+				}
+				return nil
+			}))
+			assert.ElementsMatch(t, []string{
+				"artifacts",
+				filepath.Join("artifacts", "dir1"),
+				filepath.Join("artifacts", "dir1", "dir2"),
+				filepath.Join("artifacts", "dir1", "dir2", "testfile.txt"),
+			}, extracted)
+			contents, err := os.ReadFile(filepath.Join(cmd.TargetDirectory, "artifacts", "dir1", "dir2", "testfile.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, "test\n", string(contents))
 
 			// Extracting the same archive contents multiple times to the same directory
 			// results results in no error. The command simply ignores duplicate files.
@@ -120,42 +141,5 @@ func TestArchiveTarballExtractExecute(t *testing.T) {
 
 			tCase(ctx, t, cmd, comm, logger, conf)
 		})
-	}
-}
-
-// checkCommonExtractedArchiveContents checks that the testdata's archive file
-// extracted to the expected contents.
-func checkCommonExtractedArchiveContents(t *testing.T, targetDirectory string) {
-	// There's a single file artifacts/dir1/dir2/testfile.txt.
-	expectedContents := map[string]bool{}
-	pathParts := []string{"artifacts", "dir1", "dir2", "testfile.txt"}
-	for i := range pathParts {
-		expectedContents[filepath.Join(pathParts[:i+1]...)] = false
-	}
-
-	// Check that the proper directory structure is created and contains the one
-	// extracted file.
-	err := filepath.WalkDir(targetDirectory, func(path string, di fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		assert.True(t, strings.HasPrefix(path, targetDirectory), "path '%s' should be inside target directory '%s'", path, targetDirectory)
-		if path == targetDirectory {
-			return nil
-		}
-
-		relPath, err := filepath.Rel(targetDirectory, path)
-		require.NoError(t, err)
-		_, ok := expectedContents[relPath]
-		assert.True(t, ok, "unexpected file '%s'", relPath)
-		expectedContents[relPath] = true
-		return nil
-	})
-
-	assert.NoError(t, err)
-
-	for path, found := range expectedContents {
-		assert.True(t, found, "did not find expected path '%s'", path)
 	}
 }
