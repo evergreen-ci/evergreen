@@ -96,6 +96,8 @@ type File struct {
 	ExternalID string `json:"external_id,omitempty" bson:"external_id,omitempty"`
 	// Bucket is the aws bucket in which the file is stored.
 	Bucket string `json:"bucket,omitempty" bson:"bucket,omitempty"`
+	// Region is the AWS region of the bucket. Empty means us-east-1.
+	Region string `json:"region,omitempty" bson:"region,omitempty"`
 	// FileKey is the path to the file in the bucket.
 	FileKey string `json:"filekey,omitempty" bson:"filekey,omitempty"`
 	// ContentType is the content type of the file.
@@ -281,6 +283,7 @@ func PresignFile(ctx context.Context, file File, resolver CredentialResolver) (s
 	requestParams := pail.PreSignRequestParams{
 		Bucket:                file.Bucket,
 		FileKey:               file.FileKey,
+		Region:                file.Region,
 		SignatureExpiryWindow: evergreen.PresignCredentialsLifetime,
 		PresignDuration:       file.PresignDuration,
 		AWSKey:                creds.AWSKey,
