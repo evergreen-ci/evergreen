@@ -1804,11 +1804,11 @@ func TestGetGroupedTaskStatsByVersion(t *testing.T) {
 		Id:                      "t5",
 		Version:                 "v1",
 		Execution:               2,
-		Status:                  evergreen.TaskStatusPending,
+		Status:                  evergreen.TaskSucceeded,
 		BuildVariant:            "bv2",
 		BuildVariantDisplayName: "Build Variant 2",
 		DisplayTaskId:           utility.ToStringPtr(""),
-		DisplayStatusCache:      evergreen.TaskStatusPending,
+		DisplayStatusCache:      evergreen.TaskSucceeded,
 	}
 	t6 := Task{
 		Id:                      "t6",
@@ -1853,7 +1853,7 @@ func TestGetGroupedTaskStatsByVersion(t *testing.T) {
 						Count:  2,
 					},
 					{
-						Status: evergreen.TaskStatusPending,
+						Status: evergreen.TaskSucceeded,
 						Count:  1,
 					},
 				},
@@ -1957,9 +1957,9 @@ func TestHasMatchingTasks(t *testing.T) {
 		BuildVariant:            "bv3",
 		BuildVariantDisplayName: "Build Variant 3",
 		Execution:               2,
-		Status:                  evergreen.TaskStatusPending,
+		Status:                  evergreen.TaskSucceeded,
 		DisplayTaskId:           utility.ToStringPtr(""),
-		DisplayStatusCache:      evergreen.TaskStatusPending,
+		DisplayStatusCache:      evergreen.TaskSucceeded,
 	}
 	t6 := Task{
 		Id:                      "t6",
