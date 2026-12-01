@@ -410,6 +410,16 @@ func (s *DistroPutSuite) SetupTest() {
 		Scope:       "distro_scope",
 		Permissions: gimlet.Permissions{evergreen.PermissionDistroSettings: evergreen.DistroSettingsEdit.Value},
 	}))
+	s.NoError(rm.AddScope(ctx, gimlet.Scope{
+		ID:        "distro1_scope",
+		Resources: []string{"distro1"},
+		Type:      evergreen.DistroResourceType,
+	}))
+	s.NoError(rm.UpdateRole(ctx, gimlet.Role{
+		ID:          "distro1_edit_role",
+		Scope:       "distro1_scope",
+		Permissions: gimlet.Permissions{evergreen.PermissionDistroSettings: evergreen.DistroSettingsEdit.Value},
+	}))
 
 	u := &user.DBUser{
 		Id:          "user",
@@ -422,7 +432,7 @@ func (s *DistroPutSuite) SetupTest() {
 }
 
 func (s *DistroPutSuite) ctxWithEditUser() context.Context {
-	return gimlet.AttachUser(context.Background(), &user.DBUser{Id: "user", SystemRoles: []string{"distro_edit_role"}})
+	return gimlet.AttachUser(s.T().Context(), &user.DBUser{Id: "user", SystemRoles: []string{"distro_edit_role"}})
 }
 
 func (s *DistroPutSuite) TestParse() {
@@ -558,8 +568,22 @@ func (s *DistroPutSuite) TestRunExistingConflictingName() {
 }
 
 func (s *DistroPutSuite) TestRunExistingWithoutPermission() {
-	ctx := context.Background()
-	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "unauthorized_user"})
+	ctx := gimlet.AttachUser(s.T().Context(), &user.DBUser{Id: "unauthorized_user"})
+	json := []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor", "setup": "echo replaced"}`)
+	h := s.rm.(*distroIDPutHandler)
+	h.distroID = "distro3"
+	h.body = json
+
+	resp := s.rm.Run(ctx)
+	s.Equal(http.StatusUnauthorized, resp.Status())
+	dbDistro, err := distro.FindOneId(ctx, h.distroID)
+	s.Require().NoError(err)
+	s.Require().NotZero(dbDistro)
+	s.Empty(dbDistro.Setup)
+}
+
+func (s *DistroPutSuite) TestRunExistingWithPermissionOnOtherDistro() {
+	ctx := gimlet.AttachUser(s.T().Context(), &user.DBUser{Id: "distro1_user", SystemRoles: []string{"distro1_edit_role"}})
 	json := []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor", "setup": "echo replaced"}`)
 	h := s.rm.(*distroIDPutHandler)
 	h.distroID = "distro3"
