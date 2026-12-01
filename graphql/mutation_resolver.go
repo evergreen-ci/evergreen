@@ -495,6 +495,9 @@ func (r *mutationResolver) CreateProject(ctx context.Context, project restModel.
 				if apiErr.StatusCode == http.StatusForbidden {
 					return nil, Forbidden.Send(ctx, apiErr.Message)
 				}
+				if apiErr.StatusCode == http.StatusNotFound {
+					return nil, ResourceNotFound.Send(ctx, apiErr.Message)
+				}
 			}
 			return nil, InternalServerError.Send(ctx, err.Error())
 		}

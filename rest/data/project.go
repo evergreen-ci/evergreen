@@ -68,6 +68,35 @@ func CreateProject(ctx context.Context, env evergreen.Environment, projectRef *m
 	if err := ValidateProjectName(ctx, projectRef.Id); err != nil {
 		return false, err
 	}
+	// Add authorizes the repo matching the project's owner/repo, but a supplied repo ref
+	// can point at a different owner/repo, so require repo-admin permission on the ref itself.
+	if projectRef.RepoRefId != "" {
+		repoRef, err := model.FindOneRepoRef(ctx, projectRef.RepoRefId)
+		if err != nil {
+			return false, gimlet.ErrorResponse{
+				StatusCode: http.StatusInternalServerError,
+				Message:    errors.Wrapf(err, "finding repo ref '%s'", projectRef.RepoRefId).Error(),
+			}
+		}
+		if repoRef == nil {
+			return false, gimlet.ErrorResponse{
+				StatusCode: http.StatusNotFound,
+				Message:    fmt.Sprintf("repo ref '%s' not found", projectRef.RepoRefId),
+			}
+		}
+		if !u.HasPermission(ctx, gimlet.PermissionOpts{
+			Resource:      repoRef.Id,
+			ResourceType:  evergreen.ProjectResourceType,
+			Permission:    evergreen.PermissionProjectSettings,
+			RequiredLevel: evergreen.ProjectSettingsEdit.Value,
+		}) {
+			return false, gimlet.ErrorResponse{
+				StatusCode: http.StatusForbidden,
+				Message:    fmt.Sprintf("user '%s' is not an admin of repo '%s/%s'", u.Username(), repoRef.Owner, repoRef.Repo),
+			}
+		}
+	}
+
 	// Always warn because created projects are never enabled.
 	warningCatcher := grip.NewBasicCatcher()
 	statusCode, err := model.ValidateEnabledProjectsLimit(ctx, env.Settings(), nil, projectRef)
