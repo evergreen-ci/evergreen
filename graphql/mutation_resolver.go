@@ -109,6 +109,9 @@ func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, opts Remov
 	if err != nil {
 		return false, err
 	}
+	if opts.IssueKey == "" {
+		return false, InputValidationError.Send(ctx, "issue key cannot be empty")
+	}
 	if opts.IsIssue {
 		if err := task.RemoveIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, opts.IssueKey); err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting issue: %s", err.Error()))

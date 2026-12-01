@@ -17,6 +17,21 @@
       }
     },
     {
+      "query_file": "empty_issue_key.graphql",
+      "result": {
+        "data": null,
+        "errors": [
+          {
+            "message": "issue key cannot be empty",
+            "path": ["removeAnnotationIssue"],
+            "extensions": {
+              "code": "INPUT_VALIDATION_ERROR"
+            }
+          }
+        ]
+      }
+    },
+    {
       "query_file": "no_permissions.graphql",
       "test_user_id": "regular_user",
       "result": {
