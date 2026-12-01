@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/evergreen-ci/evergreen"
@@ -86,6 +87,85 @@ func TestReportTaskEngFlowCost(t *testing.T) {
 				})
 			}
 		},
+		"TooManyInvocationIDsAreRejected": func(ctx context.Context, t *testing.T, env evergreen.Environment) {
+			ids := make([]string, maxEngFlowInvocationIDs+1)
+			for i := range ids {
+				ids[i] = "inv"
+			}
+			resp := run(ctx, hostTaskID, apimodels.ReportEngFlowCostRequest{Execution: 2, EstimatedCostUSD: 1, EngFlowInvocationIDs: ids})
+			assert.Equal(t, http.StatusBadRequest, resp.Status())
+			assert.Zero(t, engFlowCost(ctx, t, hostTaskID))
+
+			resp = run(ctx, hostTaskID, apimodels.ReportEngFlowCostRequest{Execution: 2, EstimatedCostUSD: 1, EngFlowInvocationIDs: ids[:maxEngFlowInvocationIDs]})
+			assert.Equal(t, http.StatusOK, resp.Status(), "the limit itself is allowed")
+		},
+		"LongInvocationIDIsRejected": func(ctx context.Context, t *testing.T, env evergreen.Environment) {
+			resp := run(ctx, hostTaskID, apimodels.ReportEngFlowCostRequest{Execution: 2, EstimatedCostUSD: 1, EngFlowInvocationIDs: []string{strings.Repeat("x", maxEngFlowInvocationIDLength+1)}})
+			assert.Equal(t, http.StatusBadRequest, resp.Status())
+			assert.Zero(t, engFlowCost(ctx, t, hostTaskID))
+
+			resp = run(ctx, hostTaskID, apimodels.ReportEngFlowCostRequest{Execution: 2, EstimatedCostUSD: 1, EngFlowInvocationIDs: []string{strings.Repeat("x", maxEngFlowInvocationIDLength)}})
+			assert.Equal(t, http.StatusOK, resp.Status(), "the limit itself is allowed")
+		},
+		"AbsurdValuesAreRejected": func(ctx context.Context, t *testing.T, env evergreen.Environment) {
+			for name, req := range map[string]apimodels.ReportEngFlowCostRequest{
+				"Cost":  {Execution: 2, EstimatedCostUSD: maxEngFlowCostUSD + 1},
+				"Hours": {Execution: 2, EstimatedCostUSD: 1, WorkerHours: maxEngFlowWorkerHours + 1},
+				"Rate":  {Execution: 2, EstimatedCostUSD: 1, RateUSDPerWorkerHour: maxEngFlowRateUSDPerWorkerHour + 1},
+			} {
+				t.Run(name, func(t *testing.T) {
+					assert.Equal(t, http.StatusBadRequest, run(ctx, hostTaskID, req).Status())
+					assert.Zero(t, engFlowCost(ctx, t, hostTaskID))
+				})
+			}
+			resp := run(ctx, hostTaskID, apimodels.ReportEngFlowCostRequest{
+				Execution:            2,
+				EstimatedCostUSD:     maxEngFlowCostUSD,
+				WorkerHours:          maxEngFlowWorkerHours,
+				RateUSDPerWorkerHour: maxEngFlowRateUSDPerWorkerHour,
+			})
+			assert.Equal(t, http.StatusOK, resp.Status(), "the limits themselves are allowed")
+		},
+		"RestartBetweenTheLookupAndTheWriteNoOps": func(ctx context.Context, t *testing.T, env evergreen.Environment) {
+			stale, err := task.FindOneId(ctx, hostTaskID)
+			require.NoError(t, err)
+			require.NotNil(t, stale)
+			// The task restarts after the handler looked it up.
+			require.NoError(t, task.UpdateOne(ctx, map[string]any{task.IdKey: hostTaskID}, map[string]any{"$set": map[string]any{task.ExecutionKey: 3}}))
+
+			h := &reportTaskEngFlowCostHandler{taskID: hostTaskID, body: apimodels.ReportEngFlowCostRequest{Execution: 2, EstimatedCostUSD: 9}}
+			resp := h.report(ctx, stale)
+			require.Equal(t, http.StatusOK, resp.Status())
+			data, ok := resp.Data().(apimodels.ReportEngFlowCostResponse)
+			require.True(t, ok)
+			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeSuccess, data.Outcome)
+			assert.Equal(t, "the task is no longer on execution 2", data.Reason)
+			assert.Zero(t, engFlowCost(ctx, t, hostTaskID))
+		},
+		"ReportAfterTheVersionFinishedUpdatesTheVersionTotal": func(ctx context.Context, t *testing.T, env evergreen.Environment) {
+			require.NoError(t, (&model.Version{Id: "finished_version", Status: evergreen.VersionSucceeded}).Insert(ctx))
+			require.NoError(t, task.UpdateOne(ctx, map[string]any{task.IdKey: hostTaskID}, map[string]any{"$set": map[string]any{task.VersionKey: "finished_version"}}))
+
+			resp := run(ctx, hostTaskID, apimodels.ReportEngFlowCostRequest{Execution: 2, EstimatedCostUSD: 7.5})
+			require.Equal(t, http.StatusOK, resp.Status())
+
+			v, err := model.VersionFindOneId(ctx, "finished_version")
+			require.NoError(t, err)
+			require.NotNil(t, v)
+			assert.Equal(t, 7.5, v.Cost.AdjustedEngFlowCost)
+		},
+		"ReportBeforeTheVersionFinishedLeavesTheVersionTotal": func(ctx context.Context, t *testing.T, env evergreen.Environment) {
+			require.NoError(t, (&model.Version{Id: "running_version", Status: evergreen.VersionStarted}).Insert(ctx))
+			require.NoError(t, task.UpdateOne(ctx, map[string]any{task.IdKey: hostTaskID}, map[string]any{"$set": map[string]any{task.VersionKey: "running_version"}}))
+
+			resp := run(ctx, hostTaskID, apimodels.ReportEngFlowCostRequest{Execution: 2, EstimatedCostUSD: 7.5})
+			require.Equal(t, http.StatusOK, resp.Status())
+
+			v, err := model.VersionFindOneId(ctx, "running_version")
+			require.NoError(t, err)
+			require.NotNil(t, v)
+			assert.Zero(t, v.Cost.AdjustedEngFlowCost, "the version aggregates its tasks' costs when it finishes")
+		},
 		"UnknownTaskIsNotFound": func(ctx context.Context, t *testing.T, env evergreen.Environment) {
 			assert.Equal(t, http.StatusNotFound, run(ctx, "missing", apimodels.ReportEngFlowCostRequest{Execution: 0, EstimatedCostUSD: 1}).Status())
 		},
@@ -127,7 +207,7 @@ func TestReportTaskEngFlowCost(t *testing.T) {
 		t.Run(tName, func(t *testing.T) {
 			ctx := t.Context()
 			env := testutil.NewEnvironment(ctx, t)
-			collections := []string{task.Collection, user.Collection, evergreen.RoleCollection, evergreen.ScopeCollection}
+			collections := []string{task.Collection, task.OldCollection, model.VersionCollection, user.Collection, evergreen.RoleCollection, evergreen.ScopeCollection}
 			require.NoError(t, db.ClearCollections(collections...))
 			require.NoError(t, db.CreateCollections(evergreen.ScopeCollection))
 			t.Cleanup(func() { assert.NoError(t, db.ClearCollections(collections...)) })

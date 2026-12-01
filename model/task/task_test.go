@@ -6633,6 +6633,35 @@ func TestSetEngFlowCost(t *testing.T) {
 	assert.Equal(t, 1.0, dbTask.TaskCost.AdjustedEngFlowCost)
 }
 
+func TestMarkEndDoesNotOverwriteEngFlowCostReportedAfterTheTaskWasLoaded(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(Collection, distro.Collection, evergreen.ConfigCollection))
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(Collection, distro.Collection, evergreen.ConfigCollection))
+	})
+
+	costConfig := evergreen.CostConfig{FinanceFormula: 0.6, SavingsPlanDiscount: 0.5, OnDemandDiscount: 0.04}
+	require.NoError(t, costConfig.Set(ctx))
+	d := distro.Distro{Id: "engflow_distro", CostData: distro.CostData{OnDemandRate: 0.20, SavingsPlanRate: 0.10}}
+	require.NoError(t, d.Insert(ctx))
+	tsk := Task{Id: "engflow_race_task", HostId: "i-host", DistroId: d.Id, StartTime: time.Now().Add(-time.Hour)}
+	require.NoError(t, tsk.Insert(ctx))
+
+	// The end handler loads the task, and only then does the task report its cost.
+	loaded, err := FindOneId(ctx, tsk.Id)
+	require.NoError(t, err)
+	require.NotNil(t, loaded)
+	require.NoError(t, tsk.SetEngFlowCost(ctx, 3.5))
+
+	require.NoError(t, loaded.MarkEnd(ctx, time.Now(), &apimodels.TaskEndDetail{Status: evergreen.TaskSucceeded}))
+
+	dbTask, err := FindOneId(ctx, tsk.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbTask)
+	assert.Equal(t, 3.5, dbTask.TaskCost.AdjustedEngFlowCost, "markEnd must not write its stale copy of the EngFlow cost")
+	assert.Positive(t, dbTask.TaskCost.AdjustedEC2Cost, "the runtime cost must still be calculated for the test to be meaningful")
+}
+
 func TestMarkEndPreservesEngFlowCost(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, db.ClearCollections(Collection, distro.Collection, evergreen.ConfigCollection))
