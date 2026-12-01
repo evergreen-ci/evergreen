@@ -104,41 +104,15 @@ type githubHookApi struct {
 	isGitHubUserAuthorized func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error)
 }
 
-// These are package-level so tests can mock GitHub.
-var (
-	githubUserInOrganization     = thirdparty.GithubUserInOrganization
-	githubUserHasWritePermission = thirdparty.GitHubUserHasWritePermission
-	appAuthorizedForOrg          = thirdparty.AppAuthorizedForOrg
-)
-
-// defaultIsGitHubUserAuthorized mirrors the PR author gate in the patch intent
-// job: org members, users with write access to the repo, GitHub-owned bots, and
-// GitHub Apps installed on the org with write access to PRs are authorized.
+// defaultIsGitHubUserAuthorized applies the same bar as the PR author gate in
+// the patch intent job, except that GitHub-owned bots are trusted regardless of
+// whether the PR comes from a fork, since the sender only triggers a run of code
+// that is gated on the PR author separately.
 func defaultIsGitHubUserAuthorized(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
-	if sender.GetLogin() == "" {
-		return false, nil
-	}
-	isMember, err := githubUserInOrganization(ctx, requiredOrg, sender.GetLogin())
-	if err != nil {
-		return false, err
-	}
-	if isMember {
-		return true, nil
-	}
-	hasWritePermission, err := githubUserHasWritePermission(ctx, owner, repo, sender.GetLogin())
-	if err != nil {
-		return false, err
-	}
-	if hasWritePermission {
-		return true, nil
-	}
 	if sender.GetID() == thirdparty.GitHubDependabotUserID || sender.GetID() == thirdparty.GitHubActionsUserID {
 		return true, nil
 	}
-	if sender.GetType() == "Bot" {
-		return appAuthorizedForOrg(ctx, requiredOrg, int(sender.GetID()))
-	}
-	return false, nil
+	return units.IsGitHubUserAuthorizedForCI(ctx, requiredOrg, owner, repo, sender)
 }
 
 func makeGithubHooksRoute(sc data.Connector, queue amboy.Queue, secret []byte, settings *evergreen.Settings) gimlet.RouteHandler {

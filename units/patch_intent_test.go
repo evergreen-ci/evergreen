@@ -3155,6 +3155,80 @@ func TestCreateGitHubMergeSubscriptionTargetsMergeGroupForChildPatches(t *testin
 	assert.ElementsMatch(t, childIDs, foundChildIDs)
 }
 
+func TestIsGitHubUserAuthorizedForCI(t *testing.T) {
+	origInOrg, origWrite, origApp := githubUserInOrganization, githubUserHasWritePermission, appAuthorizedForOrg
+	t.Cleanup(func() {
+		githubUserInOrganization, githubUserHasWritePermission, appAuthorizedForOrg = origInOrg, origWrite, origApp
+	})
+	mockGitHub := func(inOrg, hasWrite, appAuthorized bool, appChecked *bool) {
+		githubUserInOrganization = func(context.Context, string, string) (bool, error) { return inOrg, nil }
+		githubUserHasWritePermission = func(context.Context, string, string, string) (bool, error) { return hasWrite, nil }
+		appAuthorizedForOrg = func(context.Context, string, int) (bool, error) {
+			if appChecked != nil {
+				*appChecked = true
+			}
+			return appAuthorized, nil
+		}
+	}
+	user := func(login string, id int64, userType string) *github.User {
+		return &github.User{Login: utility.ToStringPtr(login), ID: utility.ToInt64Ptr(id), Type: utility.ToStringPtr(userType)}
+	}
+
+	t.Run("NilUserIsRefused", func(t *testing.T) {
+		mockGitHub(true, true, true, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", nil)
+		require.NoError(t, err)
+		assert.False(t, authorized)
+	})
+	t.Run("OrgMemberIsAuthorized", func(t *testing.T) {
+		mockGitHub(true, false, false, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("member", 1, "User"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("WriteCollaboratorIsAuthorized", func(t *testing.T) {
+		mockGitHub(false, true, false, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("collaborator", 1, "User"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("TriageUserIsRefused", func(t *testing.T) {
+		appChecked := false
+		mockGitHub(false, false, true, &appChecked)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("triager", 1, "User"))
+		require.NoError(t, err)
+		assert.False(t, authorized)
+		assert.False(t, appChecked, "app authorization should only be checked for bots")
+	})
+	t.Run("GhostUserIsRefused", func(t *testing.T) {
+		mockGitHub(false, false, true, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("ghost", 10137, "User"))
+		require.NoError(t, err)
+		assert.False(t, authorized)
+	})
+	t.Run("OrgInstalledAppIsAuthorized", func(t *testing.T) {
+		mockGitHub(false, false, true, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("some-app[bot]", 123456, "Bot"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("UnknownAppIsRefused", func(t *testing.T) {
+		mockGitHub(false, false, false, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("some-app[bot]", 123456, "Bot"))
+		require.NoError(t, err)
+		assert.False(t, authorized)
+	})
+	t.Run("WritePermissionLookupFailureErrors", func(t *testing.T) {
+		mockGitHub(false, false, false, nil)
+		githubUserHasWritePermission = func(context.Context, string, string, string) (bool, error) {
+			return false, errors.New("GitHub API unavailable")
+		}
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("collaborator", 1, "User"))
+		assert.Error(t, err)
+		assert.False(t, authorized)
+	})
+}
+
 func TestIsUserAuthorized(t *testing.T) {
 	t.Run("ForkPRExternalCollaboratorPermissionChecksBaseRepository", func(t *testing.T) {
 		originalGitHubUserInOrganization := githubUserInOrganization
