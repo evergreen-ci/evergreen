@@ -209,7 +209,7 @@ Options:
   saving them, private variables cannot be retrieved.
 - Checking **admin only** restricts the variable so it is only available
   to tasks in mainline commits, periodic builds, or trigger versions, or
-  to tasks activated by a project admin.
+  to tasks in CLI patches authored and activated by a project admin.
 
 Project variables have some limitations:
 
@@ -227,8 +227,13 @@ Project variables have some limitations:
 
 Admin-only variables are injected into a task's environment only when the task
 belongs to a mainline commit, periodic build, or trigger version, or when the
-task was activated by a user with project admin permissions. Patches and PRs
-activated by non-admin users will not have access to these variables.
+task is in a CLI patch that was both authored and activated by a user with
+project admin permissions. A patch authored by a non-admin never receives
+admin-only variables, even if a project admin schedules or restarts its tasks.
+
+Tasks from GitHub pull requests and the merge queue never receive admin-only
+variables, regardless of who activates or restarts them, because they run
+configuration from the contributor's commit.
 
 ### Aliases
 

@@ -14,6 +14,7 @@ import (
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/cloud/parameterstore"
 	"github.com/evergreen-ci/evergreen/db"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/util"
@@ -735,31 +736,53 @@ func (projectVars *ProjectVars) GetVars(ctx context.Context, t *task.Task) map[s
 }
 
 // shouldGetAdminOnlyVars returns true if the task is part of a version that can't be modified by users,
-// or if the task was activated by a project admin.
+// or if the task is in a patch that was both authored and activated by a project admin. Tasks from
+// GitHub PRs and the merge queue never get admin-only variables because they run config from the
+// contributor's commit.
 func shouldGetAdminOnlyVars(ctx context.Context, t *task.Task) bool {
 	if utility.StringSliceContains(evergreen.SystemVersionRequesterTypes, t.Requester) {
 		return true
-	} else if t.ActivatedBy == "" {
+	}
+	if evergreen.IsGitHubPatchRequester(t.Requester) {
 		return false
 	}
-	u, err := user.FindOneById(ctx, t.ActivatedBy)
+	if t.ActivatedBy == "" || !isProjectAdmin(ctx, t.ActivatedBy, t) {
+		return false
+	}
+	if t.Requester != evergreen.PatchVersionRequester {
+		return true
+	}
+	p, err := patch.FindOne(ctx, patch.ByVersion(t.Version))
 	if err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
-			"message": fmt.Sprintf("problem with fetching user '%s'", t.ActivatedBy),
+			"message": "fetching patch for task",
+			"task_id": t.Id,
+			"version": t.Version,
+		}))
+		return false
+	}
+	return p != nil && isProjectAdmin(ctx, p.Author, t)
+}
+
+// isProjectAdmin returns whether the user has admin permissions on the task's project.
+func isProjectAdmin(ctx context.Context, userID string, t *task.Task) bool {
+	u, err := user.FindOneById(ctx, userID)
+	if err != nil {
+		grip.Error(ctx, message.WrapError(err, message.Fields{
+			"message": fmt.Sprintf("problem with fetching user '%s'", userID),
 			"task_id": t.Id,
 		}))
 		return false
 	}
-	isAdmin := false
-	if u != nil {
-		isAdmin = u.HasPermission(ctx, gimlet.PermissionOpts{
-			Resource:      t.Project,
-			ResourceType:  evergreen.ProjectResourceType,
-			Permission:    evergreen.PermissionProjectSettings,
-			RequiredLevel: evergreen.ProjectSettingsEdit.Value,
-		})
+	if u == nil {
+		return false
 	}
-	return isAdmin
+	return u.HasPermission(ctx, gimlet.PermissionOpts{
+		Resource:      t.Project,
+		ResourceType:  evergreen.ProjectResourceType,
+		Permission:    evergreen.PermissionProjectSettings,
+		RequiredLevel: evergreen.ProjectSettingsEdit.Value,
+	})
 }
 
 // RedactPrivateVars redacts private variable plaintext values and replaces them
