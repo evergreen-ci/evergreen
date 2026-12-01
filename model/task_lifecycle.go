@@ -1206,16 +1206,20 @@ func startVersionCompletionSpan(ctx context.Context, v *Version, project string,
 }
 
 // versionMakespanTags returns the task tags configured in the version's
-// project configuration whose makespans should be published.
+// parser project whose makespans should be published.
 func versionMakespanTags(ctx context.Context, v *Version) ([]string, error) {
-	pc, err := FindProjectConfigById(ctx, v.Id)
+	storage, err := GetParserProjectStorage(ctx, evergreen.GetEnvironment().Settings(), v.ProjectStorageMethod)
 	if err != nil {
-		return nil, errors.Wrapf(err, "finding project config for version '%s'", v.Id)
+		return nil, errors.Wrap(err, "getting parser project storage")
 	}
-	if pc == nil {
+	pp, err := storage.FindOneByIDWithFields(ctx, v.Id, ParserProjectVersionMakespanTags)
+	if err != nil {
+		return nil, errors.Wrapf(err, "finding parser project for version '%s'", v.Id)
+	}
+	if pp == nil {
 		return nil, nil
 	}
-	return pc.VersionMakespanTags, nil
+	return pp.VersionMakespanTags, nil
 }
 
 // emitTagMakespanSpans publishes one span per specified task tag

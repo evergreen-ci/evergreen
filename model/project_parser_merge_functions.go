@@ -85,6 +85,7 @@ func (pp *ParserProject) mergeUnorderedUnique(toMerge *ParserProject) error {
 // These fields include: [ignore, loggers]
 func (pp *ParserProject) mergeUnordered(toMerge *ParserProject) {
 	pp.Ignore = append(pp.Ignore, toMerge.Ignore...)
+	pp.VersionMakespanTags = utility.UniqueStrings(append(pp.VersionMakespanTags, toMerge.VersionMakespanTags...))
 }
 
 // mergeOrderedUnique merges fields that are lists where the order does matter.
@@ -274,9 +275,6 @@ func (pp *ParserProject) mergeProjectConfigFields(toMerge *ParserProject) {
 	}
 	if len(other.GithubMQTriggerAliases) > 0 {
 		pcf.GithubMQTriggerAliases = utility.UniqueStrings(append(pcf.GithubMQTriggerAliases, other.GithubMQTriggerAliases...))
-	}
-	if len(other.VersionMakespanTags) > 0 {
-		pcf.VersionMakespanTags = utility.UniqueStrings(append(pcf.VersionMakespanTags, other.VersionMakespanTags...))
 	}
 
 	var redefined []string

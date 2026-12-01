@@ -3073,9 +3073,9 @@ version_makespan_tags: [shared, workload_b]
 		p2, _, err := createIntermediateProject([]byte(includedYaml), false, nil)
 		require.NoError(t, err)
 
-		p1.mergeProjectConfigFields(p2)
+		p1.mergeUnordered(p2)
 		assert.Empty(t, p1.redefinedProjectConfigSettings)
-		assert.Equal(t, []string{"workload_a", "shared", "workload_b"}, p1.projectConfigFields.VersionMakespanTags)
+		assert.Equal(t, []string{"workload_a", "shared", "workload_b"}, p1.VersionMakespanTags)
 	})
 }
 
