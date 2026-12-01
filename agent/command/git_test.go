@@ -1507,3 +1507,27 @@ func TestBuildModuleCloneCommandCloneDepth(t *testing.T) {
 		assert.NotContains(t, joined, "rm -rf")
 	})
 }
+
+// TestGetPatchCommandsQuotesGithash verifies that a githash containing shell
+// metacharacters is passed to git as a single literal argument.
+func TestGetPatchCommandsQuotesGithash(t *testing.T) {
+	injected := "HEAD';touch /tmp/pwned;echo '"
+	cmds := getPatchCommands(patch.ModulePatch{ModuleName: "module1", Githash: injected}, "", "")
+	require.Len(t, cmds, 3)
+	assert.Equal(t, "git reset --hard 'HEAD'\\'';touch /tmp/pwned;echo '\\'''", cmds[2])
+}
+
+// TestBuildModuleCloneCommandQuotesRef verifies the same for the module clone
+// checkout command.
+func TestBuildModuleCloneCommandQuotesRef(t *testing.T) {
+	injected := "HEAD';touch /tmp/pwned;echo '"
+	c := gitFetchProject{Directory: "dir", Token: projectGitHubToken}
+	opts := cloneOpts{token: projectGitHubToken, owner: "evergreen-ci", repo: "sample", dir: "module"}
+	conf := internal.TaskConfig{
+		Task:       task.Task{Requester: evergreen.PatchVersionRequester},
+		ProjectRef: model.ProjectRef{Owner: "evergreen-ci", Repo: "sample", Branch: "main"},
+	}
+	cmds, err := c.buildModuleCloneCommand(&conf, opts, injected, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "git checkout 'HEAD'\\'';touch /tmp/pwned;echo '\\'''", cmds[len(cmds)-1])
+}
