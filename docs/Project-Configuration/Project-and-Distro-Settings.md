@@ -943,9 +943,10 @@ patch_aliases:
 ### Merge Queue Aliases
 
 These apply to the [GitHub merge queue integration](../Project-Configuration/Merge-Queue).
+The legacy `commit_queue_aliases` key is still accepted.
 
 ```yaml
-commit_queue_aliases:
+merge_queue_aliases:
   - variant: "^ubuntu1604$"
     task: "^smoke-test$"
 ```
