@@ -39,9 +39,9 @@ func TestGetChangedEvergreenConfigFiles(t *testing.T) {
 	git("add", ".")
 
 	t.Run("CommittedRefReturnsOnlyCommittedConfigFiles", func(t *testing.T) {
-		assert.ElementsMatch(t, []string{"evergreen/variants.yml", "evergreen/tasks.yaml"}, getChangedEvergreenConfigFiles(dir, base, "HEAD"))
+		assert.ElementsMatch(t, []string{"evergreen/variants.yml", "evergreen/tasks.yaml"}, getChangedEvergreenConfigFiles(t.Context(), dir, base, "HEAD"))
 	})
 	t.Run("EmptyRefIncludesUncommittedConfigFiles", func(t *testing.T) {
-		assert.ElementsMatch(t, []string{"evergreen/variants.yml", "evergreen/tasks.yaml", "evergreen/uncommitted.yml"}, getChangedEvergreenConfigFiles(dir, base, ""))
+		assert.ElementsMatch(t, []string{"evergreen/variants.yml", "evergreen/tasks.yaml", "evergreen/uncommitted.yml"}, getChangedEvergreenConfigFiles(t.Context(), dir, base, ""))
 	})
 }

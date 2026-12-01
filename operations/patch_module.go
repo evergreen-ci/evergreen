@@ -11,6 +11,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/mongodb/grip"
+	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
 	"github.com/urfave/cli"
 )
@@ -142,7 +143,7 @@ func addModuleToPatch(ctx context.Context, params *patchParams, args cli.Args, c
 	}
 
 	if !params.IncludeModules {
-		if configFiles := getChangedEvergreenConfigFiles(modulePath, diffData.base, ref, args...); len(configFiles) > 0 {
+		if configFiles := getChangedEvergreenConfigFiles(ctx, modulePath, diffData.base, ref, args...); len(configFiles) > 0 {
 			grip.Warningf(ctx, "Module '%s' changes Evergreen config files:\n\t%s\n"+
 				"set-module doesn't update the patch's project config, so if the project includes these files, "+
 				"the changes won't apply. To test them, create the patch with 'evergreen patch --include-modules' instead.",
@@ -192,16 +193,26 @@ var evergreenConfigKeysRegexp = regexp.MustCompile(`(?m)^(tasks|buildvariants|ta
 // project config. It's best effort, so it returns nothing if git fails.
 // Included files can use anchors from other files, so this checks for
 // top-level keys instead of parsing them.
-func getChangedEvergreenConfigFiles(modulePath, base, ref string, extraArgs ...string) []string {
+func getChangedEvergreenConfigFiles(ctx context.Context, modulePath, base, ref string, extraArgs ...string) []string {
 	diffArgs := append([]string{"--name-only", "-z", "--diff-filter=d"}, extraArgs...)
 	out, err := gitDiff(modulePath, base, ref, "", diffArgs...)
 	if err != nil {
+		grip.Debug(ctx, message.WrapError(err, message.Fields{
+			"message":     "getting changed files in module",
+			"module_path": modulePath,
+			"base":        base,
+			"ref":         ref,
+		}))
 		return nil
 	}
 	var root string
 	if ref == "" {
 		root, err = gitCmdWithDir("rev-parse", modulePath, "--show-toplevel")
 		if err != nil {
+			grip.Debug(ctx, message.WrapError(err, message.Fields{
+				"message":     "getting module repo root",
+				"module_path": modulePath,
+			}))
 			return nil
 		}
 		root = strings.TrimSpace(root)
@@ -220,7 +231,16 @@ func getChangedEvergreenConfigFiles(modulePath, base, ref string, extraArgs ...s
 			blob, err = gitCmdWithDir("show", modulePath, ref+":"+file)
 			contents = []byte(blob)
 		}
-		if err == nil && evergreenConfigKeysRegexp.Match(contents) {
+		if err != nil {
+			grip.Debug(ctx, message.WrapError(err, message.Fields{
+				"message":     "reading changed module file",
+				"module_path": modulePath,
+				"file":        file,
+				"ref":         ref,
+			}))
+			continue
+		}
+		if evergreenConfigKeysRegexp.Match(contents) {
 			configFiles = append(configFiles, file)
 		}
 	}
