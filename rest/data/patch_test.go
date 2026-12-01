@@ -2,12 +2,12 @@ package data
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model"
@@ -302,35 +302,6 @@ func (s *PatchConnectorAbortByIdSuite) TearDownSuite() {
 	s.Require().NoError(s.teardown())
 }
 
-func (s *PatchConnectorAbortByIdSuite) TestAbort() {
-	err := AbortPatch(context.Background(), s.objIds[0], "user1")
-	s.NoError(err)
-	p, err := FindPatchById(s.T().Context(), s.objIds[0])
-	s.Require().NoError(err)
-	s.Require().NotNil(p)
-	s.Equal(s.objIds[0], *p.Id)
-	abortedPatch, err := FindPatchById(s.T().Context(), s.objIds[0])
-	s.NoError(err)
-	s.Equal(evergreen.PatchVersionRequester, *abortedPatch.Requester)
-
-	err = AbortPatch(context.Background(), s.objIds[1], "user1")
-	s.NoError(err)
-
-	p, err = FindPatchById(s.T().Context(), s.objIds[1])
-
-	s.Error(err)
-	s.Nil(p)
-}
-
-func (s *PatchConnectorAbortByIdSuite) TestAbortFail() {
-	newId := mgobson.NewObjectId()
-	for _, i := range s.objIds {
-		s.NotEqual(newId, i)
-	}
-	err := AbortPatch(context.Background(), newId.Hex(), "user")
-	s.Error(err)
-}
-
 func (s *PatchConnectorAbortByIdSuite) TestAbortByPullRequest() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -576,4 +547,40 @@ func TestGetRawPatches(t *testing.T) {
 	assert.Equal(t, "myModule", raw.LocalModuleIncludes[0].Module)
 	assert.Equal(t, "config.yml", raw.LocalModuleIncludes[0].FileName)
 	assert.Equal(t, []byte("some yaml content"), raw.LocalModuleIncludes[0].FileContent)
+}
+
+func TestUpdatePatchModule(t *testing.T) {
+	require.NoError(t, db.ClearCollections(patch.Collection))
+	require.NoError(t, db.ClearGridCollections(patch.GridFSPrefix))
+
+	p := patch.Patch{
+		Id:      patch.NewId("aabbccddeeff001122334499"),
+		Project: "project",
+		Githash: "abc123",
+	}
+	require.NoError(t, p.Insert(t.Context()))
+
+	validDiff := "diff --git a/foo.txt b/foo.txt\n" +
+		"index 0000000..1111111 100644\n" +
+		"--- a/foo.txt\n" +
+		"+++ b/foo.txt\n" +
+		"@@ -1 +1 @@\n" +
+		"-hello\n" +
+		"+world\n"
+	require.NoError(t, UpdatePatchModule(t.Context(), p.Id.Hex(), "myModule", "def456", validDiff))
+
+	found, err := patch.FindOneId(t.Context(), p.Id.Hex())
+	require.NoError(t, err)
+	require.NotNil(t, found)
+	require.Len(t, found.Patches, 1)
+	assert.Equal(t, "myModule", found.Patches[0].ModuleName)
+	assert.Equal(t, "def456", found.Patches[0].Githash)
+	assert.NotEmpty(t, found.Patches[0].PatchSet.PatchFileId)
+
+	gridFile, err := db.GetGridFile(t.Context(), patch.GridFSPrefix, found.Patches[0].PatchSet.PatchFileId)
+	require.NoError(t, err)
+	defer gridFile.Close()
+	content, err := io.ReadAll(gridFile)
+	require.NoError(t, err)
+	assert.Equal(t, validDiff, string(content))
 }

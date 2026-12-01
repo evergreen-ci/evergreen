@@ -139,8 +139,8 @@ func findAllTasksByIds(ctx context.Context, taskIDs ...string) ([]task.Task, err
 	return tasks, nil
 }
 
+// TODO: Deprecate this function in favor of setTasksScheduled. Depends on DEVPROD-44506.
 func setManyTasksScheduled(ctx context.Context, url string, isActive bool, taskIDs ...string) ([]*restModel.APITask, error) {
-	usr := mustHaveUser(ctx)
 	tasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
 		return nil, err
@@ -150,17 +150,26 @@ func setManyTasksScheduled(ctx context.Context, url string, isActive bool, taskI
 			return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually scheduled.")
 		}
 	}
-	if err = model.SetActiveState(ctx, usr.Username(), isActive, tasks...); err != nil {
+	return setTasksScheduled(ctx, url, isActive, tasks)
+}
+
+func setTasksScheduled(ctx context.Context, url string, isActive bool, tasks []task.Task) ([]*restModel.APITask, error) {
+	usr := mustHaveUser(ctx)
+	if err := model.SetActiveState(ctx, usr.Username(), isActive, tasks...); err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
 
 	// Get the modified tasks back out of the db
-	tasks, err = findAllTasksByIds(ctx, taskIDs...)
+	taskIDs := make([]string, 0, len(tasks))
+	for _, t := range tasks {
+		taskIDs = append(taskIDs, t.Id)
+	}
+	updatedTasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
 		return nil, err
 	}
 	apiTasks := []*restModel.APITask{}
-	for _, t := range tasks {
+	for _, t := range updatedTasks {
 		apiTask := restModel.APITask{}
 		err = apiTask.BuildFromService(ctx, &t, &restModel.APITaskArgs{
 			LogURL: url,
@@ -269,7 +278,8 @@ func getTask(ctx context.Context, taskID string, execution *int, apiURL string) 
 }
 
 // Takes a version id and some filter criteria and returns the matching associated tasks grouped together by their build variant.
-func generateBuildVariants(ctx context.Context, versionId string, buildVariantOpts BuildVariantOptions, requester string, logURL string) ([]*GroupedBuildVariant, error) {
+func generateBuildVariants(ctx context.Context, v *model.Version, buildVariantOpts BuildVariantOptions, logURL string) ([]*GroupedBuildVariant, error) {
+	versionId := v.Id
 	var variantDisplayName = map[string]string{}
 	var tasksByVariant = map[string][]*restModel.APITask{}
 	defaultSort := []task.TasksSortOrder{
@@ -280,7 +290,7 @@ func generateBuildVariants(ctx context.Context, versionId string, buildVariantOp
 		buildVariantOpts.IncludeBaseTasks = utility.ToBoolPtr(true)
 	}
 	if utility.FromBoolPtr(buildVariantOpts.IncludeBaseTasks) {
-		baseVersion, err := model.FindBaseVersionForVersion(ctx, versionId)
+		baseVersion, err := v.FindBaseVersion(ctx, false)
 		if err != nil {
 			return nil, errors.Wrapf(err, "finding base version for version '%s'", versionId)
 		}
@@ -299,7 +309,7 @@ func generateBuildVariants(ctx context.Context, versionId string, buildVariantOp
 		Sorts:         defaultSort,
 		BaseVersionID: baseVersionID,
 		// If the version is mainline, include never-activated tasks regardless of the user's preference.
-		IncludeNeverActivatedTasks: includeNeverActivatedTasks || !evergreen.IsPatchRequester(requester),
+		IncludeNeverActivatedTasks: includeNeverActivatedTasks || !evergreen.IsPatchRequester(v.Requester),
 	}
 
 	tasks, _, err := task.GetTasksByVersion(ctx, versionId, opts)
@@ -378,7 +388,7 @@ func canRestartTask(ctx context.Context, t *task.Task) bool {
 	// It is possible to restart blocked display tasks. Later tasks in a display task could be blocked on
 	// earlier tasks in the display task, in which case restarting the entire display task may unblock them.
 	return (t.GetDisplayStatus() == evergreen.TaskStatusBlocked && t.DisplayOnly) ||
-		!utility.StringSliceContains(evergreen.TaskUncompletedStatuses, t.Status)
+		!slices.Contains(evergreen.TaskUncompletedStatuses, t.Status)
 }
 
 func canScheduleTask(ctx context.Context, t *task.Task) bool {
@@ -395,7 +405,7 @@ func canScheduleTask(ctx context.Context, t *task.Task) bool {
 func removeGeneralSubscriptions(usr *user.DBUser, subscriptions []event.Subscription) []string {
 	filteredSubscriptions := make([]string, 0, len(subscriptions))
 	for _, subscription := range subscriptions {
-		if !utility.StringSliceContains(usr.GeneralSubscriptionIDs(), subscription.ID) {
+		if !slices.Contains(usr.GeneralSubscriptionIDs(), subscription.ID) {
 			filteredSubscriptions = append(filteredSubscriptions, subscription.ID)
 		}
 	}
@@ -451,6 +461,9 @@ func savePublicKey(ctx context.Context, publicKeyInput PublicKeyInput) error {
 func verifyPublicKey(ctx context.Context, publicKey PublicKeyInput) error {
 	if publicKey.Name == "" {
 		return InputValidationError.Send(ctx, "public key name cannot be empty")
+	}
+	if strings.Contains(publicKey.Key, "${") {
+		return InputValidationError.Send(ctx, "public key must not contain expansion syntax (e.g. ${example})")
 	}
 	_, _, _, _, err := ssh.ParseAuthorizedKey([]byte(publicKey.Key))
 	if err != nil {
@@ -695,7 +708,7 @@ func groupProjects(ctx context.Context, projects []model.ProjectRef, onlyDefault
 // It returns an empty array if all is included as one of the entries
 func getValidTaskStatusesFilter(statuses []string) []string {
 	filteredStatuses := []string{}
-	if utility.StringSliceContains(statuses, evergreen.TaskAll) {
+	if slices.Contains(statuses, evergreen.TaskAll) {
 		return filteredStatuses
 	}
 	filteredStatuses = utility.StringSliceIntersection(evergreen.TaskStatuses, statuses)
@@ -737,6 +750,22 @@ func bbGetCreatedTicketsPointers(ctx context.Context, taskId string) ([]*thirdpa
 
 // getHostRequestOptions validates and transforms user-specified spawn host input
 func getHostRequestOptions(ctx context.Context, usr *user.DBUser, spawnHostInput *SpawnHostInput) (*restModel.HostRequestOptions, error) {
+	var t *task.Task
+	taskID := utility.FromStringPtr(spawnHostInput.TaskID)
+	if taskID != "" {
+		var err error
+		t, err = task.FindOneId(ctx, taskID)
+		if err != nil {
+			return nil, InternalServerError.Send(ctx, fmt.Sprintf("finding task '%s': %s", taskID, err.Error()), err)
+		}
+		if t == nil {
+			return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("task '%s' not found", taskID))
+		}
+		if err = checkProjectAccess(ctx, t.Project, ProjectPermissionTasks, AccessLevelView); err != nil {
+			return nil, err
+		}
+	}
+
 	if spawnHostInput.SavePublicKey {
 		if err := savePublicKey(ctx, *spawnHostInput.PublicKey); err != nil {
 			return nil, err
@@ -752,6 +781,7 @@ func getHostRequestOptions(ctx context.Context, usr *user.DBUser, spawnHostInput
 
 	options := &restModel.HostRequestOptions{
 		DistroID:             spawnHostInput.DistroID,
+		TaskID:               taskID,
 		Region:               spawnHostInput.Region,
 		KeyName:              spawnHostInput.PublicKey.Key,
 		IsVirtualWorkstation: spawnHostInput.IsVirtualWorkStation,
@@ -768,16 +798,6 @@ func getHostRequestOptions(ctx context.Context, usr *user.DBUser, spawnHostInput
 			DailyStartTime:   spawnHostInput.SleepSchedule.DailyStartTime,
 			DailyStopTime:    spawnHostInput.SleepSchedule.DailyStopTime,
 			TimeZone:         spawnHostInput.SleepSchedule.TimeZone,
-		}
-	}
-
-	// passing an empty string taskId is okay as long as a
-	// taskId is not required by other spawnHostInput parameters
-	var t *task.Task
-	if spawnHostInput.TaskID != nil && *spawnHostInput.TaskID != "" {
-		options.TaskID = *spawnHostInput.TaskID
-		if t, err = task.FindOneId(ctx, *spawnHostInput.TaskID); err != nil {
-			return nil, InternalServerError.Send(ctx, fmt.Sprintf("finding task '%s': %s", *spawnHostInput.TaskID, err.Error()))
 		}
 	}
 
@@ -967,11 +987,12 @@ func handleDistroOnSaveOperation(ctx context.Context, distroID string, onSave Di
 
 	switch onSave {
 	case DistroOnSaveOperationDecommission:
-		if err = host.DecommissionHostsWithDistroId(ctx, distroID); err != nil {
+		const decommissionReason = "hosts in the distro were decommissioned from the distro page"
+		if err = host.DecommissionHostsWithDistroId(ctx, distroID, decommissionReason); err != nil {
 			return noHostsUpdated, errors.Wrap(err, fmt.Sprintf("decommissioning hosts for distro '%s'", distroID))
 		}
 		for _, h := range hosts {
-			event.LogHostStatusChanged(ctx, h.Id, h.Status, evergreen.HostDecommissioned, userID, "distro page")
+			event.LogHostStatusChanged(ctx, h.Id, h.Status, evergreen.HostDecommissioned, userID, decommissionReason)
 		}
 	case DistroOnSaveOperationReprovision:
 		failed := []string{}
@@ -1317,7 +1338,7 @@ func getProjectPermissionLevel(projectPermission ProjectPermission, access Acces
 func isPatchAuthorForTask(ctx context.Context, obj *restModel.APITask) (bool, error) {
 	authUser := gimlet.GetUser(ctx)
 	patchID := utility.FromStringPtr(obj.Version)
-	if utility.StringSliceContains(evergreen.PatchRequesters, utility.FromStringPtr(obj.Requester)) {
+	if slices.Contains(evergreen.PatchRequesters, utility.FromStringPtr(obj.Requester)) {
 		p, err := loaders.GetPatch(ctx, patchID)
 		if err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("finding patch '%s': %s", patchID, err.Error()), err)
@@ -1550,8 +1571,10 @@ func getWaterfallFilterOptionsFromContext(ctx context.Context) model.WaterfallOp
 				OmitInactiveBuilds:   utility.FromBoolPtr(options.OmitInactiveBuilds),
 				Statuses:             utility.FilterSlice(options.Statuses, func(s string) bool { return s != "" }),
 				Tasks:                utility.FilterSlice(options.Tasks, func(s string) bool { return s != "" }),
+				TaskTags:             utility.FilterSlice(options.TaskTags, func(s string) bool { return s != "" }),
 				TaskCaseSensitive:    utility.FromBoolTPtr(options.TaskCaseSensitive),
 				Variants:             utility.FilterSlice(options.Variants, func(s string) bool { return s != "" }),
+				VariantTags:          utility.FilterSlice(options.VariantTags, func(s string) bool { return s != "" }),
 				VariantCaseSensitive: utility.FromBoolTPtr(options.TaskCaseSensitive),
 			}
 		}
@@ -1559,23 +1582,77 @@ func getWaterfallFilterOptionsFromContext(ctx context.Context) model.WaterfallOp
 	return model.WaterfallOptions{}
 }
 
-// setTestQuarantineState updates the quarantine state for testName on the
+// testQuarantineChange describes a requested change to a test's manual
+// quarantine state. existingJiraTicketsToLink and justification are optional.
+type testQuarantineChange struct {
+	taskID                    string
+	testName                  string
+	isManuallyQuarantined     bool
+	existingJiraTicketsToLink []string
+	justification             string
+}
+
+// setTestQuarantineState updates the quarantine state for the test on the
 // given task.
-func setTestQuarantineState(ctx context.Context, taskID, testName string, isManuallyQuarantined bool) (*restModel.APITest, error) {
-	t, err := task.FindOneId(ctx, taskID)
+func setTestQuarantineState(ctx context.Context, change testQuarantineChange) (*restModel.APITest, error) {
+	t, err := task.FindOneId(ctx, change.taskID)
 	if err != nil {
-		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching task '%s': %s", taskID, err.Error()))
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching task '%s': %s", change.taskID, err.Error()))
 	}
 	if t == nil {
-		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("task '%s' not found", taskID))
+		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("task '%s' not found", change.taskID))
 	}
 	if t.DisplayOnly {
 		return nil, InputValidationError.Send(ctx, "cannot modify test quarantine state on display tasks, select an execution task instead")
 	}
-	if err = data.SetTestQuarantined(ctx, t.Project, t.BuildVariant, t.DisplayName, testName, isManuallyQuarantined); err != nil {
-		return nil, InternalServerError.Send(ctx, fmt.Sprintf("setting quarantine state to '%t' for test '%s' on task '%s' on build variant '%s' on project '%s': %s", isManuallyQuarantined, testName, taskID, t.BuildVariant, t.Project, err.Error()))
+	if change.isManuallyQuarantined {
+		if err = validateQuarantineJiraTickets(ctx, t.Project, change.existingJiraTicketsToLink); err != nil {
+			return nil, err
+		}
 	}
-	return buildQuarantineMutationResponse(ctx, t, testName, isManuallyQuarantined)
+	displayTaskName, err := t.GetDisplayTaskName(ctx)
+	if err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching display task name for task '%s': %s", change.taskID, err.Error()))
+	}
+	metadata := newTaskQuarantineMetadata(ctx, t)
+	metadata.ExistingJiraTicketsToLink = thirdparty.NormalizeJiraTicketKeys(change.existingJiraTicketsToLink)
+	metadata.Justification = strings.TrimSpace(change.justification)
+	if err = data.SetTestQuarantined(ctx, t.Project, t.BuildVariant, t.DisplayName, displayTaskName, change.testName, change.isManuallyQuarantined, metadata); err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("setting quarantine state to '%t' for test '%s' on task '%s' on build variant '%s' on project '%s': %s", change.isManuallyQuarantined, change.testName, change.taskID, t.BuildVariant, t.Project, err.Error()))
+	}
+	return buildQuarantineMutationResponse(ctx, t, change.testName, change.isManuallyQuarantined)
+}
+
+// validateQuarantineJiraTickets checks that each ticket is a well-formed Jira
+// key and that at least one ticket is given if the project requires it. This
+// only validates the form, not that it actually exists in Jira.
+func validateQuarantineJiraTickets(ctx context.Context, projectID string, existingJiraTicketsToLink []string) error {
+	for _, ticket := range existingJiraTicketsToLink {
+		if !thirdparty.IsValidJiraTicketKey(thirdparty.NormalizeJiraTicketKey(ticket)) {
+			return InputValidationError.Send(ctx, fmt.Sprintf("'%s' is not a valid Jira ticket key, expected a key like 'BF-123'", ticket))
+		}
+	}
+	if len(existingJiraTicketsToLink) > 0 {
+		return nil
+	}
+	pRef, err := model.FindMergedProjectRef(ctx, projectID, "", false)
+	if err != nil {
+		return InternalServerError.Send(ctx, fmt.Sprintf("fetching project '%s': %s", projectID, err.Error()))
+	}
+	if pRef == nil {
+		return ResourceNotFound.Send(ctx, fmt.Sprintf("project '%s' not found", projectID))
+	}
+	if pRef.IsTestSelectionQuarantineJiraTicketsRequired() {
+		return InputValidationError.Send(ctx, fmt.Sprintf("project '%s' requires at least one Jira ticket to quarantine a test", pRef.Identifier))
+	}
+	return nil
+}
+
+// newTaskQuarantineMetadata returns the quarantine metadata for a change the
+// current user initiated from task t.
+func newTaskQuarantineMetadata(ctx context.Context, t *task.Task) data.QuarantineMetadata {
+	uiBaseURL := evergreen.GetEnvironment().Settings().Ui.UIv2Url
+	return data.NewTaskQuarantineMetadata(t, mustHaveUser(ctx).Username(), uiBaseURL)
 }
 
 // setTaskQuarantineState quarantines (or unquarantines) every known test of
@@ -1591,7 +1668,11 @@ func setTaskQuarantineState(ctx context.Context, taskID string, isManuallyQuaran
 	if t.DisplayOnly {
 		return nil, InputValidationError.Send(ctx, fmt.Sprintf("cannot modify quarantine state on display task '%s', select an execution task instead", taskID))
 	}
-	if err = data.SetTaskQuarantined(ctx, t.Project, t.BuildVariant, t.DisplayName, isManuallyQuarantined); err != nil {
+	displayTaskName, err := t.GetDisplayTaskName(ctx)
+	if err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching display task name for task '%s': %s", taskID, err.Error()))
+	}
+	if err = data.SetTaskQuarantined(ctx, t.Project, t.BuildVariant, t.DisplayName, displayTaskName, isManuallyQuarantined, newTaskQuarantineMetadata(ctx, t)); err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("setting quarantine state to '%t' for task '%s' on build variant '%s' on project '%s': %s", isManuallyQuarantined, taskID, t.BuildVariant, t.Project, err.Error()))
 	}
 	usr := mustHaveUser(ctx)
@@ -1617,10 +1698,11 @@ func setVariantQuarantineState(ctx context.Context, projectIdentifier, buildVari
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching project '%s': %s", projectIdentifier, err.Error()))
 	}
-	if err = data.SetVariantQuarantined(ctx, projectID, buildVariant, isManuallyQuarantined); err != nil {
+	usr := mustHaveUser(ctx)
+	metadata := data.QuarantineMetadata{InitiatedBy: usr.Username()}
+	if err = data.SetVariantQuarantined(ctx, projectID, buildVariant, isManuallyQuarantined, metadata); err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("setting quarantine state to '%t' for build variant '%s' on project '%s': %s", isManuallyQuarantined, buildVariant, projectIdentifier, err.Error()))
 	}
-	usr := mustHaveUser(ctx)
 	grip.Info(ctx, message.Fields{
 		"message":                 "build variant quarantine state changed",
 		"user":                    usr.Username(),
@@ -1670,7 +1752,7 @@ func buildQuarantineMutationResponse(ctx context.Context, t *task.Task, testName
 	apiTest := &restModel.APITest{}
 	settings := evergreen.GetEnvironment().Settings()
 	apiTestArgs := &restModel.APITestArgs{
-		EvergreenBaseURL: settings.Api.URL,
+		EvergreenBaseURL: settings.Ui.LogUrl,
 		ParsleyLogURL:    settings.Ui.ParsleyUrl,
 	}
 	if err = apiTest.BuildFromService(tr.TaskID, nil); err != nil {
@@ -1737,4 +1819,27 @@ func requiresDBRead(ctx context.Context, availableFields []string) bool {
 		}
 	}
 	return false
+}
+
+// getTasksByVersionOptions converts task filter options into the query options for fetching a version's tasks.
+func getTasksByVersionOptions(ctx context.Context, v *model.Version, f TaskFilterOptions) (task.GetTasksByVersionOptions, error) {
+	opts := task.GetTasksByVersionOptions{
+		Statuses:       getValidTaskStatusesFilter(f.Statuses),
+		BaseStatuses:   getValidTaskStatusesFilter(f.BaseStatuses),
+		Variants:       []string{utility.FromStringPtr(f.Variant)},
+		TaskNames:      []string{utility.FromStringPtr(f.TaskName)},
+		TaskTags:       f.TaskTags,
+		VariantTags:    f.VariantTags,
+		ExcludeTaskIDs: f.ExcludeTaskIds,
+		// If the version is mainline, include never-activated tasks regardless of the user's preference.
+		IncludeNeverActivatedTasks: utility.FromBoolPtr(f.IncludeNeverActivatedTasks) || !evergreen.IsPatchRequester(v.Requester),
+	}
+	baseVersion, err := v.FindBaseVersion(ctx, false)
+	if err != nil {
+		return task.GetTasksByVersionOptions{}, InternalServerError.Send(ctx, fmt.Sprintf("finding base version for version '%s': %s", v.Id, err.Error()))
+	}
+	if baseVersion != nil {
+		opts.BaseVersionID = baseVersion.Id
+	}
+	return opts, nil
 }

@@ -3,6 +3,7 @@ package evergreen
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -387,6 +388,10 @@ const (
 	// HighExecTimeoutThreshold is the exec timeout duration above which a task
 	// has an unusually long timeout and warrants alerting.
 	HighExecTimeoutThreshold = 72 * time.Hour
+
+	// MaxVirtualTaskBatchSize is the maximum number of virtual tasks that can be
+	// prepared or push-completed in a single request.
+	MaxVirtualTaskBatchSize = 100
 )
 
 var TestFailureStatuses = []string{
@@ -449,7 +454,7 @@ var TaskUnstartedStatuses = []string{
 }
 
 func IsUnstartedTaskStatus(status string) bool {
-	return utility.StringSliceContains(TaskUnstartedStatuses, status)
+	return slices.Contains(TaskUnstartedStatuses, status)
 }
 
 func IsFinishedTaskStatus(status string) bool {
@@ -462,7 +467,7 @@ func IsFinishedTaskStatus(status string) bool {
 }
 
 func IsFailedTaskStatus(status string) bool {
-	return utility.StringSliceContains(TaskFailureStatuses, status)
+	return slices.Contains(TaskFailureStatuses, status)
 }
 
 func IsValidTaskEndStatus(status string) bool {
@@ -627,6 +632,7 @@ const (
 	VersionAdjustedS3LogPutCostOtelAttribute     = "evergreen.version.s3_cost.adjusted_log_put_cost"
 	VersionOnDemandS3LogStorageCostOtelAttribute = "evergreen.version.s3_cost.on_demand_log_storage_cost"
 	VersionAdjustedS3LogStorageCostOtelAttribute = "evergreen.version.s3_cost.adjusted_log_storage_cost"
+	VersionAdjustedEngFlowCostOtelAttribute      = "evergreen.version.engflow_cost.adjusted_cost"
 
 	// patch otel attributes
 	PatchIsReconfiguredOtelAttribute = "evergreen.patch.is_reconfigured"
@@ -655,6 +661,8 @@ const (
 	GraphQLAIAgentOtelAttribute    = "evergreen.graphql.ai_agent"
 	AggregationNameOtelAttribute   = "db.aggregationName"
 
+	GraphQLDeprecatedFieldsOtelAttribute = "evergreen.graphql.deprecated_fields"
+
 	// HTTP request otel attributes.
 	HTTPClientAuthOtelAttribute  = "evergreen.http.client_auth"
 	HTTPCLIVersionOtelAttribute  = "evergreen.http.cli_version"
@@ -668,6 +676,9 @@ const (
 	ArtifactPresignDurationSecondsOtelAttribute = "evergreen.artifact.presign.duration_seconds"
 	ArtifactPresignCredsSourceOtelAttribute     = "evergreen.artifact.presign.creds_source"
 	ArtifactSignStatusCodeOtelAttribute         = "evergreen.artifact.sign.status_code"
+	ArtifactPresignRequestedModeOtelAttribute   = "evergreen.artifact.presign.requested_mode"
+	ArtifactPresignModeOtelAttribute            = "evergreen.artifact.presign.mode"
+	ArtifactPresignFallbackReasonOtelAttribute  = "evergreen.artifact.presign.fallback_reason"
 )
 
 const (
@@ -822,6 +833,10 @@ const (
 	DebugRequester              = "debug_request"        // for debug spawn hosts
 )
 
+// ProjectTriggerLevelPush is the trigger type of versions created by push level
+// project triggers.
+const ProjectTriggerLevelPush = "push"
+
 // Constants related to requester types.
 
 var (
@@ -849,7 +864,7 @@ type UserRequester string
 
 // Validate checks that the user-facing requester type is valid.
 func (r UserRequester) Validate() error {
-	if !utility.StringSliceContains(AllRequesterTypes, UserRequesterToInternalRequester(r)) {
+	if !slices.Contains(AllRequesterTypes, UserRequesterToInternalRequester(r)) {
 		return errors.Errorf("invalid user requester '%s'", r)
 	}
 	return nil
@@ -1235,7 +1250,7 @@ func FindEvergreenHome() string {
 
 // IsSystemActivator returns true when the task activator is Evergreen.
 func IsSystemActivator(caller string) bool {
-	return utility.StringSliceContains(SystemActivators, caller)
+	return slices.Contains(SystemActivators, caller)
 }
 
 // IsTimeBasedActivator returns true when the task activator is an automatic
@@ -1595,8 +1610,12 @@ var validKeyTypes = []string{
 
 var sensitiveCollections = []string{"events"}
 
-// ValidateSSHKey errors if the given key does not start with one of the allowed prefixes.
+// ValidateSSHKey errors if the given key does not start with one of the allowed
+// prefixes or if it contains expansion syntax.
 func ValidateSSHKey(key string) error {
+	if strings.Contains(key, "${") {
+		return errors.New("public key must not contain expansion syntax (e.g. ${example})")
+	}
 	for _, prefix := range validKeyTypes {
 		if strings.HasPrefix(key, prefix) {
 			return nil

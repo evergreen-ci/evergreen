@@ -118,6 +118,16 @@ task failed by activating previous commits as needed.
 Admins can enable Stepback Bisection which recursively divides the commits
 in half to reduce the tasks taken from O(n) to O(logn).
 
+#### Stepback Push Triggers
+
+By default, stepback only activates tasks in versions with the same requester as the failing task, so stepback on a
+mainline version skips versions created by [push level triggers](#project-triggers), such as versions for module
+commits.
+
+Admins can optionally enable Stepback Push Triggers so that stepback on mainline and push level trigger versions
+steps back through both kinds of versions, which lets it find failures caused by a module commit. When it's on,
+versions created by task and build level triggers are still skipped.
+
 #### Virtual Tasks
 
 Project admins can enable virtual tasks to allow tasks in the project to be defined as
@@ -151,6 +161,24 @@ created and activated for commits that were not originally part of the tracked b
 this, use squash merges or other strategies that do not rewrite the commit history
 of the tracked branch.
 
+### Task Ownership Settings
+
+Project admins can require that tasks added by
+[`generate.tasks`](Project-Commands#generatetasks) carry at least one tag that
+has a matching prefix. The tag must be on the task itself; build variant tags do
+not count.
+
+In the task ownership settings, admins can configure:
+
+- **Generated task validation prefix**: the prefix that generated tasks must
+  have on at least one of its tags.
+- **Track generated task tag validation**: Tracks generated tasks
+  that fail tag validation. Failing tasks are reported to Honeycomb under the
+  [`generate_tasks_tag_validation_failures` span](Task_Traces#tag-validation-tracking);
+  task generation is not affected.
+- **Block generated tasks on tag validation**: Fails the `generate.tasks`
+  command and generates no tasks if any generated task fails tag validation.
+
 ### Access and Admin Settings
 
 To set a Project Administrator edit the
@@ -170,18 +198,32 @@ users basic access to this project.
 Admins can store project variables that can be referenced in the config
 file via an expansion.
 
+Project variables have three tiers, which differ in who can see the value
+and which tasks receive it:
+
+| Tier       | Visibility                                         | Delivered to                                                                                                                     | Typical uses                                                                                                                                |
+| ---------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public     | Visible to anyone who can view the project         | Every task, including patches and PRs                                                                                            | Non-sensitive configuration, feature flags, URLs                                                                                            |
+| Private    | Redacted from the UI, API responses, and task logs | Every task, including patches and PRs from non-admin users                                                                       | Values that should not appear in logs or the UI but are safe to expose to any patch, such as internal identifiers or low-sensitivity tokens |
+| Admin only | Redacted like private variables                    | Only tasks from mainline commits, periodic builds, or trigger versions, or CLI patches authored and activated by a project admin | Values that should be limited to trusted builds, such as release signing credentials or cloud credentials                                   |
+
+Note that the private tier controls _display_: it hides the value from
+logs, the UI, and API responses, but the plaintext value is still delivered
+in full to the task environment of any patch on the project. The admin-only
+tier is the one that changes which tasks receive the value.
+
 Options:
 
 - Checking **private** makes the variable redacted so the value won't be
-  visible on the projects page or by API routes. Note that private
+  visible on the projects page or by API routes. Private variables will
+  also be redacted from task logs, and after saving them, private
+  variables cannot be retrieved. Note that private
   variables may still be accessible on [debug spawn hosts](../Hosts/Debug-Spawn-Hosts.md) by users,
   since these hosts run tasks on behalf of the user, which requires fetching expansions as part of that
   process. For values that must not be accessible even on debug hosts, use **admin only** instead, as these will be restricted even on debug spawn hosts.
-  Additionally, private variables will be redacted from task logs. After
-  saving them, private variables cannot be retrieved.
 - Checking **admin only** restricts the variable so it is only available
   to tasks in mainline commits, periodic builds, or trigger versions, or
-  to tasks activated by a project admin.
+  to tasks in CLI patches authored and activated by a project admin.
 
 Project variables have some limitations:
 
@@ -199,8 +241,13 @@ Project variables have some limitations:
 
 Admin-only variables are injected into a task's environment only when the task
 belongs to a mainline commit, periodic build, or trigger version, or when the
-task was activated by a user with project admin permissions. Patches and PRs
-activated by non-admin users will not have access to these variables.
+task is in a CLI patch that was both authored and activated by a user with
+project admin permissions. A patch authored by a non-admin never receives
+admin-only variables, even if a project admin schedules or restarts its tasks.
+
+Tasks from GitHub pull requests and the merge queue never receive admin-only
+variables, regardless of who activates or restarts them, because they run
+configuration from the contributor's commit.
 
 ### Aliases
 
@@ -278,6 +325,7 @@ to be defined in the "Patch Trigger Aliases" section.
 For security reasons, commits by users outside of your organization will
 not automatically be run. A patch will still be created and must be
 manually authorized to run by a logged-in user.
+Any user with the project's "Submit and edit patches" permission can authorize another user's pending GitHub PR patch, allowing work to continue when the original author cannot authorize it.
 
 #### Label-Based PR Testing
 
@@ -449,7 +497,8 @@ Options:
   - Push level triggers do not require any upstream build or task to run, but instead trigger a downstream version once
     a commit is pushed to the upstream project. This is helpful if the upstream project doesn't regularly run or create commit tasks.
   - For push level triggers, if the upstream project is a module of the downstream project's YAML,
-    the manifest of the downstream version will use the commit hash of the upstream project's commit.
+    the manifest of the downstream version will use the commit hash of the upstream project's commit. All other modules
+    keep the revisions from the previous version's manifest.
 - **Status**: Specify which status of the upstream build or task should trigger a downstream version.
   (Only applicable to build and task level triggers.)
 - **Date cutoff**: Do not trigger a downstream build if a user manually
@@ -675,6 +724,111 @@ worker pools were tasks execute. As a result much of the available
 configuration that controls how tasks execute occurs at the distro
 level. For more information about available distro choices see [Guidelines around Evergreen distros](https://wiki.corp.mongodb.com/x/CZ7yBg)
 
+### Distros managed by IaC
+
+Distro configuration can be managed as code instead of through the UI. Each
+distro is either **IaC-managed** or **unmanaged**. IaC-managed distros are
+defined in an internal repository maintained by the DEVPROD Build team.
+
+|                      | IaC-managed                                             | Unmanaged                                           |
+| -------------------- | ------------------------------------------------------- | --------------------------------------------------- |
+| Source of truth      | The Build team's distro configuration                   | The Evergreen UI                                    |
+| Changing settings    | File a DEVPROD ticket for the Build team                | Edit the distro in the UI, or file a DEVPROD ticket |
+| UI edits             | Reverted at the next sync                               | Kept                                                |
+| If deleted in the UI | Recreated at the next sync                              | Gone                                                |
+| History and review   | Every change is reviewed and recorded by the Build team | UI audit log only                                   |
+
+**If you edit an IaC-managed distro in the UI, your change will be reverted.**
+Edits aren't rejected, so they can appear to work until the next sync, which
+runs whenever the Build team's configuration changes. When a distro is
+IaC-managed, Evergreen shows a warning in the save modal. To change one, file a
+DEVPROD ticket for the Build team instead.
+
+Two cases work differently:
+
+- **Host allocator settings:** UI edits to these are kept. Evergreen's current
+  values are kept unless the Build team changes that field.
+- **Regions:** an IaC-managed distro has one set of settings, taken from
+  `us-east-1`. Every region gets the `us-east-1` settings (excluding AMIs), and
+  per-region differences made in the UI are overwritten.
+
+#### What this means for you
+
+- **Using a distro in a project:** nothing changes. `run_on`, aliases and task
+  configuration work the same for both kinds.
+- **Needing a change to a distro:** file a DEVPROD ticket for the Build team.
+  Say which distro and which settings need to change.
+- **Creating a distro:** a distro created in the UI is picked up within a
+  weekday, as unmanaged unless "Mark distro as managed by IaC" is ticked.
+- **Turning IaC management on or off:** tick "Mark distro as managed by IaC"
+  in the UI to opt in; the distro is adopted with its current UI settings. To
+  opt out, file a ticket. Unticking it in the UI doesn't stick, because the next
+  sync turns it back on. Turning it off also deletes the distro's `-compliant`
+  copy, if it has one.
+- **Deleting a distro:** file a ticket. Deleting an IaC-managed distro in the
+  UI doesn't work, because it's recreated at the next sync. Deleting a distro
+  also deletes its `-compliant` copy.
+- **AMI updates:** new AMIs are deployed automatically to every distro for the
+  image, IaC-managed or not.
+
+The REST API exposes `is_iac_managed` and GraphQL exposes `isIaCManaged` on each
+distro, so you can check whether a distro is IaC-managed.
+
+#### Managed fields
+
+IaC management covers most distro settings, including the provider settings,
+AMIs, instance types, setup scripts, bootstrap settings and expansions.
+
+The main exception is `host_allocator_settings`. Changes made to these in the UI
+are kept, unless the Build team changes the same field. A few other fields, such
+as `planner_settings`, `icecream_settings` and `task_host_overrides`, aren't
+managed either, so they keep whatever is set in the UI.
+
+#### Private-subnet (`-compliant`) distros
+
+Some IaC-managed distros have a parallel copy named `<distro>-compliant`, for
+example `ubuntu2204-small-compliant`. Hosts for these distros launch in private
+subnets without public IPv4 addresses. The original distro is unchanged, so
+nothing moves until you switch your workflow's `run_on` to the copy.
+
+A copy follows its original: AMI deploys, setup scripts, instance type and
+deletion all carry over. These settings differ:
+
+| Setting                 | On the copy                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------------- |
+| Regions                 | `us-east-1` only, because the private subnets only exist there                                            |
+| Networking              | A private subnet, chosen per distro. No public IPv4, no Elastic IPs, and no VPC subnet prefix             |
+| Aliases                 | None. Tasks that run on the original through an alias don't run on the copy, so name the copy in `run_on` |
+| Spawn hosts             | Not supported yet                                                                                         |
+| IaC management          | Always IaC-managed                                                                                        |
+| Host allocator settings | Start as the original's, with `minimum_hosts` set to 0 (see below)                                        |
+
+How copies work:
+
+- **Getting a copy:** a distro gets a copy once it's IaC-managed and its family
+  is in the rollout. You can't opt a distro out. Static-host distros (macOS,
+  POWER, zSeries) never get copies, and neither do distros in another AWS
+  account or with a provider other than `ec2-fleet` or `ec2-ondemand`.
+- **Host allocator settings:** a new copy keeps no idle hosts, so it doesn't use
+  private-subnet capacity before workflows switch to it. After it's created, it
+  keeps its own UI values, so it can be tuned separately in the UI. A change the
+  Build team makes to the original's host allocator settings applies to the copy
+  as well, except for `minimum_hosts`. To set a copy's `minimum_hosts`, use the
+  UI.
+- **Turning IaC management off on the original** deletes its copy.
+- **Deleting the original** deletes the copy first, then the original. If an
+  unmanaged original is deleted in the UI, its copy is deleted automatically.
+- **Other edits:** apart from host allocator settings, don't edit a copy in the
+  UI. It is generated from its original and IaC-managed, so UI edits are
+  reverted. To change it, change the original.
+- **Names ending in `-compliant` are reserved.** Don't create a distro with
+  that suffix in the UI.
+
+Limitation: tasks that create hosts with `host.create` can't use a copy yet,
+because that command always requests a public IPv4 address.
+
+Questions: #ask-devprod.
+
 ### Scheduler Options
 
 The process of scheduling tasks contains a number of distinct phases
@@ -699,6 +853,8 @@ that all execute independently:
      For most workloads, privileging patches over mainline builds
      will improve the throughput of your team to complete requests,
      if patch builds are a prerequisite to committing.
+   - _Git Tag Factor_ how much to weight tasks from versions triggered
+     by a git tag over other versions.
    - _Time in Queue_ how much to weight tasks that have been waiting
      for a long period of time over tasks that have entered the queue
      more recently. This factor privileges older patches and newer
@@ -738,9 +894,7 @@ To enable this feature, the "version control" flag must be enabled on the projec
 Once toggled, the settings specified [below](#available-fields) may be defined in YAML, rather than in the project or repo settings page.
 
 Version-controlled configuration may be defined in the main YAML file or in [included files](Project-Configuration-Files#include).
-Alias lists defined across multiple files are combined in include order, with the main config file's entries first. Settings
-structs (`task_annotation_settings`, `build_baron_settings`, `workstation_config`) may only be defined in one file; defining
-them in multiple files is a validation error.
+Alias lists defined across multiple files are combined in include order, with the main config file's entries first.
 
 ### Hierarchical Inheritance
 
@@ -787,9 +941,10 @@ patch_aliases:
 ### Merge Queue Aliases
 
 These apply to the [GitHub merge queue integration](../Project-Configuration/Merge-Queue).
+The legacy `commit_queue_aliases` key is still accepted.
 
 ```yaml
-commit_queue_aliases:
+merge_queue_aliases:
   - variant: "^ubuntu1604$"
     task: "^smoke-test$"
 ```
@@ -839,43 +994,6 @@ definition](#scheduling-settings)
 deactivate_previous: true
 ```
 
-### Virtual Workstation Commands
-
-[View setting
-definition](#virtual-workstation-commands)
-
-```yaml
-git_clone: true
-setup_commands:
-  - command: "./run-test.sh"
-    directory: "/etc"
-```
-
-### Ticket Creation
-
-[View setting
-definition](#ticket-creation)
-
-```yaml
-build_baron_settings: # This name is a holdover from legacy naming.
-  ticket_create_project: EVG
-  ticket_search_projects:
-    - SERVER
-    - EVG
-```
-
-### Task Annotation Settings
-
-[View setting
-definition](#task-annotation-settings)
-
-```yaml
-task_annotation_settings:
-  web_hook:
-    endpoint: "/api/route"
-    secret: ""
-```
-
 ## Test Selection Settings
 
 Test selection is a feature to help projects reduce testing that provides low signal. For example, if you submit a patch
@@ -898,6 +1016,8 @@ The "Task-Level Test Selection" setting controls which tasks run test selection 
 The task-level setting only has an effect when project-level test selection is enabled. Git tags, periodic builds,
 triggered versions, and other non-patch versions do not run the
 [test selection command](Project-Commands#test_selectionget).
+
+The "Require Jira Tickets When Quarantining Tests" setting (off by default) requires users to link at least one existing Jira ticket when manually quarantining a test from the task page.
 
 ## GitHub App Settings
 

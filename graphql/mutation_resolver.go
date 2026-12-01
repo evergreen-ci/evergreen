@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -96,16 +97,9 @@ func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, taskID strin
 		return false, err
 	}
 	usr := mustHaveUser(ctx)
-	issue := restModel.APIIssueLinkToService(apiIssue)
-	if isIssue {
-		if err := task.MoveIssueToSuspectedIssue(ctx, taskID, execution, *issue, usr.Username()); err != nil {
-			return false, InternalServerError.Send(ctx, fmt.Sprintf("moving issue to suspected issues: %s", err.Error()))
-		}
-		return true, nil
-	}
-
-	if err := task.MoveSuspectedIssueToIssue(ctx, taskID, execution, *issue, usr.Username()); err != nil {
-		return false, InternalServerError.Send(ctx, fmt.Sprintf("moving suspected issue to issues: %s", err.Error()))
+	issueKey := utility.FromStringPtr(apiIssue.IssueKey)
+	if err := task.MoveAnnotationIssueByKey(ctx, taskID, execution, issueKey, isIssue, usr.Username()); err != nil {
+		return false, InternalServerError.Send(ctx, fmt.Sprintf("moving annotation issue: %s", err.Error()))
 	}
 	return true, nil
 }
@@ -906,7 +900,7 @@ func (r *mutationResolver) SpawnHost(ctx context.Context, spawnHostInput *SpawnH
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting Evergreen configuration: %s", err.Error()))
 	}
 	availableRegions := d.GetRegionsList(ctx, settings.Providers.AWS.AllowedRegions)
-	if !utility.StringSliceContains(availableRegions, options.Region) {
+	if !slices.Contains(availableRegions, options.Region) {
 		return nil, InputValidationError.Send(ctx, fmt.Sprintf("distro '%s' only supports spawn hosts in the following regions: %s", options.DistroID, strings.Join(availableRegions, ", ")))
 	}
 
@@ -1131,7 +1125,8 @@ func (r *mutationResolver) AbortTask(ctx context.Context, taskID string) (*restM
 	if t == nil {
 		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("task '%s' not found", taskID))
 	}
-	apiTask, err := getAPITaskFromTask(ctx, r.sc.GetURL(), *t)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	apiTask, err := getAPITaskFromTask(ctx, logURL, *t)
 	return apiTask, err
 }
 
@@ -1148,13 +1143,17 @@ func (r *mutationResolver) OverrideTaskDependencies(ctx context.Context, taskID 
 	if err = t.SetOverrideDependencies(ctx, currentUser.Username()); err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("overriding dependencies for task '%s': %s", taskID, err.Error()))
 	}
-	return getAPITaskFromTask(ctx, r.sc.GetURL(), *t)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	return getAPITaskFromTask(ctx, logURL, *t)
 }
 
 // RestartTask is the resolver for the restartTask field.
-func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, failedOnly bool) (*restModel.APITask, error) {
+func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, failedOnly bool, executionTaskIds []string) (*restModel.APITask, error) {
 	usr := mustHaveUser(ctx)
 	username := usr.Username()
+	if failedOnly && len(executionTaskIds) > 0 {
+		return nil, InputValidationError.Send(ctx, "cannot restart only failed execution tasks and a specific set of execution tasks at the same time")
+	}
 	t, err := task.FindOneId(ctx, taskID)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching task '%s': %s", taskID, err.Error()))
@@ -1165,7 +1164,15 @@ func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, faile
 	if evergreen.IsGithubMergeQueueRequester(t.Requester) {
 		return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually restarted.")
 	}
-	if err := model.ResetTaskOrDisplayTask(ctx, evergreen.GetEnvironment().Settings(), t, username, evergreen.UIPackage, failedOnly, nil); err != nil {
+	if err := model.ValidateExecutionTasksToRestart(t, executionTaskIds); err != nil {
+		return nil, InputValidationError.Send(ctx, err.Error())
+	}
+	if err := model.ResetTaskOrDisplayTask(ctx, evergreen.GetEnvironment().Settings(), t, model.ResetTaskOptions{
+		User:             username,
+		Origin:           evergreen.UIPackage,
+		FailedOnly:       failedOnly,
+		ExecutionTaskIDs: executionTaskIds,
+	}); err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("restarting task '%s': %s", taskID, err.Error()))
 	}
 	t, err = task.FindByIdExecution(ctx, taskID, nil)
@@ -1175,7 +1182,8 @@ func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, faile
 	if t == nil {
 		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("task '%s' not found", taskID))
 	}
-	apiTask, err := getAPITaskFromTask(ctx, r.sc.GetURL(), *t)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	apiTask, err := getAPITaskFromTask(ctx, logURL, *t)
 	return apiTask, err
 }
 
@@ -1194,8 +1202,9 @@ func (r *mutationResolver) ScheduleTasks(ctx context.Context, versionID string, 
 		return nil, err
 	}
 
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
 	scheduledTasks := []*restModel.APITask{}
-	scheduled, err := setManyTasksScheduled(ctx, r.sc.GetURL(), true, taskIds...)
+	scheduled, err := setManyTasksScheduled(ctx, logURL, true, taskIds...)
 	if err != nil {
 		return scheduledTasks, InternalServerError.Send(ctx, fmt.Sprintf("scheduling tasks: %s", err.Error()))
 	}
@@ -1205,14 +1214,16 @@ func (r *mutationResolver) ScheduleTasks(ctx context.Context, versionID string, 
 
 // SetTaskPriority is the resolver for the setTaskPriority field.
 func (r *mutationResolver) SetTaskPriority(ctx context.Context, taskID string, priority int) (*restModel.APITask, error) {
-	return setSingleTaskPriority(ctx, r.sc.GetURL(), taskID, priority)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	return setSingleTaskPriority(ctx, logURL, taskID, priority)
 }
 
 // SetTaskPriorities is the resolver for the setTaskPriorities field.
 func (r *mutationResolver) SetTaskPriorities(ctx context.Context, taskPriorities []*TaskPriority) ([]*restModel.APITask, error) {
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
 	tasks := []*restModel.APITask{}
 	for _, t := range taskPriorities {
-		tsk, err := setSingleTaskPriority(ctx, r.sc.GetURL(), t.TaskID, t.Priority)
+		tsk, err := setSingleTaskPriority(ctx, logURL, t.TaskID, t.Priority)
 		if err != nil {
 			return nil, err
 		}
@@ -1223,7 +1234,8 @@ func (r *mutationResolver) SetTaskPriorities(ctx context.Context, taskPriorities
 
 // UnscheduleTask is the resolver for the unscheduleTask field.
 func (r *mutationResolver) UnscheduleTask(ctx context.Context, taskID string) (*restModel.APITask, error) {
-	scheduled, err := setManyTasksScheduled(ctx, r.sc.GetURL(), false, taskID)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	scheduled, err := setManyTasksScheduled(ctx, logURL, false, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -1235,12 +1247,22 @@ func (r *mutationResolver) UnscheduleTask(ctx context.Context, taskID string) (*
 
 // QuarantineTest is the resolver for the quarantineTest field.
 func (r *mutationResolver) QuarantineTest(ctx context.Context, opts QuarantineTestInput) (*restModel.APITest, error) {
-	return setTestQuarantineState(ctx, opts.TaskID, opts.TestName, true)
+	return setTestQuarantineState(ctx, testQuarantineChange{
+		taskID:                    opts.TaskID,
+		testName:                  opts.TestName,
+		isManuallyQuarantined:     true,
+		existingJiraTicketsToLink: opts.ExistingJiraTicketsToLink,
+		justification:             utility.FromStringPtr(opts.Justification),
+	})
 }
 
 // UnquarantineTest is the resolver for the unquarantineTest field.
 func (r *mutationResolver) UnquarantineTest(ctx context.Context, opts UnquarantineTestInput) (*restModel.APITest, error) {
-	return setTestQuarantineState(ctx, opts.TaskID, opts.TestName, false)
+	return setTestQuarantineState(ctx, testQuarantineChange{
+		taskID:                opts.TaskID,
+		testName:              opts.TestName,
+		isManuallyQuarantined: false,
+	})
 }
 
 // QuarantineTask is the resolver for the quarantineTask field.
@@ -1577,7 +1599,8 @@ func (r *mutationResolver) ScheduleUndispatchedBaseTasks(ctx context.Context, ve
 	for taskId := range tasksToSchedule {
 		taskIDs = append(taskIDs, taskId)
 	}
-	scheduled, err := setManyTasksScheduled(ctx, r.sc.GetURL(), true, taskIDs...)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	scheduled, err := setManyTasksScheduled(ctx, logURL, true, taskIDs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1588,6 +1611,24 @@ func (r *mutationResolver) ScheduleUndispatchedBaseTasks(ctx context.Context, ve
 	})
 
 	return scheduledTasks, nil
+}
+
+// ScheduleTasksByIds is the resolver for the scheduleTasksByIds field.
+func (r *mutationResolver) ScheduleTasksByIds(ctx context.Context, taskIds []string) (*BulkTaskOperationResult, error) {
+	selectedTasks, err := resolveTasksByIDs(ctx, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	return scheduleSelectedTasks(ctx, selectedTasks)
+}
+
+// ScheduleTasksByFilter is the resolver for the scheduleTasksByFilter field.
+func (r *mutationResolver) ScheduleTasksByFilter(ctx context.Context, versionID string, filter TaskFilterOptions) (*BulkTaskOperationResult, error) {
+	selectedTasks, err := resolveTasksByFilter(ctx, versionID, filter)
+	if err != nil {
+		return nil, err
+	}
+	return scheduleSelectedTasks(ctx, selectedTasks)
 }
 
 // SetVersionPriority is the resolver for the setVersionPriority field.

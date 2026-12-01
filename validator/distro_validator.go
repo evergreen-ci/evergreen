@@ -11,7 +11,6 @@ import (
 	"github.com/evergreen-ci/evergreen/cloud"
 	"github.com/evergreen-ci/evergreen/model/distro"
 	"github.com/evergreen-ci/evergreen/thirdparty"
-	"github.com/evergreen-ci/utility"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -197,10 +196,10 @@ func validateSingleProviderSettings(d *distro.Distro) error {
 
 // ensureUniqueId checks that the distro's id does not collide with an existing id or an alias.
 func ensureUniqueId(d *distro.Distro, distroIds []string, distroAliases []string) ValidationErrors {
-	if utility.StringSliceContains(distroIds, d.Id) {
+	if slices.Contains(distroIds, d.Id) {
 		return ValidationErrors{{Error, fmt.Sprintf("distro '%v' uses an existing identifier", d.Id)}}
 	}
-	if utility.StringSliceContains(distroAliases, d.Id) {
+	if slices.Contains(distroAliases, d.Id) {
 		return ValidationErrors{{Error, fmt.Sprintf("distro '%v' uses an existing alias name", d.Id)}}
 	}
 	return nil
@@ -215,7 +214,7 @@ func ensureValidAliases(d *distro.Distro, allDistroIDs []string) ValidationError
 				Message: fmt.Sprintf("'%s' cannot be an distro alias of itself", a),
 			})
 		}
-		if utility.StringSliceContains(allDistroIDs, a) {
+		if slices.Contains(allDistroIDs, a) {
 			errs = append(errs, ValidationError{
 				Level:   Error,
 				Message: fmt.Sprintf("alias '%s' cannot match an existing distro ID", a),
@@ -233,7 +232,7 @@ func ensureNoAliases(d *distro.Distro, distroAliases []string) ValidationErrors 
 			Message: fmt.Sprintf("'%s' cannot have aliases", d.Id),
 		})
 	}
-	if utility.StringSliceContains(distroAliases, d.Id) {
+	if slices.Contains(distroAliases, d.Id) {
 		errs = append(errs, ValidationError{
 			Level:   Error,
 			Message: fmt.Sprintf("cannot have alias that resolves to '%s'", d.Id),
@@ -337,7 +336,7 @@ func ensureHasValidHostAllocatorSettings(ctx context.Context, d *distro.Distro, 
 	errs := ValidationErrors{}
 	settings := d.HostAllocatorSettings
 
-	if !utility.StringSliceContains(evergreen.ValidHostAllocators, settings.Version) {
+	if !slices.Contains(evergreen.ValidHostAllocators, settings.Version) {
 		errs = append(errs, ValidationError{
 			Message: fmt.Sprintf("invalid host_allocator_settings.version '%s' for distro '%s'", settings.Version, d.Id),
 			Level:   Error,
@@ -355,19 +354,19 @@ func ensureHasValidHostAllocatorSettings(ctx context.Context, d *distro.Distro, 
 			Level:   Error,
 		})
 	}
-	if !utility.StringSliceContains(evergreen.ValidHostAllocatorRoundingRules, settings.RoundingRule) {
+	if !slices.Contains(evergreen.ValidHostAllocatorRoundingRules, settings.RoundingRule) {
 		errs = append(errs, ValidationError{
 			Message: fmt.Sprintf("invalid host_allocator_settings.rounding_rule value of %s for distro '%s' - its value must be %s", settings.RoundingRule, d.Id, evergreen.ValidHostAllocatorRoundingRules),
 			Level:   Error,
 		})
 	}
-	if !utility.StringSliceContains(evergreen.ValidHostAllocatorFeedbackRules, settings.FeedbackRule) {
+	if !slices.Contains(evergreen.ValidHostAllocatorFeedbackRules, settings.FeedbackRule) {
 		errs = append(errs, ValidationError{
 			Message: fmt.Sprintf("invalid host_allocator_settings.feedback_rule value of %s for distro '%s' - its value must be %s", settings.FeedbackRule, d.Id, evergreen.ValidHostAllocatorFeedbackRules),
 			Level:   Error,
 		})
 	}
-	if !utility.StringSliceContains(evergreen.ValidHostsOverallocatedRules, settings.HostsOverallocatedRule) {
+	if !slices.Contains(evergreen.ValidHostsOverallocatedRules, settings.HostsOverallocatedRule) {
 		errs = append(errs, ValidationError{
 			Message: fmt.Sprintf("invalid host_allocator_settings.hosts_overallocated_rule value of %s for distro '%s' - its value must be %s", settings.FeedbackRule, d.Id, evergreen.ValidHostsOverallocatedRules),
 			Level:   Error,
@@ -426,7 +425,7 @@ func ensureHasValidPlannerSettings(ctx context.Context, d *distro.Distro, s *eve
 	errs := ValidationErrors{}
 	settings := d.PlannerSettings
 
-	if !utility.StringSliceContains(evergreen.ValidTaskPlannerVersions, settings.Version) {
+	if !slices.Contains(evergreen.ValidTaskPlannerVersions, settings.Version) {
 		errs = append(errs, ValidationError{
 			Message: fmt.Sprintf("invalid planner_settings.version '%s' for distro '%s'", settings.Version, d.Id),
 			Level:   Error,
@@ -482,7 +481,7 @@ func ensureHasValidPlannerSettings(ctx context.Context, d *distro.Distro, s *eve
 
 // ensureHasValidFinderSettings checks that the distro's FinderSettings are valid
 func ensureHasValidFinderSettings(ctx context.Context, d *distro.Distro, s *evergreen.Settings) ValidationErrors {
-	if !utility.StringSliceContains(evergreen.ValidTaskFinderVersions, d.FinderSettings.Version) {
+	if !slices.Contains(evergreen.ValidTaskFinderVersions, d.FinderSettings.Version) {
 		return ValidationErrors{
 			{
 				Message: fmt.Sprintf("invalid finder_settings.version '%s' for distro '%s'", d.FinderSettings.Version, d.Id),
@@ -496,7 +495,7 @@ func ensureHasValidFinderSettings(ctx context.Context, d *distro.Distro, s *ever
 
 // ensureHasValidDispatcherSettings checks that the distro's DispatcherSettings are valid
 func ensureHasValidDispatcherSettings(ctx context.Context, d *distro.Distro, s *evergreen.Settings) ValidationErrors {
-	if !utility.StringSliceContains(evergreen.ValidTaskDispatcherVersions, d.DispatcherSettings.Version) {
+	if !slices.Contains(evergreen.ValidTaskDispatcherVersions, d.DispatcherSettings.Version) {
 		return ValidationErrors{
 			{
 				Message: fmt.Sprintf("invalid dispatcher_settings.version '%s' for distro '%s'", d.DispatcherSettings.Version, d.Id),
@@ -526,7 +525,7 @@ func ensureHasValidVirtualWorkstationSettings(ctx context.Context, d *distro.Dis
 		evergreen.ArchLinuxAmd64,
 	}
 
-	if !utility.StringSliceContains(linuxArchs, d.Arch) {
+	if !slices.Contains(linuxArchs, d.Arch) {
 		errs = append(errs, ValidationError{
 			Message: "workstation distros must use Linux with a supported CPU architecture",
 			Level:   Error,
@@ -561,7 +560,7 @@ func validateImageID(ctx context.Context, d *distro.Distro) (ValidationErrors, e
 		if err != nil {
 			return nil, errors.Wrap(err, "getting list of image names from runtime environments API")
 		}
-		if !utility.StringSliceContains(imageNames, d.ImageID) {
+		if !slices.Contains(imageNames, d.ImageID) {
 			validationErrs = append(validationErrs, ValidationError{Level: Error, Message: fmt.Sprintf("'%s' is not an available image", d.ImageID)})
 		}
 	}

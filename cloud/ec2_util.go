@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -575,7 +576,7 @@ func generateDeviceNameForVolume(opts generateDeviceNameOptions) (string, error)
 	}
 	for _, char := range letters {
 		curName := fmt.Sprintf(pattern, char)
-		if !utility.StringSliceContains(opts.existingDeviceNames, curName) {
+		if !slices.Contains(opts.existingDeviceNames, curName) {
 			return curName, nil
 		}
 	}
@@ -752,7 +753,7 @@ func validateEC2HostModifyOptions(h *host.Host, opts host.HostModifyOptions) err
 
 func ValidVolumeOptions(v *host.Volume, s *evergreen.Settings) error {
 	catcher := grip.NewBasicCatcher()
-	if !utility.StringSliceContains(ValidVolumeTypes, v.Type) {
+	if !slices.Contains(ValidVolumeTypes, v.Type) {
 		catcher.Errorf("invalid volume type '%s', valid EBS volume types are: %s", v.Type, ValidVolumeTypes)
 	}
 

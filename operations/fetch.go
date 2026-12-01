@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -410,7 +411,10 @@ func cloneSource(ctx context.Context, task *service.RestTask, project *model.Pro
 			modulePrefix = task.ModulePaths[module.Name]
 		}
 
-		moduleBase := filepath.Join(cloneDir, modulePrefix, module.Name)
+		moduleBase, err := resolveModuleDir(cloneDir, modulePrefix, module.Name)
+		if err != nil {
+			return err
+		}
 
 		owner, repo, err := module.GetOwnerAndRepo()
 		if err != nil {
@@ -461,6 +465,18 @@ func cloneSource(ctx context.Context, task *service.RestTask, project *model.Pro
 	return nil
 }
 
+// resolveModuleDir joins the module prefix and name under the clone root,
+// rejecting prefixes that would resolve outside it. The prefix is
+// patch-controlled, so it cannot be trusted.
+func resolveModuleDir(cloneDir, modulePrefix, moduleName string) (string, error) {
+	relativePath := filepath.Join(modulePrefix, moduleName)
+	if err := thirdparty.ValidatePathWithinDirectory(cloneDir, relativePath); err != nil {
+		return "", werrors.Wrapf(err, "module '%s' has prefix '%s'", moduleName, modulePrefix)
+	}
+
+	return filepath.Join(cloneDir, relativePath), nil
+}
+
 func applyPatch(patch *service.RestPatch, rootCloneDir string, conf *model.Project, variant *model.BuildVariant) error {
 	// patch sets and contain multiple patches, some of them for modules
 	for _, patchPart := range patch.Patches {
@@ -482,11 +498,14 @@ func applyPatch(patch *service.RestPatch, rootCloneDir string, conf *model.Proje
 			}
 
 			// skip the module if this build variant does not use it
-			if !utility.StringSliceContains(variant.Modules, module.Name) {
+			if !slices.Contains(variant.Modules, module.Name) {
 				continue
 			}
 
-			dir = filepath.Join(rootCloneDir, module.Prefix, module.Name)
+			dir, err = resolveModuleDir(rootCloneDir, module.Prefix, module.Name)
+			if err != nil {
+				return err
+			}
 		}
 
 		args := []string{"apply", "--whitespace=fix"}
@@ -575,14 +594,14 @@ type artifactDownload struct {
 // Else, the format is `artifacts-{build_variant}_{task_name}`.
 // Note that build_variant will be truncated if it exceeds 100 characters.
 func getArtifactFolderName(task *restModel.APITask) string {
-	buildVariantName := utility.FromStringPtr(task.BuildVariant)
+	buildVariantName := util.CleanForPath(utility.FromStringPtr(task.BuildVariant))
 	bvTruncated := buildVariantName
 	if len(buildVariantName) > 99 {
 		bvTruncated = buildVariantName[:100]
 	}
 
 	requester := utility.FromStringPtr(task.Requester)
-	displayName := utility.FromStringPtr(task.DisplayName)
+	displayName := util.CleanForPath(utility.FromStringPtr(task.DisplayName))
 	if evergreen.IsPatchRequester(requester) {
 		return fmt.Sprintf("artifacts-patch-%v_%v_%v", task.Order, bvTruncated, displayName)
 	}

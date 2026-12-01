@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -1383,6 +1384,44 @@ func TestIsUnfinishedSystemUnresponsive(t *testing.T) {
 	assert.False(t, task.IsUnfinishedSystemUnresponsive(), "finished restarting")
 }
 
+func TestGetTaskOutputSafe(t *testing.T) {
+	output := &TaskOutput{
+		TaskLogs: TaskLogOutput{Version: TestResultServiceEvergreen},
+	}
+
+	t.Run("TaskWithTaskOutputInfoIsSafe", func(t *testing.T) {
+		tsk := Task{
+			Status:         evergreen.TaskStarted,
+			TaskOutputInfo: output,
+		}
+		actualOutput, ok := tsk.GetTaskOutputSafe()
+		assert.True(t, ok)
+		assert.Equal(t, output, actualOutput)
+	})
+
+	t.Run("UndispatchedTaskIsUnsafe", func(t *testing.T) {
+		tsk := Task{
+			Status: evergreen.TaskUndispatched,
+		}
+		actualOutput, ok := tsk.GetTaskOutputSafe()
+		assert.False(t, ok)
+		assert.Nil(t, actualOutput)
+	})
+
+	t.Run("TaskWithoutTaskOutputInfoFallsBackToEmptyOutput", func(t *testing.T) {
+		// Tasks that ran before task output info was saved in the DB fall
+		// back to the zero value output, e.g. stranded virtual tasks that
+		// were system-failed before their runner push-completed them.
+		tsk := Task{
+			Status: evergreen.TaskFailed,
+		}
+		actualOutput, ok := tsk.GetTaskOutputSafe()
+		assert.True(t, ok)
+		require.NotNil(t, actualOutput)
+		assert.Zero(t, *actualOutput)
+	})
+}
+
 func TestTaskStatusCount(t *testing.T) {
 	assert := assert.New(t)
 	counts := TaskStatusCount{}
@@ -1526,37 +1565,37 @@ func TestByBeforeMidwayTaskFromIds(t *testing.T) {
 		assert.NoError(task.Insert(t.Context()))
 		tasks = append(tasks, task)
 	}
-	t10, err := ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, tasks[19].Id)
+	t10, err := ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, tasks[19].Id, false)
 	assert.NoError(err)
 	require.NotNil(t, t10)
 	assert.Equal(10, t10.RevisionOrderNumber)
 
-	t5, err := ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, tasks[9].Id)
+	t5, err := ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, tasks[9].Id, false)
 	assert.NoError(err)
 	require.NotNil(t, t5)
 	assert.Equal(5, t5.RevisionOrderNumber, 5)
 
-	t15, err := ByBeforeMidwayTaskFromIds(ctx, tasks[10].Id, tasks[19].Id)
+	t15, err := ByBeforeMidwayTaskFromIds(ctx, tasks[10].Id, tasks[19].Id, false)
 	assert.NoError(err)
 	require.NotNil(t, t15)
 	assert.Equal(15, t15.RevisionOrderNumber)
 
-	t19, err := ByBeforeMidwayTaskFromIds(ctx, tasks[17].Id, tasks[19].Id)
+	t19, err := ByBeforeMidwayTaskFromIds(ctx, tasks[17].Id, tasks[19].Id, false)
 	assert.NoError(err)
 	require.NotNil(t, t19)
 	assert.Equal(19, t19.RevisionOrderNumber)
 
-	t4, err := ByBeforeMidwayTaskFromIds(ctx, tasks[6].Id, tasks[0].Id)
+	t4, err := ByBeforeMidwayTaskFromIds(ctx, tasks[6].Id, tasks[0].Id, false)
 	assert.NoError(err)
 	require.NotNil(t, t4)
 	assert.Equal(4, t4.RevisionOrderNumber)
 
-	t12, err := ByBeforeMidwayTaskFromIds(ctx, tasks[11].Id, tasks[11].Id)
+	t12, err := ByBeforeMidwayTaskFromIds(ctx, tasks[11].Id, tasks[11].Id, false)
 	assert.NoError(err)
 	require.NotNil(t, t12)
 	assert.Equal(12, t12.RevisionOrderNumber)
 
-	t16, err := ByBeforeMidwayTaskFromIds(ctx, tasks[15].Id, tasks[16].Id)
+	t16, err := ByBeforeMidwayTaskFromIds(ctx, tasks[15].Id, tasks[16].Id, false)
 	assert.NoError(err)
 	require.NotNil(t, t16)
 	assert.Equal(16, t16.RevisionOrderNumber)
@@ -1570,7 +1609,7 @@ func TestByBeforeMidwayTaskFromIds(t *testing.T) {
 			Project:      project,
 		}
 		assert.NoError(otherDisplayName.Insert(t.Context()))
-		task, err := ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, otherDisplayName.Id)
+		task, err := ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, otherDisplayName.Id, false)
 		assert.Error(err)
 		assert.Nil(task)
 
@@ -1582,7 +1621,7 @@ func TestByBeforeMidwayTaskFromIds(t *testing.T) {
 			Project:      project,
 		}
 		assert.NoError(otherBuildVariant.Insert(t.Context()))
-		task, err = ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, otherBuildVariant.Id)
+		task, err = ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, otherBuildVariant.Id, false)
 		assert.Error(err)
 		assert.Nil(task)
 
@@ -1594,7 +1633,7 @@ func TestByBeforeMidwayTaskFromIds(t *testing.T) {
 			Project:      project,
 		}
 		assert.NoError(otherRequester.Insert(t.Context()))
-		task, err = ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, otherRequester.Id)
+		task, err = ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, otherRequester.Id, false)
 		assert.Error(err)
 		assert.Nil(task)
 
@@ -1606,7 +1645,7 @@ func TestByBeforeMidwayTaskFromIds(t *testing.T) {
 			Project:      "Other project",
 		}
 		assert.NoError(otherProject.Insert(t.Context()))
-		task, err = ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, otherProject.Id)
+		task, err = ByBeforeMidwayTaskFromIds(ctx, tasks[0].Id, otherProject.Id, false)
 		assert.Error(err)
 		assert.Nil(task)
 	})
@@ -1634,28 +1673,28 @@ func TestByBeforeMidwayTaskFromIds(t *testing.T) {
 
 		// The midway task would be t10, but since tasks 7-13 are missing
 		// it gets the next task earliest task that is not missing, which is t6.
-		t6, err := ByBeforeMidwayTaskFromIds(ctx, "t1", "t20")
+		t6, err := ByBeforeMidwayTaskFromIds(ctx, "t1", "t20", false)
 		assert.NoError(err)
 		require.NotNil(t, t6)
 		assert.Equal(6, t6.RevisionOrderNumber)
 
-		t6, err = ByBeforeMidwayTaskFromIds(ctx, "t5", "t20")
+		t6, err = ByBeforeMidwayTaskFromIds(ctx, "t5", "t20", false)
 		assert.NoError(err)
 		require.NotNil(t, t6)
 		assert.Equal(6, t6.RevisionOrderNumber)
 
-		t6, err = ByBeforeMidwayTaskFromIds(ctx, "t5", "t16")
+		t6, err = ByBeforeMidwayTaskFromIds(ctx, "t5", "t16", false)
 		assert.NoError(err)
 		require.NotNil(t, t6)
 		assert.Equal(6, t6.RevisionOrderNumber)
 
-		t6, err = ByBeforeMidwayTaskFromIds(ctx, "t6", "t14")
+		t6, err = ByBeforeMidwayTaskFromIds(ctx, "t6", "t14", false)
 		assert.NoError(err)
 		require.NotNil(t, t6)
 		assert.Equal(6, t6.RevisionOrderNumber)
 
 		// Using a task that doesn't exist should return an error.
-		_, err = ByBeforeMidwayTaskFromIds(ctx, "t7", "t20")
+		_, err = ByBeforeMidwayTaskFromIds(ctx, "t7", "t20", false)
 		assert.Error(err)
 	})
 }
@@ -2476,7 +2515,7 @@ func TestDeactivateDependencies(t *testing.T) {
 	assert.Len(t, dbTasks, 6)
 
 	for _, task := range dbTasks {
-		if utility.StringSliceContains(updatedIDs, task.Id) {
+		if slices.Contains(updatedIDs, task.Id) {
 			assert.False(t, task.Activated)
 			assert.True(t, task.DeactivatedForDependency)
 			assert.Equal(t, evergreen.TaskUnscheduled, task.DisplayStatusCache,
@@ -2518,7 +2557,7 @@ func TestActivateDeactivatedDependencies(t *testing.T) {
 	assert.Len(t, dbTasks, 5)
 
 	for _, task := range dbTasks {
-		if utility.StringSliceContains(updatedIDs, task.Id) {
+		if slices.Contains(updatedIDs, task.Id) {
 			assert.True(t, task.Activated)
 			assert.False(t, task.DeactivatedForDependency)
 		} else {
@@ -2596,7 +2635,7 @@ func TestActivateTasks(t *testing.T) {
 
 		for _, task := range dbTasks {
 			assert.EqualValues(t, 0, task.Priority)
-			if utility.StringSliceContains(updatedIDs, task.Id) {
+			if slices.Contains(updatedIDs, task.Id) {
 				assert.True(t, task.Activated)
 				events, err := event.FindAllByResourceID(t.Context(), task.Id)
 				require.NoError(t, err)
@@ -2674,7 +2713,7 @@ func TestDeactivateTasks(t *testing.T) {
 	assert.Len(t, dbTasks, 8)
 
 	for _, task := range dbTasks {
-		if utility.StringSliceContains(updatedIDs, task.Id) {
+		if slices.Contains(updatedIDs, task.Id) {
 			assert.False(t, task.Activated)
 		} else {
 			for _, origTask := range tasks {
@@ -3413,6 +3452,222 @@ func TestArchiveManyAfterFailedOnly(t *testing.T) {
 	verifyTasksState()
 }
 
+func TestArchiveScopedExecutionTasks(t *testing.T) {
+	ctx := t.Context()
+
+	require.NoError(t, db.ClearCollections(Collection, OldCollection))
+
+	et1 := Task{
+		Id:                    "et1",
+		Status:                evergreen.TaskFailed,
+		Execution:             0,
+		LatestParentExecution: 0,
+		Version:               "v",
+	}
+	require.NoError(t, et1.Insert(ctx))
+	et2 := Task{
+		Id:                    "et2",
+		Status:                evergreen.TaskSucceeded,
+		Execution:             0,
+		LatestParentExecution: 0,
+		Version:               "v",
+	}
+	require.NoError(t, et2.Insert(ctx))
+	dt := Task{
+		Id:                      "dt",
+		Status:                  evergreen.TaskFailed,
+		DisplayOnly:             true,
+		ExecutionTasks:          []string{et1.Id, et2.Id},
+		ExecutionTasksToRestart: []string{et2.Id},
+		Execution:               0,
+		Version:                 "v",
+	}
+	require.NoError(t, dt.Insert(ctx))
+
+	require.NoError(t, dt.Archive(ctx))
+
+	dbDT, err := FindOneId(ctx, dt.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbDT)
+	assert.Equal(t, 1, dbDT.Execution, "display task should be archived to a new execution")
+
+	// Only the scoped execution task should be archived to a new execution,
+	// even though it succeeded.
+	dbET2, err := FindOneIdAndExecution(ctx, et2.Id, 1)
+	require.NoError(t, err)
+	require.NotNil(t, dbET2)
+	assert.Equal(t, 1, dbET2.LatestParentExecution, "scoped execution task's latest parent execution should track the display task")
+	assert.True(t, dbET2.CanReset, "scoped execution task should be markable for reset")
+
+	dbET1, err := FindOneIdAndExecution(ctx, et1.Id, 0)
+	require.NoError(t, err)
+	require.NotNil(t, dbET1)
+	assert.Equal(t, 0, dbET1.Execution, "execution task not in the scoped set should not be restarted")
+	assert.Equal(t, 1, dbET1.LatestParentExecution, "execution task not in the scoped set should still track the display task's latest execution")
+
+	archivedET2, err := FindOneOldId(ctx, MakeOldID(et2.Id, 0))
+	require.NoError(t, err)
+	assert.NotNil(t, archivedET2, "scoped execution task should be archived")
+
+	archivedET1, err := FindOneOldId(ctx, MakeOldID(et1.Id, 0))
+	require.NoError(t, err)
+	assert.Nil(t, archivedET1, "execution task not in the scoped set should not be archived")
+}
+
+func TestAddExecutionTasksToResetWhenFinishedMerges(t *testing.T) {
+	ctx := t.Context()
+
+	require.NoError(t, db.Clear(Collection))
+	t.Cleanup(func() {
+		assert.NoError(t, db.Clear(Collection))
+	})
+
+	execTaskIDs := []string{"et1", "et2", "et3", "et4", "et5"}
+	dt := Task{
+		Id:             "dt",
+		DisplayOnly:    true,
+		ExecutionTasks: execTaskIDs,
+	}
+	require.NoError(t, dt.Insert(ctx))
+
+	// Separate requests for each execution task should be merged into a single
+	// pending reset rather than overwriting each other.
+	for _, id := range execTaskIDs {
+		require.NoError(t, dt.AddExecutionTasksToResetWhenFinished(ctx, "caller", "", []string{id}))
+	}
+	// Re-adding an already-pending execution task should not duplicate it.
+	require.NoError(t, dt.AddExecutionTasksToResetWhenFinished(ctx, "caller", "", []string{"et1"}))
+
+	dbDT, err := FindOneId(ctx, dt.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbDT)
+	assert.True(t, dbDT.ResetWhenFinished)
+	assert.False(t, dbDT.ResetFailedWhenFinished)
+	assert.ElementsMatch(t, execTaskIDs, dbDT.ExecutionTasksToRestart)
+
+	// A full or failed-only reset should clear any pending scoped set.
+	require.NoError(t, dbDT.SetResetWhenFinished(ctx, "caller", ""))
+	dbDT, err = FindOneId(ctx, dt.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbDT)
+	assert.Empty(t, dbDT.ExecutionTasksToRestart)
+
+	require.NoError(t, dbDT.AddExecutionTasksToResetWhenFinished(ctx, "caller", "", execTaskIDs))
+	require.NoError(t, dbDT.SetResetFailedWhenFinished(ctx, "caller", ""))
+	dbDT, err = FindOneId(ctx, dt.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbDT)
+	assert.Empty(t, dbDT.ExecutionTasksToRestart)
+	assert.True(t, dbDT.ResetFailedWhenFinished)
+}
+
+func TestResetWhenFinishedSchedulingLimit(t *testing.T) {
+	const caller = "caller"
+	execTaskIDs := []string{"et1", "et2", "et3", "et4"}
+
+	setup := func(t *testing.T) *Task {
+		require.NoError(t, db.ClearCollections(Collection, user.Collection))
+		require.NoError(t, (&user.DBUser{Id: caller}).Insert(t.Context()))
+		for _, id := range execTaskIDs {
+			et := Task{
+				Id:        id,
+				Requester: evergreen.PatchVersionRequester,
+				Status:    evergreen.TaskSucceeded,
+				Activated: true,
+			}
+			require.NoError(t, et.Insert(t.Context()))
+		}
+		dt := &Task{
+			Id:             "dt",
+			Requester:      evergreen.PatchVersionRequester,
+			DisplayOnly:    true,
+			ExecutionTasks: execTaskIDs,
+		}
+		require.NoError(t, dt.Insert(t.Context()))
+		return dt
+	}
+	numScheduled := func(t *testing.T) int {
+		dbUser, err := user.FindOneById(t.Context(), caller)
+		require.NoError(t, err)
+		require.NotNil(t, dbUser)
+		return dbUser.NumScheduledPatchTasks
+	}
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(Collection, user.Collection))
+	})
+
+	t.Run("ScopedResetCountsOnlyRequestedExecutionTasks", func(t *testing.T) {
+		dt := setup(t)
+		require.NoError(t, dt.AddExecutionTasksToResetWhenFinished(t.Context(), caller, "", []string{"et1"}))
+		assert.Equal(t, 1, numScheduled(t))
+	})
+	t.Run("MergedScopedResetsCountOnlyNewExecutionTasks", func(t *testing.T) {
+		dt := setup(t)
+		require.NoError(t, dt.AddExecutionTasksToResetWhenFinished(t.Context(), caller, "", []string{"et1"}))
+		require.NoError(t, dt.AddExecutionTasksToResetWhenFinished(t.Context(), caller, "", []string{"et1", "et2"}))
+		require.NoError(t, dt.AddExecutionTasksToResetWhenFinished(t.Context(), caller, "", []string{"et2"}))
+		assert.Equal(t, 2, numScheduled(t))
+	})
+	t.Run("FullResetSupersedingScopedResetCountsOnlyRemainingExecutionTasks", func(t *testing.T) {
+		dt := setup(t)
+		require.NoError(t, dt.AddExecutionTasksToResetWhenFinished(t.Context(), caller, "", []string{"et1"}))
+		require.NoError(t, dt.SetResetWhenFinished(t.Context(), caller, ""))
+		assert.Equal(t, len(execTaskIDs), numScheduled(t))
+	})
+	t.Run("ScopedResetWhileFullResetIsPendingDoesNotCount", func(t *testing.T) {
+		dt := setup(t)
+		require.NoError(t, dt.SetResetWhenFinished(t.Context(), caller, ""))
+		require.NoError(t, dt.AddExecutionTasksToResetWhenFinished(t.Context(), caller, "", []string{"et1"}))
+		assert.Equal(t, len(execTaskIDs), numScheduled(t))
+	})
+}
+
+func TestFindExecTasksToReset(t *testing.T) {
+	ctx := t.Context()
+
+	defer func() {
+		require.NoError(t, db.Clear(Collection))
+	}()
+
+	for tName, tCase := range map[string]func(ctx context.Context, t *testing.T, dt *Task){
+		"ReturnsAllExecutionTasksForFullRestart": func(ctx context.Context, t *testing.T, dt *Task) {
+			ids, err := FindExecTasksToReset(ctx, dt)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"et1", "et2", "et3"}, ids)
+		},
+		"ReturnsOnlyScopedExecutionTasks": func(ctx context.Context, t *testing.T, dt *Task) {
+			dt.ExecutionTasksToRestart = []string{"et1", "et3"}
+			ids, err := FindExecTasksToReset(ctx, dt)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"et1", "et3"}, ids)
+		},
+		"ScopedExecutionTasksExcludeTasksNotInDisplayTask": func(ctx context.Context, t *testing.T, dt *Task) {
+			dt.ExecutionTasksToRestart = []string{"et1", "missing"}
+			ids, err := FindExecTasksToReset(ctx, dt)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"et1"}, ids)
+		},
+		"ReturnsOnlyFailedExecutionTasksWhenFailedOnly": func(ctx context.Context, t *testing.T, dt *Task) {
+			dt.ResetFailedWhenFinished = true
+			ids, err := FindExecTasksToReset(ctx, dt)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"et2"}, ids)
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			require.NoError(t, db.Clear(Collection))
+			require.NoError(t, db.InsertMany(ctx, Collection,
+				Task{Id: "et1", Status: evergreen.TaskSucceeded, DisplayTaskId: utility.ToStringPtr("dt")},
+				Task{Id: "et2", Status: evergreen.TaskFailed, DisplayTaskId: utility.ToStringPtr("dt")},
+				Task{Id: "et3", Status: evergreen.TaskSucceeded, DisplayTaskId: utility.ToStringPtr("dt")},
+			))
+			dt := &Task{Id: "dt", DisplayOnly: true, ExecutionTasks: []string{"et1", "et2", "et3"}}
+			require.NoError(t, dt.Insert(ctx))
+			tCase(ctx, t, dt)
+		})
+	}
+}
+
 func TestAddParentDisplayTasks(t *testing.T) {
 	ctx := t.Context()
 
@@ -4059,12 +4314,11 @@ func TestFindTaskOnPreviousCommit(t *testing.T) {
 	}
 	assert.NoError(t, db.Insert(t.Context(), Collection, t4))
 
-	// Should fetch the latest mainline commit task and should not consider non gitter tasks
 	task, err = t4.FindTaskOnPreviousCommit(ctx)
 	assert.NoError(t, err)
 	require.NotNil(t, task)
-	assert.Equal(t, t2.Id, task.Id)
-	assert.Equal(t, t2.Version, task.Version)
+	assert.Equal(t, t3.Id, task.Id)
+	assert.Equal(t, t3.Version, task.Version)
 }
 
 type TaskConnectorFetchByIdSuite struct {
@@ -4291,7 +4545,7 @@ func TestFindAbortingAndResettingDependencies(t *testing.T) {
 			require.Len(t, found, 2)
 			expected := []string{depTasks[1].Id, depTasks[3].Id}
 			for _, foundTask := range found {
-				assert.True(t, utility.StringSliceContains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
+				assert.True(t, slices.Contains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
 			}
 		},
 		"ReturnsTransitiveMatchingDependencies": func(t *testing.T, tsk Task, depTasks []Task) {
@@ -4319,7 +4573,7 @@ func TestFindAbortingAndResettingDependencies(t *testing.T) {
 			require.Len(t, found, 2)
 			expected := []string{depTasks[1].Id, depTasks[3].Id}
 			for _, foundTask := range found {
-				assert.True(t, utility.StringSliceContains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
+				assert.True(t, slices.Contains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
 			}
 		},
 		"IgnoresAbortingAndResettingTasksNotInDependencies": func(t *testing.T, tsk Task, depTasks []Task) {
@@ -6302,6 +6556,52 @@ func TestUpdateSchedulingLimit(t *testing.T) {
 				perProjectCounts[usage.ProjectOrRepoID] = usage.NumScheduledPatchTasks
 			}
 			assert.Equal(t, tCase.expectedPerProjectCounts, perProjectCounts)
+		})
+	}
+}
+
+func TestStepbackQueriesWithPushTriggers(t *testing.T) {
+	newTask := func(id string, order int, requester, triggerType string) Task {
+		return Task{
+			Id:                  id,
+			Project:             "proj",
+			BuildVariant:        "bv",
+			DisplayName:         "task",
+			RevisionOrderNumber: order,
+			Requester:           requester,
+			TriggerType:         triggerType,
+			Status:              evergreen.TaskSucceeded,
+		}
+	}
+	earliest := newTask("earliest", 1, evergreen.RepotrackerVersionRequester, "")
+	pushTriggered := newTask("push-triggered", 4, evergreen.TriggerRequester, evergreen.ProjectTriggerLevelPush)
+	taskTriggered := newTask("task-triggered", 5, evergreen.TriggerRequester, "task")
+	periodic := newTask("periodic", 6, evergreen.AdHocRequester, "")
+	latest := newTask("latest", 8, evergreen.RepotrackerVersionRequester, "")
+
+	for tName, tCase := range map[string]func(t *testing.T){
+		"PreviousCompletedStepbackTaskWithPushTriggersShouldOnlyMatchMainlineAndPushTriggeredTasks": func(t *testing.T) {
+			prev, err := latest.PreviousCompletedStepbackTask(t.Context(), nil, true)
+			require.NoError(t, err)
+			require.NotNil(t, prev)
+			assert.Equal(t, pushTriggered.Id, prev.Id)
+		},
+		"MidwayTaskWithPushTriggersShouldBeInPushTriggeredVersionBetweenMainlineBounds": func(t *testing.T) {
+			mid, err := ByBeforeMidwayTaskFromIds(t.Context(), latest.Id, earliest.Id, true)
+			require.NoError(t, err)
+			require.NotNil(t, mid)
+			assert.Equal(t, pushTriggered.Id, mid.Id)
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(Collection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(Collection))
+			})
+			for _, tsk := range []Task{earliest, pushTriggered, taskTriggered, periodic, latest} {
+				require.NoError(t, tsk.Insert(t.Context()))
+			}
+			tCase(t)
 		})
 	}
 }

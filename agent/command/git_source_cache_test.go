@@ -52,12 +52,12 @@ func sourceCacheTestComm(namespace ...string) *client.Mock {
 	}
 	restoreKeys := []apimodels.SourceCacheRestoreKey{{
 		Revision: "abc123",
-		Key:      evergreen.SourceCacheObjectKey("some-org", "some-repo", ns, "main", "abc123", 1000, false),
+		Key:      evergreen.SourceCacheObjectKey("source_cache_project", "some-org", "some-repo", ns, "main", "abc123", 1000, false),
 	}}
 	if ns == evergreen.SourceCachePRNamespace {
 		restoreKeys = append(restoreKeys, apimodels.SourceCacheRestoreKey{
 			Revision: "abc123",
-			Key:      evergreen.SourceCacheObjectKey("some-org", "some-repo", evergreen.SourceCacheBaseNamespace, "main", "abc123", 1000, false),
+			Key:      evergreen.SourceCacheObjectKey("source_cache_project", "some-org", "some-repo", evergreen.SourceCacheBaseNamespace, "main", "abc123", 1000, false),
 		})
 	}
 	comm.SourceCacheCredentialsResponse = &apimodels.SourceCacheCredentialsResponse{
@@ -173,7 +173,7 @@ func TestBuildPostRestoreCommand(t *testing.T) {
 			opts:          cloneOpts{owner: "some-org", repo: "some-repo", token: projectGitHubToken},
 			revision:      "abc123",
 			runPRCheckout: true,
-			wantContains:  []string{authedOrigin, `git fetch origin "pull/9001/head:evg-pr-test-`, "git reset --hard " + prHead},
+			wantContains:  []string{authedOrigin, `git fetch origin "` + prHead + `:refs/heads/evg-pr-test-`, `git checkout "evg-pr-test-`, "git reset --hard " + prHead},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -196,26 +196,39 @@ func TestBuildPreSaveCommandScrubsHooksAndToken(t *testing.T) {
 	assert.NotContains(t, joined, projectGitHubToken)
 }
 
-// TestPostRestoreCommandFailsOnWrongRevision verifies a restored tree at the wrong revision is rejected.
-func TestPostRestoreCommandFailsOnWrongRevision(t *testing.T) {
+// newRepoWithLocalOrigin builds a repo whose fake GitHub origin is rewritten to a
+// local bare remote via insteadOf, keeping the post-restore scripts that fetch
+// from origin hermetic.
+func newRepoWithLocalOrigin(t *testing.T) (workDir, originPath string) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
-	ctx := t.Context()
-
-	workDir := t.TempDir()
+	workDir = t.TempDir()
+	originPath = filepath.Join(workDir, "origin.git")
 	repoDir := filepath.Join(workDir, "src")
 	for _, args := range [][]string{
+		{"init", "--bare", originPath},
 		{"init", "--initial-branch=main", repoDir},
 		{"-C", repoDir, "commit", "--allow-empty", "-m", "initial", "--author=t <t@t>"},
 		// A restored tree always came from a clone, so it always has an origin
 		// for the post-restore script to point back at the task's own URL.
 		{"-C", repoDir, "remote", "add", "origin", "https://github.com/some-org/some-repo.git"},
+		{"-C", repoDir, "push", originPath, "main"},
+		{"-C", repoDir, "config", "url.file://" + originPath + ".insteadOf", "https://github.com/some-org/some-repo.git"},
 	} {
-		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
 		require.NoError(t, cmd.Run())
 	}
+	return workDir, originPath
+}
+
+// TestPostRestoreCommandFailsOnWrongRevision verifies a restored tree at the wrong revision is rejected.
+func TestPostRestoreCommandFailsOnWrongRevision(t *testing.T) {
+	ctx := t.Context()
+
+	workDir, _ := newRepoWithLocalOrigin(t)
+	repoDir := filepath.Join(workDir, "src")
 
 	jpm, err := jasper.NewSynchronizedManager(false)
 	require.NoError(t, err)
@@ -247,6 +260,284 @@ func TestPostRestoreCommandFailsOnWrongRevision(t *testing.T) {
 	headAfter, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output()
 	require.NoError(t, err)
 	assert.Equal(t, conf.Task.Revision, strings.TrimSpace(string(headAfter)))
+}
+
+// A tag pushed after the archive was saved must still reach the restored tree, since git describe --tags is the consumer.
+func TestPostRestoreCommandFetchesTagsSavedAfterTheArchive(t *testing.T) {
+	ctx := t.Context()
+	logger := grip.NewJournaler("test")
+
+	workDir, originPath := newRepoWithLocalOrigin(t)
+	repoDir := filepath.Join(workDir, "src")
+	revisionBytes, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	revision := strings.TrimSpace(string(revisionBytes))
+
+	// The producer archives its tree before the tag exists, the way a pre-tag
+	// mainline build populates the cache for the release commit.
+	archive := filepath.Join(t.TempDir(), "source"+cacheArchiveSuffix)
+	require.NoError(t, makeCacheArchive(ctx, repoDir, []string{repoDir}, archive, logger, true))
+	for _, args := range [][]string{
+		{"-C", repoDir, "tag", "-a", "v1.0.0", "-m", "release", revision},
+		{"-C", repoDir, "push", originPath, "v1.0.0"},
+	} {
+		// The tag needs an authoring identity, which CI hosts have no gitconfig for.
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		require.NoError(t, cmd.Run())
+	}
+
+	consumerWorkDir := t.TempDir()
+	consumerDir := filepath.Join(consumerWorkDir, "src")
+	require.NoError(t, os.MkdirAll(consumerDir, 0755))
+	f, err := os.Open(archive)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, f.Close()) })
+	require.NoError(t, extractTarball(ctx, f, consumerDir, []string{}, true))
+	// The extracted config keeps the producer's insteadOf rewrite, so origin
+	// resolves to the local bare remote.
+
+	jpm, err := jasper.NewSynchronizedManager(false)
+	require.NoError(t, err)
+	c := &gitFetchProject{Directory: "src"}
+	c.SetJasperManager(jpm)
+	comm := client.NewMock("http://localhost.com")
+	conf := sourceCacheTestConfig()
+	conf.WorkDir = consumerWorkDir
+	taskLogger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
+	require.NoError(t, err)
+
+	require.NoError(t, c.runCommands(ctx, taskLogger, conf, c.buildPostRestoreCommand(conf, cloneOpts{owner: "some-org", repo: "some-repo"}, revision, false)))
+	require.NoError(t, c.runCommands(ctx, taskLogger, conf, c.buildRefreshTagsCommand(revision, false)))
+
+	describe, err := exec.CommandContext(ctx, "git", "-C", consumerDir, "describe", "--tags").Output()
+	require.NoError(t, err)
+	assert.Equal(t, "v1.0.0", strings.TrimSpace(string(describe)))
+}
+
+// git describe --tags from the PR head finds the refreshed base tag exactly when the bounded fetch stays connected to the base history.
+func TestPRCheckoutBoundedFetchGitDescribe(t *testing.T) {
+	ctx := t.Context()
+	logger := grip.NewJournaler("test")
+	jpm, err := jasper.NewSynchronizedManager(false)
+	require.NoError(t, err)
+	c := &gitFetchProject{Directory: "src"}
+	c.SetJasperManager(jpm)
+
+	env := append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	run := func(args ...string) string {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v: %s", args, out)
+		return strings.TrimSpace(string(out))
+	}
+
+	for _, tc := range []struct {
+		name             string
+		branchCommits    int
+		fetchDepth       int
+		describeSucceeds bool
+		wantIsland       bool
+	}{
+		{name: "WithinTheBoundDescribesTheRefreshedTag", branchCommits: 3, fetchDepth: prFetchMinDepth, describeSucceeds: true, wantIsland: false},
+		{name: "BeyondTheBoundTruncatesTheBaseHistoryAndDescribeFails", branchCommits: 150, fetchDepth: prFetchMinDepth, describeSucceeds: false, wantIsland: true},
+		{name: "UnboundedFetchKeepsTheBaseHistoryReachable", branchCommits: 150, fetchDepth: 0, describeSucceeds: true, wantIsland: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workDir, originPath := newRepoWithLocalOrigin(t)
+			devDir := filepath.Join(workDir, "src")
+			// Twelve base commits put a depth-5 restored window's far edge well past any branch point below it.
+			for range 11 {
+				run("-C", devDir, "commit", "--allow-empty", "-m", "base")
+			}
+			run("-C", devDir, "push", originPath, "main")
+			baseRevision := run("-C", devDir, "rev-parse", "HEAD")
+
+			// The branch is explicit because the bare origin's HEAD defaults to master on hosts without an init.defaultBranch gitconfig.
+			producerDir := filepath.Join(workDir, "producer")
+			run("clone", "--depth", "5", "--branch", "main", originPath, producerDir)
+			run("-C", producerDir, "config", "url.file://"+originPath+".insteadOf", "https://github.com/some-org/some-repo.git")
+
+			run("-C", devDir, "checkout", "-b", "pr")
+			for range tc.branchCommits {
+				run("-C", devDir, "commit", "--allow-empty", "-m", "pr")
+			}
+			run("-C", devDir, "push", originPath, "pr")
+			prHead := run("-C", devDir, "rev-parse", "HEAD")
+
+			// The producer archives before the tag exists, the way a pre-tag build populates the cache.
+			archive := filepath.Join(t.TempDir(), "source"+cacheArchiveSuffix)
+			require.NoError(t, makeCacheArchive(ctx, producerDir, []string{producerDir}, archive, logger, true))
+			run("-C", devDir, "tag", "-a", "v1.0.0", "-m", "release", baseRevision)
+			run("-C", devDir, "push", originPath, "v1.0.0")
+
+			consumerWorkDir := t.TempDir()
+			consumerDir := filepath.Join(consumerWorkDir, "src")
+			require.NoError(t, os.MkdirAll(consumerDir, 0755))
+			f, err := os.Open(archive)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, f.Close()) })
+			require.NoError(t, extractTarball(ctx, f, consumerDir, []string{}, true))
+
+			comm := client.NewMock("http://localhost.com")
+			conf := sourceCacheTestConfig()
+			conf.WorkDir = consumerWorkDir
+			conf.Task.Requester = evergreen.GithubPRRequester
+			conf.GithubPatchData.PRNumber = 9001
+			conf.GithubPatchData.HeadHash = prHead
+			taskLogger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
+			require.NoError(t, err)
+
+			opts := cloneOpts{owner: "some-org", repo: "some-repo", token: projectGitHubToken, cloneDepth: tc.fetchDepth}
+			require.NoError(t, c.runCommands(ctx, taskLogger, conf, c.buildPostRestoreCommand(conf, opts, baseRevision, true)))
+			require.NoError(t, c.refreshTagsOnRestoredSource(ctx, taskLogger, conf, apimodels.SourceCacheRestoreKey{Revision: baseRevision}))
+
+			recorder := tracetest.NewSpanRecorder()
+			probeCtx, span := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test").Start(ctx, "git.get_project")
+			c.recordPRFetchIsland(probeCtx, taskLogger, conf, baseRevision)
+			span.End()
+
+			ended := recorder.Ended()
+			require.Len(t, ended, 1)
+			var islandAttr *attribute.KeyValue
+			for _, attr := range ended[0].Attributes() {
+				if string(attr.Key) == sourceCacheIslandDisconnectedAttribute {
+					islandAttr = &attr
+				}
+			}
+			require.NotNil(t, islandAttr, "SHA fetches report island state")
+			assert.Equal(t, tc.wantIsland, islandAttr.Value.AsBool())
+
+			describe, describeErr := exec.CommandContext(ctx, "git", "-C", consumerDir, "describe", "--tags").Output()
+			if tc.describeSucceeds {
+				require.NoError(t, describeErr)
+				assert.True(t, strings.HasPrefix(strings.TrimSpace(string(describe)), "v1.0.0-"), "describe: %s", describe)
+			} else {
+				assert.Error(t, describeErr, "describe must not reach the base tag through a truncated fetch")
+			}
+		})
+	}
+}
+
+func TestPRFetchModeSpanAttribute(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+
+	conf := sourceCacheTestConfig()
+	conf.Task.Requester = evergreen.GithubPRRequester
+	conf.GithubPatchData.HeadHash = strings.Repeat("a", 40)
+	ctx, span := provider.Tracer("test").Start(t.Context(), "git.get_project")
+	setPRFetchModeSpanAttr(ctx, conf, prFetchMinDepth)
+	span.End()
+
+	ended := recorder.Ended()
+	require.Len(t, ended, 1)
+	var mode string
+	var found bool
+	var depth *int64
+	for _, attr := range ended[0].Attributes() {
+		switch string(attr.Key) {
+		case clonePRFetchModeAttribute:
+			mode, found = attr.Value.AsString(), true
+		case clonePRFetchDepthAttribute:
+			d := attr.Value.AsInt64()
+			depth = &d
+		}
+	}
+	require.True(t, found, "PR tasks record the fetch mode on the command span")
+	assert.Equal(t, prFetchModeSHA, mode)
+	require.NotNil(t, depth, "PR fetches record their effective depth on the command span")
+	assert.Equal(t, int64(prFetchMinDepth), *depth)
+
+	ctx, span = provider.Tracer("test").Start(t.Context(), "git.get_project")
+	setPRFetchModeSpanAttr(ctx, sourceCacheTestConfig(), 0)
+	span.End()
+
+	ended = recorder.Ended()
+	require.Len(t, ended, 2)
+	for _, attr := range ended[1].Attributes() {
+		assert.NotEqual(t, clonePRFetchModeAttribute, string(attr.Key), "non-PR tasks record no fetch mode")
+		assert.NotEqual(t, clonePRFetchDepthAttribute, string(attr.Key), "non-PR tasks record no fetch depth")
+	}
+}
+
+func TestBuildRefreshTagsCommand(t *testing.T) {
+	c := &gitFetchProject{Directory: "src"}
+	joined := strings.Join(c.buildRefreshTagsCommand("abc123", false), "\n")
+	assert.Contains(t, joined, `git ls-remote origin 'refs/tags/*'`)
+	assert.Contains(t, joined, `-v rev='abc123'`)
+	assert.Contains(t, joined, `git fetch origin --force --no-recurse-submodules $matching`)
+	assert.Contains(t, joined, `[ -n "$matching" ] || exit 0`)
+	assert.Contains(t, strings.Join(c.buildRefreshTagsCommand("abc123", true), "\n"), `[ -n "$matching" ] || exit 1`)
+}
+
+// TestRefreshTagsOnRestoredSourceFallsBackToCloneOnlyForTagTriggered runs the
+// refresh against an unreachable origin, since only a tag-triggered build is
+// allowed to fall back to a clone when the refresh fails.
+func TestRefreshTagsOnRestoredSourceFallsBackToCloneOnlyForTagTriggered(t *testing.T) {
+	ctx := t.Context()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+
+	workDir := t.TempDir()
+	repoDir := filepath.Join(workDir, "src")
+	for _, args := range [][]string{
+		{"init", "--initial-branch=main", repoDir},
+		{"-C", repoDir, "commit", "--allow-empty", "-m", "initial", "--author=t <t@t>"},
+		{"-C", repoDir, "remote", "add", "origin", filepath.Join(workDir, "no-such-origin.git")},
+	} {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		require.NoError(t, cmd.Run())
+	}
+
+	jpm, err := jasper.NewSynchronizedManager(false)
+	require.NoError(t, err)
+	c := &gitFetchProject{Directory: "src"}
+	c.SetJasperManager(jpm)
+	comm := client.NewMock("http://localhost.com")
+	conf := sourceCacheTestConfig()
+	conf.WorkDir = workDir
+	taskLogger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
+	require.NoError(t, err)
+
+	restoreKey := apimodels.SourceCacheRestoreKey{Revision: "0123456789abcdef0123456789abcdef01234567"}
+	assert.NoError(t, c.refreshTagsOnRestoredSource(ctx, taskLogger, conf, restoreKey), "any other build keeps the restored tree on a failed refresh")
+	restoreKey.TagTriggered = true
+	assert.Error(t, c.refreshTagsOnRestoredSource(ctx, taskLogger, conf, restoreKey), "a tag-triggered build falls back to a clone")
+
+	// A revision that is not a git SHA never reaches the shell script, so it takes the failure path too.
+	restoreKey = apimodels.SourceCacheRestoreKey{Revision: "abc'123"}
+	assert.NoError(t, c.refreshTagsOnRestoredSource(ctx, taskLogger, conf, restoreKey), "a non-SHA revision keeps a non-tag-triggered build's tree")
+	restoreKey.TagTriggered = true
+	assert.Error(t, c.refreshTagsOnRestoredSource(ctx, taskLogger, conf, restoreKey), "a non-SHA revision falls back to a clone")
+}
+
+// TestRefreshTagsOnRestoredSourceFailsWhenNoTagPeelsToTheRevision verifies a
+// tag-triggered build does not mistake an empty tag match for a refreshed tree;
+// any other build exits cleanly and keeps the restored tree.
+func TestRefreshTagsOnRestoredSourceFailsWhenNoTagPeelsToTheRevision(t *testing.T) {
+	ctx := t.Context()
+
+	// The local origin serves no tag, so ls-remote succeeds but matches nothing.
+	workDir, _ := newRepoWithLocalOrigin(t)
+
+	jpm, err := jasper.NewSynchronizedManager(false)
+	require.NoError(t, err)
+	c := &gitFetchProject{Directory: "src"}
+	c.SetJasperManager(jpm)
+	comm := client.NewMock("http://localhost.com")
+	conf := sourceCacheTestConfig()
+	conf.WorkDir = workDir
+	taskLogger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
+	require.NoError(t, err)
+
+	restoreKey := apimodels.SourceCacheRestoreKey{Revision: "0123456789abcdef0123456789abcdef01234567"}
+	assert.NoError(t, c.refreshTagsOnRestoredSource(ctx, taskLogger, conf, restoreKey), "any other build treats an empty match as a clean no-op")
+	restoreKey.TagTriggered = true
+	assert.Error(t, c.refreshTagsOnRestoredSource(ctx, taskLogger, conf, restoreKey), "a tag-triggered build falls back to a clone on an empty match")
 }
 
 func TestSourceCacheSpanDurationsAreNumericMilliseconds(t *testing.T) {
@@ -551,6 +842,77 @@ func TestSourceCacheHealsOnlyTheKeyItWrites(t *testing.T) {
 
 		sc.corruptRemoteKey = baseKey
 		assert.False(t, sc.healsCorruptArtifact())
+	})
+}
+
+// newGitWorkDir returns a work directory with the bare repo and origin remote a clone leaves behind, so the pre-save script has a .git tree to scrub.
+func newGitWorkDir(t *testing.T) string {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	workDir := t.TempDir()
+	repoDir := filepath.Join(workDir, "src")
+	for _, args := range [][]string{
+		{"init", "--initial-branch=main", repoDir},
+		{"-C", repoDir, "commit", "--allow-empty", "-m", "initial", "--author=t <t@t>"},
+		{"-C", repoDir, "remote", "add", "origin", "https://github.com/some-org/some-repo.git"},
+	} {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		require.NoError(t, cmd.Run())
+	}
+	return workDir
+}
+
+func TestSaveSourceCacheClaimsTheSaveBeforeArchiving(t *testing.T) {
+	ctx := t.Context()
+	opts := sourceCacheTestOpts()
+
+	// newSaveCache isolates each subtest's comm, config, cache, and logger so no subtest depends on another's claim state.
+	newSaveCache := func(t *testing.T) (*client.Mock, *internal.TaskConfig, *gitFetchProject, *sourceCache, client.LoggerProducer) {
+		comm := sourceCacheTestComm()
+		conf := sourceCacheTestConfig()
+		conf.WorkDir = newGitWorkDir(t)
+
+		jpm, err := jasper.NewSynchronizedManager(false)
+		require.NoError(t, err)
+		c := &gitFetchProject{Directory: "src"}
+		c.SetJasperManager(jpm)
+
+		sc, reason := newSourceCache(ctx, comm, conf, c, opts, "linux")
+		require.NotNil(t, sc, reason)
+		logger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
+		require.NoError(t, err)
+		return comm, conf, c, sc, logger
+	}
+
+	t.Run("ClaimDeniedSkipsTheSave", func(t *testing.T) {
+		comm, conf, c, sc, logger := newSaveCache(t)
+		comm.SourceCacheClaimResponse = &apimodels.SourceCacheClaimResponse{Claimed: false}
+
+		produced, err := c.saveSourceCache(ctx, comm, logger, conf, sc, opts)
+		require.ErrorIs(t, err, errSourceCacheClaimDenied)
+		assert.False(t, produced)
+		assert.Equal(t, 1, comm.SourceCacheClaimCount)
+		assert.Equal(t, apimodels.SourceCacheCredentialsRequest{
+			Branch:            opts.branch,
+			CloneDepth:        opts.cloneDepth,
+			RecurseSubmodules: opts.recurseSubmodules,
+		}, comm.SourceCacheClaimRequest, "the claim must reuse the clone shape that keys the object")
+
+		_, statErr := os.Stat(filepath.Join(sc.projectDir(), ".git", "hooks"))
+		assert.NoError(t, statErr, "denied claim must not scrub the cloned tree")
+	})
+
+	t.Run("ClaimFailureStillSaves", func(t *testing.T) {
+		comm, conf, c, sc, logger := newSaveCache(t)
+		comm.SourceCacheClaimErr = errors.New("claim service unavailable")
+
+		produced, err := c.saveSourceCache(ctx, comm, logger, conf, sc, opts)
+		// The save fails without real AWS, but the claim error must not have become a skip or surfaced itself.
+		require.Error(t, err)
+		assert.False(t, produced)
+		assert.NotContains(t, err.Error(), "claim service unavailable")
 	})
 }
 

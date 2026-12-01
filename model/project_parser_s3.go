@@ -74,14 +74,6 @@ func (s *ParserProjectS3Storage) FindOneByIDRaw(ctx context.Context, id string) 
 	return b, nil
 }
 
-// FindOneByIDWithFields finds a parser project using its ID from S3 and returns
-// the parser project with only the requested fields populated. This is not any
-// more efficient than FindOneByID. If the context errors, it will return the
-// context error.
-func (s *ParserProjectS3Storage) FindOneByIDWithFields(ctx context.Context, id string, _ ...string) (*ParserProject, error) {
-	return s.FindOneByID(ctx, id)
-}
-
 // UpsertOne replaces a parser project if the parser project in S3 with the same
 // ID already exists. If it does not exist yet, it inserts a new parser project.
 func (s *ParserProjectS3Storage) UpsertOne(ctx context.Context, pp *ParserProject) error {

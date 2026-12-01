@@ -29,6 +29,10 @@ type cliIntent struct {
 	// Description is the optional description of the patch.
 	Description string `bson:"description,omitempty"`
 
+	// SubmittedBy is the authenticated user who submitted the patch, which can differ from the patch's author when
+	// the patch was created on someone else's behalf.
+	SubmittedBy string `bson:"submitted_by,omitempty"`
+
 	// BuildVariants is a list of build variants associated with the patch.
 	BuildVariants []string `bson:"variants,omitempty"`
 
@@ -111,9 +115,6 @@ type cliIntent struct {
 
 	// LocalModuleIncludes is only used to include local module changes
 	LocalModuleIncludes []LocalModuleInclude `bson:"local_module_includes,omitempty"`
-	// CrossFileYAMLAnchorsEnabled allows the CLI to request cross-file YAML anchor
-	// processing regardless of the admin service flag.
-	CrossFileYAMLAnchorsEnabled bool `bson:"cross_file_yaml_anchors_enabled,omitempty"`
 }
 
 // BSON fields for the patches
@@ -174,6 +175,10 @@ func (c *cliIntent) ShouldFinalizePatch() bool {
 	return c.Finalize
 }
 
+func (c *cliIntent) GetSubmittedBy() string {
+	return c.SubmittedBy
+}
+
 func (c *cliIntent) RepeatPreviousPatchDefinition() (string, bool) {
 	return c.RepeatPatchId, c.RepeatDefinition
 }
@@ -215,7 +220,6 @@ func (c *cliIntent) NewPatch() *Patch {
 		Patches:                                 []ModulePatch{},
 		GitInfo:                                 c.GitInfo,
 		LocalModuleIncludes:                     c.LocalModuleIncludes,
-		CrossFileYAMLAnchorsEnabled:             c.CrossFileYAMLAnchorsEnabled,
 	}
 	if len(c.PatchFileID) > 0 {
 		p.Patches = append(p.Patches,
@@ -256,7 +260,9 @@ type CLIIntentParams struct {
 	RepeatFailed                       bool
 	RepeatPatchId                      string
 	LocalModuleIncludes                []LocalModuleInclude
-	CrossFileYAMLAnchorsEnabled        bool
+	// SubmittedBy is the authenticated user who submitted the patch, which can differ from User when the patch is
+	// created on someone else's behalf.
+	SubmittedBy string
 }
 
 func NewCliIntent(params CLIIntentParams) (Intent, error) {
@@ -305,11 +311,11 @@ func NewCliIntent(params CLIIntentParams) (Intent, error) {
 		Aliases:                                 params.Aliases,
 		TriggerAliases:                          params.TriggerAliases,
 		GitInfo:                                 params.GitInfo,
+		SubmittedBy:                             params.SubmittedBy,
 		RepeatDefinition:                        params.RepeatDefinition,
 		RepeatFailed:                            params.RepeatFailed,
 		RepeatPatchId:                           params.RepeatPatchId,
 		LocalModuleIncludes:                     params.LocalModuleIncludes,
-		CrossFileYAMLAnchorsEnabled:             params.CrossFileYAMLAnchorsEnabled,
 	}, nil
 }
 

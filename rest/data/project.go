@@ -132,6 +132,13 @@ func ValidateProjectName(ctx context.Context, name string) error {
 		}
 	}
 
+	if err := model.ValidateReservedProjectIDPrefix(name); err != nil {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusBadRequest,
+			Message:    err.Error(),
+		}
+	}
+
 	return nil
 }
 

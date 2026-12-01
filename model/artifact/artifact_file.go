@@ -3,6 +3,7 @@ package artifact
 import (
 	"context"
 	"fmt"
+	"mime"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -122,6 +123,35 @@ func (f *File) validate() error {
 	return catcher.Resolve()
 }
 
+// CanonicalizeStreamingContentType returns the canonical header value to serve
+// if the task-supplied content type exactly matches an allowlist entry,
+// including its parameters, and false otherwise. Parsing (not prefix-matching)
+// rejects ambiguous values like "text/plain,text/html". Callers must serve the
+// returned value, not the stored string.
+func CanonicalizeStreamingContentType(contentType string, allowlist []string) (string, bool) {
+	parsedType, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return "", false
+	}
+	for _, allowed := range allowlist {
+		allowedType, allowedParams, err := mime.ParseMediaType(allowed)
+		if err != nil || !strings.EqualFold(parsedType, allowedType) {
+			continue
+		}
+		matched := true
+		for key, value := range allowedParams {
+			if !strings.EqualFold(params[key], value) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return mime.FormatMediaType(parsedType, params), true
+		}
+	}
+	return "", false
+}
+
 // StripHiddenFiles is a helper for only showing users the files they are
 // allowed to see. It also pre-signs file URLs.
 func StripHiddenFiles(ctx context.Context, files []File, hasUser bool, resolver CredentialResolver) ([]File, error) {
@@ -146,10 +176,19 @@ func StripHiddenFiles(ctx context.Context, files []File, hasUser bool, resolver 
 	return publicFiles, nil
 }
 
-func lazySignURL(baseURL, taskID string, execution int, fileName string, appSecret []byte) string {
-	token, expiry := GenerateSignToken(appSecret, taskID, execution, fileName)
+// signURLLifetime returns how long a lazy sign URL for the file stays valid,
+// which matches how long an eagerly presigned URL for it would last.
+func signURLLifetime(file File) time.Duration {
+	if file.PresignDuration != 0 {
+		return file.PresignDuration
+	}
+	return pail.PresignExpireTime
+}
+
+func lazySignURL(baseURL, taskID string, execution int, file File, appSecret []byte) string {
+	token, expiry := GenerateSignToken(appSecret, taskID, execution, file.Name, signURLLifetime(file))
 	return fmt.Sprintf("%s/rest/v2/tasks/%s/artifact/sign?execution=%d&name=%s&token=%s&exp=%d",
-		baseURL, url.PathEscape(taskID), execution, url.QueryEscape(fileName), url.QueryEscape(token), expiry)
+		baseURL, url.PathEscape(taskID), execution, url.QueryEscape(file.Name), url.QueryEscape(token), expiry)
 }
 
 // StripHiddenFilesLazy filters files by visibility and replaces signed file
@@ -164,7 +203,7 @@ func StripHiddenFilesLazy(files []File, hasUser bool, baseURL string, taskID str
 		case (file.Visibility == Private || file.Visibility == Signed) && !hasUser:
 			continue
 		case file.Visibility == Signed && hasUser:
-			file.Link = lazySignURL(baseURL, taskID, execution, file.Name, appSecret)
+			file.Link = lazySignURL(baseURL, taskID, execution, file, appSecret)
 			publicFiles = append(publicFiles, file)
 		default:
 			publicFiles = append(publicFiles, file)
@@ -289,6 +328,68 @@ func GetAllArtifacts(ctx context.Context, tasks []TaskIDAndExecution) ([]File, e
 		files = append(files, artifact.Files...)
 	}
 	return files, nil
+}
+
+// ValidateFiles checks that artifact and associated links are absolute HTTP(S) or T2 URLs.
+// DoNotEncodeLink affects escaping but does not bypass validation.
+func ValidateFiles(files []File) error {
+	_, err := RemoveInvalidLinks(files)
+	return err
+}
+
+// RemoveInvalidLinks returns the files with any links that fail ValidateFiles removed.
+// An artifact with an invalid link is removed entirely, whereas an invalid associated
+// link only removes that associated link from its artifact. The returned error
+// describes everything that was removed and is nil if all links are valid.
+func RemoveInvalidLinks(files []File) ([]File, error) {
+	catcher := grip.NewBasicCatcher()
+	valid := make([]File, 0, len(files))
+	for _, file := range files {
+		if err := ValidateLink(file.Link); err != nil {
+			catcher.Wrapf(err, "validating link for artifact '%s'", file.Name)
+			continue
+		}
+		if len(file.AssociatedLinks) > 0 {
+			validLinks := make([]AssociatedLink, 0, len(file.AssociatedLinks))
+			for _, link := range file.AssociatedLinks {
+				if err := ValidateLink(link.Link); err != nil {
+					catcher.Wrapf(err, "validating associated link '%s' for artifact '%s'", link.Name, file.Name)
+					continue
+				}
+				validLinks = append(validLinks, link)
+			}
+			file.AssociatedLinks = validLinks
+		}
+		valid = append(valid, file)
+	}
+	return valid, catcher.Resolve()
+}
+
+// ValidateLink checks that an artifact link is an absolute HTTP(S) or T2 URL with a host.
+// It validates the URL authority separately from the path because S3 object keys may
+// contain characters that are escaped later when signing.
+func ValidateLink(link string) error {
+	if strings.TrimSpace(link) != link {
+		return errors.New("URL must not have leading or trailing whitespace")
+	}
+	// S3 paths can contain unescaped object keys that are escaped when signing.
+	// Validate the scheme and authority without parsing the path.
+	if i := strings.Index(link, "://"); i >= 0 {
+		if end := strings.IndexAny(link[i+3:], "/?#"); end >= 0 {
+			link = link[:i+3+end]
+		}
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return errors.Wrap(err, "parsing URL")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "t2" {
+		return errors.Errorf("URL scheme '%s' must be 'http', 'https', or 't2'", u.Scheme)
+	}
+	if u.Hostname() == "" {
+		return errors.New("URL must have a host name")
+	}
+	return nil
 }
 
 // EscapeFiles escapes the base of the file link to avoid issues opening links

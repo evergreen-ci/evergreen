@@ -87,11 +87,57 @@ type VirtualTaskArtifact struct {
 	Name       string `json:"name"`
 	URL        string `json:"url"`
 	Visibility string `json:"visibility,omitempty"`
+
+	// Fields for S3 artifacts with signed visibility.
+	Bucket  string `json:"bucket,omitempty"`
+	FileKey string `json:"file_key,omitempty"`
+	// AWSKeyVarName and AWSSecretVarName name the project variables holding the
+	// static credentials used to presign a signed artifact.
+	AWSKeyVarName    string `json:"aws_key_var_name,omitempty"`
+	AWSSecretVarName string `json:"aws_secret_var_name,omitempty"`
+	// AWSRoleARN is a role assumed to presign a signed artifact.
+	AWSRoleARN string `json:"aws_role_arn,omitempty"`
+	// PresignDuration is how long a presigned URL stays valid, in Go duration
+	// syntax. It is only supported with static credentials.
+	PresignDuration string `json:"presign_duration,omitempty"`
 }
 
 // CompleteVirtualTasksResponse contains the per-task outcomes of a push completion.
 type CompleteVirtualTasksResponse struct {
-	Results []VirtualTaskCompletionResult `json:"results"`
+	Results []VirtualTaskCompletionResult `json:"results" extensions:"x-nullable"`
+}
+
+// PrepareVirtualTasksRequest is the request body for preparing (validating and
+// locking) a batch of virtual tasks before their test results are uploaded.
+type PrepareVirtualTasksRequest struct {
+	Tasks []VirtualTaskPreparation `json:"tasks"`
+}
+
+// VirtualTaskPreparation identifies a virtual task to prepare for test result
+// upload.
+type VirtualTaskPreparation struct {
+	TaskID    string `json:"task_id"`
+	Execution int    `json:"execution"`
+}
+
+// PrepareVirtualTasksResponse contains the per-task outcomes of a preparation.
+type PrepareVirtualTasksResponse struct {
+	Results []VirtualTaskPreparationResult `json:"results"`
+}
+
+// VirtualTaskPreparationResult is the outcome of preparing a single virtual
+// task.
+type VirtualTaskPreparationResult struct {
+	TaskID  string `json:"task_id"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+	// TestResultsInfo is set only when the task is ready for test result
+	// upload. It is nil when the preparation no-ops (e.g. the task is already
+	// finished or running).
+	TestResultsInfo *testresult.TestResultsInfo `json:"test_results_info,omitempty"`
+	// TaskCreateTime is the virtual task's creation time, used when building the
+	// uploaded test results.
+	TaskCreateTime time.Time `json:"task_create_time,omitzero"`
 }
 
 const (
@@ -125,7 +171,7 @@ type TaskEndDetail struct {
 	TimeoutType          string                  `bson:"timeout_type,omitempty" json:"timeout_type,omitempty"`
 	TimeoutDuration      time.Duration           `bson:"timeout_duration,omitempty" json:"timeout_duration,omitempty" swaggertype:"primitive,integer"`
 	OOMTracker           *OOMTrackerInfo         `bson:"oom_killer,omitempty" json:"oom_killer,omitempty"`
-	TimeoutProcessInfo   *TimeoutProcessInfo     `bson:"timeout_processes,omitempty" json:"timeout_processes"`
+	TimeoutProcessInfo   *TimeoutProcessInfo     `bson:"timeout_processes,omitempty" json:"timeout_processes" extensions:"x-nullable"`
 	Modules              ModuleCloneInfo         `bson:"modules,omitempty" json:"modules"`
 	TraceID              string                  `bson:"trace_id,omitempty" json:"trace_id,omitempty"`
 	DiskDevices          []string                `bson:"disk_devices,omitempty" json:"disk_devices,omitempty"`
@@ -133,6 +179,10 @@ type TaskEndDetail struct {
 	ExecutionPlatform    string                  `bson:"execution_platform,omitempty" json:"execution_platform,omitempty"`
 	// ExternalExecutionMetadata is only set for push-completed virtual tasks.
 	ExternalExecutionMetadata *ExternalExecutionMetadata `bson:"external_execution_metadata,omitempty" json:"external_execution_metadata,omitempty"`
+	// SystemFailureReason is a human-readable explanation of why the task's
+	// host or agent was lost. It is only set by the app server for system
+	// failures.
+	SystemFailureReason string `bson:"system_failure_reason,omitempty" json:"system_failure_reason,omitempty"`
 }
 
 // ExternalExecutionMetadata identifies the external execution that produced a
@@ -140,6 +190,11 @@ type TaskEndDetail struct {
 type ExternalExecutionMetadata struct {
 	EngFlowInvocationID string `bson:"engflow_invocation_id,omitempty" json:"engflow_invocation_id,omitempty"`
 	ShardID             string `bson:"shard_id,omitempty" json:"shard_id,omitempty"`
+	// EstimatedCostUSD is the producer's cost estimate; the producer owns the
+	// pricing formula. WorkerHours and RateUSDPerWorkerHour are its inputs.
+	EstimatedCostUSD     float64 `bson:"estimated_cost_usd,omitempty" json:"estimated_cost_usd,omitempty"`
+	WorkerHours          float64 `bson:"worker_hours,omitempty" json:"worker_hours,omitempty"`
+	RateUSDPerWorkerHour float64 `bson:"rate_usd_per_worker_hour,omitempty" json:"rate_usd_per_worker_hour,omitempty"`
 }
 
 // FailingCommand represents a command that failed in a task.
@@ -150,7 +205,7 @@ type FailingCommand struct {
 
 type OOMTrackerInfo struct {
 	Detected bool  `bson:"detected" json:"detected"`
-	Pids     []int `bson:"pids" json:"pids"`
+	Pids     []int `bson:"pids" json:"pids" extensions:"x-nullable"`
 }
 
 type ResourceConstraintInfo struct {
@@ -321,6 +376,12 @@ type SourceCacheCredentialsRequest struct {
 	RecurseSubmodules bool   `json:"recurse_submodules"`
 }
 
+// SourceCacheClaimResponse reports whether this task may save the source cache artifact.
+type SourceCacheClaimResponse struct {
+	// Claimed is true when this task may archive and upload the artifact.
+	Claimed bool `json:"claimed"`
+}
+
 // SourceCacheRestoreKey is one source cache object a task may restore.
 type SourceCacheRestoreKey struct {
 	// Revision is the commit the object's tree is expected to be at.
@@ -330,6 +391,9 @@ type SourceCacheRestoreKey struct {
 	// PRCheckout is true when the artifact's tree is not at the revision the task
 	// will test, so the agent must check out the PR over the restored tree.
 	PRCheckout bool `json:"pr_checkout"`
+	// TagTriggered is true when a git tag push triggered the build, so the
+	// restored tree must see the tag or the agent falls back to a clone.
+	TagTriggered bool `json:"tag_triggered"`
 }
 
 // SourceCacheCredentialsResponse carries source cache credentials and the exact
@@ -340,21 +404,6 @@ type SourceCacheCredentialsResponse struct {
 	RestoreKeys []SourceCacheRestoreKey `json:"restore_keys"`
 	// SaveKey is the object the task uploads its own tree to.
 	SaveKey SourceCacheRestoreKey `json:"save_key"`
-}
-
-// S3CredentialsRequest contains the s3 bucket to access.
-type S3CredentialsRequest struct {
-	// Bucket is the name of the S3 bucket to access.
-	Bucket string `json:"bucket"`
-}
-
-// Validate checks that the request has valid values.
-func (ar *S3CredentialsRequest) Validate() error {
-	catcher := grip.NewBasicCatcher()
-
-	catcher.NewWhen(ar.Bucket == "", "must specify bucket name")
-
-	return catcher.Resolve()
 }
 
 func (ted *TaskEndDetail) IsEmpty() bool {

@@ -44,14 +44,6 @@ input TaskPriority {
   priority: Int!
 }
 
-"""
-ExecutionTasksFilterOptions is an input for the task.executionTasksFull field.
-It's used to filter a display task's execution tasks.
-"""
-input ExecutionTasksFilterOptions {
-  statuses: [String!] = []
-}
-
 input PrevTaskOptions {
   skipOnParentCompleted: Boolean
 }
@@ -115,7 +107,7 @@ type Task {
   executionPlatform: ExecutionPlatform!
   executionSteps: [TaskExecutionStep!]
   executionTasks: [String!]
-  executionTasksFull(options: ExecutionTasksFilterOptions): [Task!]
+  executionTasksFull: [Task!]
   expectedDuration: Duration
   failedTestCount: Int!
   files: TaskFiles!
@@ -250,6 +242,7 @@ type TaskEndDetail {
   oomTracker: OomTrackerInfo!
   otherFailingCommands: [FailingCommand!]!
   status: String!
+  systemFailureReason: String
   timedOut: Boolean
   timeoutType: String
   traceID: String
@@ -399,11 +392,14 @@ type Cost {
   adjustedS3ArtifactStorageCost: Float
   adjustedS3LogPutCost: Float
   adjustedS3LogStorageCost: Float
+  adjustedEngFlowCost: Float
 }
 
 input QuarantineTestInput {
   taskId: String! @requireProjectAccess(permission: TASKS, access: EDIT)
   testName: String!
+  existingJiraTicketsToLink: [String!]
+  justification: String
 }
 
 input UnquarantineTestInput {
