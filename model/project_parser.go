@@ -1685,6 +1685,7 @@ func (pp *ParserProject) setProjectConfigFields(parseBytes []byte) error {
 		yamlErr := thirdparty.YAMLFormatError{Message: err.Error()}
 		return errors.Wrap(yamlErr, TranslateProjectConfigError)
 	}
+	pcf.foldMergeQueueAliases()
 	if !pcf.isEmpty() {
 		pp.projectConfigFields = &pcf
 	}

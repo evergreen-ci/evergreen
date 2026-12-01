@@ -41,6 +41,9 @@ type ProjectConfigFields struct {
 	WorkstationConfig      *WorkstationConfig            `yaml:"workstation_config,omitempty" bson:"workstation_config,omitempty"`
 	GithubPRTriggerAliases []string                      `yaml:"github_trigger_aliases,omitempty" bson:"github_trigger_aliases,omitempty"`
 	GithubMQTriggerAliases []string                      `yaml:"github_mq_trigger_aliases,omitempty" bson:"github_mq_trigger_aliases,omitempty"`
+	// MergeQueueAliases is an alternate YAML key for CommitQueueAliases. It's
+	// folded into CommitQueueAliases when the config is parsed.
+	MergeQueueAliases []ProjectAlias `yaml:"merge_queue_aliases,omitempty" bson:"-"`
 }
 
 // Comment above is used by the linter to detect the end of the struct.
@@ -71,6 +74,11 @@ func (pcf *ProjectConfigFields) isEmpty() bool {
 		}
 	}
 	return true
+}
+
+func (pcf *ProjectConfigFields) foldMergeQueueAliases() {
+	pcf.CommitQueueAliases = append(pcf.CommitQueueAliases, pcf.MergeQueueAliases...)
+	pcf.MergeQueueAliases = nil
 }
 
 func (pc *ProjectConfig) SetInternalAliases() {
@@ -104,6 +112,7 @@ func CreateProjectConfig(yml []byte, identifier string) (*ProjectConfig, error) 
 		yamlErr := thirdparty.YAMLFormatError{Message: err.Error()}
 		return nil, errors.Wrap(yamlErr, TranslateProjectConfigError)
 	}
+	p.foldMergeQueueAliases()
 	if p.isEmpty() {
 		return nil, nil
 	}
