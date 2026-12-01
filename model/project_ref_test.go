@@ -181,21 +181,6 @@ func TestFindMergedProjectRef(t *testing.T) {
 func TestFindMergedEnabledProjectRefsByIds(t *testing.T) {
 	require.NoError(t, db.ClearCollections(ProjectRefCollection, RepoRefCollection, ParserProjectCollection, ProjectConfigCollection))
 
-	projectConfig := &ProjectConfig{
-		Id: "ident",
-		ProjectConfigFields: ProjectConfigFields{
-			GithubPRTriggerAliases: []string{"random2"},
-		},
-	}
-	assert.NoError(t, projectConfig.Insert(t.Context()))
-
-	projectConfig = &ProjectConfig{
-		Id: "ident2",
-		ProjectConfigFields: ProjectConfigFields{
-			GithubPRTriggerAliases: []string{"random2"},
-		},
-	}
-	assert.NoError(t, projectConfig.Insert(t.Context()))
 	projectRef := &ProjectRef{
 		Owner:                 "mongodb",
 		RepoRefId:             "mongodb_mci",

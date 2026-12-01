@@ -30,6 +30,10 @@ task_groups:
   - command: shell.exec
     params:
       script: "echo hi"
+build_baron_settings:
+  ticket_create_project: BF
+workstation_config:
+  git_clone: true
 github_pr_aliases:
   - variant: "^ubuntu1604$"
     task: ".*"
@@ -39,6 +43,10 @@ github_pr_aliases:
 	assert.NoError(t, err)
 	assert.NotNil(t, pc)
 	assert.Len(t, pc.GitHubPRAliases, 1)
+
+	_, err = createIntermediateProject([]byte(projYml), true, nil)
+	assert.ErrorContains(t, err, "build_baron_settings")
+	assert.ErrorContains(t, err, "workstation_config")
 
 	projYml = `
 github_pr_aliases:
