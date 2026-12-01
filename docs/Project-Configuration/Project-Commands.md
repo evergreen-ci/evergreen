@@ -587,7 +587,10 @@ The call to AssumeRole includes an external ID formatted as
 `[project_id]-[requester]` (except for [untracked branches](#untracked-branches)).
 This cannot be modified by the user and is set by Evergreen.
 
-- An Evergreen project's ID can be found on its General Settings page.
+- An Evergreen project's ID can be found on its General Settings page. To
+  choose a readable project ID, check "Enable performance tooling" when
+  [creating the project](Create-a-Project#steps-to-create), which sets the ID
+  to the project identifier.
 - The list of requesters can be found [here](../Reference/Glossary.md#requesters).
 
 The originating role is:
