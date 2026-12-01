@@ -31,6 +31,7 @@ func TestGetChangedEvergreenConfigFiles(t *testing.T) {
 	// The alias is defined in another file, so this only parses as part of the full project.
 	writeFile("evergreen/variants.yml", "buildvariants:\n  - name: bv\n    run_on: *distro\n")
 	writeFile("evergreen/tasks.yaml", "tasks: []\n")
+	writeFile("evergreen/modules.yml", "modules:\n  - name: m\n")
 	writeFile("suites/core.yml", "test_kind: js_test\nselector:\n  roots:\n    - jstests/core/*.js\n")
 	writeFile("notes.txt", "tasks:\n  - name: t\n")
 	git("add", ".")
@@ -39,9 +40,9 @@ func TestGetChangedEvergreenConfigFiles(t *testing.T) {
 	git("add", ".")
 
 	t.Run("CommittedRefReturnsOnlyCommittedConfigFiles", func(t *testing.T) {
-		assert.ElementsMatch(t, []string{"evergreen/variants.yml", "evergreen/tasks.yaml"}, getChangedEvergreenConfigFiles(t.Context(), dir, base, "HEAD"))
+		assert.ElementsMatch(t, []string{"evergreen/variants.yml", "evergreen/tasks.yaml", "evergreen/modules.yml"}, getChangedEvergreenConfigFiles(t.Context(), dir, base, "HEAD"))
 	})
 	t.Run("EmptyRefIncludesUncommittedConfigFiles", func(t *testing.T) {
-		assert.ElementsMatch(t, []string{"evergreen/variants.yml", "evergreen/tasks.yaml", "evergreen/uncommitted.yml"}, getChangedEvergreenConfigFiles(t.Context(), dir, base, ""))
+		assert.ElementsMatch(t, []string{"evergreen/variants.yml", "evergreen/tasks.yaml", "evergreen/modules.yml", "evergreen/uncommitted.yml"}, getChangedEvergreenConfigFiles(t.Context(), dir, base, ""))
 	})
 }
