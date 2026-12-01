@@ -469,14 +469,22 @@ This cannot be modified by the user and is set by Evergreen.
   [creating the project](Create-a-Project#steps-to-create), which sets the ID
   to the project identifier.
 - The list of requesters can be found [here](../Reference/Glossary.md#requesters).
-- Project IDs and identifiers cannot start with `debug-` or `untracked-`
+- Project IDs cannot start with `debug-` or `untracked-`
   (case-insensitive). Evergreen reserves these prefixes for its own external
   IDs (user-initiated role assumptions and untracked branches, respectively).
 
 Prefer pinning the external ID exactly with `StringEquals`, as in the examples
 below. Wildcard or prefix patterns can also match external IDs belonging to
 other projects, which weakens the guarantee that only your project can assume
-the role.
+the role. For example, a role trusting `StringLike: "[project_id]-*"` for
+project `example` also matches the external ID of a project whose ID is
+`example-x`.
+
+| External ID                               | Condition                           | Who can assume the role                                                     |
+| ----------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------- |
+| `[project_id]-[requester]`                | `StringEquals` with the exact value | Only your project's tasks with that requester                               |
+| `[project_id]-[requester]`                | `StringLike` with `[project_id]-*`  | Your project's tasks, plus any project whose ID starts with `[project_id]-` |
+| `untracked-[repo_project_id]-[requester]` | `StringEquals` with the exact value | Only untracked branch tasks from that repo with that requester              |
 
 The originating role is:
 `arn:aws:iam::[evergreen_account_id]:role/evergreen.role.production`
@@ -508,31 +516,9 @@ An example of a trust policy with an external ID is below:
 }
 ```
 
-#### Allow any requester
+#### Allow specific requesters
 
-You can allow any requester by using the condition `StringLike` and a wildcard in the condition:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Principal": {
-        "AWS": "arn:aws:iam::[evergreen_account_id]:role/evergreen.role.production"
-      },
-      "Action": "sts:AssumeRole",
-      "Condition": {
-        "StringLike": {
-          "sts:ExternalId": "[project_id]-*"
-        }
-      }
-    }
-  ]
-}
-```
-
-Or just particular requesters
+You can allow particular requesters by listing them with `StringEquals`:
 
 ```json
 {
@@ -556,6 +542,11 @@ Or just particular requesters
   ]
 }
 ```
+
+To allow all requesters for your project, list each requester from the
+[glossary](../Reference/Glossary.md#requesters) in the `StringEquals` array.
+Avoid wildcard patterns like `[project_id]-*`, which can also match the
+external IDs of other projects.
 
 #### Untracked Branches
 
