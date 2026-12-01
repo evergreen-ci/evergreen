@@ -356,6 +356,70 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "validating external links")
 			})
+			run("JavaScriptSchemeShouldErrorWhenSaving", func(t *testing.T) {
+				apiChanges := &restModel.APIProjectSettings{
+					ProjectRef: restModel.APIProjectRef{
+						ExternalLinks: []restModel.APIExternalLink{
+							{
+								URLTemplate: utility.ToStringPtr("javascript:alert(document.cookie)//{version_id}"),
+								DisplayName: utility.ToStringPtr("display name"),
+							},
+						},
+					},
+				}
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				require.Error(t, err)
+				assert.Nil(t, settings)
+				assert.Contains(t, err.Error(), "validating external links")
+			})
+			run("DataSchemeShouldErrorWhenSaving", func(t *testing.T) {
+				apiChanges := &restModel.APIProjectSettings{
+					ProjectRef: restModel.APIProjectRef{
+						ExternalLinks: []restModel.APIExternalLink{
+							{
+								URLTemplate: utility.ToStringPtr("data:text/html,<script>alert(1)</script>"),
+								DisplayName: utility.ToStringPtr("display name"),
+							},
+						},
+					},
+				}
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				require.Error(t, err)
+				assert.Nil(t, settings)
+				assert.Contains(t, err.Error(), "validating external links")
+			})
+			run("MixedCaseJavaScriptSchemeShouldErrorWhenSaving", func(t *testing.T) {
+				apiChanges := &restModel.APIProjectSettings{
+					ProjectRef: restModel.APIProjectRef{
+						ExternalLinks: []restModel.APIExternalLink{
+							{
+								URLTemplate: utility.ToStringPtr("JaVaScRiPt:alert(1)"),
+								DisplayName: utility.ToStringPtr("display name"),
+							},
+						},
+					},
+				}
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				require.Error(t, err)
+				assert.Nil(t, settings)
+				assert.Contains(t, err.Error(), "validating external links")
+			})
+			run("MissingHostShouldErrorWhenSaving", func(t *testing.T) {
+				apiChanges := &restModel.APIProjectSettings{
+					ProjectRef: restModel.APIProjectRef{
+						ExternalLinks: []restModel.APIExternalLink{
+							{
+								URLTemplate: utility.ToStringPtr("https:///{revision}"),
+								DisplayName: utility.ToStringPtr("display name"),
+							},
+						},
+					},
+				}
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				require.Error(t, err)
+				assert.Nil(t, settings)
+				assert.Contains(t, err.Error(), "validating external links")
+			})
 			run("ValidURLShouldSucceedWhenSaving", func(t *testing.T) {
 				apiProjectRef := restModel.APIProjectRef{
 					ExternalLinks: []restModel.APIExternalLink{

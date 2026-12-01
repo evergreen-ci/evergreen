@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/evergreen-ci/evergreen"
@@ -15,6 +14,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/user"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/units"
+	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/amboy"
@@ -332,11 +332,8 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 				if len(link.DisplayName) > 40 {
 					catcher.Add(errors.New(fmt.Sprintf("link display name, %s, must be 40 characters or less", link.DisplayName)))
 				}
-				// validate url template
-				formattedURL := strings.Replace(link.URLTemplate, "{version_id}", "version_id", -1)
-				if _, err := url.ParseRequestURI(formattedURL); err != nil {
-					catcher.Add(err)
-				}
+				formattedURL := link.FormatURL("version", "revision")
+				catcher.Wrapf(util.CheckURL(formattedURL), "validating URL for external link '%s'", link.DisplayName)
 			}
 		}
 		if catcher.HasErrors() {

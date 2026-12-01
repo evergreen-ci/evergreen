@@ -429,6 +429,12 @@ type ExternalLink struct {
 	URLTemplate string   `bson:"url_template,omitempty" json:"url_template,omitempty" yaml:"url_template,omitempty"`
 }
 
+// FormatURL returns the link's URL with the version ID and revision placeholders substituted.
+func (l ExternalLink) FormatURL(versionID, revision string) string {
+	formatted := strings.ReplaceAll(l.URLTemplate, "{version_id}", versionID)
+	return strings.ReplaceAll(formatted, "{revision}", revision)
+}
+
 type CommitQueueParams struct {
 	Enabled     *bool  `bson:"enabled" json:"enabled" yaml:"enabled"`
 	MergeMethod string `bson:"merge_method" json:"merge_method" yaml:"merge_method"`

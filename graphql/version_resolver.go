@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/99designs/gqlgen/graphql"
@@ -21,7 +20,10 @@ import (
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/rest/data"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
+	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/utility"
+	"github.com/mongodb/grip"
+	"github.com/mongodb/grip/message"
 	werrors "github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -163,10 +165,15 @@ func (r *versionResolver) ExternalLinksForMetadata(ctx context.Context, obj *mod
 
 	for _, link := range pRef.ExternalLinks {
 		if utility.StringSliceContains(link.Requesters, obj.Requester) {
-			// Replace {version_id} with the actual version ID.
-			formattedURL := strings.Replace(link.URLTemplate, "{version_id}", obj.Id, -1)
-			// Replace {revision} with the actual revision.
-			formattedURL = strings.Replace(formattedURL, "{revision}", obj.Revision, -1)
+			formattedURL := link.FormatURL(obj.Id, obj.Revision)
+			if err := util.CheckURL(formattedURL); err != nil {
+				grip.Warning(ctx, message.WrapError(err, message.Fields{
+					"message":      "skipping external link with invalid URL",
+					"project":      projectID,
+					"display_name": link.DisplayName,
+				}))
+				continue
+			}
 			externalLinks = append(externalLinks, &ExternalLinkForMetadata{
 				URL:         formattedURL,
 				DisplayName: link.DisplayName,
