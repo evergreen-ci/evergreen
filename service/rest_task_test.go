@@ -170,7 +170,7 @@ func TestGetTaskInfo(t *testing.T) {
 
 		publicFile := artifact.File{
 			Name: "Some Artifact",
-			Link: "https://example.com/artifact.zip",
+			Link: "https://example.com/artifact100%.zip",
 		}
 		invalidFile := artifact.File{
 			Name: "Unsafe Artifact",

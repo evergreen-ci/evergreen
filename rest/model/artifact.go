@@ -6,7 +6,6 @@ import (
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model/artifact"
-	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/utility"
 )
 
@@ -41,7 +40,7 @@ func (f *APIFile) BuildFromService(file artifact.File) {
 	f.ContentType = utility.ToStringPtr(file.ContentType)
 	f.Name = utility.ToStringPtr(file.Name)
 	link := file.Link
-	if util.CheckURL(link) != nil {
+	if artifact.ValidateLink(link) != nil {
 		link = ""
 	}
 	f.Link = utility.ToStringPtr(link)
@@ -50,7 +49,7 @@ func (f *APIFile) BuildFromService(file artifact.File) {
 
 	associatedLinks := []APIAssociatedLink{}
 	for _, link := range file.AssociatedLinks {
-		if util.CheckURL(link.Link) != nil {
+		if artifact.ValidateLink(link.Link) != nil {
 			continue
 		}
 		apiLink := APIAssociatedLink{

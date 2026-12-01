@@ -81,7 +81,7 @@ func TestAPIFileBuildFromService(t *testing.T) {
 
 }
 
-func TestAPIFileBuildFromServiceRejectsInvalidLinks(t *testing.T) {
+func TestAPIFileBuildFromServiceValidatesLinks(t *testing.T) {
 	for name, invalidURL := range map[string]string{
 		"JavaScript": "javascript:alert(1)",
 		"Data":       "data:text/html,<script>alert(1)</script>",
@@ -106,7 +106,12 @@ func TestAPIFileBuildFromServiceRejectsInvalidLinks(t *testing.T) {
 		})
 	}
 
-	for _, link := range []string{"http://example.com/report.html", "https://example.com/report.html"} {
+	for _, link := range []string{
+		"http://example.com/report.html",
+		"https://example.com/report.html",
+		"https://example.com/report100%.html",
+		"t2://internal.example.com/report",
+	} {
 		t.Run(link, func(t *testing.T) {
 			apiFile := APIFile{}
 			apiFile.BuildFromService(artifact.File{
