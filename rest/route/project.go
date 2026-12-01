@@ -476,6 +476,10 @@ func validateProjectRefSettings(ctx context.Context, pRef *dbModel.ProjectRef) g
 		return gimlet.MakeJSONErrorResponder(errors.Wrap(err, "validating build baron config"))
 	}
 
+	if err = pRef.ValidateExternalLinks(); err != nil {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{StatusCode: http.StatusBadRequest, Message: err.Error()})
+	}
+
 	if err = pRef.ArtifactCredentials.Validate(); err != nil {
 		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{StatusCode: http.StatusBadRequest, Message: errors.Wrap(err, "invalid artifact credentials").Error()})
 	}

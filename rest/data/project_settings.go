@@ -14,7 +14,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/user"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/units"
-	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/amboy"
@@ -326,18 +325,8 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 		if err = model.ValidateBbProject(ctx, projectId, mergedSection.BuildBaronSettings, &mergedSection.TaskAnnotationSettings.FileTicketWebhook); err != nil {
 			return nil, errors.Wrap(err, "validating build baron config")
 		}
-		for _, link := range mergedSection.ExternalLinks {
-			if link.DisplayName != "" && link.URLTemplate != "" {
-				// check length of link display name
-				if len(link.DisplayName) > 40 {
-					catcher.Add(errors.New(fmt.Sprintf("link display name, %s, must be 40 characters or less", link.DisplayName)))
-				}
-				formattedURL := link.FormatURL("version", "revision")
-				catcher.Wrapf(util.CheckURL(formattedURL), "validating URL for external link '%s'", link.DisplayName)
-			}
-		}
-		if catcher.HasErrors() {
-			return nil, errors.Wrapf(catcher.Resolve(), "validating external links")
+		if err = mergedSection.ValidateExternalLinks(); err != nil {
+			return nil, err
 		}
 
 		// If we are trying to enable the performance plugin but the project's id and identifier are
