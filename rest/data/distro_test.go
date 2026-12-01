@@ -163,17 +163,13 @@ func TestCopyDistro(t *testing.T) {
 			assert.Empty(t, events)
 		},
 		"Fails with 403 when user cannot view distro to copy": func(t *testing.T, ctx context.Context, u user.DBUser) {
-			distroCreator := user.DBUser{
-				Id: "distro_creator",
-			}
-			require.NoError(t, distroCreator.Insert(t.Context()))
 			opts := restModel.CopyDistroOpts{
 				DistroIdToCopy: "distro2",
 				NewDistroId:    "new-distro",
 			}
-			err := CopyDistro(ctx, &distroCreator, opts)
+			err := CopyDistro(ctx, &u, opts)
 			assert.Error(t, err)
-			assert.Equal(t, "403 (Forbidden): user 'distro_creator' does not have permission to view settings for the distro 'distro2'", err.Error())
+			assert.Equal(t, "403 (Forbidden): user 'admin' does not have permission to view settings for the distro 'distro2'", err.Error())
 
 			newDistro, err := distro.FindOneId(ctx, "new-distro")
 			assert.NoError(t, err)
