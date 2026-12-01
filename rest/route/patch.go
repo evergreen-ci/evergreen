@@ -385,7 +385,9 @@ func permittedProjectIDs(ctx context.Context, usr *user.DBUser) ([]string, error
 		return nil, errors.Wrap(err, "filtering scopes by project resource type")
 	}
 
-	var projectIDs []string
+	// Return an empty slice rather than nil so that callers with no project
+	// access fail closed at the query layer.
+	projectIDs := []string{}
 	for _, s := range scopes {
 		projectIDs = append(projectIDs, s.Resources...)
 	}

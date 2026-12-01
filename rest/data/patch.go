@@ -199,9 +199,10 @@ func SetMergeQueueGitRefNotFound(ctx context.Context, versionId string) error {
 }
 
 // FindPatchesByUser finds patches for the input user as ordered by creation time.
-// If projectIDs is non-empty, only patches belonging to those projects are returned.
+// If projectIDs is non-nil, only patches belonging to those projects are returned;
+// an empty non-nil slice matches nothing.
 func FindPatchesByUser(ctx context.Context, user string, ts time.Time, limit int, projectIDs ...string) ([]restModel.APIPatch, error) {
-	patches, err := patch.Find(ctx, patch.ByUserPaginated(user, ts, limit, projectIDs...))
+	patches, err := patch.Find(ctx, patch.ByUserPaginated(user, ts, limit, projectIDs))
 	if err != nil {
 		return nil, errors.Wrapf(err, "fetching patches for user '%s'", user)
 	}

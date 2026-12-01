@@ -737,3 +737,67 @@ func TestVerifyPublicKey(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestCallerPermittedProjectIDs(t *testing.T) {
+	for tName, tCase := range map[string]func(ctx context.Context, t *testing.T){
+		"NilForSuperUser": func(ctx context.Context, t *testing.T) {
+			permitted, err := callerPermittedProjectIDs(ctx)
+			assert.NoError(t, err)
+			assert.Nil(t, permitted)
+		},
+		"PermittedProjectsForCallerWithProjectRole": func(ctx context.Context, t *testing.T) {
+			permitted, err := callerPermittedProjectIDs(ctx)
+			assert.NoError(t, err)
+			assert.Equal(t, []string{"project_id"}, permitted)
+		},
+		"EmptyNonNilForCallerWithNoRoles": func(ctx context.Context, t *testing.T) {
+			permitted, err := callerPermittedProjectIDs(ctx)
+			assert.NoError(t, err)
+			assert.NotNil(t, permitted)
+			assert.Empty(t, permitted)
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			assert.NoError(t, db.ClearCollections(evergreen.RoleCollection, evergreen.ScopeCollection))
+			ctx := t.Context()
+
+			env := evergreen.GetEnvironment()
+			roleManager := env.RoleManager()
+			require.NoError(t, roleManager.AddScope(ctx, gimlet.Scope{
+				ID:        "project_scope",
+				Type:      evergreen.ProjectResourceType,
+				Resources: []string{"project_id"},
+			}))
+			require.NoError(t, roleManager.UpdateRole(ctx, gimlet.Role{
+				ID:    "view_project",
+				Scope: "project_scope",
+				Permissions: gimlet.Permissions{
+					evergreen.PermissionTasks: evergreen.TasksView.Value,
+				},
+			}))
+			require.NoError(t, roleManager.AddScope(ctx, gimlet.Scope{
+				ID:        "superuser_scope",
+				Type:      evergreen.SuperUserResourceType,
+				Resources: []string{"super_user"},
+			}))
+			require.NoError(t, roleManager.UpdateRole(ctx, gimlet.Role{
+				ID:    "superuser_role",
+				Scope: "superuser_scope",
+				Permissions: gimlet.Permissions{
+					evergreen.PermissionProjectSettings: evergreen.ProjectSettingsEdit.Value,
+				},
+			}))
+
+			var systemRoles []string
+			switch tName {
+			case "NilForSuperUser":
+				systemRoles = []string{"superuser_role"}
+			case "PermittedProjectsForCallerWithProjectRole":
+				systemRoles = []string{"view_project"}
+			}
+			ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "caller", SystemRoles: systemRoles})
+
+			tCase(ctx, t)
+		})
+	}
+}

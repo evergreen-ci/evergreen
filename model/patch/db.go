@@ -227,6 +227,8 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 	if opts.Project != nil {
 		match[ProjectKey] = utility.FromStringPtr(opts.Project)
 	}
+	// PermittedProjects applies to user patch queries, which never set an
+	// exact project filter, so it overrides any Project value here.
 	if opts.PermittedProjects != nil {
 		match[ProjectKey] = bson.M{"$in": opts.PermittedProjects}
 	}
@@ -367,13 +369,15 @@ func ProjectOrUserPatchesCount(ctx context.Context, opts ProjectOrUserPatchesOpt
 
 // ByUserPaginated produces a query that returns patches by the given user
 // before/after the input time, sorted by creation time and limited.
-// If projectIDs is non-empty, only patches belonging to those projects are returned.
-func ByUserPaginated(user string, ts time.Time, limit int, projectIDs ...string) db.Q {
+// If projectIDs is non-nil, only patches belonging to those projects are
+// returned; an empty non-nil slice matches nothing, so callers with no
+// project access see no patches. A nil slice applies no project filter.
+func ByUserPaginated(user string, ts time.Time, limit int, projectIDs []string) db.Q {
 	filter := bson.M{
 		AuthorKey:     user,
 		CreateTimeKey: bson.M{"$lte": ts},
 	}
-	if len(projectIDs) > 0 {
+	if projectIDs != nil {
 		filter[ProjectKey] = bson.M{"$in": projectIDs}
 	}
 	return db.Query(filter).Sort([]string{"-" + CreateTimeKey}).Limit(limit)
