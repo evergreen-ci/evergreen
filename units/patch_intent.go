@@ -1042,6 +1042,14 @@ func (j *patchIntentProcessor) buildCliPatchDoc(ctx context.Context, patchDoc *p
 		patchDoc.Githash = sha
 	}
 
+	// Store the resolved SHA on the base diff too, so the agent's reset targets
+	// the exact commit even if the branch or tag the user passed moves.
+	for i := range patchDoc.Patches {
+		if patchDoc.Patches[i].ModuleName == "" {
+			patchDoc.Patches[i].Githash = patchDoc.Githash
+		}
+	}
+
 	if len(patchDoc.Patches) > 0 {
 		if patchDoc.Patches[0], err = getModulePatch(ctx, patchDoc.Patches[0]); err != nil {
 			return errors.Wrap(err, "getting module patch from GridFS")

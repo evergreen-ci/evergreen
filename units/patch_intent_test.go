@@ -458,6 +458,36 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
 	s.Equal("patch has no build variants or tasks", err.Error())
 }
 
+func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
+	resp, err := http.Get(s.diffURL)
+	s.Require().NoError(err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	s.Require().NoError(err)
+
+	// Resolving a branch or tag base needs GitHub App credentials, so use a
+	// full SHA as the base to keep the test hermetic.
+	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
+		User:         s.user,
+		Project:      s.project,
+		BaseGitHash:  s.hash,
+		PatchContent: string(body),
+		Description:  s.desc,
+	})
+	s.NoError(err)
+	s.Require().NotNil(intent)
+	s.NoError(intent.Insert(s.ctx))
+
+	j := NewPatchIntentProcessor(s.env, mgobson.NewObjectId(), intent).(*patchIntentProcessor)
+	patchDoc := intent.NewPatch()
+	s.Require().Equal(s.hash, patchDoc.Patches[0].Githash)
+	s.NoError(j.buildCliPatchDoc(s.ctx, patchDoc))
+
+	s.Equal(s.hash, patchDoc.Githash)
+	s.Require().NotEmpty(patchDoc.Patches)
+	s.Equal(s.hash, patchDoc.Patches[0].Githash)
+}
+
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
 	resp, err := http.Get(s.diffURL)
 	s.Require().NoError(err)
