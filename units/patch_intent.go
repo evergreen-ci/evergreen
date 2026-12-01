@@ -531,16 +531,17 @@ func (j *patchIntentProcessor) setGitHubPatchingError(err error) error {
 		return nil
 	}
 
-	if strings.Contains(err.Error(), model.EmptyConfigurationError) {
-		j.gitHubError = EmptyConfig
-	}
-	if strings.Contains(err.Error(), thirdparty.Github502Error) {
+	switch {
+	// Check for GitHub failures first because a failure to retrieve an
+	// included file is also wrapped as a load project error.
+	case thirdparty.IsGitHubUnavailableError(err):
 		j.gitHubError = GitHubInternalError
-	}
-	if strings.Contains(err.Error(), model.LoadProjectError) ||
-		strings.Contains(err.Error(), model.TranslateProjectConfigError) {
+	case strings.Contains(err.Error(), model.LoadProjectError),
+		strings.Contains(err.Error(), model.TranslateProjectConfigError):
 		// We use the same GitHub error in these cases, because the remedy is the same.
 		j.gitHubError = InvalidConfig
+	case strings.Contains(err.Error(), model.EmptyConfigurationError):
+		j.gitHubError = EmptyConfig
 	}
 	return err
 }
