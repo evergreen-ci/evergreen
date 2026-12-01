@@ -345,14 +345,14 @@ func RemoveInvalidLinks(files []File) ([]File, error) {
 	catcher := grip.NewBasicCatcher()
 	valid := make([]File, 0, len(files))
 	for _, file := range files {
-		if err := validateLink(file.Link); err != nil {
+		if err := ValidateLink(file.Link); err != nil {
 			catcher.Wrapf(err, "validating link for artifact '%s'", file.Name)
 			continue
 		}
 		if len(file.AssociatedLinks) > 0 {
 			validLinks := make([]AssociatedLink, 0, len(file.AssociatedLinks))
 			for _, link := range file.AssociatedLinks {
-				if err := validateLink(link.Link); err != nil {
+				if err := ValidateLink(link.Link); err != nil {
 					catcher.Wrapf(err, "validating associated link '%s' for artifact '%s'", link.Name, file.Name)
 					continue
 				}
@@ -365,7 +365,10 @@ func RemoveInvalidLinks(files []File) ([]File, error) {
 	return valid, catcher.Resolve()
 }
 
-func validateLink(link string) error {
+// ValidateLink checks that an artifact link is an absolute HTTP(S) or T2 URL with a host.
+// It validates the URL authority separately from the path because S3 object keys may
+// contain characters that are escaped later when signing.
+func ValidateLink(link string) error {
 	if strings.TrimSpace(link) != link {
 		return errors.New("URL must not have leading or trailing whitespace")
 	}
