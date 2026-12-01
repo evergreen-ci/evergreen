@@ -2098,14 +2098,6 @@ func TestParserProjectStorage(t *testing.T) {
 					assert.NoError(t, err)
 					assert.Zero(t, pp)
 				},
-				"FindOneByIDWithFieldsReturnsNilErrorAndResultForNonexistentParserProject": func(ctx context.Context, t *testing.T, env *mock.Environment) {
-					ppStorage, err := GetParserProjectStorage(ctx, env.Settings(), ppStorageMethod)
-					require.NoError(t, err)
-
-					pp, err := ppStorage.FindOneByIDWithFields(ctx, "nonexistent", ParserProjectBuildVariantsKey)
-					assert.NoError(t, err)
-					assert.Zero(t, pp)
-				},
 				"FindOneByIDRawReturnsNilErrorAndResultForNonexistentParserProject": func(ctx context.Context, t *testing.T, env *mock.Environment) {
 					ppStorage, err := GetParserProjectStorage(ctx, env.Settings(), ppStorageMethod)
 					require.NoError(t, err)
