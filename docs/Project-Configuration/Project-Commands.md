@@ -1382,7 +1382,9 @@ Parameters:
   missing/empty will run for all
 - `require_checksum_sha256`: optional base64-encoded sha256 checksum
   to verify the downloaded file against. If the checksum does not match,
-  the command will fail.
+  the command will fail. This is compared against the checksum stored in S3,
+  which is only the sha256 of the whole file if it was uploaded in a single
+  part (see `upload_checksum_sha256` in [s3.put](#s3put)).
 - `version_id`: optional S3 object version ID. When set, the download
   will fetch this specific version of the object rather than the latest version.
 - `optional`: boolean: if set, won't error if the file isn't found or there's an error with downloading.
@@ -1528,6 +1530,10 @@ Parameters:
   of putting all the files into the same folder
 - `upload_checksum_sha256`: defaults to false. If set to true, the command will
   tell AWS to include the sha256 checksum of the file as metadata on the uploaded object.
+  Files larger than 5 MB are uploaded in multiple parts, and S3 stores a composite
+  checksum for them (a checksum of each part's checksum) rather than the sha256 of
+  the whole file, so it won't match a checksum computed from the downloaded file.
+  The same applies to the default CRC32 checksum.
 - `associated_links_file`: the name of a JSON file containing additional links to be displayed alongside the artifact in the UI. The file should contain an array of objects, each with `name` and `link` fields. Links must be absolute HTTP, HTTPS, or T2 URLs. Example file content:
 
   ```json
