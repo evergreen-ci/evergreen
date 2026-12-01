@@ -67,8 +67,8 @@ func TestGeneratedJSONS3Storage(t *testing.T) {
 			fileStorage, err := newGeneratedJSONS3Storage(ctx, env.Settings().Providers.AWS.ParserProject)
 			require.NoError(t, err)
 
-			attackerTaskID := tsk.Id + "_prefix_collision"
-			require.NoError(t, fileStorage.bucket.Put(ctx, fileStorage.bucket.Join(attackerTaskID, "0"), bytes.NewBufferString(`{"injected": true}`)))
+			siblingTaskID := tsk.Id + "_prefix_collision"
+			require.NoError(t, fileStorage.bucket.Put(ctx, fileStorage.bucket.Join(siblingTaskID, "0"), bytes.NewBufferString(`{"injected": true}`)))
 
 			files := GeneratedJSONFiles{`{"key": "value"}`}
 			assert.NoError(t, fileStorage.Insert(ctx, tsk, files))

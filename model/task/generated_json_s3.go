@@ -32,7 +32,7 @@ func newGeneratedJSONS3Storage(ctx context.Context, ppConf evergreen.ParserProje
 
 // Find finds the generated JSON files from S3 for the given task.
 func (s *generatedJSONS3Storage) Find(ctx context.Context, t *Task) (GeneratedJSONFiles, error) {
-	// List with a trailing slash so a task whose ID is a prefix of another task's ID cannot read its files.
+	// List only keys under this task's own prefix, since task IDs may share prefixes.
 	listPrefix := t.Id + "/"
 	it, err := s.bucket.List(ctx, listPrefix)
 	if err != nil {
