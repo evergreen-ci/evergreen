@@ -3205,9 +3205,23 @@ func ValidateReservedProjectIDPrefix(id string) error {
 	return nil
 }
 
+// ProjectIDRegexp includes all the allowed characters in a project
+// ID/identifier (i.e. those that do not require percent encoding for URLs).
+// These are listed in RFC-3986:
+// https://www.rfc-editor.org/rfc/rfc3986#section-2.3
+// Note that this also includes parentheses and spaces, which may actually
+// require percent encoding, for backward compatibility because some projects
+// have already chosen to use those characters in their project ID/identifier.
+var ProjectIDRegexp = regexp.MustCompile(`^[0-9a-zA-Z-._~\(\) ]*$`)
+
 func (p *ProjectRef) ValidateIdentifier(ctx context.Context) error {
 	if p.Id == p.Identifier { // we already know the id is unique
 		return nil
+	}
+	// The identifier names files in tooling like "admin all-configs", so it must
+	// not contain path separators.
+	if !ProjectIDRegexp.MatchString(p.Identifier) {
+		return errors.Errorf("identifier '%s' contains invalid characters", p.Identifier)
 	}
 	count, err := CountProjectRefsWithIdentifier(ctx, p.Identifier)
 	if err != nil {
