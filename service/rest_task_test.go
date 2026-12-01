@@ -170,7 +170,11 @@ func TestGetTaskInfo(t *testing.T) {
 
 		publicFile := artifact.File{
 			Name: "Some Artifact",
-			Link: "some-url",
+			Link: "https://example.com/artifact.zip",
+		}
+		invalidFile := artifact.File{
+			Name: "Unsafe Artifact",
+			Link: "javascript:alert(1)",
 		}
 		noVisibilityFile := artifact.File{
 			Name:       "Secret Artifact",
@@ -179,7 +183,7 @@ func TestGetTaskInfo(t *testing.T) {
 		}
 		taskArtifacts := artifact.Entry{
 			TaskId: taskId,
-			Files:  []artifact.File{publicFile, noVisibilityFile},
+			Files:  []artifact.File{publicFile, invalidFile, noVisibilityFile},
 		}
 		So(taskArtifacts.Upsert(t.Context()), ShouldBeNil)
 
