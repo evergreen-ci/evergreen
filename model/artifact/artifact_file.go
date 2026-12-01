@@ -267,6 +267,7 @@ func PresignFile(ctx context.Context, file File, resolver CredentialResolver) (s
 	ctx, span := tracer.Start(ctx, evergreen.ArtifactPresignOtelSpanName,
 		trace.WithAttributes(
 			attribute.String(evergreen.ArtifactPresignBucketOtelAttribute, file.Bucket),
+			attribute.String(evergreen.ArtifactPresignRegionOtelAttribute, file.Region),
 			attribute.Int(evergreen.ArtifactPresignDurationSecondsOtelAttribute, int(file.PresignDuration.Seconds())),
 		))
 	defer span.End()
