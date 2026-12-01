@@ -1124,7 +1124,9 @@ Every task has some expansions available by default:
   because GitHub combines changes from multiple PRs in the queue.
 - `${github_pr_head_branch}` is the Github PR head branch name
 - `${github_pr_base_branch}` is the Github PR base branch name
-- `${is_commit_queue}` is the string "true" if this is a merge
+- `${is_commit_queue}` is the legacy name for `${is_merge_queue}`. Use
+  `${is_merge_queue}` instead.
+- `${is_merge_queue}` is the string "true" if this is a merge
   queue task
 - `${is_patch}` is "true" if the running task is in a patch build and
   undefined if it is not.
