@@ -109,11 +109,6 @@ const (
 	// only used in the UI.
 	TaskKnownIssue = "known-issue"
 
-	// TaskStatusPending is a special state that's used for one specific return
-	// value. Generally do not use this status as it is neither a meaningful
-	// status in the UI nor in the back end.
-	TaskStatusPending = "pending"
-
 	// TaskAll is not a status, but rather a UI filter indicating that it should
 	// select all tasks regardless of their status.
 	TaskAll = "all"
@@ -408,7 +403,6 @@ var TaskStatuses = []string{
 	TaskSetupFailed,
 	TaskAborted,
 	TaskStatusBlocked,
-	TaskStatusPending,
 	TaskKnownIssue,
 	TaskSystemUnresponse,
 	TaskSystemTimedOut,
