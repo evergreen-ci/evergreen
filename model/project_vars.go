@@ -752,7 +752,7 @@ func shouldGetAdminOnlyVars(ctx context.Context, t *task.Task) bool {
 	if t.Requester != evergreen.PatchVersionRequester {
 		return true
 	}
-	p, err := patch.FindOne(ctx, patch.ByVersion(t.Version))
+	p, err := patch.FindOne(ctx, patch.ByVersion(t.Version).WithFields(patch.AuthorKey))
 	if err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
 			"message": "fetching patch for task",
@@ -761,7 +761,10 @@ func shouldGetAdminOnlyVars(ctx context.Context, t *task.Task) bool {
 		}))
 		return false
 	}
-	return p != nil && isProjectAdmin(ctx, p.Author, t)
+	if p == nil {
+		return false
+	}
+	return p.Author == t.ActivatedBy || isProjectAdmin(ctx, p.Author, t)
 }
 
 // isProjectAdmin returns whether the user has admin permissions on the task's project.
