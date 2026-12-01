@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/pail"
@@ -31,7 +32,9 @@ func newGeneratedJSONS3Storage(ctx context.Context, ppConf evergreen.ParserProje
 
 // Find finds the generated JSON files from S3 for the given task.
 func (s *generatedJSONS3Storage) Find(ctx context.Context, t *Task) (GeneratedJSONFiles, error) {
-	it, err := s.bucket.List(ctx, t.Id)
+	// List with a trailing slash so a task whose ID is a prefix of another task's ID cannot read its files.
+	listPrefix := t.Id + "/"
+	it, err := s.bucket.List(ctx, listPrefix)
 	if err != nil {
 		return nil, errors.Wrapf(err, "getting generated JSON files for task '%s'", t.Id)
 	}
@@ -39,6 +42,10 @@ func (s *generatedJSONS3Storage) Find(ctx context.Context, t *Task) (GeneratedJS
 	var files GeneratedJSONFiles
 	for it.Next(ctx) {
 		item := it.Item()
+		// Defensively filter keys too, in case a future key layout change reintroduces the collision.
+		if !strings.HasPrefix(item.Name(), listPrefix) {
+			continue
+		}
 		file, err := s.downloadFile(ctx, item)
 		if err != nil {
 			return nil, errors.Wrapf(err, "downloading file for task '%s'", t.Id)
