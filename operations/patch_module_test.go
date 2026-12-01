@@ -2,6 +2,7 @@ package operations
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -9,39 +10,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGetEvergreenConfigFilesReturnsOnlyEvergreenConfig(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "evergreen"), 0755))
-	files := map[string]string{
-		"evergreen/tasks.yml": `
-tasks:
-  - name: my_task
-    commands:
-      - command: shell.exec
-`,
-		"evergreen/functions.yaml": `
-functions:
-  my_func:
-    - command: shell.exec
-`,
-		"suite.yml": `
-test_kind: js_test
-selector:
-  roots:
-    - jstests/core/*.js
-`,
-		"not_yaml.txt": "tasks:\n  - name: my_task\n",
+func TestGetChangedEvergreenConfigFiles(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=test", "-c", "user.email=test@example.com"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		return string(out)
 	}
-	for name, content := range files {
-		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(content), 0644))
+	writeFile := func(name, contents string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0644))
 	}
 
-	configFiles := getEvergreenConfigFiles(root, []string{
-		"evergreen/tasks.yml",
-		"evergreen/functions.yaml",
-		"suite.yml",
-		"not_yaml.txt",
-		"missing.yml",
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	base := git("rev-parse", "HEAD")[:40]
+
+	// The alias is defined in another file, so this only parses as part of the full project.
+	writeFile("evergreen/variants.yml", "buildvariants:\n  - name: bv\n    run_on: *distro\n")
+	writeFile("evergreen/tasks.yaml", "tasks: []\n")
+	writeFile("suites/core.yml", "test_kind: js_test\nselector:\n  roots:\n    - jstests/core/*.js\n")
+	writeFile("notes.txt", "tasks:\n  - name: t\n")
+	git("add", ".")
+	git("commit", "-q", "-m", "changes")
+	writeFile("evergreen/uncommitted.yml", "functions:\n  f: []\n")
+	git("add", ".")
+
+	t.Run("CommittedRefReturnsOnlyCommittedConfigFiles", func(t *testing.T) {
+		assert.ElementsMatch(t, []string{"evergreen/variants.yml", "evergreen/tasks.yaml"}, getChangedEvergreenConfigFiles(dir, base, "HEAD"))
 	})
-	assert.ElementsMatch(t, []string{"evergreen/tasks.yml", "evergreen/functions.yaml"}, configFiles)
+	t.Run("EmptyRefIncludesUncommittedConfigFiles", func(t *testing.T) {
+		assert.ElementsMatch(t, []string{"evergreen/variants.yml", "evergreen/tasks.yaml", "evergreen/uncommitted.yml"}, getChangedEvergreenConfigFiles(dir, base, ""))
+	})
 }

@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
-	"github.com/evergreen-ci/evergreen/util"
 	"github.com/mongodb/grip"
 	"github.com/pkg/errors"
 	"github.com/urfave/cli"
@@ -142,7 +142,12 @@ func addModuleToPatch(ctx context.Context, params *patchParams, args cli.Args, c
 	}
 
 	if !params.IncludeModules {
-		warnIfModuleChangesEvergreenConfig(ctx, modulePath, module.Name, diffData.base, ref, args...)
+		if configFiles := getChangedEvergreenConfigFiles(modulePath, diffData.base, ref, args...); len(configFiles) > 0 {
+			grip.Warningf(ctx, "Module '%s' changes Evergreen config files:\n\t%s\n"+
+				"set-module doesn't update the patch's project config, so if the project includes these files, "+
+				"the changes won't apply. To test them, create the patch with 'evergreen patch --include-modules' instead.",
+				module.Name, strings.Join(configFiles, "\n\t"))
+		}
 	}
 
 	if !params.SkipConfirm {
@@ -178,47 +183,44 @@ func addModuleToPatch(ctx context.Context, params *patchParams, args cli.Args, c
 	return nil
 }
 
-// warnIfModuleChangesEvergreenConfig warns when a module diff changes Evergreen
-// config files, since set-module doesn't reload the patch's project config, so
-// changes to files that the project includes from the module won't apply.
-func warnIfModuleChangesEvergreenConfig(ctx context.Context, modulePath, moduleName, base, ref string, extraArgs ...string) {
-	diffArgs := append([]string{"--name-only", "--diff-filter=d"}, extraArgs...)
+// evergreenConfigKeysRegexp matches top-level keys that only show up in
+// Evergreen project config.
+var evergreenConfigKeysRegexp = regexp.MustCompile(`(?m)^(tasks|buildvariants|task_groups|functions|pre|post):`)
+
+// getChangedEvergreenConfigFiles returns the YAML files changed between base
+// and ref (or the working tree if ref is empty) that look like Evergreen
+// project config. It's best effort, so it returns nothing if git fails.
+// Included files can use anchors from other files, so this checks for
+// top-level keys instead of parsing them.
+func getChangedEvergreenConfigFiles(modulePath, base, ref string, extraArgs ...string) []string {
+	diffArgs := append([]string{"--name-only", "-z", "--diff-filter=d"}, extraArgs...)
 	out, err := gitDiff(modulePath, base, ref, "", diffArgs...)
 	if err != nil {
-		return
+		return nil
 	}
-	root, err := gitCmdWithDir("rev-parse", modulePath, "--show-toplevel")
-	if err != nil {
-		return
+	var root string
+	if ref == "" {
+		root, err = gitCmdWithDir("rev-parse", modulePath, "--show-toplevel")
+		if err != nil {
+			return nil
+		}
+		root = strings.TrimSpace(root)
 	}
-	configFiles := getEvergreenConfigFiles(strings.TrimSpace(root), strings.Split(strings.TrimSpace(out), "\n"))
-	if len(configFiles) == 0 {
-		return
-	}
-	grip.Warningf(ctx, "Module '%s' changes Evergreen config files:\n\t%s\n"+
-		"set-module doesn't update the patch's project config, so if the project includes these files, "+
-		"the changes won't apply. To test them, create the patch with 'evergreen patch --include-modules' instead.",
-		moduleName, strings.Join(configFiles, "\n\t"))
-}
 
-// getEvergreenConfigFiles returns the files, relative to root, that look like
-// Evergreen project config.
-func getEvergreenConfigFiles(root string, files []string) []string {
 	var configFiles []string
-	for _, file := range files {
+	for file := range strings.SplitSeq(out, "\x00") {
 		if ext := filepath.Ext(file); ext != ".yml" && ext != ".yaml" {
 			continue
 		}
-		yml, err := os.ReadFile(filepath.Join(root, file))
-		if err != nil {
-			continue
+		var contents []byte
+		if ref == "" {
+			contents, err = os.ReadFile(filepath.Join(root, file))
+		} else {
+			var blob string
+			blob, err = gitCmdWithDir("show", modulePath, ref+":"+file)
+			contents = []byte(blob)
 		}
-		pp := model.ParserProject{}
-		if err := util.UnmarshalYAMLWithFallback(yml, &pp); err != nil {
-			continue
-		}
-		if len(pp.Tasks) > 0 || len(pp.BuildVariants) > 0 || len(pp.TaskGroups) > 0 || len(pp.Functions) > 0 ||
-			pp.Pre != nil || pp.Post != nil || pp.Timeout != nil {
+		if err == nil && evergreenConfigKeysRegexp.Match(contents) {
 			configFiles = append(configFiles, file)
 		}
 	}
