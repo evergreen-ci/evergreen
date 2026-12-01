@@ -53,15 +53,15 @@ func TestRemoveIssueFromAnnotation(t *testing.T) {
 
 	issue1 := annotations.IssueLink{URL: "https://issuelink.com", IssueKey: "EVG-1234", Source: &annotations.Source{Author: "annie.black"}, ConfidenceScore: utility.ToFloat64Ptr(12.34)}
 	issue1Copy := annotations.IssueLink{URL: "https://other.issuelink.com", IssueKey: "EVG-1234", Source: &annotations.Source{Author: "someone.else"}}
-	issue2 := annotations.IssueLink{URL: "https://issuelink.com", IssueKey: "EVG-2345", Source: &annotations.Source{Author: "not.annie.black"}}
+	keylessIssue := annotations.IssueLink{URL: "https://keyless.issuelink.com", Source: &annotations.Source{Author: "not.annie.black"}}
 	assert.NoError(t, db.ClearCollections(annotations.Collection, Collection))
-	a := annotations.TaskAnnotation{TaskId: "t1", Issues: []annotations.IssueLink{issue1, issue1Copy, issue2}}
+	a := annotations.TaskAnnotation{TaskId: "t1", Issues: []annotations.IssueLink{issue1, issue1Copy, keylessIssue}}
 	assert.NoError(t, a.Upsert(t.Context()))
 	task := Task{Id: "t1", HasAnnotations: true, Status: evergreen.TaskFailed, DisplayStatusCache: evergreen.TaskKnownIssue}
 	assert.NoError(t, task.Insert(t.Context()))
 
 	// Removing a key should remove every copy of it, and the task should still have annotations.
-	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, "EVG-1234"))
+	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, "EVG-1234", "https://issuelink.com"))
 	annotationFromDB, err := annotations.FindOneByTaskIdAndExecution(t.Context(), "t1", 0)
 	assert.NoError(t, err)
 	assert.NotNil(t, annotationFromDB)
@@ -73,8 +73,8 @@ func TestRemoveIssueFromAnnotation(t *testing.T) {
 	assert.True(t, dbTask.HasAnnotations)
 	assert.Equal(t, evergreen.TaskKnownIssue, dbTask.DisplayStatusCache)
 
-	// Removing the second issue should mark the task as no longer having annotations
-	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, "EVG-2345"))
+	// Removing the keyless issue by URL should mark the task as no longer having annotations.
+	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, "", "https://keyless.issuelink.com"))
 	annotationFromDB, err = annotations.FindOneByTaskIdAndExecution(t.Context(), "t1", 0)
 	assert.NoError(t, err)
 	assert.NotNil(t, annotationFromDB)

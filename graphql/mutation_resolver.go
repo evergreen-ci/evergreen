@@ -109,17 +109,18 @@ func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, opts Remov
 	if err != nil {
 		return false, err
 	}
-	if opts.IssueKey == "" {
-		return false, InputValidationError.Send(ctx, "issue key cannot be empty")
+	url := utility.FromStringPtr(opts.URL)
+	if opts.IssueKey == "" && url == "" {
+		return false, InputValidationError.Send(ctx, "issue key or URL is required")
 	}
 	if opts.IsIssue {
-		if err := task.RemoveIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, opts.IssueKey); err != nil {
+		if err := task.RemoveIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, opts.IssueKey, url); err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting issue: %s", err.Error()))
 		}
 		return true, nil
 	}
 
-	if err := annotations.RemoveSuspectedIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, opts.IssueKey); err != nil {
+	if err := annotations.RemoveSuspectedIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, opts.IssueKey, url); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting suspected issue: %s", err.Error()))
 	}
 	return true, nil

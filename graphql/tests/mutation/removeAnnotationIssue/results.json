@@ -17,12 +17,20 @@
       }
     },
     {
-      "query_file": "empty_issue_key.graphql",
+      "query_file": "remove_keyless_issue_by_url.graphql",
+      "result": {
+        "data": {
+          "removeAnnotationIssue": true
+        }
+      }
+    },
+    {
+      "query_file": "empty_issue_key_and_url.graphql",
       "result": {
         "data": null,
         "errors": [
           {
-            "message": "issue key cannot be empty",
+            "message": "issue key or URL is required",
             "path": ["removeAnnotationIssue"],
             "extensions": {
               "code": "INPUT_VALIDATION_ERROR"

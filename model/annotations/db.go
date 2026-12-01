@@ -21,6 +21,7 @@ var (
 	SuspectedIssuesKey = bsonutil.MustHaveTag(TaskAnnotation{}, "SuspectedIssues")
 	CreatedIssuesKey   = bsonutil.MustHaveTag(TaskAnnotation{}, "CreatedIssues")
 	IssueLinkIssueKey  = bsonutil.MustHaveTag(IssueLink{}, "IssueKey")
+	IssueLinkURLKey    = bsonutil.MustHaveTag(IssueLink{}, "URL")
 	MetadataLinksKey   = bsonutil.MustHaveTag(TaskAnnotation{}, "MetadataLinks")
 )
 
@@ -106,4 +107,13 @@ func ByTaskIdAndExecution(id string, execution int) bson.M {
 		TaskExecutionKey: execution,
 	}
 	return q
+}
+
+// ByIssueKeyOrURL matches issue links by issue key, or by URL if the issue key
+// is empty, since issues added through the REST API may not have a key.
+func ByIssueKeyOrURL(issueKey, url string) bson.M {
+	if issueKey != "" {
+		return bson.M{IssueLinkIssueKey: issueKey}
+	}
+	return bson.M{IssueLinkURLKey: url}
 }

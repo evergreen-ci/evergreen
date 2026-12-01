@@ -90508,7 +90508,7 @@ func (ec *executionContext) unmarshalInputRemoveAnnotationIssueInput(ctx context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"taskId", "execution", "issueKey", "isIssue"}
+	fieldsInOrder := [...]string{"taskId", "execution", "issueKey", "url", "isIssue"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -90536,6 +90536,13 @@ func (ec *executionContext) unmarshalInputRemoveAnnotationIssueInput(ctx context
 				return it, err
 			}
 			it.IssueKey = data
+		case "url":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("url"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.URL = data
 		case "isIssue":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("isIssue"))
 			data, err := ec.unmarshalNBoolean2bool(ctx, v)
