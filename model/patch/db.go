@@ -165,6 +165,10 @@ type ProjectOrUserPatchesOptions struct {
 	Project        *string
 	Requesters     []string
 	Statuses       []string
+	// PermittedProjects, when non-nil, restricts results to patches in these
+	// project IDs. Nil means no filter (unrestricted callers); empty matches
+	// nothing, so callers with no project access see no patches.
+	PermittedProjects []string
 }
 
 // Based off of the implementation for Patch.GetRequester.
@@ -222,6 +226,9 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 	}
 	if opts.Project != nil {
 		match[ProjectKey] = utility.FromStringPtr(opts.Project)
+	}
+	if opts.PermittedProjects != nil {
+		match[ProjectKey] = bson.M{"$in": opts.PermittedProjects}
 	}
 
 	// Validate requesters and check if we're only filtering for merge queue patches.

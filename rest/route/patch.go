@@ -327,6 +327,10 @@ func (p *patchesByUserHandler) Run(ctx context.Context) gimlet.Responder {
 		if err != nil {
 			return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "resolving permitted projects"))
 		}
+		// Fail closed: callers with no project access get no patches.
+		if len(projectIDs) == 0 {
+			return gimlet.NewResponseBuilder()
+		}
 	}
 
 	patches, err := data.FindPatchesByUser(ctx, p.user, p.key, p.limit+1, projectIDs...)

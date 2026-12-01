@@ -823,6 +823,23 @@ func TestPatchesByUserPermissionFiltering(t *testing.T) {
 		}
 	})
 
+	t.Run("NoRolesSeesNoPatches", func(t *testing.T) {
+		caller := &user.DBUser{Id: "no_roles", SystemRoles: []string{}}
+		userCtx := gimlet.AttachUser(t.Context(), caller)
+
+		route := &patchesByUserHandler{
+			user:  "target",
+			key:   now.Add(10 * time.Second),
+			limit: 10,
+			url:   "http://evergreen.example.net/",
+		}
+		resp := route.Run(userCtx)
+		require.Equal(t, http.StatusOK, resp.Status())
+
+		payload := resp.Data().([]any)
+		assert.Len(t, payload, 0)
+	})
+
 	t.Run("SuperUserSeesAllPatches", func(t *testing.T) {
 		caller := &user.DBUser{Id: "admin", SystemRoles: []string{"super_role"}}
 		userCtx := gimlet.AttachUser(t.Context(), caller)
