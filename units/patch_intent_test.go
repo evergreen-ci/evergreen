@@ -458,19 +458,19 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
 	s.Equal("patch has no build variants or tasks", err.Error())
 }
 
-func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresResolvedBaseSHAOnBaseDiff() {
+func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
 	resp, err := http.Get(s.diffURL)
 	s.Require().NoError(err)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	s.Require().NoError(err)
 
-	// The base is a tag rather than a full SHA, so processing must resolve it
-	// before storing it on the patch and its base diff.
+	// Resolving a branch or tag base needs GitHub App credentials, so use a
+	// full SHA as the base to keep the test hermetic.
 	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
 		User:         s.user,
 		Project:      s.project,
-		BaseGitHash:  "v1",
+		BaseGitHash:  s.hash,
 		PatchContent: string(body),
 		Description:  s.desc,
 	})
@@ -480,13 +480,12 @@ func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresResolvedBaseSHAOnBaseD
 
 	j := NewPatchIntentProcessor(s.env, mgobson.NewObjectId(), intent).(*patchIntentProcessor)
 	patchDoc := intent.NewPatch()
-	s.Require().Equal("v1", patchDoc.Patches[0].Githash)
+	s.Require().Equal(s.hash, patchDoc.Patches[0].Githash)
 	s.NoError(j.buildCliPatchDoc(s.ctx, patchDoc))
 
-	const tagCommit = "da7cb3cbbce495e7bb66602d2c4cd79ae64ce668"
-	s.Equal(tagCommit, patchDoc.Githash)
+	s.Equal(s.hash, patchDoc.Githash)
 	s.Require().NotEmpty(patchDoc.Patches)
-	s.Equal(tagCommit, patchDoc.Patches[0].Githash)
+	s.Equal(s.hash, patchDoc.Patches[0].Githash)
 }
 
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
