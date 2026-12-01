@@ -1145,6 +1145,16 @@ func (p *ProjectRef) checkCanCreateNewRepoRef(ctx context.Context, u *user.DBUse
 	return errors.Wrapf(ErrRepoRefUnauthorized, "user '%s' cannot create a repo ref for '%s/%s' because they do not have project settings edit permission on any of its existing enabled projects", u.Id, p.Owner, p.Repo)
 }
 
+// CheckRepoAttachmentAuthorization verifies that the user is authorized to
+// attach the project to the repo given by its current Owner and Repo, whether
+// or not a repo ref already exists for it. Callers that detach the project
+// from its current repo before reattaching must run this first so a rejected
+// attach leaves the project's existing scope membership untouched.
+func (p *ProjectRef) CheckRepoAttachmentAuthorization(ctx context.Context, u *user.DBUser) error {
+	_, err := p.findRepoRefForAttachment(ctx, u)
+	return err
+}
+
 // AttachToRepo adds the branch to the relevant repo scopes, and updates the project to point to the repo.
 // Any values that previously were unset will now use the repo value, unless this would introduce
 // a GitHub project conflict. If no repo ref currently exists, the user attaching it will be added as the repo ref admin.

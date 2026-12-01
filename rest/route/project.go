@@ -399,18 +399,39 @@ func (h *projectIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 	}
 
 	// if owner/repo has changed and the project is attached to repo, update scope and repo accordingly
+	reattached := false
 	if h.newProjectRef.UseRepoSettings() && h.ownerRepoChanged() {
+		// Authorize the destination repo before detaching from the old one so that a
+		// rejected update leaves the project in its current repo scope.
+		if err = h.newProjectRef.CheckRepoAttachmentAuthorization(ctx, h.user); err != nil {
+			if errors.Is(err, dbModel.ErrRepoRefUnauthorized) {
+				return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+					StatusCode: http.StatusForbidden,
+					Message:    err.Error(),
+				})
+			}
+			return gimlet.MakeJSONInternalErrorResponder(err)
+		}
 		if err = h.newProjectRef.RemoveFromRepoScope(ctx); err != nil {
 			return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "removing project from old repo scope"))
 		}
 		if err = h.newProjectRef.AddToRepoScope(ctx, h.user); err != nil { // will re-add using the new owner/repo
 			return gimlet.MakeJSONInternalErrorResponder(err)
 		}
+		reattached = true
 	}
 
 	// Complete all updates to the project ref.
 	if err = h.newProjectRef.Replace(ctx); err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "updating project '%s'", h.newProjectRef.Id))
+	}
+
+	if reattached {
+		// Audit the reattachment like the explicit attach endpoints; a logging
+		// failure should not fail the update.
+		if logErr := dbModel.GetAndLogProjectRepoAttachment(ctx, h.newProjectRef.Id, h.user.Id, event.EventTypeProjectAttachedToRepo, false, before); logErr != nil {
+			grip.Error(ctx, errors.Wrap(logErr, "logging project repo attachment event"))
+		}
 	}
 
 	if err = dbModel.UpdateAdminRoles(ctx, h.newProjectRef, adminsToAdd, adminsToDelete); err != nil {
