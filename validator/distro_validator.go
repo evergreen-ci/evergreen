@@ -3,7 +3,6 @@ package validator
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,10 +18,6 @@ import (
 const (
 	unauthorizedDistroCharacters = "|"
 )
-
-// invalidUserChars matches a distro login user that is unsafe to place on a
-// command line.
-var invalidUserChars = regexp.MustCompile(`^-|[[:space:]\x60$;&'"\\<>()|*?\[\]{}~#]`)
 
 type distroValidator func(context.Context, *distro.Distro, *evergreen.Settings) ValidationErrors
 
@@ -319,13 +314,13 @@ func ensureHasNoUnauthorizedCharacters(ctx context.Context, d *distro.Distro, s 
 	return nil
 }
 
-// ensureValidLoginUser checks that the distro's login user cannot be parsed as
-// a command-line option or metacharacter wherever it is placed on a command
-// line. A blank user is reported by ensureHasRequiredFields.
+// ensureValidLoginUser checks that the distro's login user is safe to place on
+// a command line. A blank user is reported by ensureHasRequiredFields.
 func ensureValidLoginUser(ctx context.Context, d *distro.Distro, s *evergreen.Settings) ValidationErrors {
-	if d.User != "" && invalidUserChars.MatchString(d.User) {
-		message := fmt.Sprintf("distro '%v' login user '%s' is invalid: it cannot start with '-' or contain whitespace or shell metacharacters", d.Id, d.User)
-		return ValidationErrors{{Error, message}}
+	if d.User != "" {
+		if err := distro.ValidateLoginUser(d.User); err != nil {
+			return ValidationErrors{{Error, fmt.Sprintf("distro '%v' %s", d.Id, err)}}
+		}
 	}
 	return nil
 }

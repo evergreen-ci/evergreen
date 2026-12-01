@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -337,11 +336,6 @@ func TestBuildSSHArgs(t *testing.T) {
 			extraArgs: []string{"-vvv", "echo hello world"},
 			expected:  []string{"ssh", "-tt", "root@ec2-1-2-3-4.example.com", "-vvv", "echo hello world"},
 		},
-		"LeadingDashUserGetsTerminator": {
-			user:     "-oProxyCommand=pwned",
-			url:      "ec2-1-2-3-4.example.com",
-			expected: []string{"ssh", "-tt", "--", "-oProxyCommand=pwned@ec2-1-2-3-4.example.com"},
-		},
 		"WithKeyAndExtraArgs": {
 			user:      "root",
 			url:       "ec2-1-2-3-4.example.com",
@@ -368,7 +362,7 @@ func TestBuildRsyncCommandLoginUserCannotBeParsedAsOption(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, exported, 1)
 
-	terminatorIndex := slices.Index(exported[0].Args, "--")
-	require.Positive(t, terminatorIndex)
-	assert.Equal(t, "-oProxyCommand=pwned@ec2-1-2-3-4.example.com:/remote/path", exported[0].Args[terminatorIndex+2])
+	args := exported[0].Args
+	require.GreaterOrEqual(t, len(args), 3)
+	assert.Equal(t, []string{"--", "/tmp/local_file", "-oProxyCommand=pwned@ec2-1-2-3-4.example.com:/remote/path"}, args[len(args)-3:])
 }

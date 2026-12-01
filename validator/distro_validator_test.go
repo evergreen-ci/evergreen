@@ -807,6 +807,8 @@ func TestEnsureValidLoginUser(t *testing.T) {
 		"BacktickIsInvalid":             {user: "root`id`", expectErr: true},
 		"GlobCharacterIsInvalid":        {user: "ro*ot", expectErr: true},
 		"WhitespaceIsInvalid":           {user: "root root", expectErr: true},
+		"HostSeparatorIsInvalid":        {user: "evil.example:", expectErr: true},
+		"AtSignIsInvalid":               {user: "root@evil.example", expectErr: true},
 	} {
 		t.Run(testName, func(t *testing.T) {
 			d := &distro.Distro{Id: "d", User: testCase.user}

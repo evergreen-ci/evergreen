@@ -13,6 +13,7 @@ import (
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/apimodels"
+	"github.com/evergreen-ci/evergreen/model/distro"
 	"github.com/evergreen-ci/evergreen/model/host"
 	"github.com/evergreen-ci/evergreen/rest/client"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
@@ -742,6 +743,11 @@ Examples:
 			if user == "" || url == "" {
 				return errors.New("unable to ssh into host without user or DNS name")
 			}
+			// The user comes from the distro settings and must be safe to pass
+			// to ssh as an argument.
+			if err := distro.ValidateLoginUser(user); err != nil {
+				return errors.Wrap(err, "validating distro login user")
+			}
 			// Append the arbitrary additional SSH args unless it's the special
 			// case where it's a single arg and it's the host ID.
 			var extraArgs []string
@@ -761,15 +767,12 @@ Examples:
 }
 
 // buildSSHArgs constructs the ssh command to connect to the given host as the
-// given login user, which comes from the distro settings. The terminator before
-// the destination ensures the destination is never parsed as an ssh option.
+// given login user, which comes from the distro settings. Callers must reject
+// users that ssh could parse as an option (see distro.ValidateLoginUser).
 func buildSSHArgs(user, url, key string, extraArgs []string) []string {
 	args := []string{"ssh", "-tt"}
 	if key != "" {
 		args = append(args, "-i", key)
-	}
-	if strings.HasPrefix(user, "-") {
-		args = append(args, "--")
 	}
 	args = append(args, fmt.Sprintf("%s@%s", user, url))
 	return append(args, extraArgs...)
@@ -1779,6 +1782,12 @@ func getUserAndHostname(ctx context.Context, hostID, confPath string) (user, hos
 			catcher := grip.NewBasicCatcher()
 			user = utility.FromStringPtr(h.User)
 			catcher.ErrorfWhen(user == "", "could not find login user for host '%s'", hostID)
+			// The user comes from the distro settings and must be safe to pass
+			// to ssh wrappers like rsync, which on some platforms hand the
+			// user@host argument straight to ssh.
+			if user != "" {
+				catcher.Add(distro.ValidateLoginUser(user))
+			}
 			hostname = getHostname(h)
 			catcher.ErrorfWhen(hostname == "", "could not find hostname for host '%s'", hostID)
 			return user, hostname, catcher.Resolve()
