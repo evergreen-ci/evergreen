@@ -1971,6 +1971,9 @@ func EmitMergeQueueCompletionMetrics(ctx context.Context, p *patch.Patch, v *Ver
 	if err != nil {
 		return errors.Wrap(err, "finding project ref for merge queue metrics")
 	}
+	if projectRef == nil {
+		return errors.Errorf("project ref '%s' not found", p.Project)
+	}
 
 	queueEntryTime := p.GithubMergeData.HeadCommitDate
 	queueEntrySource := "head_commit_date"
@@ -2090,6 +2093,61 @@ func EmitMergeQueueCompletionMetrics(ctx context.Context, p *patch.Patch, v *Ver
 	}
 
 	return nil
+}
+
+// MergeGroupRemovalOptions describes a merge group that has left the GitHub merge queue.
+type MergeGroupRemovalOptions struct {
+	Org     string
+	Repo    string
+	HeadSHA string
+	HeadRef string
+	// Reason is the removal reason (merged, invalidated, dequeued, or recovered).
+	Reason string
+	// EndTimeSource records what detected the removal.
+	EndTimeSource string
+}
+
+// RemoveMergeGroupFromQueue cancels the merge group's patches that are still in the merge queue, marks them as
+// removed from the queue, and emits their removal spans. It returns the patches it marked. If any patch can't be
+// cancelled, no patch is marked, so calling it again for the same merge group retries the whole removal.
+func RemoveMergeGroupFromQueue(ctx context.Context, opts MergeGroupRemovalOptions) ([]patch.Patch, error) {
+	if opts.HeadSHA == "" {
+		return nil, errors.New("head SHA cannot be empty")
+	}
+	if opts.Reason == "" {
+		return nil, errors.New("reason cannot be empty")
+	}
+
+	patches, err := patch.FindMergeQueuePatchesInQueueByHeadSHA(ctx, opts.Org, opts.Repo, opts.HeadSHA)
+	if err != nil {
+		return nil, errors.Wrap(err, "finding merge queue patches")
+	}
+	catcher := grip.NewBasicCatcher()
+	for i := range patches {
+		p := &patches[i]
+		// A patch has no version when the merge group left the queue before the patch intent was processed.
+		// CancelPatch deletes such patches, so they are only marked as removed.
+		if p.Version == "" {
+			continue
+		}
+		catcher.Wrapf(CancelPatch(ctx, p, task.AbortInfo{User: evergreen.GithubMergeUser}), "cancelling patch '%s'", p.Id.Hex())
+	}
+	if catcher.HasErrors() {
+		return nil, catcher.Resolve()
+	}
+
+	updatedPatches, err := patch.MarkMergeQueuePatchesRemovedFromQueue(ctx, opts.Org, opts.Repo, opts.HeadSHA, opts.Reason)
+	if err != nil {
+		return nil, errors.Wrap(err, "marking patches as removed from queue")
+	}
+
+	updatedPatchIDs := make([]string, 0, len(updatedPatches))
+	for i := range updatedPatches {
+		updatedPatchIDs = append(updatedPatchIDs, updatedPatches[i].Id.Hex())
+	}
+	EmitMergeQueueDestroyedSpans(ctx, updatedPatchIDs, opts.Org, opts.Repo, opts.HeadSHA, opts.HeadRef, opts.Reason)
+	EmitMergeQueueCompletionMetricsOnRemoval(ctx, updatedPatchIDs, opts.EndTimeSource)
+	return updatedPatches, nil
 }
 
 // EmitMergeQueueDestroyedSpans emits OpenTelemetry spans for patches that were removed from the GitHub merge

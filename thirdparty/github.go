@@ -224,6 +224,10 @@ type GithubMergeGroup struct {
 	// "dequeued" (manually removed by user), or "recovered" (Evergreen found the
 	// merge group missing from GitHub's merge queue without a removal webhook).
 	RemovalReason string `bson:"removal_reason,omitempty"`
+	// MissingFromQueueAt is when Evergreen first found the merge group missing
+	// from GitHub's merge queue. It's cleared if the merge group shows up again,
+	// and the patch is only marked as removed once a later check still finds it missing.
+	MissingFromQueueAt time.Time `bson:"missing_from_queue_at,omitempty"`
 
 	// GitRefNotFound indicates that a git operation failed because the merge queue
 	// ref was deleted. This can happen for any removal reason (invalidated, dequeued,
