@@ -218,9 +218,7 @@ func (h *distroIDPutHandler) Run(ctx context.Context) gimlet.Responder {
 	}
 	// Existing resource
 	if original != nil {
-		// Replacing an existing distro requires edit permission on that distro,
-		// matching PATCH; the create permission only authorizes the new-resource
-		// branch below.
+		// Replacing an existing distro requires the same edit permission as PATCH.
 		if !user.HasPermission(ctx, gimlet.PermissionOpts{
 			Resource:      h.distroID,
 			ResourceType:  evergreen.DistroResourceType,
