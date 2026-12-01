@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/evergreen-ci/evergreen/agent/internal/client"
@@ -122,14 +123,28 @@ func TestResourceMonitorRecordMemory(t *testing.T) {
 	})
 }
 
-func TestResourceMonitorSampleLogsNothing(t *testing.T) {
+func TestResourceMonitorSampleLogsCPUErrorOnce(t *testing.T) {
 	sender := send.MakeInternalLogger()
 	rm := newResourceMonitor(client.NewSingleChannelLogHarness("test", sender).Execution())
 
-	rm.sample(t.Context())
+	for range 3 {
+		rm.sample(t.Context())
+	}
 
-	msg, ok := sender.GetMessageSafe()
-	assert.False(t, ok, "unexpected log message: %v", msg)
+	var messages []string
+	for {
+		msg, ok := sender.GetMessageSafe()
+		if !ok {
+			break
+		}
+		messages = append(messages, msg.Message.String())
+	}
+	if runtime.GOOS == "darwin" {
+		require.Len(t, messages, 1)
+		assert.Contains(t, messages[0], "sampling CPU usage")
+	} else {
+		assert.Empty(t, messages)
+	}
 	assert.Greater(t, rm.peakMemoryPercent, 0.0)
 }
 
