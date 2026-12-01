@@ -57,42 +57,6 @@ func FindProjectById(ctx context.Context, id string, includeRepo bool, includePr
 // secrets, the new project ref receives copies of the existing ones.
 // Returns true if the project was successfully created.
 func CreateProject(ctx context.Context, env evergreen.Environment, projectRef *model.ProjectRef, u *user.DBUser) (bool, error) {
-	// A project created with a repo ref joins the repo's scopes and inherits its
-	// settings and variables, so only admins of that repo may create one.
-	if projectRef.RepoRefId != "" {
-		repoRef, err := model.FindOneRepoRef(ctx, projectRef.RepoRefId)
-		if err != nil {
-			return false, gimlet.ErrorResponse{
-				StatusCode: http.StatusInternalServerError,
-				Message:    errors.Wrapf(err, "finding repo ref '%s'", projectRef.RepoRefId).Error(),
-			}
-		}
-		if repoRef == nil {
-			return false, gimlet.ErrorResponse{
-				StatusCode: http.StatusNotFound,
-				Message:    fmt.Sprintf("repo ref '%s' not found", projectRef.RepoRefId),
-			}
-		}
-		isRepoAdmin, err := u.HasPermissionErr(ctx, gimlet.PermissionOpts{
-			Resource:      repoRef.Id,
-			ResourceType:  evergreen.ProjectResourceType,
-			Permission:    evergreen.PermissionProjectSettings,
-			RequiredLevel: evergreen.ProjectSettingsEdit.Value,
-		})
-		if err != nil {
-			return false, gimlet.ErrorResponse{
-				StatusCode: http.StatusInternalServerError,
-				Message:    errors.Wrapf(err, "checking repo admin permission for repo '%s'", repoRef.Id).Error(),
-			}
-		}
-		if !isRepoAdmin {
-			return false, gimlet.ErrorResponse{
-				StatusCode: http.StatusForbidden,
-				Message:    fmt.Sprintf("user '%s' is not an admin of repo '%s/%s'", u.Username(), repoRef.Owner, repoRef.Repo),
-			}
-		}
-	}
-
 	if projectRef.Identifier != "" {
 		if err := ValidateProjectName(ctx, projectRef.Identifier); err != nil {
 			return false, err
@@ -118,6 +82,13 @@ func CreateProject(ctx context.Context, env evergreen.Environment, projectRef *m
 	}
 
 	if err = projectRef.Add(ctx, u); err != nil {
+		// Add authorizes the repo attachment itself; surface that denial as a 403.
+		if errors.Is(err, model.ErrRepoRefUnauthorized) {
+			return false, gimlet.ErrorResponse{
+				StatusCode: http.StatusForbidden,
+				Message:    fmt.Sprintf("user '%s' is not an admin of repo '%s/%s'", u.Username(), projectRef.Owner, projectRef.Repo),
+			}
+		}
 		return false, gimlet.ErrorResponse{
 			StatusCode: http.StatusInternalServerError,
 			Message:    errors.Wrapf(err, "inserting project '%s'", projectRef.Identifier).Error(),
