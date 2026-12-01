@@ -12,6 +12,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/host"
 	"github.com/evergreen-ci/evergreen/model/user"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
+	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -161,12 +162,29 @@ func TestCopyDistro(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Empty(t, events)
 		},
+		"Fails with 403 when user cannot view distro to copy": func(t *testing.T, ctx context.Context, u user.DBUser) {
+			distroCreator := user.DBUser{
+				Id: "distro_creator",
+			}
+			require.NoError(t, distroCreator.Insert(t.Context()))
+			opts := restModel.CopyDistroOpts{
+				DistroIdToCopy: "distro2",
+				NewDistroId:    "new-distro",
+			}
+			err := CopyDistro(ctx, &distroCreator, opts)
+			assert.Error(t, err)
+			assert.Equal(t, "403 (Forbidden): user 'distro_creator' does not have permission to view settings for the distro 'distro2'", err.Error())
+
+			newDistro, err := distro.FindOneId(ctx, "new-distro")
+			assert.NoError(t, err)
+			assert.Nil(t, newDistro)
+		},
 	} {
 		t.Run(tName, func(t *testing.T) {
 			tctx, tcancel := context.WithCancel(ctx)
 			defer tcancel()
 
-			assert.NoError(t, db.ClearCollections(distro.Collection, event.EventCollection, user.Collection))
+			assert.NoError(t, db.ClearCollections(distro.Collection, event.EventCollection, user.Collection, evergreen.ScopeCollection, evergreen.RoleCollection))
 
 			d := distro.Distro{
 				Id:                 "distro",
@@ -197,8 +215,23 @@ func TestCopyDistro(t *testing.T) {
 			d.Id = "distro2"
 			assert.NoError(t, d.Insert(tctx))
 
+			rm := evergreen.GetEnvironment().RoleManager()
+			require.NoError(t, rm.AddScope(tctx, gimlet.Scope{
+				ID:        "distro_view_scope",
+				Resources: []string{"distro"},
+				Type:      evergreen.DistroResourceType,
+			}))
+			require.NoError(t, rm.UpdateRole(tctx, gimlet.Role{
+				ID:    "distro_view",
+				Scope: "distro_view_scope",
+				Permissions: gimlet.Permissions{
+					evergreen.PermissionDistroSettings: evergreen.DistroSettingsView.Value,
+				},
+			}))
+
 			adminUser := user.DBUser{
-				Id: "admin",
+				Id:          "admin",
+				SystemRoles: []string{"distro_view"},
 			}
 			assert.NoError(t, adminUser.Insert(t.Context()))
 
