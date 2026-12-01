@@ -1576,7 +1576,7 @@ func AppAuthorizedForOrg(ctx context.Context, requiredOrganization string, userI
 			}
 
 			prPermission := installation.GetPermissions().GetPullRequests()
-			if utility.StringSliceContains(githubWritePermissions, prPermission) {
+			if slices.Contains(githubWritePermissions, prPermission) {
 				return true, nil
 			}
 			return false, errors.Errorf("app ID '%d' is installed but has pull request permission '%s'", installation.GetAppID(), prPermission)
@@ -1646,7 +1646,7 @@ func gitHubUserHasPermission(ctx context.Context, caller, owner, repo, username 
 		return false, errors.Errorf("GitHub returned an invalid response to request for user permissions for '%s'", username)
 	}
 
-	return utility.StringSliceContains(permissions, permissionLevel.GetPermission()), nil
+	return slices.Contains(permissions, permissionLevel.GetPermission()), nil
 }
 
 // IsGitHubRepoPublic returns true if the repo is visible to anyone on GitHub.
@@ -1687,7 +1687,7 @@ func IsGitHubRepoPublic(ctx context.Context, owner, repo string) (bool, error) {
 
 // ValidateGitHubPermission checks if the given permission is a valid GitHub permission.
 func ValidateGitHubPermission(permission string) error {
-	if !utility.StringSliceContains(allGitHubPermissions, permission) && permission != "" {
+	if !slices.Contains(allGitHubPermissions, permission) && permission != "" {
 		return errors.Errorf("invalid GitHub permission '%s'", permission)
 	}
 	return nil

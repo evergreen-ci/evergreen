@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -768,17 +769,17 @@ func addDependenciesAndTaskGroups(ctx context.Context, tasks []task.Task, taskDi
 		return nil, errors.Wrap(err, "getting dependencies for activated tasks")
 	}
 	for _, t := range taskDependencies {
-		if utility.StringSliceContains(tasksInProjectVariant, t.DisplayName) && !utility.StringSliceContains(taskDisplayNames, t.DisplayName) {
+		if slices.Contains(tasksInProjectVariant, t.DisplayName) && !slices.Contains(taskDisplayNames, t.DisplayName) {
 			tasksToAdd = append(tasksToAdd, t.DisplayName)
 		}
 	}
 
 	for _, t := range tasks {
 		// Schedule all tasks in a single host task group because they may need to execute together to order to succeed.
-		if utility.StringSliceContains(tasksInProjectVariant, t.TaskGroup) && t.TaskGroup != "" && t.IsPartOfSingleHostTaskGroup() {
+		if slices.Contains(tasksInProjectVariant, t.TaskGroup) && t.TaskGroup != "" && t.IsPartOfSingleHostTaskGroup() {
 			taskGroup := project.FindTaskGroup(t.TaskGroup)
 			for _, t := range taskGroup.Tasks {
-				if !utility.StringSliceContains(taskDisplayNames, t) {
+				if !slices.Contains(taskDisplayNames, t) {
 					tasksToAdd = append(tasksToAdd, t)
 				}
 			}

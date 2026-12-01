@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1144,7 +1145,7 @@ func (h *getProjectTasksHandler) Parse(ctx context.Context, r *http.Request) err
 		return errors.New("start must be a non-negative integer")
 	}
 	for _, requester := range h.opts.Requesters {
-		if !utility.StringSliceContains(evergreen.AllRequesterTypes, requester) {
+		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			return errors.Errorf("'%s' is not a valid requester type", requester)
 		}
 	}
@@ -1236,7 +1237,7 @@ func (h *getProjectTaskExecutionsHandler) Parse(ctx context.Context, r *http.Req
 	}
 
 	for _, requester := range h.opts.Requesters {
-		if !utility.StringSliceContains(evergreen.AllRequesterTypes, requester) {
+		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			return errors.Errorf("'%s' is not a valid requester type", requester)
 		}
 	}
@@ -1468,7 +1469,7 @@ func (p *backstageVariablesPostHandler) Parse(ctx context.Context, r *http.Reque
 	}
 	for _, projVar := range p.opts.Vars {
 		name := projVar.Name
-		if !utility.StringSliceContains(allowedBackstageVariableNames, name) {
+		if !slices.Contains(allowedBackstageVariableNames, name) {
 			return gimlet.ErrorResponse{
 				StatusCode: http.StatusForbidden,
 				Message:    fmt.Sprintf("project variable '%s' cannot be modified by Backstage", name),
@@ -1482,7 +1483,7 @@ func (p *backstageVariablesPostHandler) Parse(ctx context.Context, r *http.Reque
 		}
 	}
 	for _, name := range p.opts.VarsToDelete {
-		if !utility.StringSliceContains(allowedBackstageVariableNames, name) {
+		if !slices.Contains(allowedBackstageVariableNames, name) {
 			return gimlet.ErrorResponse{
 				StatusCode: http.StatusForbidden,
 				Message:    fmt.Sprintf("project variable '%s' cannot be deleted by Backstage", name),

@@ -1357,7 +1357,7 @@ const (
 // a file from a remote source (i.e. GitHub). If ReadFileFrom is empty, the
 // default behavior is that it reads from a remote source.
 func readFromRemoteSource(readFrom string) bool {
-	return utility.StringSliceContains([]string{"", ReadFromGithub, ReadFromPatch, ReadFromPatchDiff}, readFrom)
+	return slices.Contains([]string{"", ReadFromGithub, ReadFromPatch, ReadFromPatchDiff}, readFrom)
 }
 
 type GetProjectOpts struct {
@@ -2041,7 +2041,7 @@ func evaluateBuildVariants(tse *taskSelectorEvaluator, tgse *tagSelectorEvaluato
 					toRemove = append(toRemove, removed...)
 				}
 				for _, t := range bv.Tasks {
-					if !utility.StringSliceContains(toRemove, t.Name) {
+					if !slices.Contains(toRemove, t.Name) {
 						prunedTasks = append(prunedTasks, t)
 					}
 				}
@@ -2179,7 +2179,7 @@ func evaluateBVTasks(tse *taskSelectorEvaluator, tgse *tagSelectorEvaluator, vse
 
 		initialUnmatchedCriteriaLen := len(unmatchedCriteriaFromTasks)
 		for _, unmatchedTask := range unmatchedCriteriaFromTasks {
-			if utility.StringSliceContains(unmatchedCriteriaFromTaskGroups, unmatchedTask) {
+			if slices.Contains(unmatchedCriteriaFromTaskGroups, unmatchedTask) {
 				unmatchedCriteria = append(unmatchedCriteria, unmatchedTask)
 			}
 		}
@@ -2428,7 +2428,7 @@ func evaluateRequesters(userRequesters []evergreen.UserRequester) []string {
 	requesters := make([]string, 0, len(userRequesters))
 	for _, userRequester := range userRequesters {
 		requester := evergreen.UserRequesterToInternalRequester(userRequester)
-		if !utility.StringSliceContains(evergreen.AllRequesterTypes, requester) {
+		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			continue
 		}
 		requesters = append(requesters, requester)

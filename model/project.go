@@ -365,7 +365,7 @@ func (bvt *BuildVariantTaskUnit) UnmarshalYAML(unmarshal func(any) error) error 
 
 func (bvt *BuildVariantTaskUnit) SkipOnRequester(requester string) bool {
 	if len(bvt.AllowedRequesters) != 0 {
-		return !utility.StringSliceContains(evaluateRequesters(bvt.AllowedRequesters), requester)
+		return !slices.Contains(evaluateRequesters(bvt.AllowedRequesters), requester)
 	}
 
 	return evergreen.IsPatchRequester(requester) && bvt.SkipOnPatchBuild() ||
@@ -394,7 +394,7 @@ func (bvt *BuildVariantTaskUnit) SkipOnNonPatchBuild() bool {
 
 func (bvt *BuildVariantTaskUnit) SkipOnGitTagBuild() bool {
 	if len(bvt.AllowedRequesters) != 0 {
-		return !utility.StringSliceContains(evaluateRequesters(bvt.AllowedRequesters), evergreen.GitTagRequester)
+		return !slices.Contains(evaluateRequesters(bvt.AllowedRequesters), evergreen.GitTagRequester)
 	}
 
 	return !utility.FromBoolTPtr(bvt.AllowForGitTag)
@@ -1017,14 +1017,14 @@ func NewTaskIdConfigForRepotrackerVersion(ctx context.Context, p *Project, v *Ve
 			}
 			if tg := p.FindTaskGroup(t.Name); tg != nil {
 				for _, groupTask := range tg.Tasks {
-					if isCreatingSubsetOfTasks && !utility.StringSliceContains(taskNamesInBV, groupTask) {
+					if isCreatingSubsetOfTasks && !slices.Contains(taskNamesInBV, groupTask) {
 						continue
 					}
 					taskId := generateId(groupTask, projectIdentifier, &bv, rev, v)
 					execTable[TVPair{bv.Name, groupTask}] = util.CleanName(taskId)
 				}
 			} else {
-				if isCreatingSubsetOfTasks && !utility.StringSliceContains(taskNamesInBV, t.Name) {
+				if isCreatingSubsetOfTasks && !slices.Contains(taskNamesInBV, t.Name) {
 					continue
 				}
 				// create a unique Id for each task
@@ -1115,7 +1115,7 @@ func generateIdsForVariant(vt TVPair, proj *Project, v *Version, tasks TVPairSet
 		rev = fmt.Sprintf("patch_%s_%s", v.Revision, v.Id)
 	}
 	for _, t := range projBV.Tasks { // create Ids for each task that can run on the variant and is requested by the patch.
-		if utility.StringSliceContains(taskNamesForVariant, t.Name) {
+		if slices.Contains(taskNamesForVariant, t.Name) {
 			table[TVPair{vt.Variant, t.Name}] = util.CleanName(generateId(t.Name, projectIdentifier, projBV, rev, v))
 		} else if tg, ok := tgMap[t.Name]; ok {
 			for _, name := range tg.Tasks {
@@ -1125,7 +1125,7 @@ func generateIdsForVariant(vt TVPair, proj *Project, v *Version, tasks TVPairSet
 	}
 	for _, t := range projBV.DisplayTasks {
 		// create Ids for each task that can run on the variant and is requested by the patch.
-		if utility.StringSliceContains(taskNamesForVariant, t.Name) {
+		if slices.Contains(taskNamesForVariant, t.Name) {
 			table[TVPair{vt.Variant, t.Name}] = util.CleanName(generateId(fmt.Sprintf("display_%s", t.Name), projectIdentifier, projBV, rev, v))
 		}
 	}
@@ -1313,7 +1313,7 @@ func (p *Project) GetParameters() []patch.Parameter {
 
 // RunOnVariant returns true if the plugin command should run on variant; returns false otherwise
 func (p PluginCommandConf) RunOnVariant(variant string) bool {
-	return len(p.Variants) == 0 || utility.StringSliceContains(p.Variants, variant)
+	return len(p.Variants) == 0 || slices.Contains(p.Variants, variant)
 }
 
 // GetDisplayName returns the display name of the plugin command. If none is
@@ -2455,7 +2455,7 @@ func GetVariantsAndTasksFromPatchProject(ctx context.Context, settings *evergree
 		// Note that this can return the incorrect set of tasks based on
 		// requester settings because requester settings may be overridden at
 		// the build variant task level.
-		if len(task.AllowedRequesters) != 0 && !utility.StringSliceContains(evaluateRequesters(task.AllowedRequesters), p.GetRequester()) {
+		if len(task.AllowedRequesters) != 0 && !slices.Contains(evaluateRequesters(task.AllowedRequesters), p.GetRequester()) {
 			continue
 		}
 		if utility.FromBoolPtr(task.Disable) || !utility.FromBoolTPtr(task.Patchable) || utility.FromBoolPtr(task.GitTagOnly) {

@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -770,7 +771,7 @@ func TestFindByStaleRunningTask(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, found, 2)
 			for _, tsk := range found {
-				assert.True(t, utility.StringSliceContains([]string{tasks[0].Id, tasks[2].Id}, tsk.Id))
+				assert.True(t, slices.Contains([]string{tasks[0].Id, tasks[2].Id}, tsk.Id))
 			}
 		},
 		"IgnoresRunningTaskWithRecentHeartbeat": func(t *testing.T) {
@@ -920,7 +921,7 @@ func TestFindStrandedVirtualTasks(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, stranded, 2)
 			for _, vt := range stranded {
-				assert.True(t, utility.StringSliceContains([]string{vt0.Id, vt1.Id}, vt.Id))
+				assert.True(t, slices.Contains([]string{vt0.Id, vt1.Id}, vt.Id))
 			}
 		},
 	} {

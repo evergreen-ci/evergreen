@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -144,7 +145,7 @@ func TestEvents(t *testing.T) {
 	assert.Len(t, res.EventLogEntries, 5)
 	assert.Equal(t, 5, res.Count)
 	for _, event := range res.EventLogEntries {
-		assert.False(t, utility.StringSliceContains(firstPageAMIs, utility.FromStringPtr(event.AMIAfter)))
+		assert.False(t, slices.Contains(firstPageAMIs, utility.FromStringPtr(event.AMIAfter)))
 	}
 }
 

@@ -388,7 +388,7 @@ func canRestartTask(ctx context.Context, t *task.Task) bool {
 	// It is possible to restart blocked display tasks. Later tasks in a display task could be blocked on
 	// earlier tasks in the display task, in which case restarting the entire display task may unblock them.
 	return (t.GetDisplayStatus() == evergreen.TaskStatusBlocked && t.DisplayOnly) ||
-		!utility.StringSliceContains(evergreen.TaskUncompletedStatuses, t.Status)
+		!slices.Contains(evergreen.TaskUncompletedStatuses, t.Status)
 }
 
 func canScheduleTask(ctx context.Context, t *task.Task) bool {
@@ -405,7 +405,7 @@ func canScheduleTask(ctx context.Context, t *task.Task) bool {
 func removeGeneralSubscriptions(usr *user.DBUser, subscriptions []event.Subscription) []string {
 	filteredSubscriptions := make([]string, 0, len(subscriptions))
 	for _, subscription := range subscriptions {
-		if !utility.StringSliceContains(usr.GeneralSubscriptionIDs(), subscription.ID) {
+		if !slices.Contains(usr.GeneralSubscriptionIDs(), subscription.ID) {
 			filteredSubscriptions = append(filteredSubscriptions, subscription.ID)
 		}
 	}
@@ -708,7 +708,7 @@ func groupProjects(ctx context.Context, projects []model.ProjectRef, onlyDefault
 // It returns an empty array if all is included as one of the entries
 func getValidTaskStatusesFilter(statuses []string) []string {
 	filteredStatuses := []string{}
-	if utility.StringSliceContains(statuses, evergreen.TaskAll) {
+	if slices.Contains(statuses, evergreen.TaskAll) {
 		return filteredStatuses
 	}
 	filteredStatuses = utility.StringSliceIntersection(evergreen.TaskStatuses, statuses)
@@ -1338,7 +1338,7 @@ func getProjectPermissionLevel(projectPermission ProjectPermission, access Acces
 func isPatchAuthorForTask(ctx context.Context, obj *restModel.APITask) (bool, error) {
 	authUser := gimlet.GetUser(ctx)
 	patchID := utility.FromStringPtr(obj.Version)
-	if utility.StringSliceContains(evergreen.PatchRequesters, utility.FromStringPtr(obj.Requester)) {
+	if slices.Contains(evergreen.PatchRequesters, utility.FromStringPtr(obj.Requester)) {
 		p, err := loaders.GetPatch(ctx, patchID)
 		if err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("finding patch '%s': %s", patchID, err.Error()), err)

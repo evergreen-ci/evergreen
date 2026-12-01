@@ -308,7 +308,7 @@ func (p *ProjectRef) ValidateGitHubPermissionGroupsByRequester() error {
 	}
 	for requester, groupName := range p.GitHubPermissionGroupByRequester {
 		catcher.ErrorfWhen(
-			!utility.StringSliceContains(evergreen.AllRequesterTypes, requester),
+			!slices.Contains(evergreen.AllRequesterTypes, requester),
 			"requester '%s' is not a valid requester", requester)
 
 		_, found := p.GetGitHubPermissionGroup(requester)
@@ -1066,7 +1066,7 @@ func (p *ProjectRef) DetachFromRepo(ctx context.Context, u *user.DBUser) error {
 	hasInternalAliases := map[string]bool{}
 	hasPatchAlias := false
 	for _, a := range before.Aliases {
-		if utility.StringSliceContains(evergreen.InternalAliases, a.Alias) {
+		if slices.Contains(evergreen.InternalAliases, a.Alias) {
 			hasInternalAliases[a.Alias] = true
 		} else { // if it's not an internal alias, it's a patch alias. Only add repo patch aliases if no patch aliases exist for the project.
 			hasPatchAlias = true
@@ -1086,7 +1086,7 @@ func (p *ProjectRef) DetachFromRepo(ctx context.Context, u *user.DBUser) error {
 	if !hasPatchAlias {
 		// if the branch doesn't have patch aliases set, add any non-internal aliases that exist for the repo
 		for _, repoAlias := range repoAliases {
-			if !utility.StringSliceContains(evergreen.InternalAliases, repoAlias.Alias) {
+			if !slices.Contains(evergreen.InternalAliases, repoAlias.Alias) {
 				repoAliasesToCopy = append(repoAliasesToCopy, repoAlias)
 			}
 		}
@@ -2733,7 +2733,7 @@ func DefaultSectionToRepo(ctx context.Context, projectId string, section Project
 	case ProjectPagePullRequestsSection, ProjectPageGitTagsSection, ProjectPageMergeQueueSection, ProjectPageCommitChecksSection:
 		for _, a := range before.Aliases {
 			// remove only internal aliases; any alias without these labels is a patch alias
-			if utility.StringSliceContains(evergreen.InternalAliases, a.Alias) {
+			if slices.Contains(evergreen.InternalAliases, a.Alias) {
 				err = RemoveProjectAlias(ctx, projectId, a.ID.Hex())
 				if err == nil {
 					modified = true // track if any aliases here were correctly modified so we can log the changes
@@ -2754,7 +2754,7 @@ func DefaultSectionToRepo(ctx context.Context, projectId string, section Project
 		catcher := grip.NewBasicCatcher()
 		// remove only patch aliases, i.e. aliases without an Evergreen-internal label
 		for _, a := range before.Aliases {
-			if !utility.StringSliceContains(evergreen.InternalAliases, a.Alias) {
+			if !slices.Contains(evergreen.InternalAliases, a.Alias) {
 				err = RemoveProjectAlias(ctx, projectId, a.ID.Hex())
 				if err == nil {
 					modified = true // track if any aliases were correctly modified so we can log the changes
@@ -3173,7 +3173,7 @@ func (p *ProjectRef) ValidateOwnerAndRepo(validOrgs []string) error {
 }
 
 func validateOwner(owner string, validOrgs []string) error {
-	if len(validOrgs) > 0 && !utility.StringSliceContains(validOrgs, owner) {
+	if len(validOrgs) > 0 && !slices.Contains(validOrgs, owner) {
 		return errors.New("owner not authorized")
 	}
 	return nil
@@ -3314,7 +3314,7 @@ func (p *ProjectRef) removeFromAdminsList(user string) {
 }
 
 func (p *ProjectRef) AuthorizedForGitTag(ctx context.Context, githubUser, owner, repo string) bool {
-	if utility.StringSliceContains(p.GitTagAuthorizedUsers, githubUser) {
+	if slices.Contains(p.GitTagAuthorizedUsers, githubUser) {
 		return true
 	}
 	// check if user has permissions with mana before asking github about the teams
@@ -3618,7 +3618,7 @@ func ValidateTriggerDefinition(ctx context.Context, definition patch.PatchTrigge
 		return definition, errors.Wrapf(err, "finding child project '%s'", definition.ChildProject)
 	}
 
-	if !utility.StringSliceContains(validTriggerStatuses, definition.Status) {
+	if !slices.Contains(validTriggerStatuses, definition.Status) {
 		return definition, errors.Errorf("invalid status: %s", definition.Status)
 	}
 
