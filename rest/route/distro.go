@@ -218,6 +218,21 @@ func (h *distroIDPutHandler) Run(ctx context.Context) gimlet.Responder {
 	}
 	// Existing resource
 	if original != nil {
+		// Replacing an existing distro requires edit permission on that distro,
+		// matching PATCH; the create permission only authorizes the new-resource
+		// branch below.
+		if !user.HasPermission(ctx, gimlet.PermissionOpts{
+			Resource:      h.distroID,
+			ResourceType:  evergreen.DistroResourceType,
+			Permission:    evergreen.PermissionDistroSettings,
+			RequiredLevel: evergreen.DistroSettingsEdit.Value,
+		}) {
+			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+				StatusCode: http.StatusUnauthorized,
+				Message:    "not authorized",
+			})
+		}
+
 		newDistro, respErr := validateDistro(ctx, apiDistro, h.distroID, settings, false)
 		if respErr != nil {
 			return respErr

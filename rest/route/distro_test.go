@@ -378,7 +378,7 @@ func (s *DistroPutSuite) SetupTest() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	s.NoError(db.ClearCollections(distro.Collection, evergreen.RoleCollection, user.Collection))
+	s.NoError(db.ClearCollections(distro.Collection, evergreen.RoleCollection, evergreen.ScopeCollection, user.Collection))
 	distros := []*distro.Distro{
 		{
 			Id: "distro1",
@@ -398,8 +398,22 @@ func (s *DistroPutSuite) SetupTest() {
 		s.NoError(err)
 	}
 
+	env := testutil.NewEnvironment(ctx, s.T())
+	rm := env.RoleManager()
+	s.NoError(rm.AddScope(ctx, gimlet.Scope{
+		ID:        "distro_scope",
+		Resources: []string{"distro1", "distro2", "distro3", "distro4"},
+		Type:      evergreen.DistroResourceType,
+	}))
+	s.NoError(rm.UpdateRole(ctx, gimlet.Role{
+		ID:          "distro_edit_role",
+		Scope:       "distro_scope",
+		Permissions: gimlet.Permissions{evergreen.PermissionDistroSettings: evergreen.DistroSettingsEdit.Value},
+	}))
+
 	u := &user.DBUser{
-		Id: "user",
+		Id:          "user",
+		SystemRoles: []string{"distro_edit_role"},
 	}
 	err := u.Insert(ctx)
 	s.NoError(err)
@@ -437,7 +451,7 @@ func (s *DistroPutSuite) TestParse() {
 
 func (s *DistroPutSuite) TestRunNewWithValidEntity() {
 	ctx := context.Background()
-	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user"})
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user", SystemRoles: []string{"distro_edit_role"}})
 	json := []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor"}`)
 	h := s.rm.(*distroIDPutHandler)
 	h.distroID = "distro5"
@@ -456,13 +470,12 @@ func (s *DistroPutSuite) TestRunNewWithValidEntity() {
 	dbUser, err := user.FindOneById(s.T().Context(), "user")
 	s.NoError(err)
 	s.Require().NotNil(dbUser)
-	s.Require().Len(dbUser.Roles(), 1)
-	s.Equal("admin_distro_distro5", dbUser.Roles()[0])
+	s.Contains(dbUser.Roles(), "admin_distro_distro5")
 }
 
 func (s *DistroPutSuite) TestRunNewWithInvalidEntity() {
 	ctx := context.Background()
-	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user"})
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user", SystemRoles: []string{"distro_edit_role"}})
 	json := []byte(`
 	{
 		"arch": "linux_amd64",
@@ -488,7 +501,7 @@ func (s *DistroPutSuite) TestRunNewWithInvalidEntity() {
 
 func (s *DistroPutSuite) TestRunNewConflictingName() {
 	ctx := context.Background()
-	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user"})
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user", SystemRoles: []string{"distro_edit_role"}})
 	json := []byte(`{"name": "distro5", "arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor"}`)
 	h := s.rm.(*distroIDPutHandler)
 	h.distroID = "distro4"
@@ -503,7 +516,7 @@ func (s *DistroPutSuite) TestRunNewConflictingName() {
 
 func (s *DistroPutSuite) TestRunExistingWithValidEntity() {
 	ctx := context.Background()
-	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user"})
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user", SystemRoles: []string{"distro_edit_role"}})
 	json := []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor"}`)
 	h := s.rm.(*distroIDPutHandler)
 	h.distroID = "distro3"
@@ -516,7 +529,7 @@ func (s *DistroPutSuite) TestRunExistingWithValidEntity() {
 
 func (s *DistroPutSuite) TestRunExistingWithInvalidEntity() {
 	ctx := context.Background()
-	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user"})
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user", SystemRoles: []string{"distro_edit_role"}})
 	json := []byte(`{"arch": "", "work_dir": "/data/mci", "provider": "", "user": ""}`)
 	h := s.rm.(*distroIDPutHandler)
 	h.distroID = "distro3"
@@ -533,7 +546,7 @@ func (s *DistroPutSuite) TestRunExistingWithInvalidEntity() {
 
 func (s *DistroPutSuite) TestRunExistingConflictingName() {
 	ctx := context.Background()
-	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user"})
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "user", SystemRoles: []string{"distro_edit_role"}})
 	json := []byte(`{"name": "distro5", "arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor"}`)
 	h := s.rm.(*distroIDPutHandler)
 	h.distroID = "distro3"
@@ -544,6 +557,22 @@ func (s *DistroPutSuite) TestRunExistingConflictingName() {
 	s.Equal(http.StatusForbidden, resp.Status())
 	err := (resp.Data()).(gimlet.ErrorResponse)
 	s.Equal(fmt.Sprintf("distro name 'distro5' is immutable so it cannot be renamed to '%s'", h.distroID), err.Message)
+}
+
+func (s *DistroPutSuite) TestRunExistingWithoutPermission() {
+	ctx := context.Background()
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "unauthorized_user"})
+	json := []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor", "setup": "echo replaced"}`)
+	h := s.rm.(*distroIDPutHandler)
+	h.distroID = "distro3"
+	h.body = json
+
+	resp := s.rm.Run(ctx)
+	s.Equal(http.StatusUnauthorized, resp.Status())
+	dbDistro, err := distro.FindOneId(ctx, h.distroID)
+	s.Require().NoError(err)
+	s.Require().NotZero(dbDistro)
+	s.Empty(dbDistro.Setup)
 }
 
 ////////////////////////////////////////////////////////////////////////
