@@ -688,6 +688,9 @@ func (r *mutationResolver) SaveProjectSettingsForSection(ctx context.Context, pr
 	}
 	changes, err := data.SaveProjectSettingsForSection(ctx, projectId, projectSettings, model.ProjectPageSection(section), false, usr.Username())
 	if err != nil {
+		if gimletErr, ok := err.(gimlet.ErrorResponse); ok {
+			return nil, mapHTTPStatusToGqlError(ctx, gimletErr.StatusCode, err)
+		}
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
 	return changes, nil
@@ -702,6 +705,9 @@ func (r *mutationResolver) SaveRepoSettingsForSection(ctx context.Context, repoS
 	}
 	changes, err := data.SaveProjectSettingsForSection(ctx, repoId, repoSettings, model.ProjectPageSection(section), true, usr.Username())
 	if err != nil {
+		if gimletErr, ok := err.(gimlet.ErrorResponse); ok {
+			return nil, mapHTTPStatusToGqlError(ctx, gimletErr.StatusCode, err)
+		}
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
 	return changes, nil

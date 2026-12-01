@@ -204,7 +204,7 @@
             "message": "validating external links: validating URL for external link 'display name': scheme 'javascript' for URL 'javascript:alert(document.cookie)//version' should either be 'http' or 'https'",
             "path": ["saveProjectSettingsForSection"],
             "extensions": {
-              "code": "INTERNAL_SERVER_ERROR"
+              "code": "INPUT_VALIDATION_ERROR"
             }
           }
         ]
@@ -323,13 +323,8 @@
           "saveProjectSettingsForSection": {
             "projectRef": {
               "gitTagVersionsEnabled": true,
-              "gitTagAuthorizedUsers": [
-                "user1",
-                "user2"
-              ],
-              "gitTagAuthorizedTeams": [
-                "team1"
-              ]
+              "gitTagAuthorizedUsers": ["user1", "user2"],
+              "gitTagAuthorizedTeams": ["team1"]
             },
             "vars": {
               "vars": {
