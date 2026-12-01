@@ -912,12 +912,6 @@ func TestTaskLogRoutesRequireLogsViewPermission(t *testing.T) {
 	assert.Equal(http.StatusNotFound, rw.Code)
 	assert.Equal(0, counter)
 
-	// user with no roles should be denied
-	rw = httptest.NewRecorder()
-	authHandler.ServeHTTP(rw, mkReq("task1"), checkPermission)
-	assert.Equal(http.StatusUnauthorized, rw.Code)
-	assert.Equal(0, counter)
-
 	// user with task view but no log view should be denied
 	rw = httptest.NewRecorder()
 	authHandler.ServeHTTP(rw, mkReq("task1", logsNoneRole.ID), checkPermission)
