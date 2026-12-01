@@ -3179,9 +3179,38 @@ func validateOwner(owner string, validOrgs []string) error {
 	return nil
 }
 
+const (
+	// DebugExternalIDPrefix is the prefix Evergreen puts on the AssumeRole
+	// external ID for user-initiated role assumptions.
+	DebugExternalIDPrefix = "debug-"
+	// UntrackedExternalIDPrefix is the prefix Evergreen puts on the
+	// AssumeRole external ID for untracked (repo-based) branches.
+	UntrackedExternalIDPrefix = "untracked-"
+)
+
+// ReservedProjectIDPrefixes are the prefixes Evergreen puts on AssumeRole
+// external IDs before the project ID/identifier. Project IDs and identifiers
+// must not start with one of them.
+var ReservedProjectIDPrefixes = []string{DebugExternalIDPrefix, UntrackedExternalIDPrefix}
+
+// ValidateReservedProjectIDPrefix returns an error if the given project ID or
+// identifier starts with a reserved prefix. The check is case-insensitive.
+func ValidateReservedProjectIDPrefix(id string) error {
+	lowerID := strings.ToLower(id)
+	for _, prefix := range ReservedProjectIDPrefixes {
+		if strings.HasPrefix(lowerID, prefix) {
+			return fmt.Errorf("project ID '%s' cannot start with reserved prefix '%s'", id, prefix)
+		}
+	}
+	return nil
+}
+
 func (p *ProjectRef) ValidateIdentifier(ctx context.Context) error {
 	if p.Id == p.Identifier { // we already know the id is unique
 		return nil
+	}
+	if err := ValidateReservedProjectIDPrefix(p.Identifier); err != nil {
+		return err
 	}
 	count, err := CountProjectRefsWithIdentifier(ctx, p.Identifier)
 	if err != nil {

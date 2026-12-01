@@ -17,14 +17,9 @@ import (
 )
 
 const (
-	debugExternalIDPrefix     = "debug-"
-	untrackedExternalIDPrefix = "untracked-"
+	debugExternalIDPrefix     = model.DebugExternalIDPrefix
+	untrackedExternalIDPrefix = model.UntrackedExternalIDPrefix
 )
-
-// ReservedProjectIDPrefixes are prefixes that the AssumeRole external ID adds
-// before a project ID. A project whose ID starts with one of these could
-// produce the same external ID, project IDs must not use them.
-var ReservedProjectIDPrefixes = []string{debugExternalIDPrefix, untrackedExternalIDPrefix}
 
 // STSManager is an interface which handles STS operations.
 // It's main purpose is to expose a friendly API for our own API server.

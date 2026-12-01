@@ -3000,6 +3000,20 @@ func TestFindOneProjectRefWithCommitQueueByOwnerRepoAndBranch(t *testing.T) {
 	assert.Nil(projectRef)
 }
 
+func TestValidateReservedProjectIDPrefix(t *testing.T) {
+	for _, prefix := range ReservedProjectIDPrefixes {
+		require.Error(t, ValidateReservedProjectIDPrefix(prefix+"mms"))
+		require.Error(t, ValidateReservedProjectIDPrefix(strings.ToUpper(prefix)+"mms"))
+	}
+	require.NoError(t, ValidateReservedProjectIDPrefix("mms"))
+	require.NoError(t, ValidateReservedProjectIDPrefix("debugmms"))
+}
+
+func TestValidateIdentifierReservedPrefix(t *testing.T) {
+	p := &ProjectRef{Id: "mms", Identifier: "untracked-repo_ref_id"}
+	require.Error(t, p.ValidateIdentifier(t.Context()))
+}
+
 func TestValidateEnabledRepotracker(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
