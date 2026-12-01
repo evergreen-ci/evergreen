@@ -376,13 +376,10 @@ func TestCompleteVirtualTasks(t *testing.T) {
 				assert.NoError(t, task.ClearTestResults(context.Background(), env))
 			})
 
-			require.NoError(t, evergreen.SetServiceFlags(ctx, evergreen.ServiceFlags{}))
-
 			pRef := model.ProjectRef{
-				Id:                  projectID,
-				Identifier:          "virtual-project",
-				Enabled:             true,
-				VirtualTasksEnabled: utility.TruePtr(),
+				Id:         projectID,
+				Identifier: "virtual-project",
+				Enabled:    true,
 			}
 			require.NoError(t, pRef.Insert(ctx))
 			parserProj := model.ParserProject{Id: versionID}
@@ -556,13 +553,10 @@ func TestPrepareVirtualTasks(t *testing.T) {
 				assert.NoError(t, task.ClearTestResults(context.Background(), env))
 			})
 
-			require.NoError(t, evergreen.SetServiceFlags(ctx, evergreen.ServiceFlags{}))
-
 			pRef := model.ProjectRef{
-				Id:                  projectID,
-				Identifier:          "virtual-project",
-				Enabled:             true,
-				VirtualTasksEnabled: utility.TruePtr(),
+				Id:         projectID,
+				Identifier: "virtual-project",
+				Enabled:    true,
 			}
 			require.NoError(t, pRef.Insert(ctx))
 			parserProj := model.ParserProject{Id: versionID}
