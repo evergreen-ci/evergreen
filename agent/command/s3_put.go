@@ -682,6 +682,7 @@ func (s3pc *s3put) attachFiles(ctx context.Context, comm client.Communicator, up
 			AWSAccountID:     s3pc.resolvedAWSAccountID,
 			ExternalID:       s3pc.externalID,
 			Bucket:           bucket,
+			Region:           s3pc.Region,
 			FileKey:          fileKey,
 			ContentType:      s3pc.ContentType,
 			FileSize:         uploadInfo.FileSizeBytes,
