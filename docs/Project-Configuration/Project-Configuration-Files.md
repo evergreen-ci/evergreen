@@ -370,7 +370,7 @@ makespans Evergreen publishes as Honeycomb spans when a version finishes,
 so that the makespan of a filtered set of tasks (for example, workloads
 tagged as high-value) can be tracked over time. By default, no makespans
 are published. See
-[version makespans by tag](Task-Traces#version-makespans-by-tag) for the
+[version makespans by tag](Task_Traces#version-makespans-by-tag) for the
 published fields and how to query them.
 
 ```yaml
