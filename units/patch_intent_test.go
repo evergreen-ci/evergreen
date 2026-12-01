@@ -2333,6 +2333,40 @@ tasks:
 	s.Empty(dbPatch.Triggers.ChildPatches)
 }
 
+func TestSetGitHubPatchingError(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		err      error
+		expected string
+	}{
+		"IncludeFetchGitHubServerErrorShouldSetGitHubInternalError": {
+			err:      errors.Wrapf(thirdparty.APIRequestError{StatusCode: http.StatusBadGateway, Message: "Server Error"}, "%s: retrieving file for include 'foo.yml'", model.LoadProjectError),
+			expected: GitHubInternalError,
+		},
+		"LoadProjectErrorShouldSetInvalidConfig": {
+			err:      errors.Wrap(errors.New("yaml: line 3: mapping values are not allowed"), model.LoadProjectError),
+			expected: InvalidConfig,
+		},
+		"TranslateProjectConfigErrorShouldSetInvalidConfig": {
+			err:      errors.Wrap(errors.New("unknown field"), model.TranslateProjectConfigError),
+			expected: InvalidConfig,
+		},
+		"EmptyConfigErrorShouldSetEmptyConfig": {
+			err:      errors.New(model.EmptyConfigurationError),
+			expected: EmptyConfig,
+		},
+		"UnrecognizedErrorShouldNotSetGitHubError": {
+			err:      errors.New("something else"),
+			expected: "",
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			j := &patchIntentProcessor{}
+			assert.Equal(t, tCase.err, j.setGitHubPatchingError(tCase.err))
+			assert.Equal(t, tCase.expected, j.gitHubError)
+		})
+	}
+}
+
 func TestMakeMergeQueueDescription(t *testing.T) {
 	mergeGroup := thirdparty.GithubMergeGroup{
 		HeadSHA:    "0e312ffabcdefghijklmnop",

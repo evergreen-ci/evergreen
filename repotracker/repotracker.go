@@ -75,6 +75,11 @@ type RepoPoller interface {
 	GetRecentRevisions(ctx context.Context, numNewRepoRevisionsToFetch int) ([]model.Revision, error)
 }
 
+// GitHubUnavailableConfigError is the version error prefix used when the
+// project config could not be retrieved because GitHub failed to serve it,
+// rather than because the config is invalid.
+const GitHubUnavailableConfigError = "GitHub failed to return the project configuration; push a new commit to retry"
+
 type projectConfigError struct {
 	Errors   []string
 	Warnings []string
@@ -270,7 +275,8 @@ func (repoTracker *RepoTracker) StoreRevisions(ctx context.Context, revisions []
 		var versionErrs *VersionErrors
 		pInfo, err := repoTracker.GetProjectConfig(ctx, revision, resolver)
 		if err != nil {
-			// this is an error that implies the file is invalid - create a version and store the error
+			// A projectConfigError means the config is invalid or GitHub failed to serve it. Either way, create a stub
+			// version that stores the error.
 			projErr, isProjErr := err.(projectConfigError)
 			if isProjErr {
 				versionErrs = &VersionErrors{
@@ -428,8 +434,12 @@ func (repoTracker *RepoTracker) GetProjectConfig(ctx context.Context, revision s
 			// If there's an error getting the remote config, e.g. because it
 			// does not exist, we treat this the same as when the remote config
 			// is invalid - but add a different error message
+			msgText := fmt.Sprintf("problem with project configuration: %s", errors.Cause(err))
+			if thirdparty.IsGitHubUnavailableError(err) {
+				msgText = fmt.Sprintf("%s: %s", GitHubUnavailableConfigError, errors.Cause(err))
+			}
 			msg := message.ConvertToComposer(level.Error, message.Fields{
-				"message":            fmt.Sprintf("problem with project configuration: %s", errors.Cause(err)),
+				"message":            msgText,
 				"runner":             RunnerName,
 				"project":            projectRef.Id,
 				"project_identifier": projectRef.Identifier,

@@ -1077,16 +1077,26 @@ func mergeIncludes(ctx context.Context, projectID string, intermediateProject *P
 
 	yamlMap := map[string][]byte{}
 	catcher := grip.NewBasicCatcher()
+	var gitHubUnavailableErr error
 	for elem := range outputYAMLs {
 		catcher.Add(elem.err)
 		if thirdparty.IsFileNotFound(errors.Cause(elem.err)) {
 			return errors.Wrap(elem.err, "getting includes")
+		}
+		if gitHubUnavailableErr == nil && thirdparty.IsGitHubUnavailableError(elem.err) {
+			gitHubUnavailableErr = elem.err
 		}
 		if elem.yaml != nil {
 			yamlMap[elem.name] = elem.yaml
 		}
 	}
 
+	// The catcher flattens errors into a string, so return the GitHub error
+	// directly to let callers distinguish GitHub failing to serve an include
+	// from the project config being invalid.
+	if gitHubUnavailableErr != nil {
+		return errors.Wrap(gitHubUnavailableErr, "getting includes")
+	}
 	if catcher.HasErrors() {
 		return errors.Wrap(catcher.Resolve(), "getting includes")
 	}
