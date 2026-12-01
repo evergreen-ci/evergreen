@@ -469,6 +469,14 @@ This cannot be modified by the user and is set by Evergreen.
   [creating the project](Create-a-Project#steps-to-create), which sets the ID
   to the project identifier.
 - The list of requesters can be found [here](../Reference/Glossary.md#requesters).
+- Project IDs cannot start with `debug-` or `untracked-`. Evergreen reserves
+  these prefixes for its own external IDs (debug spawn hosts and untracked
+  branches, respectively).
+
+Prefer pinning the external ID exactly with `StringEquals`, as in the examples
+below. Wildcard or prefix patterns can also match external IDs belonging to
+other projects, which weakens the guarantee that only your project can assume
+the role.
 
 The originating role is:
 `arn:aws:iam::[evergreen_account_id]:role/evergreen.role.production`
