@@ -185,7 +185,7 @@ func addModuleToPatch(ctx context.Context, params *patchParams, args cli.Args, c
 
 // evergreenConfigKeysRegexp matches top-level keys that only show up in
 // Evergreen project config.
-var evergreenConfigKeysRegexp = regexp.MustCompile(`(?m)^(tasks|buildvariants|task_groups|functions|pre|post):`)
+var evergreenConfigKeysRegexp = regexp.MustCompile(`(?m)^(tasks|buildvariants|task_groups|functions|pre|post|timeout):`)
 
 // getChangedEvergreenConfigFiles returns the YAML files changed between base
 // and ref (or the working tree if ref is empty) that look like Evergreen
