@@ -201,11 +201,11 @@ file via an expansion.
 Project variables have three tiers, which differ in who can see the value
 and which tasks receive it:
 
-| Tier       | Visibility                                         | Delivered to                                                                                                  | Typical uses                                                                                                                                |
-| ---------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public     | Visible to anyone who can view the project         | Every task, including patches and PRs                                                                         | Non-sensitive configuration, feature flags, URLs                                                                                            |
-| Private    | Redacted from the UI, API responses, and task logs | Every task, including patches and PRs from non-admin users                                                    | Values that should not appear in logs or the UI but are safe to expose to any patch, such as internal identifiers or low-sensitivity tokens |
-| Admin only | Redacted like private variables                    | Only tasks from mainline commits, periodic builds, or trigger versions, or tasks activated by a project admin | Values that should be limited to trusted builds, such as release signing credentials or cloud credentials                                   |
+| Tier       | Visibility                                         | Delivered to                                                                                                                     | Typical uses                                                                                                                                |
+| ---------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public     | Visible to anyone who can view the project         | Every task, including patches and PRs                                                                                            | Non-sensitive configuration, feature flags, URLs                                                                                            |
+| Private    | Redacted from the UI, API responses, and task logs | Every task, including patches and PRs from non-admin users                                                                       | Values that should not appear in logs or the UI but are safe to expose to any patch, such as internal identifiers or low-sensitivity tokens |
+| Admin only | Redacted like private variables                    | Only tasks from mainline commits, periodic builds, or trigger versions, or CLI patches authored and activated by a project admin | Values that should be limited to trusted builds, such as release signing credentials or cloud credentials                                   |
 
 Note that the private tier controls _display_: it hides the value from
 logs, the UI, and API responses, but the plaintext value is still delivered
@@ -223,7 +223,7 @@ Options:
   process. For values that must not be accessible even on debug hosts, use **admin only** instead, as these will be restricted even on debug spawn hosts.
 - Checking **admin only** restricts the variable so it is only available
   to tasks in mainline commits, periodic builds, or trigger versions, or
-  to tasks activated by a project admin.
+  to tasks in CLI patches authored and activated by a project admin.
 
 Project variables have some limitations:
 
@@ -241,13 +241,13 @@ Project variables have some limitations:
 
 Admin-only variables are injected into a task's environment only when the task
 belongs to a mainline commit, periodic build, or trigger version, or when the
-task was activated by a user with project admin permissions. Patches and PRs
-activated by non-admin users will not have access to these variables.
+task is in a CLI patch that was both authored and activated by a user with
+project admin permissions. A patch authored by a non-admin never receives
+admin-only variables, even if a project admin schedules or restarts its tasks.
 
-Note that access is determined by who activated the task, not who authored
-the code being run. If a project admin schedules or restarts a task in a
-patch created by another user, that task runs the patch author's code but
-still receives admin-only variables.
+Tasks from GitHub pull requests and the merge queue never receive admin-only
+variables, regardless of who activates or restarts them, because they run
+configuration from the contributor's commit.
 
 ### Aliases
 
