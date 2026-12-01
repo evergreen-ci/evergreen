@@ -508,6 +508,30 @@ func TestPresignFileRegion(t *testing.T) {
 	}
 }
 
+func TestValidateRegion(t *testing.T) {
+	for name, region := range map[string]string{
+		"USEast1IsValid":      "us-east-1",
+		"APSoutheast2IsValid": "ap-southeast-2",
+		"GovCloudIsValid":     "us-gov-west-1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.NoError(t, ValidateRegion(region))
+		})
+	}
+	for name, region := range map[string]string{
+		"EmptyErrors":       "",
+		"HostErrors":        "s3.example.com",
+		"PathErrors":        "us-east-2/../evil",
+		"UppercaseErrors":   "US-EAST-2",
+		"MissingNumErrors":  "us-east",
+		"TrailingDotErrors": "us-east-2.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Error(t, ValidateRegion(region))
+		})
+	}
+}
+
 func TestValidatePresignDuration(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		duration     time.Duration

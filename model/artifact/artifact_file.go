@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -299,6 +300,17 @@ func PresignFile(ctx context.Context, file File, resolver CredentialResolver) (s
 		return "", err
 	}
 	return url, nil
+}
+
+var regionPattern = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]{1,2}$`)
+
+// ValidateRegion checks that a region looks like an AWS region, such as
+// us-east-2.
+func ValidateRegion(region string) error {
+	if !regionPattern.MatchString(region) {
+		return errors.Errorf("region '%s' is not a valid AWS region", region)
+	}
+	return nil
 }
 
 // ValidatePresignDuration checks that a configured duration is supported by S3.
