@@ -1508,8 +1508,7 @@ func TestBuildModuleCloneCommandCloneDepth(t *testing.T) {
 	})
 }
 
-// TestGetPatchCommandsQuotesGithash verifies that a githash containing shell
-// metacharacters is passed to git as a single literal argument.
+// TestGetPatchCommandsQuotesGithash verifies a metacharacter-bearing githash is passed to git as one literal argument.
 func TestGetPatchCommandsQuotesGithash(t *testing.T) {
 	injected := "HEAD';touch /tmp/pwned;echo '"
 	cmds := getPatchCommands(patch.ModulePatch{ModuleName: "module1", Githash: injected}, "", "")
@@ -1517,8 +1516,7 @@ func TestGetPatchCommandsQuotesGithash(t *testing.T) {
 	assert.Equal(t, "git reset --hard 'HEAD'\\'';touch /tmp/pwned;echo '\\'''", cmds[2])
 }
 
-// TestBuildModuleCloneCommandQuotesRef verifies the same for the module clone
-// checkout command.
+// TestBuildModuleCloneCommandQuotesRef verifies the same for the module clone checkout command.
 func TestBuildModuleCloneCommandQuotesRef(t *testing.T) {
 	injected := "HEAD';touch /tmp/pwned;echo '"
 	c := gitFetchProject{Directory: "dir", Token: projectGitHubToken}

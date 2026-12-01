@@ -147,10 +147,8 @@ type ModulePatch struct {
 	PatchSet   PatchSet `bson:"patch_set"`
 }
 
-// githashForbiddenChars holds shell metacharacters and the characters git's
-// check-ref-format forbids in ref names. Module githashes are interpolated
-// into single-quoted git commands by the agent, so a stored value must never
-// be able to alter those commands.
+// githashForbiddenChars holds shell metacharacters and the characters git's check-ref-format
+// forbids in ref names; module githashes are interpolated into quoted git commands by the agent.
 const githashForbiddenChars = " \t\v\f\n\r'\"`$;&|()<>\\!?{}~^:[]"
 
 // ValidateGithash checks that a module patch githash is safe to store: it must
