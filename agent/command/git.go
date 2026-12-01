@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1482,7 +1483,7 @@ func (c *gitFetchProject) applyPatch(ctx context.Context, logger client.LoggerPr
 			}
 
 			// skip the module if this build variant does not use it
-			if !utility.StringSliceContains(conf.BuildVariant.Modules, module.Name) {
+			if !slices.Contains(conf.BuildVariant.Modules, module.Name) {
 				logger.Execution().Infof(ctx,
 					"Skipping patch for module '%s': the current build variant does not use it.",
 					module.Name)

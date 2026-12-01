@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -592,11 +593,11 @@ func (h *attachVolumeHandler) Run(ctx context.Context) gimlet.Responder {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting host '%s' with owner '%s'", h.hostID, user.Id))
 	}
 
-	if utility.StringSliceContains(evergreen.DownHostStatus, targetHost.Status) {
+	if slices.Contains(evergreen.DownHostStatus, targetHost.Status) {
 		return gimlet.MakeJSONErrorResponder(errors.Errorf("cannot attach volume to host '%s' whose status is '%s'", targetHost.Id, targetHost.Status))
 	}
 	if h.attachment.DeviceName != "" {
-		if utility.StringSliceContains(targetHost.HostVolumeDeviceNames(), h.attachment.DeviceName) {
+		if slices.Contains(targetHost.HostVolumeDeviceNames(), h.attachment.DeviceName) {
 			return gimlet.MakeJSONErrorResponder(errors.Errorf("host '%s' already has a volume with device name '%s'", h.hostID, h.attachment.DeviceName))
 		}
 	}

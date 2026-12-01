@@ -14,7 +14,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/parsley"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/gimlet/rolemanager"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/anser/bsonutil"
 	adb "github.com/mongodb/anser/db"
 	"github.com/mongodb/grip"
@@ -473,7 +472,7 @@ func (u *DBUser) IncPatchNumber(ctx context.Context) (int, error) {
 
 // AddFavoritedProject adds a project ID to the user favorites in user DB model
 func (u *DBUser) AddFavoritedProject(ctx context.Context, identifier string) error {
-	if utility.StringSliceContains(u.FavoriteProjects, identifier) {
+	if slices.Contains(u.FavoriteProjects, identifier) {
 		return errors.Errorf("cannot add duplicate project '%s'", identifier)
 	}
 	update := bson.M{
@@ -490,7 +489,7 @@ func (u *DBUser) AddFavoritedProject(ctx context.Context, identifier string) err
 
 // RemoveFavoriteProject removes a project ID from the user favorites in user DB model
 func (u *DBUser) RemoveFavoriteProject(ctx context.Context, identifier string) error {
-	if !utility.StringSliceContains(u.FavoriteProjects, identifier) {
+	if !slices.Contains(u.FavoriteProjects, identifier) {
 		return errors.Errorf("project '%s' does not exist in user's favorites", identifier)
 	}
 
@@ -511,7 +510,7 @@ func (u *DBUser) RemoveFavoriteProject(ctx context.Context, identifier string) e
 }
 
 func (u *DBUser) AddRole(ctx context.Context, role string) error {
-	if utility.StringSliceContains(u.SystemRoles, role) {
+	if slices.Contains(u.SystemRoles, role) {
 		return nil
 	}
 	update := bson.M{

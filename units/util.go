@@ -2,6 +2,7 @@ package units
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -47,7 +48,7 @@ func HandlePoisonedHost(ctx context.Context, env evergreen.Environment, h *host.
 // host is an ephemeral host, it will decommission the host instead of
 // quarantine it.
 func DisableAndNotifyPoisonedHost(ctx context.Context, env evergreen.Environment, h *host.Host, canDecommission bool, reason string, usr string) error {
-	if utility.StringSliceContains(evergreen.DownHostStatus, h.Status) {
+	if slices.Contains(evergreen.DownHostStatus, h.Status) {
 		return nil
 	}
 	if usr == "" {

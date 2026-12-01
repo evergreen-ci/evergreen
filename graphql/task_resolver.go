@@ -234,7 +234,7 @@ func (r *taskResolver) CanOverrideDependencies(ctx context.Context, obj *restMod
 		evergreen.PatchVersionRequester,
 		evergreen.GithubPRRequester,
 	}
-	if len(obj.DependsOn) > 0 && (utility.StringSliceContains(overrideRequesters, utility.FromStringPtr(obj.Requester)) ||
+	if len(obj.DependsOn) > 0 && (slices.Contains(overrideRequesters, utility.FromStringPtr(obj.Requester)) ||
 		currentUser.HasPermission(ctx, requiredPermission)) {
 		return true, nil
 	}
@@ -759,7 +759,7 @@ func (r *taskResolver) SpawnHostLink(ctx context.Context, obj *restModel.APITask
 	if host == nil {
 		return nil, nil
 	}
-	if host.Distro.SpawnAllowed && utility.StringSliceContains(evergreen.ProviderUserSpawnable, host.Distro.Provider) {
+	if host.Distro.SpawnAllowed && slices.Contains(evergreen.ProviderUserSpawnable, host.Distro.Provider) {
 		link := fmt.Sprintf("%s/spawn?distro_id=%s&task_id=%s", evergreen.GetEnvironment().Settings().Ui.Url, host.Distro.Id, taskID)
 		return &link, nil
 	}

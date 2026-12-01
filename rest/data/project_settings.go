@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/evergreen-ci/evergreen"
@@ -176,7 +177,7 @@ func PromoteVarsToRepo(ctx context.Context, projectIdentifier string, varNames [
 		VarsDescriptions: map[string]string{},
 	}
 	for key, value := range projectVars.Vars {
-		if !utility.StringSliceContains(varNames, key) {
+		if !slices.Contains(varNames, key) {
 			apiProjectVars.Vars[key] = value
 		}
 	}
@@ -447,7 +448,7 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 		// Remove any subscriptions that only existed in the original state.
 		toDelete := []string{}
 		for _, originalSub := range before.Subscriptions {
-			if !utility.StringSliceContains(subscriptionsToKeep, originalSub.ID) {
+			if !slices.Contains(subscriptionsToKeep, originalSub.ID) {
 				modified = true
 				toDelete = append(toDelete, originalSub.ID)
 			}

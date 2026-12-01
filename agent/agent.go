@@ -1541,7 +1541,7 @@ func (a *Agent) endTaskResponse(ctx context.Context, tc *taskContext, status str
 				highestPriorityDescription = userEndTaskResp.Description
 			}
 
-			if userEndTaskResp.Type != "" && !utility.StringSliceContains(evergreen.ValidCommandTypes, userEndTaskResp.Type) {
+			if userEndTaskResp.Type != "" && !slices.Contains(evergreen.ValidCommandTypes, userEndTaskResp.Type) {
 				tc.logger.Task().Warningf(ctx, "'%s' is not a valid failure type, defaulting to command failure type.", userEndTaskResp.Type)
 			} else {
 				userDefinedFailureType = userEndTaskResp.Type

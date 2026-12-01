@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -265,7 +266,7 @@ func (h *completeVirtualTasksHandler) completeTask(ctx context.Context, runner *
 		if a.Name == "" || a.URL == "" {
 			return failed("artifact name and URL must be non-empty")
 		}
-		if !utility.StringSliceContains(artifact.ValidVisibilities, a.Visibility) {
+		if !slices.Contains(artifact.ValidVisibilities, a.Visibility) {
 			return failed(fmt.Sprintf("invalid visibility '%s' for artifact '%s'", a.Visibility, a.Name))
 		}
 		file := artifact.File{

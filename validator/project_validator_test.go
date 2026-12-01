@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func variablesInFunction(funcBodies map[string]*ast.BlockStmt, funcName string, 
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		// Check if the variable is used directly in the function.
-		if ident, ok := n.(*ast.Ident); ok && utility.StringSliceContains(variableNames, ident.Name) {
+		if ident, ok := n.(*ast.Ident); ok && slices.Contains(variableNames, ident.Name) {
 			// If the object is nil, that means it is a call expression.
 			// e.g. (error).Error() would match the identifier for the
 			// call expression if the variable = "Error".

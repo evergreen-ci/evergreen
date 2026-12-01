@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/evergreen-ci/evergreen/agent/internal"
 	"github.com/evergreen-ci/evergreen/util"
-	"github.com/evergreen-ci/utility"
 	"github.com/jpillora/backoff"
 	"github.com/pkg/errors"
 )
@@ -68,7 +68,7 @@ func validS3Permissions(perm string) bool {
 		string(s3Types.ObjectCannedACLBucketOwnerFullControl),
 	}
 
-	return utility.StringSliceContains(perms, perm)
+	return slices.Contains(perms, perm)
 }
 
 func getS3OpBackoff() *backoff.Backoff {
@@ -81,7 +81,7 @@ func getS3OpBackoff() *backoff.Backoff {
 }
 
 func shouldRunForVariant(bvs []string, bv string) bool {
-	return len(bvs) == 0 || utility.StringSliceContains(bvs, bv)
+	return len(bvs) == 0 || slices.Contains(bvs, bv)
 }
 
 // getAssumedRoleInfo checks if the provided session token
