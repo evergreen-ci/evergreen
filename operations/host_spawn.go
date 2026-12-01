@@ -742,16 +742,13 @@ Examples:
 			if user == "" || url == "" {
 				return errors.New("unable to ssh into host without user or DNS name")
 			}
-			args := []string{"ssh", "-tt", fmt.Sprintf("%s@%s", user, url)}
-			if key != "" {
-				args = append(args, "-i", key)
-			}
-
 			// Append the arbitrary additional SSH args unless it's the special
 			// case where it's a single arg and it's the host ID.
+			var extraArgs []string
 			if c.NArg() > 1 || c.NArg() == 1 && c.Args().Get(0) != hostID {
-				args = append(args, c.Args()...)
+				extraArgs = []string(c.Args())
 			}
+			args := buildSSHArgs(user, url, key, extraArgs)
 
 			if dryRun {
 				fmt.Printf("Going to execute the following command:\n%s\n", strings.Join(args, " "))
@@ -761,6 +758,21 @@ Examples:
 			return jasper.NewCommand().Add(args).SetErrorWriter(os.Stderr).SetOutputWriter(os.Stdout).SetInput(os.Stdin).Run(ctx)
 		},
 	}
+}
+
+// buildSSHArgs constructs the ssh command to connect to the given host as the
+// given login user, which comes from the distro settings. The terminator before
+// the destination ensures the destination is never parsed as an ssh option.
+func buildSSHArgs(user, url, key string, extraArgs []string) []string {
+	args := []string{"ssh", "-tt"}
+	if key != "" {
+		args = append(args, "-i", key)
+	}
+	if strings.HasPrefix(user, "-") {
+		args = append(args, "--")
+	}
+	args = append(args, fmt.Sprintf("%s@%s", user, url))
+	return append(args, extraArgs...)
 }
 
 func hostAttach() cli.Command {
@@ -1860,6 +1872,10 @@ func buildRsyncCommand(opts rsyncOpts) (*jasper.Command, error) {
 	}
 
 	args = append(args, opts.binaryParams...)
+
+	// Terminate option parsing before the positional args so the remote spec
+	// is never parsed as an option.
+	args = append(args, "--")
 
 	var remote string
 	if opts.user != "" && opts.host != "" {

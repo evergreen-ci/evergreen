@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -309,4 +310,58 @@ func TestHostRsync(t *testing.T) {
 			testCase(ctx, t, localFile.Name(), remoteFile.Name(), localDir, remoteDir)
 		})
 	}
+}
+
+func TestBuildSSHArgs(t *testing.T) {
+	for testName, testCase := range map[string]struct {
+		user      string
+		url       string
+		key       string
+		extraArgs []string
+		expected  []string
+	}{
+		"NoKey": {
+			user:     "root",
+			url:      "ec2-1-2-3-4.example.com",
+			expected: []string{"ssh", "-tt", "root@ec2-1-2-3-4.example.com"},
+		},
+		"WithKey": {
+			user:     "root",
+			url:      "ec2-1-2-3-4.example.com",
+			key:      "~/.ssh/id_rsa",
+			expected: []string{"ssh", "-tt", "-i", "~/.ssh/id_rsa", "root@ec2-1-2-3-4.example.com"},
+		},
+		"WithExtraArgs": {
+			user:      "root",
+			url:       "ec2-1-2-3-4.example.com",
+			extraArgs: []string{"-vvv", "echo hello world"},
+			expected:  []string{"ssh", "-tt", "root@ec2-1-2-3-4.example.com", "-vvv", "echo hello world"},
+		},
+		"LeadingDashUserGetsTerminator": {
+			user:     "-oProxyCommand=pwned",
+			url:      "ec2-1-2-3-4.example.com",
+			expected: []string{"ssh", "-tt", "--", "-oProxyCommand=pwned@ec2-1-2-3-4.example.com"},
+		},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			assert.Equal(t, testCase.expected, buildSSHArgs(testCase.user, testCase.url, testCase.key, testCase.extraArgs))
+		})
+	}
+}
+
+func TestBuildRsyncCommandLoginUserCannotBeParsedAsOption(t *testing.T) {
+	cmd, err := buildRsyncCommand(rsyncOpts{
+		user:   "-oProxyCommand=pwned",
+		host:   "ec2-1-2-3-4.example.com",
+		local:  "/tmp/local_file",
+		remote: "/remote/path",
+	})
+	require.NoError(t, err)
+	exported, err := cmd.Export()
+	require.NoError(t, err)
+	require.Len(t, exported, 1)
+
+	terminatorIndex := slices.Index(exported[0].Args, "--")
+	require.Positive(t, terminatorIndex)
+	assert.Equal(t, "-oProxyCommand=pwned@ec2-1-2-3-4.example.com:/remote/path", exported[0].Args[terminatorIndex+2])
 }
