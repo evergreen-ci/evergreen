@@ -119,9 +119,6 @@ type ParserProject struct {
 	// DisableMergeQueuePathFiltering, if true, skips path filtering for merge queue versions.
 	DisableMergeQueuePathFiltering *bool `yaml:"disable_merge_queue_path_filtering,omitempty" bson:"disable_merge_queue_path_filtering,omitempty"`
 
-	// VersionMakespanTags limits the task tags whose version makespans are published to Honeycomb as version-tag-makespan spans.
-	VersionMakespanTags []string `yaml:"version_makespan_tags,omitempty" bson:"version_makespan_tags,omitempty"`
-
 	// Matrix code
 	Axes []matrixAxis `yaml:"axes,omitempty" bson:"axes,omitempty"`
 

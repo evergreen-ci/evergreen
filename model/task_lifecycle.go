@@ -1100,8 +1100,7 @@ func logTaskEndStats(ctx context.Context, t *task.Task) error {
 }
 
 // startVersionCompletionSpan starts a version-completion root span with the
-// version's attributes and child spans carrying the makespan of the version's
-// tasks for each tag.
+// version's attributes.
 func startVersionCompletionSpan(ctx context.Context, v *Version, project string, p *patch.Patch) (trace.Span, error) {
 	if v == nil {
 		return nil, errors.New("version is nil")
@@ -1132,6 +1131,10 @@ func startVersionCompletionSpan(ctx context.Context, v *Version, project string,
 		attribute.String(evergreen.VersionAuthorOtelAttribute, v.Author),
 		attribute.String(evergreen.VersionBranchOtelAttribute, v.Branch),
 		attribute.Int(evergreen.VersionHighestExecutionTaskOtelAttribute, highestExecutionTask),
+	}
+
+	if monitoredMakespan, ok := task.GetMakespanForTag(tasks, evergreen.MonitoredWorkloadTag); ok {
+		attrs = append(attrs, attribute.Int(evergreen.VersionMonitoredWorkloadMakespanSecondsOtelAttribute, int(monitoredMakespan.Seconds())))
 	}
 
 	if !v.Cost.IsZero() {
@@ -1194,43 +1197,8 @@ func startVersionCompletionSpan(ctx context.Context, v *Version, project string,
 
 	ctx = utility.ContextWithAttributes(ctx, attrs)
 
-	monitoredTags, err := versionMakespanTags(ctx, v)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting version makespan tags")
-	}
-
-	spanCtx, span := tracer.Start(ctx, "version-completion", trace.WithNewRoot())
-	emitTagMakespanSpans(spanCtx, tasks, monitoredTags)
-
+	_, span := tracer.Start(ctx, "version-completion", trace.WithNewRoot())
 	return span, nil
-}
-
-// versionMakespanTags returns the task tags configured in the version's
-// parser project whose makespans should be published.
-func versionMakespanTags(ctx context.Context, v *Version) ([]string, error) {
-	storage, err := GetParserProjectStorage(ctx, evergreen.GetEnvironment().Settings(), v.ProjectStorageMethod)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting parser project storage")
-	}
-	pp, err := storage.FindOneByIDWithFields(ctx, v.Id, ParserProjectVersionMakespanTags)
-	if err != nil {
-		return nil, errors.Wrapf(err, "finding parser project for version '%s'", v.Id)
-	}
-	if pp == nil {
-		return nil, nil
-	}
-	return pp.VersionMakespanTags, nil
-}
-
-// emitTagMakespanSpans publishes one span per specified task tag
-func emitTagMakespanSpans(ctx context.Context, tasks []task.Task, monitoredTags []string) {
-	for tag, makespan := range task.GetMakespansByTag(tasks, monitoredTags) {
-		_, span := tracer.Start(ctx, evergreen.VersionTagMakespanOtelSpanName, trace.WithAttributes(
-			attribute.String(evergreen.VersionTaskTagOtelAttribute, tag),
-			attribute.Int(evergreen.VersionTaskTagMakespanSecondsOtelAttribute, int(makespan.Seconds())),
-		))
-		span.End()
-	}
 }
 
 // UpdateBlockedDependencies traverses the dependency graph and recursively sets
