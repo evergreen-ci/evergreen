@@ -17,10 +17,64 @@
       }
     },
     {
+      "query_file": "check_annotation.graphql",
+      "result": {
+        "data": {
+          "task": {
+            "annotation": {
+              "issues": [
+                {
+                  "issueKey": "EVG-2016",
+                  "url": "https://link.com"
+                }
+              ],
+              "suspectedIssues": [
+                {
+                  "issueKey": "EVG-2018",
+                  "url": "https://link.com"
+                }
+              ],
+              "note": null,
+              "metadataLinks": null
+            }
+          }
+        }
+      }
+    },
+    {
       "query_file": "add_issue_deprecated_args.graphql",
       "result": {
         "data": {
           "addAnnotationIssue": true
+        }
+      }
+    },
+    {
+      "query_file": "check_annotation.graphql",
+      "result": {
+        "data": {
+          "task": {
+            "annotation": {
+              "issues": [
+                {
+                  "issueKey": "EVG-2016",
+                  "url": "https://link.com"
+                },
+                {
+                  "issueKey": "EVG-2017",
+                  "url": "https://link.com"
+                }
+              ],
+              "suspectedIssues": [
+                {
+                  "issueKey": "EVG-2018",
+                  "url": "https://link.com"
+                }
+              ],
+              "note": null,
+              "metadataLinks": null
+            }
+          }
         }
       }
     },

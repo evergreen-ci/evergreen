@@ -9,6 +9,33 @@
       }
     },
     {
+      "query_file": "check_annotation.graphql",
+      "result": {
+        "data": {
+          "task": {
+            "annotation": {
+              "issues": [
+                {
+                  "issueKey": "EVG-1212",
+                  "url": "https://link.com"
+                }
+              ],
+              "suspectedIssues": [
+                {
+                  "issueKey": "EVG-2121",
+                  "url": "https://link.com"
+                }
+              ],
+              "note": {
+                "message": "my new message"
+              },
+              "metadataLinks": null
+            }
+          }
+        }
+      }
+    },
+    {
       "query_file": "edit_note_invalid.graphql",
       "result": {
         "data": null,
@@ -28,6 +55,33 @@
       "result": {
         "data": {
           "editAnnotationNote": true
+        }
+      }
+    },
+    {
+      "query_file": "check_annotation.graphql",
+      "result": {
+        "data": {
+          "task": {
+            "annotation": {
+              "issues": [
+                {
+                  "issueKey": "EVG-1212",
+                  "url": "https://link.com"
+                }
+              ],
+              "suspectedIssues": [
+                {
+                  "issueKey": "EVG-2121",
+                  "url": "https://link.com"
+                }
+              ],
+              "note": {
+                "message": "my newer message"
+              },
+              "metadataLinks": null
+            }
+          }
         }
       }
     },

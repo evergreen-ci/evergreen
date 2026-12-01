@@ -37,6 +37,13 @@
           }
         },
         {
+          "url": "https://other.link.com",
+          "issue_key": "EVG-1212",
+          "source": {
+            "author": "annie.black"
+          }
+        },
+        {
           "url": "https://keyless.link.com",
           "source": {
             "author": "chaya.malik"
@@ -47,6 +54,20 @@
         {
           "url": "https://link.com",
           "issue_key": "EVG-2018",
+          "source": {
+            "author": "annie.black"
+          }
+        },
+        {
+          "url": "https://link.com",
+          "issue_key": "EVG-3030",
+          "source": {
+            "author": "annie.black"
+          }
+        },
+        {
+          "url": "https://other.link.com",
+          "issue_key": "EVG-3030",
           "source": {
             "author": "annie.black"
           }
