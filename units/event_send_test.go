@@ -255,6 +255,21 @@ func (s *eventNotificationSuite) TestEvergreenWebhook() {
 	})
 }
 
+func (s *eventNotificationSuite) TestAlreadySentNotificationNoops() {
+	for range 2 {
+		job := NewEventSendJob(s.webhook.ID, "").(*eventSendJob)
+		job.env = s.env
+
+		job.Run(s.ctx)
+		s.NoError(job.Error())
+	}
+
+	_, recv := s.env.InternalSender.GetMessageSafe()
+	s.True(recv)
+	_, recv = s.env.InternalSender.GetMessageSafe()
+	s.False(recv, "notification should only be sent once")
+}
+
 func (s *eventNotificationSuite) TestFailedWebhookSendIsRecorded() {
 	sender := &eventSendErrorSender{
 		Sender: s.env.InternalSender,
