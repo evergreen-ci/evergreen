@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -513,9 +514,10 @@ func TestValidateRegion(t *testing.T) {
 		"USEast1IsValid":      "us-east-1",
 		"APSoutheast2IsValid": "ap-southeast-2",
 		"GovCloudIsValid":     "us-gov-west-1",
+		"SovereignIsValid":    "eusc-de-east-1",
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.NoError(t, ValidateRegion(region))
+			assert.NoError(t, validateRegion(region))
 		})
 	}
 	for name, region := range map[string]string{
@@ -525,9 +527,10 @@ func TestValidateRegion(t *testing.T) {
 		"UppercaseErrors":   "US-EAST-2",
 		"MissingNumErrors":  "us-east",
 		"TrailingDotErrors": "us-east-2.",
+		"TooLongErrors":     "us-" + strings.Repeat("a", 40) + "-1",
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Error(t, ValidateRegion(region))
+			assert.Error(t, validateRegion(region))
 		})
 	}
 }

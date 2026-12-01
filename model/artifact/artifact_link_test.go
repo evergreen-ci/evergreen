@@ -72,7 +72,7 @@ func TestValidateFiles(t *testing.T) {
 	}
 }
 
-func TestRemoveInvalidLinks(t *testing.T) {
+func TestRemoveInvalidFiles(t *testing.T) {
 	t.Run("AllValidLinksShouldBeKept", func(t *testing.T) {
 		files := []File{
 			{Name: "Report", Link: "https://example.com/report.html", AssociatedLinks: []AssociatedLink{
@@ -80,12 +80,12 @@ func TestRemoveInvalidLinks(t *testing.T) {
 			}},
 			{Name: "Log", Link: "http://fileserver/log.txt"},
 		}
-		valid, err := RemoveInvalidLinks(files)
+		valid, err := RemoveInvalidFiles(files)
 		assert.NoError(t, err)
 		assert.Equal(t, files, valid)
 	})
 	t.Run("InvalidLinkShouldRemoveOnlyThatArtifact", func(t *testing.T) {
-		valid, err := RemoveInvalidLinks([]File{
+		valid, err := RemoveInvalidFiles([]File{
 			{Name: "Report", Link: "https://example.com/report.html"},
 			{Name: "Unsafe", Link: "javascript:alert(document.domain)", AssociatedLinks: []AssociatedLink{
 				{Name: "Coverage", Link: "https://example.com/coverage.html"},
@@ -100,7 +100,7 @@ func TestRemoveInvalidLinks(t *testing.T) {
 		}, valid)
 	})
 	t.Run("InvalidAssociatedLinkShouldRemoveOnlyThatAssociatedLink", func(t *testing.T) {
-		valid, err := RemoveInvalidLinks([]File{
+		valid, err := RemoveInvalidFiles([]File{
 			{Name: "Report", Link: "https://example.com/report.html", AssociatedLinks: []AssociatedLink{
 				{Name: "Unsafe", Link: "javascript:alert(document.domain)"},
 				{Name: "Coverage", Link: "https://example.com/coverage.html"},
@@ -115,7 +115,7 @@ func TestRemoveInvalidLinks(t *testing.T) {
 		}, valid)
 	})
 	t.Run("MultipleInvalidLinksShouldAllBeReported", func(t *testing.T) {
-		valid, err := RemoveInvalidLinks([]File{
+		valid, err := RemoveInvalidFiles([]File{
 			{Name: "First", Link: "s3://bucket/first.txt"},
 			{Name: "Second"},
 		})
@@ -123,5 +123,16 @@ func TestRemoveInvalidLinks(t *testing.T) {
 		assert.Contains(t, err.Error(), "artifact 'First'")
 		assert.Contains(t, err.Error(), "artifact 'Second'")
 		assert.Empty(t, valid)
+	})
+	t.Run("InvalidRegionShouldRemoveOnlyThatArtifact", func(t *testing.T) {
+		valid, err := RemoveInvalidFiles([]File{
+			{Name: "Report", Link: "https://example.com/report.html", Region: "us-east-2"},
+			{Name: "Unsafe", Link: "https://example.com/log.txt", Region: "example.com/us-east-2"},
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "validating region for artifact 'Unsafe'")
+		assert.Equal(t, []File{
+			{Name: "Report", Link: "https://example.com/report.html", Region: "us-east-2"},
+		}, valid)
 	})
 }
