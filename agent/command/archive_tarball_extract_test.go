@@ -2,9 +2,11 @@ package command
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/evergreen-ci/evergreen/agent/internal"
@@ -118,5 +120,42 @@ func TestArchiveTarballExtractExecute(t *testing.T) {
 
 			tCase(ctx, t, cmd, comm, logger, conf)
 		})
+	}
+}
+
+// checkCommonExtractedArchiveContents checks that the testdata's archive file
+// extracted to the expected contents.
+func checkCommonExtractedArchiveContents(t *testing.T, targetDirectory string) {
+	// There's a single file artifacts/dir1/dir2/testfile.txt.
+	expectedContents := map[string]bool{}
+	pathParts := []string{"artifacts", "dir1", "dir2", "testfile.txt"}
+	for i := range pathParts {
+		expectedContents[filepath.Join(pathParts[:i+1]...)] = false
+	}
+
+	// Check that the proper directory structure is created and contains the one
+	// extracted file.
+	err := filepath.WalkDir(targetDirectory, func(path string, di fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		assert.True(t, strings.HasPrefix(path, targetDirectory), "path '%s' should be inside target directory '%s'", path, targetDirectory)
+		if path == targetDirectory {
+			return nil
+		}
+
+		relPath, err := filepath.Rel(targetDirectory, path)
+		require.NoError(t, err)
+		_, ok := expectedContents[relPath]
+		assert.True(t, ok, "unexpected file '%s'", relPath)
+		expectedContents[relPath] = true
+		return nil
+	})
+
+	assert.NoError(t, err)
+
+	for path, found := range expectedContents {
+		assert.True(t, found, "did not find expected path '%s'", path)
 	}
 }
