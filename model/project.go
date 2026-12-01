@@ -1273,6 +1273,7 @@ func PopulateExpansions(ctx context.Context, t *task.Task, h *host.Host, knownHo
 		}
 		if p.IsMergeQueuePatch() {
 			expansions.Put("is_commit_queue", "true")
+			expansions.Put("is_merge_queue", "true")
 			// this looks like "gh-readonly-queue/main/pr-515-9cd8a2532bcddf58369aa82eb66ba88e2323c056"
 			expansions.Put("github_head_branch", p.GithubMergeData.HeadBranch)
 		}
