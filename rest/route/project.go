@@ -403,7 +403,7 @@ func (h *projectIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 	if h.newProjectRef.UseRepoSettings() && h.ownerRepoChanged() {
 		// Authorize the destination repo before detaching so a rejected update
 		// leaves the old repo scope intact.
-		if err = h.newProjectRef.CheckRepoAttachmentAuthorization(ctx, h.user); err != nil {
+		if _, err = h.newProjectRef.FindRepoRefForAttachment(ctx, h.user); err != nil {
 			if errors.Is(err, dbModel.ErrRepoRefUnauthorized) {
 				return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
 					StatusCode: http.StatusForbidden,
@@ -428,6 +428,7 @@ func (h *projectIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 
 	if reattached {
 		// Audit the reattachment like the explicit attach endpoints; a logging failure should not fail the update.
+		// This must run after Replace so the logged "after" settings read the persisted project ref.
 		if logErr := dbModel.GetAndLogProjectRepoAttachment(ctx, h.newProjectRef.Id, h.user.Id, event.EventTypeProjectAttachedToRepo, false, before); logErr != nil {
 			grip.Error(ctx, errors.Wrap(logErr, "logging project repo attachment event"))
 		}
