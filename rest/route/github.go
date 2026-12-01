@@ -352,7 +352,8 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 			}
 
 			// Reopening is an action by the sender, not a push by the PR author, so the sender
-			// must be authorized to trigger CI like a comment author.
+			// must be authorized to trigger CI like a comment author. Opened and synchronize
+			// events are gated downstream on the PR author instead.
 			sender := ""
 			if action == githubActionReopened {
 				sender = event.GetSender().GetLogin()
