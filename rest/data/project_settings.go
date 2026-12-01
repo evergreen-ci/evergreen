@@ -682,7 +682,7 @@ func validateModifiedIdentifier(ctx context.Context, pRef *model.ProjectRef) err
 	if conflictingRef != nil && conflictingRef.Id != pRef.Id {
 		return errors.Errorf("identifier '%s' is already being used for another project", conflictingRef.Id)
 	}
-	if !model.ProjectIDRegexp.MatchString(pRef.Identifier) {
+	if !model.ValidProjectIdentifier(pRef.Identifier) {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
 			Message:    fmt.Sprintf("project identifier '%s' contains invalid characters", pRef.Identifier),

@@ -4561,7 +4561,7 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 }
 
 func TestValidateIdentifier(t *testing.T) {
-	for _, identifier := range []string{"../evil", "a/b", `/windows\path`, "new\nline"} {
+	for _, identifier := range []string{"../evil", "a/b", `/windows\path`, "new\nline", ".", "..", ""} {
 		ref := &ProjectRef{Id: "project", Identifier: identifier}
 		require.ErrorContains(t, ref.ValidateIdentifier(t.Context()), "invalid characters", "identifier %q should be rejected", identifier)
 	}

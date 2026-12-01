@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/mongodb/grip"
@@ -78,6 +77,12 @@ func fetchAndWriteConfigs(ctx context.Context, c *legacyClient, projects []model
 		if !p.Enabled && !includeDisabled {
 			continue
 		}
+		// Defense in depth: an identifier from the server must never pick a path
+		// outside the target directory.
+		if !model.ValidProjectIdentifier(p.Identifier) {
+			grip.Warningf(ctx, "project '%s' has identifier '%s' that is not a safe file name; skipping config write", p.Id, p.Identifier)
+			continue
+		}
 		repo := projectRepo{
 			Owner:      p.Owner,
 			Repo:       p.Repo,
@@ -105,13 +110,6 @@ func fetchAndWriteConfigs(ctx context.Context, c *legacyClient, projects []model
 				continue
 			}
 			configCache[repo] = config
-		}
-
-		// Defense in depth: an identifier from the server must never pick a path
-		// outside the target directory.
-		if p.Identifier == "" || p.Identifier == ".." || filepath.Base(p.Identifier) != p.Identifier || strings.Contains(p.Identifier, `\`) {
-			grip.Warningf(ctx, "project '%s' has identifier '%s' that is not a safe file name; skipping config write", p.Id, p.Identifier)
-			continue
 		}
 
 		if err := os.WriteFile(filepath.Join(directory, p.Identifier+".yml"), config, 0644); err != nil {

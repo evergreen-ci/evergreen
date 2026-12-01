@@ -176,7 +176,7 @@ func (s *ProjectPatchByIDSuite) TestRunRejectsPathCharactersInIdentifier() {
 	defer cancel()
 	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "Test1"})
 
-	for _, identifier := range []string{"../evil", "a/b", "/etc/passwd"} {
+	for _, identifier := range []string{"../evil", "a/b", `/a\b`, "/etc/passwd", ".", "..", ""} {
 		json := []byte(fmt.Sprintf(`{"identifier": %q}`, identifier))
 		req, _ := http.NewRequest(http.MethodPatch, "http://example.com/api/rest/v2/projects/dimoxinil", bytes.NewBuffer(json))
 		req = gimlet.SetURLVars(req, map[string]string{"project_id": "dimoxinil"})

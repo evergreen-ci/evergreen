@@ -116,7 +116,7 @@ func ValidateProjectName(ctx context.Context, name string) error {
 		return errors.Wrapf(err, "Database error verifying project '%s' doesn't already exist", name)
 	}
 
-	if !model.ProjectIDRegexp.MatchString(name) {
+	if !model.ValidProjectIdentifier(name) {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
 			Message:    fmt.Sprintf("project name '%s' contains invalid characters", name),
