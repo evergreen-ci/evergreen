@@ -65,10 +65,8 @@ const (
 	githubRateLimitResetAttribute     = "evergreen.github.rate_limit.reset"
 	githubRateLimitResourceAttribute  = "evergreen.github.rate_limit.resource"
 	githubRequestIDAttribute          = "evergreen.github.request_id"
-)
 
-// GitHub user IDs of GitHub-owned bots that are trusted to trigger CI.
-const (
+	// GitHub user IDs of GitHub-owned bots that are trusted to trigger CI.
 	GitHubDependabotUserID = 49699333
 	GitHubActionsUserID    = 41898282
 )
