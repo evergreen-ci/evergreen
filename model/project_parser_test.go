@@ -3019,39 +3019,12 @@ commit_queue_aliases:
 		require.NoError(t, err)
 
 		p1.mergeProjectConfigFields(p2)
-		assert.Empty(t, p1.redefinedProjectConfigSettings)
 		require.NotNil(t, p1.projectConfigFields)
 		require.Len(t, p1.projectConfigFields.PatchAliases, 2)
 		assert.Equal(t, "main-alias", p1.projectConfigFields.PatchAliases[0].Alias)
 		assert.Equal(t, "included-alias", p1.projectConfigFields.PatchAliases[1].Alias)
 		assert.Len(t, p1.projectConfigFields.GitHubPRAliases, 1)
 		assert.Len(t, p1.projectConfigFields.CommitQueueAliases, 1)
-	})
-
-	t.Run("RedefinedSettingsKeepFirstDefinition", func(t *testing.T) {
-		mainYaml := `
-workstation_config:
-  git_clone: true
-build_baron_settings:
-  ticket_create_project: EVG
-  ticket_search_projects: [EVG]
-`
-		includedYaml := `
-workstation_config:
-  git_clone: false
-`
-		p1, err := createIntermediateProject([]byte(mainYaml), false, nil)
-		require.NoError(t, err)
-		p2, err := createIntermediateProject([]byte(includedYaml), false, nil)
-		require.NoError(t, err)
-
-		p1.mergeProjectConfigFields(p2)
-		assert.Equal(t, []string{"workstation_config"}, p1.redefinedProjectConfigSettings)
-		require.NotNil(t, p1.projectConfigFields)
-		require.NotNil(t, p1.projectConfigFields.WorkstationConfig)
-		assert.True(t, utility.FromBoolPtr(p1.projectConfigFields.WorkstationConfig.GitClone))
-		assert.NotNil(t, p1.projectConfigFields.BuildBaronSettings)
-		assert.Equal(t, []string{"workstation_config"}, p1.redefinedProjectConfigSettings)
 	})
 }
 
@@ -3066,8 +3039,6 @@ patch_aliases:
 github_checks_aliases:
   - variant: "^lint$"
     task: ".*"
-workstation_config:
-  git_clone: true
 `
 		for name, unmarshalStrict := range map[string]bool{"Strict": true, "NonStrict": false} {
 			t.Run(name, func(t *testing.T) {
@@ -3118,8 +3089,6 @@ patch_aliases:
   - alias: "main-alias"
     variant: ".*"
     task: ".*"
-workstation_config:
-  git_clone: true
 tasks:
   - name: main_task
     commands:
@@ -3133,8 +3102,6 @@ patch_aliases:
 github_pr_aliases:
   - variant: "^lint$"
     task: ".*"
-workstation_config:
-  git_clone: false
 `
 	include2Yaml := `
 patch_aliases:
@@ -3162,9 +3129,6 @@ patch_aliases:
 	assert.Equal(t, "include2-alias", pc.PatchAliases[2].Alias)
 	assert.Len(t, pc.GitHubPRAliases, 1)
 	assert.Equal(t, "my-project", pc.Project)
-	require.NotNil(t, pc.WorkstationConfig)
-	assert.True(t, utility.FromBoolPtr(pc.WorkstationConfig.GitClone), "the main file's definition should take precedence")
-	assert.Equal(t, []string{"workstation_config"}, pc.RedefinedSettings)
 }
 
 func TestUpdateReadFileFrom(t *testing.T) {

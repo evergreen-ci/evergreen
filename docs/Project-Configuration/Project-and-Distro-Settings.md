@@ -894,9 +894,7 @@ To enable this feature, the "version control" flag must be enabled on the projec
 Once toggled, the settings specified [below](#available-fields) may be defined in YAML, rather than in the project or repo settings page.
 
 Version-controlled configuration may be defined in the main YAML file or in [included files](Project-Configuration-Files#include).
-Alias lists defined across multiple files are combined in include order, with the main config file's entries first. Settings
-structs (`build_baron_settings`, `workstation_config`) may only be defined in one file; defining
-them in multiple files is a validation error.
+Alias lists defined across multiple files are combined in include order, with the main config file's entries first.
 
 ### Hierarchical Inheritance
 
@@ -994,31 +992,6 @@ definition](#scheduling-settings)
 
 ```yaml
 deactivate_previous: true
-```
-
-### Virtual Workstation Commands
-
-[View setting
-definition](#virtual-workstation-commands)
-
-```yaml
-git_clone: true
-setup_commands:
-  - command: "./run-test.sh"
-    directory: "/etc"
-```
-
-### Ticket Creation
-
-[View setting
-definition](#ticket-creation)
-
-```yaml
-build_baron_settings: # This name is a holdover from legacy naming.
-  ticket_create_project: EVG
-  ticket_search_projects:
-    - SERVER
-    - EVG
 ```
 
 ## Test Selection Settings

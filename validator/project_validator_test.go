@@ -2546,34 +2546,6 @@ func TestValidateProjectTaskIdsAndTags(t *testing.T) {
 	})
 }
 
-func TestValidatePlugins(t *testing.T) {
-	assert := assert.New(t)
-	require.NoError(t, db.Clear(model.ProjectRefCollection),
-		"Error clearing collection")
-	projectRef := &model.ProjectRef{
-		Enabled: true,
-		Id:      "p1",
-	}
-	assert.NoError(projectRef.Insert(t.Context()))
-	Convey("When validating a project", t, func() {
-		Convey("ensure bad plugin configs throw an error", func() {
-			So(validateProjectConfigPlugins(t.Context(), &model.ProjectConfig{}), ShouldResemble, ValidationErrors{})
-			So(validateProjectConfigPlugins(t.Context(), &model.ProjectConfig{Id: "", ProjectConfigFields: model.ProjectConfigFields{BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject:  "BFG",
-				TicketSearchProjects: []string{"BF", "BFG"},
-			}}}), ShouldResemble, ValidationErrors{})
-
-			So(validateProjectConfigPlugins(t.Context(), &model.ProjectConfig{Id: "", ProjectConfigFields: model.ProjectConfigFields{BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject: "BFG",
-			}}}), ShouldNotBeNil)
-
-			So(validateProjectConfigPlugins(t.Context(), &model.ProjectConfig{Id: "", ProjectConfigFields: model.ProjectConfigFields{BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketSearchProjects: []string{"BF", "BFG"},
-			}}}), ShouldNotBeNil)
-		})
-	})
-}
-
 func TestValidateAliasCoverage(t *testing.T) {
 	for testName, testCase := range map[string]func(*testing.T, *model.Project){
 		"MatchesNothing": func(t *testing.T, p *model.Project) {
@@ -3040,22 +3012,6 @@ func TestValidateProjectAliases(t *testing.T) {
 			So(validationErrs[6].Message, ShouldContainSubstring, "git tag regex #2 is invalid")
 			So(validationErrs[7].Message, ShouldContainSubstring, "cannot define remote path")
 		})
-	})
-}
-
-func TestValidateProjectConfigRedefinedSettings(t *testing.T) {
-	t.Run("NoRedefinedSettingsReturnsNoErrors", func(t *testing.T) {
-		assert.Empty(t, validateProjectConfigRedefinedSettings(t.Context(), &model.ProjectConfig{}))
-	})
-
-	t.Run("RedefinedSettingsReturnErrors", func(t *testing.T) {
-		pc := &model.ProjectConfig{RedefinedSettings: []string{"workstation_config", "build_baron_settings"}}
-		validationErrs := validateProjectConfigRedefinedSettings(t.Context(), pc)
-		require.Len(t, validationErrs, 2)
-		assert.Equal(t, Error, validationErrs[0].Level)
-		assert.Contains(t, validationErrs[0].Message, "'workstation_config' can only be defined in one YAML file")
-		assert.Equal(t, Error, validationErrs[1].Level)
-		assert.Contains(t, validationErrs[1].Message, "'build_baron_settings' can only be defined in one YAML file")
 	})
 }
 
@@ -4999,9 +4955,11 @@ func TestDuplicateTaskInBV(t *testing.T) {
 func TestCheckProjectConfigurationIsValid(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	require.NoError(db.Clear(distro.Collection))
+	require.NoError(db.ClearCollections(distro.Collection, model.ProjectRefCollection))
 	d := distro.Distro{Id: "example_distro"}
 	require.NoError(d.Insert(t.Context()))
+	pRef := &model.ProjectRef{Id: "example_project"}
+	require.NoError(pRef.Insert(t.Context()))
 	exampleYml := `
 tasks:
 - name: one
@@ -5039,7 +4997,7 @@ buildvariants:
 	assert.Empty(errs, "no errors were found")
 	errs = CheckProjectWarnings(&proj)
 	assert.Len(errs, 2, "two warnings were found")
-	assert.NoError(CheckProjectConfigurationIsValid(t.Context(), &evergreen.Settings{}, &proj, &model.ProjectRef{}), "no errors are reported because they are warnings")
+	assert.NoError(CheckProjectConfigurationIsValid(t.Context(), &evergreen.Settings{}, &proj, pRef), "no errors are reported because they are warnings")
 }
 
 func TestGetDistrosForProject(t *testing.T) {
@@ -5114,10 +5072,7 @@ func TestValidateVersionControl(t *testing.T) {
 	projectConfig := model.ProjectConfig{
 		Id: "proj",
 		ProjectConfigFields: model.ProjectConfigFields{
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject:  "ABC",
-				TicketSearchProjects: []string{"EVG"},
-			},
+			GithubPRTriggerAliases: []string{"alias"},
 		},
 	}
 	isConfigDefined := &projectConfig != nil

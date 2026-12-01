@@ -878,12 +878,6 @@ func (p *ProjectRef) MergeWithProjectConfig(ctx context.Context, version string)
 			GithubPRTriggerAliases: projectConfig.GithubPRTriggerAliases,
 			GithubMQTriggerAliases: projectConfig.GithubMQTriggerAliases,
 		}
-		if projectConfig.WorkstationConfig != nil {
-			pRefToMerge.WorkstationConfig = *projectConfig.WorkstationConfig
-		}
-		if projectConfig.BuildBaronSettings != nil {
-			pRefToMerge.BuildBaronSettings = *projectConfig.BuildBaronSettings
-		}
 		reflectedRef := reflect.ValueOf(p).Elem()
 		reflectedConfig := reflect.ValueOf(pRefToMerge)
 		util.RecursivelySetUndefinedFields(ctx, reflectedRef, reflectedConfig)

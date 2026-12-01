@@ -127,10 +127,6 @@ type ParserProject struct {
 	// configuration parsed from the main file and all included files. It is
 	// intentionally unexported so that it's never persisted to the DB and it only exists in memory.
 	projectConfigFields *ProjectConfigFields
-	// redefinedProjectConfigSettings records version-controlled settings
-	// structs that were defined in more than one YAML file. It is
-	// intentionally unexported so that it's never persisted to the DB and it only exists in memory.
-	redefinedProjectConfigSettings []string
 	// parseWarnings records user-facing warnings encountered while parsing. It
 	// is intentionally unexported so that it's never persisted to the DB and it
 	// only exists in memory.
@@ -1701,7 +1697,6 @@ func (pp *ParserProject) MergedProjectConfig(identifier string) *ProjectConfig {
 	pc := &ProjectConfig{
 		CreateTime:          time.Now(),
 		ProjectConfigFields: *pp.projectConfigFields,
-		RedefinedSettings:   pp.redefinedProjectConfigSettings,
 	}
 	if identifier != "" {
 		pc.Project = identifier

@@ -148,8 +148,6 @@ var projectErrorValidators = []projectValidator{
 // Functions used to validate the syntax of project configs representing properties found on the project page.
 var projectConfigErrorValidators = []projectConfigValidator{
 	validateProjectConfigAliases,
-	validateProjectConfigPlugins,
-	validateProjectConfigRedefinedSettings,
 }
 
 // Functions used to validate the project configuration file for warnings.
@@ -486,19 +484,6 @@ func validateProjectConfigAliases(ctx context.Context, pc *model.ProjectConfig) 
 	return validationErrs
 }
 
-// validateProjectConfigRedefinedSettings errors on version-controlled settings
-// structs that are defined in more than one YAML file across included files.
-func validateProjectConfigRedefinedSettings(ctx context.Context, pc *model.ProjectConfig) ValidationErrors {
-	validationErrs := ValidationErrors{}
-	for _, setting := range pc.RedefinedSettings {
-		validationErrs = append(validationErrs, ValidationError{
-			Message: fmt.Sprintf("'%s' can only be defined in one YAML file", setting),
-			Level:   Error,
-		})
-	}
-	return validationErrs
-}
-
 // validateAliasCoverage validates that all commit queue aliases defined match some variants/tasks.
 func validateAliasCoverage(p *model.Project, aliases model.ProjectAliases) ValidationErrors {
 	aliasMap := map[string]model.ProjectAlias{}
@@ -662,24 +647,6 @@ func aliasMatchesTaskGroupTask(p *model.Project, alias model.ProjectAlias, tgNam
 		}
 	}
 	return false, nil
-}
-
-func validateProjectConfigPlugins(ctx context.Context, pc *model.ProjectConfig) ValidationErrors {
-	errs := ValidationErrors{}
-	// skip validation if no build baron configuration exists
-	if pc.BuildBaronSettings == nil {
-		return ValidationErrors{}
-	}
-	err := model.ValidateBbProject(ctx, pc.Project, *pc.BuildBaronSettings, nil)
-	if err != nil {
-		errs = append(errs,
-			ValidationError{
-				Message: errors.Wrap(err, "validating build baron config").Error(),
-				Level:   Error,
-			},
-		)
-	}
-	return errs
 }
 
 func hasValidRunOn(runOn []string) bool {

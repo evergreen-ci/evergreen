@@ -333,7 +333,7 @@ from larger, more powerful machines.
 
 ### Version Controlled Project Settings
 
-Project configurations can version control some select project settings (e.g. aliases, plugins) directly within the yaml
+Project configurations can version control some select project settings (e.g. aliases) directly within the yaml
 rather than on the project page UI, for better accessibility and maintainability. Read more
 [here](Project-and-Distro-Settings#version-control).
 
@@ -352,9 +352,7 @@ file.
 
 [Version-controlled project settings configurations](Project-and-Distro-Settings#version-control) may be defined
 in included files as well as the main config file. Alias lists (e.g. `patch_aliases`, `github_pr_aliases`) are
-combined across all files in include order, with the main config file's entries first. Settings structs
-(`build_baron_settings`, `workstation_config`) may only be defined in one file;
-defining them in multiple files is a validation error.
+combined across all files in include order, with the main config file's entries first.
 
 ```yaml
 include:
