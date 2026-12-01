@@ -11,7 +11,6 @@ import (
 	dbModel "github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
-	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/rest/data"
 	"github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/units"
@@ -313,27 +312,17 @@ func (p *patchesByUserHandler) Parse(ctx context.Context, r *http.Request) error
 
 func (p *patchesByUserHandler) Run(ctx context.Context) gimlet.Responder {
 	usr := MustHaveUser(ctx)
-	isSuperUser := usr.HasPermission(ctx, gimlet.PermissionOpts{
-		Resource:      evergreen.SuperUserPermissionsID,
-		ResourceType:  evergreen.SuperUserResourceType,
-		Permission:    evergreen.PermissionProjectSettings,
-		RequiredLevel: evergreen.ProjectSettingsEdit.Value,
-	})
-
-	var projectIDs []string
-	if !isSuperUser {
-		var err error
-		projectIDs, err = permittedProjectIDs(ctx, usr)
-		if err != nil {
-			return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "resolving permitted projects"))
-		}
-		// Fail closed: callers with no project access get no patches.
-		if len(projectIDs) == 0 {
-			return gimlet.NewResponseBuilder()
-		}
+	projectIDs, err := data.PermittedProjectsForUserPatches(ctx, usr, p.user)
+	if err != nil {
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "resolving permitted projects"))
+	}
+	// Fail closed: callers with no project access get no patches. Nil means the
+	// caller is unrestricted (listing their own patches or superuser).
+	if projectIDs != nil && len(projectIDs) == 0 {
+		return gimlet.NewResponseBuilder()
 	}
 
-	patches, err := data.FindPatchesByUser(ctx, p.user, p.key, p.limit+1, projectIDs...)
+	patches, err := data.FindPatchesByUser(ctx, p.user, p.key, p.limit+1, projectIDs)
 	if err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding patches for user '%s'", p.user))
 	}
@@ -363,35 +352,6 @@ func (p *patchesByUserHandler) Run(ctx context.Context) gimlet.Responder {
 	}
 
 	return resp
-}
-
-// permittedProjectIDs returns the project IDs the user has viewTasks access to.
-func permittedProjectIDs(ctx context.Context, usr *user.DBUser) ([]string, error) {
-	rm := evergreen.GetEnvironment().RoleManager()
-	roles, err := rm.GetRoles(ctx, usr.Roles())
-	if err != nil {
-		return nil, errors.Wrap(err, "getting user roles")
-	}
-
-	scopeIDs := make([]string, 0, len(roles))
-	for _, r := range roles {
-		if level, ok := r.Permissions[evergreen.PermissionTasks]; ok && level >= evergreen.TasksView.Value {
-			scopeIDs = append(scopeIDs, r.Scope)
-		}
-	}
-
-	scopes, err := rm.FilterScopesByResourceType(ctx, scopeIDs, evergreen.ProjectResourceType)
-	if err != nil {
-		return nil, errors.Wrap(err, "filtering scopes by project resource type")
-	}
-
-	// Return an empty slice rather than nil so that callers with no project
-	// access fail closed at the query layer.
-	projectIDs := []string{}
-	for _, s := range scopes {
-		projectIDs = append(projectIDs, s.Resources...)
-	}
-	return projectIDs, nil
 }
 
 ////////////////////////////////////////////////////////////////////////

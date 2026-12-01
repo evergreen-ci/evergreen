@@ -1480,7 +1480,7 @@ func buildOptionsFromParentArgs(ctx context.Context, fc *graphql.FieldContext) (
 		opts.Author = utility.ToStringPtr(grandparent.Id)
 		// User patches are not gated by @requireProjectAccess like project
 		// queries, so restrict them to the caller's permitted projects.
-		permittedProjects, err := callerPermittedProjectIDs(ctx)
+		permittedProjects, err := data.PermittedProjectsForUserPatches(ctx, mustHaveUser(ctx), grandparent.Id)
 		if err != nil {
 			return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, fmt.Sprintf("resolving caller's permitted projects: %s", err.Error()))
 		}
@@ -1492,32 +1492,6 @@ func buildOptionsFromParentArgs(ctx context.Context, fc *graphql.FieldContext) (
 	}
 
 	return opts, nil
-}
-
-// callerPermittedProjectIDs returns the project IDs the requesting user can
-// view patches for, or nil if the caller is a superuser with unrestricted
-// project access. Non-superusers always get a non-nil slice so that callers
-// with no project access see no patches.
-func callerPermittedProjectIDs(ctx context.Context) ([]string, error) {
-	usr := mustHaveUser(ctx)
-	isSuperUser := usr.HasPermission(ctx, gimlet.PermissionOpts{
-		Resource:      evergreen.SuperUserPermissionsID,
-		ResourceType:  evergreen.SuperUserResourceType,
-		Permission:    evergreen.PermissionProjectSettings,
-		RequiredLevel: evergreen.ProjectSettingsEdit.Value,
-	})
-	if isSuperUser {
-		return nil, nil
-	}
-
-	projectIDs, err := usr.GetViewableProjects(ctx)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting viewable projects")
-	}
-	if projectIDs == nil {
-		projectIDs = []string{}
-	}
-	return projectIDs, nil
 }
 
 // apiParsleyFiltersToService converts a list of APIParsleyFilters into the

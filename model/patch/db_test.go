@@ -353,6 +353,21 @@ func TestProjectOrUserPatchesPermittedProjects(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Equal(t, 0, count)
 		},
+		"ProjectAndPermittedProjectsAreANDed": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Project:           utility.ToStringPtr("restricted"),
+				PermittedProjects: []string{"allowed", "restricted"},
+				CountLimit:        10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			require.Len(t, found, 1)
+			assert.Equal(t, "restricted", found[0].Project)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 1, count)
+		},
 	} {
 		t.Run(tName, func(t *testing.T) {
 			tCase(t.Context(), t)

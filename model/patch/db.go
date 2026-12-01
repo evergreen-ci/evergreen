@@ -227,10 +227,14 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 	if opts.Project != nil {
 		match[ProjectKey] = utility.FromStringPtr(opts.Project)
 	}
-	// PermittedProjects applies to user patch queries, which never set an
-	// exact project filter, so it overrides any Project value here.
+	// PermittedProjects is an access filter, so it must narrow (AND) rather
+	// than override any exact project filter.
 	if opts.PermittedProjects != nil {
-		match[ProjectKey] = bson.M{"$in": opts.PermittedProjects}
+		projectFilter := bson.M{"$in": opts.PermittedProjects}
+		if opts.Project != nil {
+			projectFilter["$eq"] = utility.FromStringPtr(opts.Project)
+		}
+		match[ProjectKey] = projectFilter
 	}
 
 	// Validate requesters and check if we're only filtering for merge queue patches.

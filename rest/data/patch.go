@@ -12,6 +12,7 @@ import (
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
+	"github.com/evergreen-ci/evergreen/model/user"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/evergreen/units"
@@ -198,10 +199,39 @@ func SetMergeQueueGitRefNotFound(ctx context.Context, versionId string) error {
 	return patch.UpdateOne(ctx, mgobson.M{patch.IdKey: p.Id}, update)
 }
 
+// PermittedProjectsForUserPatches returns the project IDs the caller may see
+// when listing patches authored by authorID. Callers may always list their own
+// patches, and superusers may list anyone's; both return nil, meaning no
+// project filter is applied. Otherwise the result is the caller's viewable
+// project IDs, which is empty when the caller has no project access so that
+// the listing fails closed.
+func PermittedProjectsForUserPatches(ctx context.Context, usr *user.DBUser, authorID string) ([]string, error) {
+	if usr.Username() == authorID {
+		return nil, nil
+	}
+	if usr.HasPermission(ctx, gimlet.PermissionOpts{
+		Resource:      evergreen.SuperUserPermissionsID,
+		ResourceType:  evergreen.SuperUserResourceType,
+		Permission:    evergreen.PermissionProjectCreate,
+		RequiredLevel: evergreen.ProjectCreate.Value,
+	}) {
+		return nil, nil
+	}
+
+	projectIDs, err := usr.GetViewableProjects(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "getting viewable projects")
+	}
+	if projectIDs == nil {
+		projectIDs = []string{}
+	}
+	return projectIDs, nil
+}
+
 // FindPatchesByUser finds patches for the input user as ordered by creation time.
 // If projectIDs is non-nil, only patches belonging to those projects are returned;
 // an empty non-nil slice matches nothing.
-func FindPatchesByUser(ctx context.Context, user string, ts time.Time, limit int, projectIDs ...string) ([]restModel.APIPatch, error) {
+func FindPatchesByUser(ctx context.Context, user string, ts time.Time, limit int, projectIDs []string) ([]restModel.APIPatch, error) {
 	patches, err := patch.Find(ctx, patch.ByUserPaginated(user, ts, limit, projectIDs))
 	if err != nil {
 		return nil, errors.Wrapf(err, "fetching patches for user '%s'", user)
