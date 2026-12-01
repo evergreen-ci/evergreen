@@ -101,18 +101,44 @@ type githubHookApi struct {
 
 	// isGitHubUserAuthorized checks whether a GitHub user is authorized to
 	// trigger CI. It can be overridden in tests.
-	isGitHubUserAuthorized func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error)
+	isGitHubUserAuthorized func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error)
 }
 
-func defaultIsGitHubUserAuthorized(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
-	isMember, err := thirdparty.GithubUserInOrganization(ctx, requiredOrg, sender)
+// These are package-level so tests can mock GitHub.
+var (
+	githubUserInOrganization     = thirdparty.GithubUserInOrganization
+	githubUserHasWritePermission = thirdparty.GitHubUserHasWritePermission
+	appAuthorizedForOrg          = thirdparty.AppAuthorizedForOrg
+)
+
+// defaultIsGitHubUserAuthorized mirrors the PR author gate in the patch intent
+// job: org members, users with write access to the repo, GitHub-owned bots, and
+// GitHub Apps installed on the org with write access to PRs are authorized.
+func defaultIsGitHubUserAuthorized(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+	if sender.GetLogin() == "" {
+		return false, nil
+	}
+	isMember, err := githubUserInOrganization(ctx, requiredOrg, sender.GetLogin())
 	if err != nil {
 		return false, err
 	}
 	if isMember {
 		return true, nil
 	}
-	return thirdparty.GitHubUserHasWritePermission(ctx, owner, repo, sender)
+	hasWritePermission, err := githubUserHasWritePermission(ctx, owner, repo, sender.GetLogin())
+	if err != nil {
+		return false, err
+	}
+	if hasWritePermission {
+		return true, nil
+	}
+	if sender.GetID() == thirdparty.GitHubDependabotUserID || sender.GetID() == thirdparty.GitHubActionsUserID {
+		return true, nil
+	}
+	if sender.GetType() == "Bot" {
+		return appAuthorizedForOrg(ctx, requiredOrg, int(sender.GetID()))
+	}
+	return false, nil
 }
 
 func makeGithubHooksRoute(sc data.Connector, queue amboy.Queue, secret []byte, settings *evergreen.Settings) gimlet.RouteHandler {
@@ -354,9 +380,9 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 			// Reopening is an action by the sender, not a push by the PR author, so the sender
 			// must be authorized to trigger CI like a comment author. Opened and synchronize
 			// events are gated downstream on the PR author instead.
-			sender := ""
+			var sender *github.User
 			if action == githubActionReopened {
-				sender = event.GetSender().GetLogin()
+				sender = event.GetSender()
 			}
 			if err := gh.AddIntentForPR(ctx, event.PullRequest, event.PullRequest.GetUser().GetLogin(), patch.AutomatedCaller, "", sender, false); err != nil {
 				grip.Error(ctx, message.WrapError(err, message.Fields{
@@ -872,7 +898,7 @@ func (gh *githubHookApi) handleComment(ctx context.Context, event *github.IssueC
 		}
 		grip.Info(ctx, gh.getCommentLogWithMessage(event, fmt.Sprintf("'%s' triggered", commentBody)))
 
-		err := gh.createPRPatch(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), callerType, alias, event.GetSender().GetLogin(), event.Issue.GetNumber())
+		err := gh.createPRPatch(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), callerType, alias, event.GetSender(), event.Issue.GetNumber())
 		grip.Error(ctx, message.WrapError(err, gh.getCommentLogWithMessage(event,
 			fmt.Sprintf("can't create PR for '%s'", commentBody))))
 		return errors.Wrap(err, "creating patch")
@@ -898,7 +924,7 @@ func (gh *githubHookApi) handleComment(ctx context.Context, event *github.IssueC
 	if isKeepDefinitionsComment(commentBody) {
 		grip.Info(ctx, gh.getCommentLogWithMessage(event, fmt.Sprintf("'%s' triggered", commentBody)))
 
-		authorized, err := gh.authorizeGitHubUser(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber(), event.GetSender().GetLogin())
+		authorized, err := gh.authorizeGitHubUser(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber(), event.GetSender())
 		if !authorized {
 			return errors.Wrap(err, "commenting on PR about unauthorized sender")
 		}
@@ -915,7 +941,7 @@ func (gh *githubHookApi) handleComment(ctx context.Context, event *github.IssueC
 	if isResetDefinitionsComment(commentBody) {
 		grip.Info(ctx, gh.getCommentLogWithMessage(event, fmt.Sprintf("'%s' triggered", commentBody)))
 
-		authorized, err := gh.authorizeGitHubUser(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber(), event.GetSender().GetLogin())
+		authorized, err := gh.authorizeGitHubUser(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber(), event.GetSender())
 		if !authorized {
 			return errors.Wrap(err, "commenting on PR about unauthorized sender")
 		}
@@ -1132,7 +1158,7 @@ func shouldSkipCIForGraphite(ctx context.Context, owner, repo string, prNumber i
 	return responseBody.Skip, nil
 }
 
-func (gh *githubHookApi) createPRPatch(ctx context.Context, owner, repo, calledBy, alias, sender string, prNumber int) error {
+func (gh *githubHookApi) createPRPatch(ctx context.Context, owner, repo, calledBy, alias string, sender *github.User, prNumber int) error {
 	pr, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, prNumber)
 	if err != nil {
 		return errors.Wrapf(err, "getting PR for repo '%s:%s', PR #%d", owner, repo, prNumber)
@@ -1159,12 +1185,12 @@ func (gh *githubHookApi) createPRPatch(ctx context.Context, owner, repo, calledB
 
 // authorizeGitHubUser returns whether the sender is allowed to trigger CI
 // actions on the repo. Unauthorized senders are told so in a PR comment.
-func (gh *githubHookApi) authorizeGitHubUser(ctx context.Context, owner, repo string, prNum int, sender string) (bool, error) {
+func (gh *githubHookApi) authorizeGitHubUser(ctx context.Context, owner, repo string, prNum int, sender *github.User) (bool, error) {
 	authorized, err := gh.isGitHubUserAuthorized(ctx, gh.settings.GithubPRCreatorOrg, owner, repo, sender)
 	if err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
 			"message": "checking GitHub user authorization",
-			"sender":  sender,
+			"sender":  sender.GetLogin(),
 			"owner":   owner,
 			"repo":    repo,
 			"pr_num":  prNum,
@@ -1175,12 +1201,12 @@ func (gh *githubHookApi) authorizeGitHubUser(ctx context.Context, owner, repo st
 	}
 	grip.Warning(ctx, message.Fields{
 		"message": "GitHub user is not authorized to trigger CI",
-		"sender":  sender,
+		"sender":  sender.GetLogin(),
 		"owner":   owner,
 		"repo":    repo,
 		"pr_num":  prNum,
 	})
-	unauthorizedComment := fmt.Sprintf("GitHub user %s is not authorized to trigger Evergreen CI.", sender)
+	unauthorizedComment := fmt.Sprintf("GitHub user %s is not authorized to trigger Evergreen CI.", sender.GetLogin())
 	return false, gh.sc.AddCommentToPR(ctx, owner, repo, prNum, unauthorizedComment)
 }
 
@@ -1233,7 +1259,7 @@ func (gh *githubHookApi) refreshPatchStatus(ctx context.Context, owner, repo str
 // before creating a new one. For example, if multiple patches with the same head sha exist, the PR(s) will get
 // both updates from patches and be in a race condition for which one GitHub checks shows last- so we want
 // to avoid this state when possible.
-func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequest, owner, calledBy, alias, sender string, overrideExisting bool) error {
+func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequest, owner, calledBy, alias string, sender *github.User, overrideExisting bool) error {
 	// Verify that the owner/repo uses PR testing before inserting the intent.
 	baseRepoName := pr.Base.Repo.GetFullName()
 	baseOwnerRepo := strings.Split(baseRepoName, "/")
@@ -1257,7 +1283,7 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 		return nil
 	}
 
-	if sender != "" {
+	if sender != nil {
 		authorized, err := gh.authorizeGitHubUser(ctx, baseOwnerRepo[0], baseOwnerRepo[1], pr.GetNumber(), sender)
 		if !authorized {
 			return err
@@ -1420,7 +1446,7 @@ func (gh *githubHookApi) handlePRLabeled(ctx context.Context, event *github.Pull
 
 	// Labeling is an action by the sender, not the PR author, so the sender must be
 	// authorized to trigger CI like a comment author.
-	authorized, err := gh.authorizeGitHubUser(ctx, owner, repo, prNumber, event.GetSender().GetLogin())
+	authorized, err := gh.authorizeGitHubUser(ctx, owner, repo, prNumber, event.GetSender())
 	if !authorized {
 		return err
 	}

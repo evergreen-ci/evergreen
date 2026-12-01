@@ -67,6 +67,12 @@ const (
 	githubRequestIDAttribute          = "evergreen.github.request_id"
 )
 
+// GitHub user IDs of GitHub-owned bots that are trusted to trigger CI.
+const (
+	GitHubDependabotUserID = 49699333
+	GitHubActionsUserID    = 41898282
+)
+
 var githubWritePermissions = []string{
 	GithubPermissionAdmin,
 	GithubPermissionWrite,

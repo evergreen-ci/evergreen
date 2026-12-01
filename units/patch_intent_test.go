@@ -3297,7 +3297,7 @@ func TestIsUserAuthorized(t *testing.T) {
 				HeadRepo:  "base-repo",
 				PRNumber:  123,
 				Author:    "untrusted-name",
-				AuthorUID: githubDependabotUserID,
+				AuthorUID: thirdparty.GitHubDependabotUserID,
 			},
 		}
 
@@ -3343,7 +3343,7 @@ func TestIsUserAuthorized(t *testing.T) {
 				HeadRepo:  "fork-repo",
 				PRNumber:  123,
 				Author:    "untrusted-name",
-				AuthorUID: githubDependabotUserID,
+				AuthorUID: thirdparty.GitHubDependabotUserID,
 			},
 		}
 

@@ -35,8 +35,6 @@ import (
 
 const (
 	patchIntentJobName         = "patch-intent-processor"
-	githubDependabotUserID     = 49699333
-	githubActionsUserID        = 41898282
 	BuildTasksAndVariantsError = "building tasks and variants"
 	maxPatchIntentJobTime      = 10 * time.Minute
 	githubIntentInfoPathPrefix = "/rest/v2/github/intent-processing-errors/"
@@ -1624,7 +1622,7 @@ func (j *patchIntentProcessor) isUserAuthorized(ctx context.Context, patchDoc *p
 	// only for same-repo PRs to ensure we never auto-authorize code originating from an external fork.
 	isSameRepoPR := strings.EqualFold(patchDoc.GithubPatchData.HeadOwner, patchDoc.GithubPatchData.BaseOwner) &&
 		strings.EqualFold(patchDoc.GithubPatchData.HeadRepo, patchDoc.GithubPatchData.BaseRepo)
-	if isSameRepoPR && (githubUserID == githubDependabotUserID || githubUserID == githubActionsUserID) {
+	if isSameRepoPR && (githubUserID == thirdparty.GitHubDependabotUserID || githubUserID == thirdparty.GitHubActionsUserID) {
 		grip.Info(ctx, message.Fields{
 			"job":       j.ID(),
 			"message":   fmt.Sprintf("authorizing patch from special user '%s'", githubUser),

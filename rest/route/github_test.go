@@ -725,11 +725,11 @@ func TestAddIntentForPRSenderAuthorization(t *testing.T) {
 		gh := &githubHookApi{
 			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
 				return false, nil
 			},
 		}
-		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AllCallers, "", "attacker", true)
+		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AllCallers, "", &github.User{Login: utility.ToStringPtr("attacker")}, true)
 		assert.NoError(t, err)
 	})
 	t.Run("AuthorizedSenderProceeds", func(t *testing.T) {
@@ -737,24 +737,97 @@ func TestAddIntentForPRSenderAuthorization(t *testing.T) {
 		insertProjectRef(t)
 		gh := &githubHookApi{
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
 				return true, nil
 			},
 		}
-		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AllCallers, "", "member", true)
+		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AllCallers, "", &github.User{Login: utility.ToStringPtr("member")}, true)
 		assert.Error(t, err)
 	})
-	t.Run("EmptySenderSkipsCheck", func(t *testing.T) {
+	t.Run("NilSenderSkipsCheck", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(model.ProjectRefCollection))
 		gh := &githubHookApi{
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
-				t.Error("should not be called for empty sender")
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+				t.Error("should not be called for nil sender")
 				return false, nil
 			},
 		}
-		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AutomatedCaller, "", "", false)
+		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AutomatedCaller, "", nil, false)
 		assert.NoError(t, err)
+	})
+}
+
+func TestDefaultIsGitHubUserAuthorized(t *testing.T) {
+	origInOrg, origWrite, origApp := githubUserInOrganization, githubUserHasWritePermission, appAuthorizedForOrg
+	t.Cleanup(func() {
+		githubUserInOrganization, githubUserHasWritePermission, appAuthorizedForOrg = origInOrg, origWrite, origApp
+	})
+	mockGitHub := func(inOrg, hasWrite, appAuthorized bool, appChecked *bool) {
+		githubUserInOrganization = func(context.Context, string, string) (bool, error) { return inOrg, nil }
+		githubUserHasWritePermission = func(context.Context, string, string, string) (bool, error) { return hasWrite, nil }
+		appAuthorizedForOrg = func(context.Context, string, int) (bool, error) {
+			if appChecked != nil {
+				*appChecked = true
+			}
+			return appAuthorized, nil
+		}
+	}
+	user := func(login string, id int64, userType string) *github.User {
+		return &github.User{Login: utility.ToStringPtr(login), ID: utility.ToInt64Ptr(id), Type: utility.ToStringPtr(userType)}
+	}
+
+	t.Run("NilSenderIsRefused", func(t *testing.T) {
+		mockGitHub(true, true, true, nil)
+		authorized, err := defaultIsGitHubUserAuthorized(t.Context(), "mongodb", "evergreen-ci", "evergreen", nil)
+		require.NoError(t, err)
+		assert.False(t, authorized)
+	})
+	t.Run("OrgMemberIsAuthorized", func(t *testing.T) {
+		mockGitHub(true, false, false, nil)
+		authorized, err := defaultIsGitHubUserAuthorized(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("member", 1, "User"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("WriteCollaboratorIsAuthorized", func(t *testing.T) {
+		mockGitHub(false, true, false, nil)
+		authorized, err := defaultIsGitHubUserAuthorized(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("collaborator", 1, "User"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("TriageUserIsRefused", func(t *testing.T) {
+		appChecked := false
+		mockGitHub(false, false, true, &appChecked)
+		authorized, err := defaultIsGitHubUserAuthorized(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("triager", 1, "User"))
+		require.NoError(t, err)
+		assert.False(t, authorized)
+		assert.False(t, appChecked, "app authorization should only be checked for bots")
+	})
+	t.Run("GhostUserIsRefused", func(t *testing.T) {
+		mockGitHub(false, false, true, nil)
+		authorized, err := defaultIsGitHubUserAuthorized(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("ghost", 10137, "User"))
+		require.NoError(t, err)
+		assert.False(t, authorized)
+	})
+	t.Run("GitHubActionsBotIsAuthorized", func(t *testing.T) {
+		appChecked := false
+		mockGitHub(false, false, false, &appChecked)
+		authorized, err := defaultIsGitHubUserAuthorized(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("github-actions[bot]", thirdparty.GitHubActionsUserID, "Bot"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+		assert.False(t, appChecked)
+	})
+	t.Run("OrgInstalledAppIsAuthorized", func(t *testing.T) {
+		mockGitHub(false, false, true, nil)
+		authorized, err := defaultIsGitHubUserAuthorized(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("some-app[bot]", 123456, "Bot"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("UnknownAppIsRefused", func(t *testing.T) {
+		mockGitHub(false, false, false, nil)
+		authorized, err := defaultIsGitHubUserAuthorized(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("some-app[bot]", 123456, "Bot"))
+		require.NoError(t, err)
+		assert.False(t, authorized)
 	})
 }
 
@@ -788,8 +861,8 @@ func TestReopenedPREventAuthorizesSender(t *testing.T) {
 				Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &branch},
 			},
 		},
-		isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
-			checkedSender = sender
+		isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+			checkedSender = sender.GetLogin()
 			return false, nil
 		},
 	}
@@ -841,8 +914,8 @@ func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
 		return &githubHookApi{
 			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
-				*checkedSender = sender
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+				*checkedSender = sender.GetLogin()
 				return authorized, nil
 			},
 		}
@@ -1040,7 +1113,7 @@ func TestHandleCommentDefinitionsSenderAuthorization(t *testing.T) {
 		return &githubHookApi{
 			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo, sender string) (bool, error) {
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
 				return authorized, nil
 			},
 		}
