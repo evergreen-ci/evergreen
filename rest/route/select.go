@@ -3,6 +3,7 @@ package route
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -98,13 +99,12 @@ func (t *selectTestsHandler) authorize(ctx context.Context) error {
 		}
 	}
 
-	unauthorized := gimlet.ErrorResponse{
-		StatusCode: http.StatusUnauthorized,
-		Message:    "not authorized",
-	}
 	if tsk := GetTask(ctx); tsk != nil {
 		if tsk.Id != t.selectTests.TaskID || tsk.Project != projectID {
-			return unauthorized
+			return gimlet.ErrorResponse{
+				StatusCode: http.StatusBadRequest,
+				Message:    fmt.Sprintf("task ID and project must match the requesting task '%s'", tsk.Id),
+			}
 		}
 		return nil
 	}
@@ -114,7 +114,10 @@ func (t *selectTestsHandler) authorize(ctx context.Context) error {
 		Permission:    evergreen.PermissionTasks,
 		RequiredLevel: evergreen.TasksView.Value,
 	}) {
-		return unauthorized
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusUnauthorized,
+			Message:    "not authorized",
+		}
 	}
 	return nil
 }

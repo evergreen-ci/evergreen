@@ -234,13 +234,13 @@ func TestSelectTestsHandlerAuthorization(t *testing.T) {
 		ctx := context.WithValue(t.Context(), dbModel.ApiTaskKey, tsk)
 		assert.NoError(t, parse(ctx, t, "my-project", "my-task-1234"))
 	})
-	t.Run("TaskSelectingForOtherProjectShouldBeDenied", func(t *testing.T) {
+	t.Run("TaskSelectingForOtherProjectShouldBeBadRequest", func(t *testing.T) {
 		ctx := context.WithValue(t.Context(), dbModel.ApiTaskKey, tsk)
-		requireStatus(t, parse(ctx, t, "other-project", "my-task-1234"), http.StatusUnauthorized)
+		requireStatus(t, parse(ctx, t, "other-project", "my-task-1234"), http.StatusBadRequest)
 	})
-	t.Run("TaskSelectingForOtherTaskShouldBeDenied", func(t *testing.T) {
+	t.Run("TaskSelectingForOtherTaskShouldBeBadRequest", func(t *testing.T) {
 		ctx := context.WithValue(t.Context(), dbModel.ApiTaskKey, tsk)
-		requireStatus(t, parse(ctx, t, "my-project", "other-task"), http.StatusUnauthorized)
+		requireStatus(t, parse(ctx, t, "my-project", "other-task"), http.StatusBadRequest)
 	})
 }
 
