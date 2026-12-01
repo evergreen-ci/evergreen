@@ -30,11 +30,6 @@ task_groups:
   - command: shell.exec
     params:
       script: "echo hi"
-build_baron_settings:
-  ticket_create_project: BF
-  ticket_create_issue_type: Bug
-  ticket_search_projects: ["BF"]
-
 github_pr_aliases:
   - variant: "^ubuntu1604$"
     task: ".*"
@@ -43,9 +38,7 @@ github_pr_aliases:
 	pc, err = CreateProjectConfig([]byte(projYml), "")
 	assert.NoError(t, err)
 	assert.NotNil(t, pc)
-	assert.Equal(t, []string{"BF"}, pc.BuildBaronSettings.TicketSearchProjects)
-	assert.Equal(t, "BF", pc.BuildBaronSettings.TicketCreateProject)
-	assert.Equal(t, "Bug", pc.BuildBaronSettings.TicketCreateIssueType)
+	assert.Len(t, pc.GitHubPRAliases, 1)
 
 	projYml = `
 github_pr_aliases:

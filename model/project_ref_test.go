@@ -60,9 +60,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 	projectConfig := &ProjectConfig{
 		Id: "ident",
 		ProjectConfigFields: ProjectConfigFields{
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject: "random2",
-			},
+			GithubPRTriggerAliases: []string{"random2"},
 		},
 	}
 	assert.NoError(t, projectConfig.Insert(t.Context()))
@@ -154,7 +152,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 
 	assert.True(t, mergedProject.WorkstationConfig.ShouldGitClone())
 	assert.Len(t, mergedProject.WorkstationConfig.SetupCommands, 1)
-	assert.Equal(t, "random2", mergedProject.BuildBaronSettings.TicketCreateProject)
+	assert.Equal(t, []string{"random2"}, mergedProject.GithubPRTriggerAliases)
 	assert.Len(t, mergedProject.ParsleyFilters, 2)
 	assert.True(t, mergedProject.IsTestSelectionMainlineDefaultEnabled())
 
@@ -186,9 +184,7 @@ func TestFindMergedEnabledProjectRefsByIds(t *testing.T) {
 	projectConfig := &ProjectConfig{
 		Id: "ident",
 		ProjectConfigFields: ProjectConfigFields{
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject: "random2",
-			},
+			GithubPRTriggerAliases: []string{"random2"},
 		},
 	}
 	assert.NoError(t, projectConfig.Insert(t.Context()))
@@ -196,9 +192,7 @@ func TestFindMergedEnabledProjectRefsByIds(t *testing.T) {
 	projectConfig = &ProjectConfig{
 		Id: "ident2",
 		ProjectConfigFields: ProjectConfigFields{
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject: "random2",
-			},
+			GithubPRTriggerAliases: []string{"random2"},
 		},
 	}
 	assert.NoError(t, projectConfig.Insert(t.Context()))
@@ -3817,37 +3811,11 @@ func TestMergeWithProjectConfig(t *testing.T) {
 		Owner:              "mongodb",
 		Id:                 "ident",
 		DeactivatePrevious: utility.FalsePtr(),
-		TaskAnnotationSettings: evergreen.AnnotationsSettings{
-			FileTicketWebhook: evergreen.WebHook{
-				Endpoint: "random1",
-			},
-		},
-		WorkstationConfig: WorkstationConfig{
-			GitClone: utility.TruePtr(),
-			SetupCommands: []WorkstationSetupCommand{
-				{Command: "expeliarmus"},
-			},
-		},
-		BuildBaronSettings: evergreen.BuildBaronSettings{
-			TicketCreateProject:  "EVG",
-			TicketSearchProjects: []string{"BF", "BFG"},
-		},
-		PeriodicBuilds: []PeriodicBuildDefinition{{ID: "p1"}},
+		PeriodicBuilds:     []PeriodicBuildDefinition{{ID: "p1"}},
 	}
 	projectConfig := &ProjectConfig{
 		Id: "version1",
 		ProjectConfigFields: ProjectConfigFields{
-			WorkstationConfig: &WorkstationConfig{
-				GitClone: utility.FalsePtr(),
-				SetupCommands: []WorkstationSetupCommand{
-					{Command: "overridden"},
-				},
-			},
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject:   "BFG",
-				TicketCreateIssueType: "Bug",
-				TicketSearchProjects:  []string{"BF", "BFG"},
-			},
 			GithubPRTriggerAliases: []string{"one", "two"},
 			GithubMQTriggerAliases: []string{"three", "four"},
 		},
@@ -3859,14 +3827,6 @@ func TestMergeWithProjectConfig(t *testing.T) {
 	assert.NoError(t, err)
 	require.NotNil(t, projectRef)
 	assert.Equal(t, "ident", projectRef.Id)
-
-	assert.Equal(t, "random1", projectRef.TaskAnnotationSettings.FileTicketWebhook.Endpoint)
-	assert.True(t, *projectRef.WorkstationConfig.GitClone)
-	assert.Equal(t, "expeliarmus", projectRef.WorkstationConfig.SetupCommands[0].Command)
-
-	assert.Equal(t, "EVG", projectRef.BuildBaronSettings.TicketCreateProject)
-	assert.Equal(t, "Bug", projectRef.BuildBaronSettings.TicketCreateIssueType)
-	assert.Equal(t, []string{"BF", "BFG"}, projectRef.BuildBaronSettings.TicketSearchProjects)
 	assert.Equal(t, []string{"one", "two"}, projectRef.GithubPRTriggerAliases)
 	assert.Equal(t, []string{"three", "four"}, projectRef.GithubMQTriggerAliases)
 	assert.Equal(t, "p1", projectRef.PeriodicBuilds[0].ID)
