@@ -213,7 +213,8 @@ type GithubMergeGroup struct {
 	// when the PR entered the merge queue.
 	HeadCommitDate time.Time `bson:"head_commit_date,omitempty"`
 
-	// RemovedFromQueueAt is set when GitHub sends a "destroyed" MergeGroupEvent,
+	// RemovedFromQueueAt is set when GitHub sends a "destroyed" MergeGroupEvent
+	// or Evergreen finds the merge group missing from GitHub's merge queue,
 	// indicating the patch is no longer in the merge queue. This is independent
 	// of the patch's test status - a patch may still be running tests but has
 	// already been removed from the queue.
@@ -226,7 +227,7 @@ type GithubMergeGroup struct {
 
 	// GitRefNotFound indicates that a git operation failed because the merge queue
 	// ref was deleted. This can happen for any removal reason (invalidated, dequeued,
-	// or merged) when GitHub deletes the ref before tasks complete.
+	// merged, or recovered) when GitHub deletes the ref before tasks complete.
 	GitRefNotFound bool `bson:"git_ref_not_found,omitempty"`
 
 	// InvalidatedByUpstream indicates this patch was removed from the queue because

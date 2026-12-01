@@ -34,8 +34,8 @@ const (
 	// merge intents. It matches GitHub's maximum merge queue status check
 	// timeout, after which the merge group is removed from the queue anyway.
 	unprocessedIntentLookback = 6 * time.Hour
-	// minQueueAge is how long a patch must have been in the merge queue per the database before the job polls GitHub
-	// to verify that its merge group is still queued.
+	// minQueueAge is how long a patch must have been in the merge queue per the database before the job removes it
+	// when its merge group is missing from GitHub's merge queue.
 	minQueueAge = 10 * time.Minute
 )
 
@@ -50,7 +50,8 @@ type mergeQueuePatchRecoveryJob struct {
 
 // NewMergeQueuePatchRecoveryJob returns a job that checks every project with the
 // GitHub merge queue enabled for merge groups GitHub has staged but that have no
-// Evergreen patch.
+// Evergreen patch, and for Evergreen patches whose merge group GitHub no longer
+// shows as queued.
 func NewMergeQueuePatchRecoveryJob() amboy.Job {
 	j := &mergeQueuePatchRecoveryJob{
 		Base: job.Base{

@@ -2092,8 +2092,8 @@ func EmitMergeQueueCompletionMetrics(ctx context.Context, p *patch.Patch, v *Ver
 	return nil
 }
 
-// EmitMergeQueueDestroyedSpans emits OpenTelemetry spans when GitHub sends a "destroyed"
-// MergeGroupEvent webhook. This captures removal reasons (merged, invalidated, dequeued).
+// EmitMergeQueueDestroyedSpans emits OpenTelemetry spans for patches that were removed from the GitHub merge
+// queue. reason is the removal reason (merged, invalidated, dequeued, or recovered).
 func EmitMergeQueueDestroyedSpans(ctx context.Context, updatedPatchIDs []string, org, repo, headSHA, headRef, reason string) {
 	if len(updatedPatchIDs) == 0 || reason == "" {
 		return
@@ -2160,7 +2160,7 @@ func EmitMergeQueueCompletionMetricsOnRemoval(ctx context.Context, updatedPatchI
 		if err := EmitMergeQueueCompletionMetrics(ctx, p, v, p.Status, p.GithubMergeData.RemovedFromQueueAt, endTimeSource); err != nil {
 			_ = patch.SetMergeQueueMetricsEmitStatus(ctx, p.Id, patch.MergeQueueMetricsEmitStatusFailed)
 			grip.Debug(ctx, message.WrapError(err, message.Fields{
-				"message":  "error emitting merge queue completion metrics from webhook",
+				"message":  "error emitting merge queue completion metrics on removal",
 				"patch_id": patchID,
 			}))
 		}
