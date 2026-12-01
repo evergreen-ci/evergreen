@@ -795,7 +795,7 @@ func (p *ProjectRef) Add(ctx context.Context, creator *user.DBUser) error {
 	var repoRef *RepoRef
 	if p.UseRepoSettings() {
 		var err error
-		if repoRef, err = p.findRepoRefForAttachment(ctx, creator); err != nil {
+		if repoRef, err = p.FindRepoRefForAttachment(ctx, creator); err != nil {
 			return err
 		}
 	}
@@ -934,14 +934,20 @@ func DefaultGithubAppCredentialsToRepo(ctx context.Context, projectId string) er
 // adds the branch to the unrestricted branches under repo scope, and
 // adds repo view permission for branch admins, and adds branch edit access for repo admins.
 func (p *ProjectRef) AddToRepoScope(ctx context.Context, u *user.DBUser) error {
-	repoRef, err := p.findRepoRefForAttachment(ctx, u)
+	repoRef, err := p.FindRepoRefForAttachment(ctx, u)
 	if err != nil {
 		return err
 	}
 	return p.addToRepoScope(ctx, repoRef, u)
 }
 
-func (p *ProjectRef) findRepoRefForAttachment(ctx context.Context, u *user.DBUser) (*RepoRef, error) {
+// FindRepoRefForAttachment returns the repo ref for the project's current
+// Owner and Repo after verifying the user is authorized to attach to it. A
+// nil repo ref with no error means no repo ref exists yet and the user is
+// authorized to create one. Callers that detach the project from its current
+// repo before reattaching must run this first so a rejected attach leaves
+// scope membership untouched.
+func (p *ProjectRef) FindRepoRefForAttachment(ctx context.Context, u *user.DBUser) (*RepoRef, error) {
 	repoRef, err := FindRepoRefByOwnerAndRepo(ctx, p.Owner, p.Repo)
 	if err != nil {
 		return nil, errors.Wrapf(err, "finding repo ref '%s'", p.RepoRefId)

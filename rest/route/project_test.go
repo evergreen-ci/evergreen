@@ -208,6 +208,97 @@ func (s *ProjectPatchByIDSuite) TestRunProjectCreateValidationFail() {
 	s.Equal(http.StatusBadRequest, resp.Status())
 }
 
+// setupRepoChangeFixture inserts repo refs for the project's current repo and a
+// destination repo, and attaches the project to the current one.
+func (s *ProjectPatchByIDSuite) setupRepoChangeFixture() {
+	ctx := s.T().Context()
+	for _, repoRef := range []serviceModel.RepoRef{
+		{ProjectRef: serviceModel.ProjectRef{Id: "old_repo_ref", Owner: "dimoxinil", Repo: "dimoxinil-enterprise-repo"}},
+		{ProjectRef: serviceModel.ProjectRef{Id: "dest_repo_ref", Owner: "dimoxinil", Repo: "dest-repo"}},
+	} {
+		s.Require().NoError(db.Insert(ctx, serviceModel.RepoRefCollection, repoRef))
+	}
+	pRef, err := serviceModel.FindBranchProjectRef(ctx, "dimoxinil")
+	s.Require().NoError(err)
+	s.Require().NotNil(pRef)
+	pRef.RepoRefId = "old_repo_ref"
+	s.Require().NoError(pRef.Replace(ctx))
+	rm := s.env.RoleManager()
+	s.Require().NoError(rm.AddScope(ctx, gimlet.Scope{
+		ID:        serviceModel.GetRepoAdminScope("old_repo_ref"),
+		Type:      evergreen.ProjectResourceType,
+		Resources: []string{"old_repo_ref"},
+	}))
+	s.Require().NoError(rm.AddResourceToScope(ctx, serviceModel.GetRepoAdminScope("old_repo_ref"), "dimoxinil"))
+}
+
+func (s *ProjectPatchByIDSuite) patchOwnerRepo(ctx context.Context, owner, repo string) gimlet.Responder {
+	req, _ := http.NewRequest(http.MethodPatch, "http://example.com/api/rest/v2/projects/dimoxinil",
+		bytes.NewBufferString(fmt.Sprintf(`{"owner_name": "%s", "repo_name": "%s"}`, owner, repo)))
+	req = gimlet.SetURLVars(req, map[string]string{"project_id": "dimoxinil"})
+	s.Require().NoError(s.rm.Parse(ctx, req))
+	return s.rm.Run(ctx)
+}
+
+func (s *ProjectPatchByIDSuite) TestRunRepoChangeWithoutDestinationRepoAdminIsRejectedAndKeepsOldScope() {
+	rm := s.env.RoleManager()
+	ctx := s.T().Context()
+	s.setupRepoChangeFixture()
+
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "attacker"})
+	s.Equal(http.StatusForbidden, s.patchOwnerRepo(ctx, "dimoxinil", "dest-repo").Status())
+
+	pRefFromDB, err := serviceModel.FindBranchProjectRef(ctx, "dimoxinil")
+	s.Require().NoError(err)
+	s.Require().NotNil(pRefFromDB)
+	s.Equal("old_repo_ref", pRefFromDB.RepoRefId)
+	scope, err := rm.GetScope(ctx, serviceModel.GetRepoAdminScope("old_repo_ref"))
+	s.Require().NoError(err)
+	s.Require().NotNil(scope)
+	s.Contains(scope.Resources, "dimoxinil")
+}
+
+func (s *ProjectPatchByIDSuite) TestRunRepoChangeWithDestinationRepoAdminReattachesAndLogsEvent() {
+	rm := s.env.RoleManager()
+	ctx := s.T().Context()
+	s.setupRepoChangeFixture()
+	s.Require().NoError(rm.AddScope(ctx, gimlet.Scope{
+		ID:        serviceModel.GetRepoAdminScope("dest_repo_ref"),
+		Type:      evergreen.ProjectResourceType,
+		Resources: []string{"dest_repo_ref"},
+	}))
+	s.Require().NoError(rm.UpdateRole(ctx, gimlet.Role{
+		ID:          "dest_repo_admin",
+		Scope:       serviceModel.GetRepoAdminScope("dest_repo_ref"),
+		Permissions: gimlet.Permissions{evergreen.PermissionProjectSettings: evergreen.ProjectSettingsEdit.Value},
+	}))
+
+	repoAdmin := user.DBUser{Id: "repo_admin", SystemRoles: []string{"dest_repo_admin"}}
+	s.Require().NoError(repoAdmin.Insert(ctx))
+	ctx = gimlet.AttachUser(ctx, &repoAdmin)
+	s.Equal(http.StatusOK, s.patchOwnerRepo(ctx, "dimoxinil", "dest-repo").Status())
+
+	pRefFromDB, err := serviceModel.FindBranchProjectRef(ctx, "dimoxinil")
+	s.Require().NoError(err)
+	s.Require().NotNil(pRefFromDB)
+	s.Equal("dest_repo_ref", pRefFromDB.RepoRefId)
+	s.Equal("dest-repo", pRefFromDB.Repo)
+	scope, err := rm.GetScope(ctx, serviceModel.GetRepoAdminScope("dest_repo_ref"))
+	s.Require().NoError(err)
+	s.Require().NotNil(scope)
+	s.Contains(scope.Resources, "dimoxinil")
+
+	events, err := serviceModel.MostRecentProjectEvents(ctx, "dimoxinil", 10)
+	s.Require().NoError(err)
+	found := false
+	for _, e := range events {
+		if e.EventType == event.EventTypeProjectAttachedToRepo {
+			found = true
+		}
+	}
+	s.True(found, "expected a project attached-to-repo event")
+}
+
 func (s *ProjectPatchByIDSuite) TestRunValid() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
