@@ -84,9 +84,18 @@ func AppendTestSelectionResults(ctx context.Context, t *Task, env evergreen.Envi
 	// for the same task run makes it start over.
 	for attempt := 1; ; attempt++ {
 		numAppended, err := appendTestSelectionResults(ctx, svc, t, record, checkedTests, quarantinedTests)
-		if !errors.Is(err, errTestSelectionResultsConflict) || attempt == maxTestSelectionResultsAttempts {
+		if !errors.Is(err, errTestSelectionResultsConflict) {
 			return numAppended, err
 		}
+		if attempt == maxTestSelectionResultsAttempts {
+			return 0, errors.Wrapf(err, "recording test selection results after %d attempts", attempt)
+		}
+		grip.Info(ctx, message.Fields{
+			"message":   "retrying test selection results that were concurrently modified",
+			"task_id":   t.Id,
+			"execution": t.Execution,
+			"attempt":   attempt,
+		})
 	}
 }
 
