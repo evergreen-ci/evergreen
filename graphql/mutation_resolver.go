@@ -110,15 +110,15 @@ func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, taskID str
 	if err != nil {
 		return false, err
 	}
-	issue := restModel.APIIssueLinkToService(apiIssue)
+	issueKey := utility.FromStringPtr(apiIssue.IssueKey)
 	if isIssue {
-		if err := task.RemoveIssueFromAnnotation(ctx, taskID, execution, *issue); err != nil {
+		if err := task.RemoveIssueFromAnnotation(ctx, taskID, execution, issueKey); err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting issue: %s", err.Error()))
 		}
 		return true, nil
 	}
 
-	if err := annotations.RemoveSuspectedIssueFromAnnotation(ctx, taskID, execution, *issue); err != nil {
+	if err := annotations.RemoveSuspectedIssueFromAnnotation(ctx, taskID, execution, issueKey); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting suspected issue: %s", err.Error()))
 	}
 	return true, nil

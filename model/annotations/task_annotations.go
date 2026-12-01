@@ -148,12 +148,13 @@ func AddSuspectedIssueToAnnotation(ctx context.Context, taskId string, execution
 	return errors.Wrapf(err, "adding task annotation suspected issue for task '%s'", taskId)
 }
 
-func RemoveSuspectedIssueFromAnnotation(ctx context.Context, taskId string, execution int, issue IssueLink) error {
+// RemoveSuspectedIssueFromAnnotation removes the suspected issue with the given key from an existing annotation.
+func RemoveSuspectedIssueFromAnnotation(ctx context.Context, taskId string, execution int, issueKey string) error {
 	return db.Update(
 		ctx,
 		Collection,
 		ByTaskIdAndExecution(taskId, execution),
-		bson.M{"$pull": bson.M{SuspectedIssuesKey: issue}},
+		bson.M{"$pull": bson.M{SuspectedIssuesKey: bson.M{IssueLinkIssueKey: issueKey}}},
 	)
 }
 

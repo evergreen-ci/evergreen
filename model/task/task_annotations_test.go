@@ -51,8 +51,8 @@ func TestAddIssueToAnnotation(t *testing.T) {
 func TestRemoveIssueFromAnnotation(t *testing.T) {
 	ctx := t.Context()
 
-	issue1 := annotations.IssueLink{URL: "https://issuelink.com", IssueKey: "EVG-1234", Source: &annotations.Source{Author: "annie.black"}}
-	issue2 := annotations.IssueLink{URL: "https://issuelink.com", IssueKey: "EVG-1234", Source: &annotations.Source{Author: "not.annie.black"}}
+	issue1 := annotations.IssueLink{URL: "https://issuelink.com", IssueKey: "EVG-1234", Source: &annotations.Source{Author: "annie.black"}, ConfidenceScore: utility.ToFloat64Ptr(12.34)}
+	issue2 := annotations.IssueLink{URL: "https://issuelink.com", IssueKey: "EVG-2345", Source: &annotations.Source{Author: "not.annie.black"}}
 	assert.NoError(t, db.ClearCollections(annotations.Collection, Collection))
 	a := annotations.TaskAnnotation{TaskId: "t1", Issues: []annotations.IssueLink{issue1, issue2}}
 	assert.NoError(t, a.Upsert(t.Context()))
@@ -60,7 +60,7 @@ func TestRemoveIssueFromAnnotation(t *testing.T) {
 	assert.NoError(t, task.Insert(t.Context()))
 
 	// Task should still have annotations key set after first issue is removed
-	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, issue1))
+	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, "EVG-1234"))
 	annotationFromDB, err := annotations.FindOneByTaskIdAndExecution(t.Context(), "t1", 0)
 	assert.NoError(t, err)
 	assert.NotNil(t, annotationFromDB)
@@ -73,7 +73,7 @@ func TestRemoveIssueFromAnnotation(t *testing.T) {
 	assert.Equal(t, evergreen.TaskKnownIssue, dbTask.DisplayStatusCache)
 
 	// Removing the second issue should mark the task as no longer having annotations
-	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, issue2))
+	assert.NoError(t, RemoveIssueFromAnnotation(ctx, "t1", 0, "EVG-2345"))
 	annotationFromDB, err = annotations.FindOneByTaskIdAndExecution(t.Context(), "t1", 0)
 	assert.NoError(t, err)
 	assert.NotNil(t, annotationFromDB)

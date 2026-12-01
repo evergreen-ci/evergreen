@@ -5,6 +5,7 @@ import (
 
 	"github.com/evergreen-ci/evergreen/db"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/utility"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -90,13 +91,13 @@ func TestAddSuspectedIssueToAnnotation(t *testing.T) {
 }
 
 func TestRemoveSuspectedIssueFromAnnotation(t *testing.T) {
-	issue1 := IssueLink{URL: "https://issuelink.com", IssueKey: "EVG-1234", Source: &Source{Author: "annie.black"}}
-	issue2 := IssueLink{URL: "https://issuelink.com", IssueKey: "EVG-1234", Source: &Source{Author: "not.annie.black"}}
+	issue1 := IssueLink{URL: "https://issuelink.com", IssueKey: "EVG-1234", Source: &Source{Author: "annie.black"}, ConfidenceScore: utility.ToFloat64Ptr(12.34)}
+	issue2 := IssueLink{URL: "https://issuelink.com", IssueKey: "EVG-2345", Source: &Source{Author: "not.annie.black"}}
 	assert.NoError(t, db.Clear(Collection))
 	a := TaskAnnotation{TaskId: "t1", SuspectedIssues: []IssueLink{issue1, issue2}}
 	assert.NoError(t, a.Upsert(t.Context()))
 
-	assert.NoError(t, RemoveSuspectedIssueFromAnnotation(t.Context(), "t1", 0, issue1))
+	assert.NoError(t, RemoveSuspectedIssueFromAnnotation(t.Context(), "t1", 0, "EVG-1234"))
 	annotationFromDB, err := FindOneByTaskIdAndExecution(t.Context(), "t1", 0)
 	assert.NoError(t, err)
 	assert.NotNil(t, annotationFromDB)
