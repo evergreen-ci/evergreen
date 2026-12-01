@@ -686,7 +686,7 @@ func (r *mutationResolver) SaveProjectSettingsForSection(ctx context.Context, pr
 	if err != nil {
 		return nil, err
 	}
-	changes, err := data.SaveProjectSettingsForSection(ctx, projectId, projectSettings, model.ProjectPageSection(section), false, usr.Username())
+	changes, err := data.SaveProjectSettingsForSection(ctx, projectId, projectSettings, model.ProjectPageSection(section), false, usr)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
@@ -700,7 +700,7 @@ func (r *mutationResolver) SaveRepoSettingsForSection(ctx context.Context, repoS
 	if err != nil {
 		return nil, err
 	}
-	changes, err := data.SaveProjectSettingsForSection(ctx, repoId, repoSettings, model.ProjectPageSection(section), true, usr.Username())
+	changes, err := data.SaveProjectSettingsForSection(ctx, repoId, repoSettings, model.ProjectPageSection(section), true, usr)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
@@ -1424,7 +1424,7 @@ func (r *mutationResolver) SaveSubscription(ctx context.Context, subscription re
 	default:
 		return false, InputValidationError.Send(ctx, "selectors do not include a target version, build, project, or task ID")
 	}
-	err = data.SaveSubscriptions(ctx, username, []restModel.APISubscription{subscription}, false)
+	err = data.SaveSubscriptions(ctx, usr, username, []restModel.APISubscription{subscription}, false)
 	if err != nil {
 		gimletErr, ok := err.(gimlet.ErrorResponse)
 		if ok {

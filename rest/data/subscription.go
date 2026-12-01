@@ -52,7 +52,9 @@ func convertVersionSubscription(ctx context.Context, s *event.Subscription) erro
 	return nil
 }
 
-func SaveSubscriptions(ctx context.Context, owner string, subscriptions []restModel.APISubscription, isProjectOwner bool) error {
+// SaveSubscriptions validates and saves the subscriptions on behalf of the
+// given user u.
+func SaveSubscriptions(ctx context.Context, u *user.DBUser, owner string, subscriptions []restModel.APISubscription, isProjectOwner bool) error {
 	dbSubscriptions := []event.Subscription{}
 	for _, subscription := range subscriptions {
 		dbSubscription, err := subscription.ToService()
@@ -111,7 +113,6 @@ func SaveSubscriptions(ctx context.Context, owner string, subscriptions []restMo
 		}
 
 		if dbSubscription.OwnerType == event.OwnerTypeProject && !isProjectOwner {
-			u := gimlet.GetUser(ctx).(*user.DBUser)
 			if !u.HasPermission(ctx, gimlet.PermissionOpts{
 				Resource:      dbSubscription.Owner,
 				ResourceType:  evergreen.ProjectResourceType,
@@ -131,6 +132,10 @@ func SaveSubscriptions(ctx context.Context, owner string, subscriptions []restMo
 				StatusCode: http.StatusBadRequest,
 				Message:    errors.Wrap(err, "invalid subscription").Error(),
 			}
+		}
+
+		if err = authorizeSubscription(ctx, u, dbSubscription); err != nil {
+			return err
 		}
 
 		dbSubscriptions = append(dbSubscriptions, dbSubscription)
@@ -160,6 +165,69 @@ func SaveSubscriptions(ctx context.Context, owner string, subscriptions []restMo
 		catcher.Add(subscription.Upsert(ctx))
 	}
 	return catcher.Resolve()
+}
+
+// authorizeSubscription checks for subscription permissions. In particular, if
+// it's a webhook or Jira ticket subscription, the user must have project
+// settings edit permissions because those subscriptions send detailed resource
+// information.
+func authorizeSubscription(ctx context.Context, u *user.DBUser, sub event.Subscription) error {
+	if sub.Subscriber.Type != event.EvergreenWebhookSubscriberType && sub.Subscriber.Type != event.JIRAIssueSubscriberType {
+		return nil
+	}
+
+	if sub.Filter.Project == "" {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusBadRequest,
+			Message:    fmt.Sprintf("subscriber type '%s' requires the subscription to select a project", sub.Subscriber.Type),
+		}
+	}
+	projectID, err := findProjectOrRepo(ctx, sub.Filter.Project)
+	if err != nil {
+		return err
+	}
+	if !u.HasPermission(ctx, gimlet.PermissionOpts{
+		Resource:      projectID,
+		ResourceType:  evergreen.ProjectResourceType,
+		Permission:    evergreen.PermissionProjectSettings,
+		RequiredLevel: evergreen.ProjectSettingsEdit.Value,
+	}) {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusUnauthorized,
+			Message:    fmt.Sprintf("user '%s' does not have permission to create '%s' subscriptions for project '%s'", u.Username(), sub.Subscriber.Type, projectID),
+		}
+	}
+	return nil
+}
+
+// findProjectOrRepo returns the ID of the project or repo that the given
+// identifier refers to.
+func findProjectOrRepo(ctx context.Context, id string) (string, error) {
+	pRef, err := model.FindBranchProjectRef(ctx, id)
+	if err != nil {
+		return "", gimlet.ErrorResponse{
+			StatusCode: http.StatusInternalServerError,
+			Message:    errors.Wrapf(err, "finding project '%s'", id).Error(),
+		}
+	}
+	if pRef != nil {
+		return pRef.Id, nil
+	}
+
+	repoRef, err := model.FindOneRepoRef(ctx, id)
+	if err != nil {
+		return "", gimlet.ErrorResponse{
+			StatusCode: http.StatusInternalServerError,
+			Message:    errors.Wrapf(err, "finding repo '%s'", id).Error(),
+		}
+	}
+	if repoRef == nil {
+		return "", gimlet.ErrorResponse{
+			StatusCode: http.StatusNotFound,
+			Message:    fmt.Sprintf("project/repo '%s' not found", id),
+		}
+	}
+	return repoRef.Id, nil
 }
 
 // GetSubscriptions returns the subscriptions that belong to a user

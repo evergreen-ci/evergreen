@@ -1,6 +1,7 @@
 package data
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/evergreen-ci/evergreen"
@@ -8,6 +9,7 @@ import (
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/event"
+	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/testutil"
@@ -164,6 +166,9 @@ func TestConvertVersionSubscription(t *testing.T) {
 }
 
 func TestSaveProjectSubscriptions(t *testing.T) {
+	testUser := &user.DBUser{
+		Id: "me",
+	}
 	for name, test := range map[string]func(t *testing.T){
 		"InvalidSubscription": func(t *testing.T) {
 			subscription := restModel.APISubscription{
@@ -182,7 +187,7 @@ func TestSaveProjectSubscriptions(t *testing.T) {
 					Target: "a@domain.invalid",
 				},
 			}
-			assert.Error(t, SaveSubscriptions(t.Context(), utility.FromStringPtr(subscription.Owner), []restModel.APISubscription{subscription}, true))
+			assert.Error(t, SaveSubscriptions(t.Context(), testUser, utility.FromStringPtr(subscription.Owner), []restModel.APISubscription{subscription}, true))
 		},
 		"VersionRequesterSubscription": func(t *testing.T) {
 			subscription := restModel.APISubscription{
@@ -201,7 +206,7 @@ func TestSaveProjectSubscriptions(t *testing.T) {
 					Target: "a@domain.invalid",
 				},
 			}
-			assert.NoError(t, SaveSubscriptions(t.Context(),
+			assert.NoError(t, SaveSubscriptions(t.Context(), testUser,
 				utility.FromStringPtr(subscription.Owner),
 				[]restModel.APISubscription{subscription},
 				true))
@@ -228,7 +233,7 @@ func TestSaveProjectSubscriptions(t *testing.T) {
 					Target: "a@domain.invalid",
 				},
 			}
-			assert.NoError(t, SaveSubscriptions(t.Context(),
+			assert.NoError(t, SaveSubscriptions(t.Context(), testUser,
 				utility.FromStringPtr(subscription.Owner),
 				[]restModel.APISubscription{subscription},
 				true))
@@ -262,7 +267,7 @@ func TestSaveProjectSubscriptions(t *testing.T) {
 			}
 			newData := utility.ToStringPtr("5678")
 			subscription.Selectors[0].Data = newData
-			assert.NoError(t, SaveSubscriptions(t.Context(), utility.FromStringPtr(subscription.Owner), []restModel.APISubscription{subscription}, true))
+			assert.NoError(t, SaveSubscriptions(t.Context(), testUser, utility.FromStringPtr(subscription.Owner), []restModel.APISubscription{subscription}, true))
 
 			dbSubs, err := GetSubscriptions(t.Context(), utility.FromStringPtr(subscription.Owner), event.OwnerTypeProject)
 			assert.NoError(t, err)
@@ -281,7 +286,7 @@ func TestSaveProjectSubscriptions(t *testing.T) {
 					Target: "ticket",
 				},
 			}
-			assert.Error(t, SaveSubscriptions(t.Context(), utility.FromStringPtr(subscription.Owner), []restModel.APISubscription{subscription}, true))
+			assert.Error(t, SaveSubscriptions(t.Context(), testUser, utility.FromStringPtr(subscription.Owner), []restModel.APISubscription{subscription}, true))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -314,6 +319,9 @@ func TestSaveProjectSubscriptions(t *testing.T) {
 }
 
 func TestSaveTaskSubscriptions(t *testing.T) {
+	testUser := &user.DBUser{
+		Id: "me",
+	}
 	for name, test := range map[string]func(t *testing.T){
 		"ValidSubscription": func(t *testing.T) {
 			subscription := restModel.APISubscription{
@@ -336,7 +344,7 @@ func TestSaveTaskSubscriptions(t *testing.T) {
 					Target: "a@domain.invalid",
 				},
 			}
-			assert.NoError(t, SaveSubscriptions(t.Context(), "me", []restModel.APISubscription{subscription}, false))
+			assert.NoError(t, SaveSubscriptions(t.Context(), testUser, "me", []restModel.APISubscription{subscription}, false))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -347,6 +355,9 @@ func TestSaveTaskSubscriptions(t *testing.T) {
 }
 
 func TestSaveVersionSubscriptions(t *testing.T) {
+	testUser := &user.DBUser{
+		Id: "me",
+	}
 	for name, test := range map[string]func(t *testing.T){
 		"VersionRequester": func(t *testing.T) {
 			subscription := restModel.APISubscription{
@@ -369,7 +380,7 @@ func TestSaveVersionSubscriptions(t *testing.T) {
 					Target: "a@domain.invalid",
 				},
 			}
-			assert.NoError(t, SaveSubscriptions(t.Context(), "me", []restModel.APISubscription{subscription}, false))
+			assert.NoError(t, SaveSubscriptions(t.Context(), testUser, "me", []restModel.APISubscription{subscription}, false))
 
 			dbSubs, err := GetSubscriptions(t.Context(), "me", event.OwnerTypePerson)
 			assert.NoError(t, err)
@@ -397,7 +408,7 @@ func TestSaveVersionSubscriptions(t *testing.T) {
 					Target: "a@domain.invalid",
 				},
 			}
-			assert.NoError(t, SaveSubscriptions(t.Context(), "me", []restModel.APISubscription{subscription}, false))
+			assert.NoError(t, SaveSubscriptions(t.Context(), testUser, "me", []restModel.APISubscription{subscription}, false))
 
 			dbSubs, err := GetSubscriptions(t.Context(), "me", event.OwnerTypePerson)
 			assert.NoError(t, err)
@@ -460,7 +471,10 @@ func TestSaveSubscriptionsRejectsOtherOwnersSubscription(t *testing.T) {
 			Target: "attacker@domain.invalid",
 		},
 	}
-	err := SaveSubscriptions(t.Context(), "attacker-user", []restModel.APISubscription{attackerSubscription}, false)
+	attacker := &user.DBUser{
+		Id: "attacker-user",
+	}
+	err := SaveSubscriptions(t.Context(), attacker, "attacker-user", []restModel.APISubscription{attackerSubscription}, false)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot modify a subscription owned by another user or project")
 }
@@ -489,7 +503,10 @@ func TestSaveSubscriptionsRejectsRunChildPatchSubscriber(t *testing.T) {
 		},
 	}
 
-	err := SaveSubscriptions(t.Context(), "regular-user", []restModel.APISubscription{subscription}, false)
+	regularUser := &user.DBUser{
+		Id: "regular-user",
+	}
+	err := SaveSubscriptions(t.Context(), regularUser, "regular-user", []restModel.APISubscription{subscription}, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reserved for internal use")
 
@@ -550,8 +567,7 @@ func TestSaveProjectSubscriptionAuthorization(t *testing.T) {
 
 	t.Run("UnauthorizedUserCannotSaveProjectSubscription", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(event.SubscriptionsCollection))
-		ctxWithUser := gimlet.AttachUser(t.Context(), unauthorizedUser)
-		err := SaveSubscriptions(ctxWithUser, unauthorizedUser.Id, []restModel.APISubscription{projectSubscription}, false)
+		err := SaveSubscriptions(t.Context(), unauthorizedUser, unauthorizedUser.Id, []restModel.APISubscription{projectSubscription}, false)
 		require.Error(t, err)
 		gimletErr, ok := err.(gimlet.ErrorResponse)
 		require.True(t, ok)
@@ -560,8 +576,7 @@ func TestSaveProjectSubscriptionAuthorization(t *testing.T) {
 
 	t.Run("AuthorizedUserCanSaveProjectSubscription", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(event.SubscriptionsCollection))
-		ctxWithUser := gimlet.AttachUser(t.Context(), authorizedUser)
-		err := SaveSubscriptions(ctxWithUser, authorizedUser.Id, []restModel.APISubscription{projectSubscription}, false)
+		err := SaveSubscriptions(t.Context(), authorizedUser, authorizedUser.Id, []restModel.APISubscription{projectSubscription}, false)
 		assert.NoError(t, err)
 	})
 }
@@ -622,6 +637,237 @@ func TestDeleteProjectSubscriptions(t *testing.T) {
 				toDelete = append(toDelete, sub.ID)
 			}
 			test(t, toDelete)
+		})
+	}
+}
+
+func TestSaveSubscriberAuthorization(t *testing.T) {
+	const (
+		viewableProject = "viewable-project"
+		adminProject    = "admin-project"
+		repoID          = "repo-id"
+	)
+
+	clearCollections := func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(event.SubscriptionsCollection, user.Collection, evergreen.ScopeCollection, evergreen.RoleCollection,
+			model.ProjectRefCollection, model.RepoRefCollection, task.Collection))
+		require.NoError(t, db.CreateCollections(evergreen.ScopeCollection))
+	}
+
+	setup := func(t *testing.T) (viewer, admin *user.DBUser) {
+		clearCollections(t)
+		t.Cleanup(func() { clearCollections(t) })
+
+		viewablePRef := model.ProjectRef{
+			Id:        viewableProject,
+			RepoRefId: repoID,
+		}
+		require.NoError(t, viewablePRef.Insert(t.Context()))
+		adminPRef := model.ProjectRef{
+			Id:        adminProject,
+			RepoRefId: repoID,
+		}
+		require.NoError(t, adminPRef.Insert(t.Context()))
+		repoRef := model.RepoRef{ProjectRef: model.ProjectRef{
+			Id: repoID,
+		}}
+		require.NoError(t, repoRef.Replace(t.Context()))
+		tsk := task.Task{
+			Id:      viewableProject + "-task",
+			Project: viewableProject,
+		}
+		require.NoError(t, tsk.Insert(t.Context()))
+
+		rm := evergreen.GetEnvironment().RoleManager()
+		require.NoError(t, rm.AddScope(t.Context(), gimlet.Scope{
+			ID:        "all_test_projects_scope",
+			Resources: []string{viewableProject, adminProject, repoID},
+			Type:      evergreen.ProjectResourceType,
+		}))
+		require.NoError(t, rm.UpdateRole(t.Context(), gimlet.Role{
+			ID:    "view_role",
+			Scope: "all_test_projects_scope",
+			Permissions: gimlet.Permissions{
+				evergreen.PermissionProjectSettings: evergreen.ProjectSettingsView.Value,
+				evergreen.PermissionTasks:           evergreen.TasksAdmin.Value,
+			},
+		}))
+		require.NoError(t, rm.AddScope(t.Context(), gimlet.Scope{
+			ID:        "admin_scope",
+			Resources: []string{adminProject, repoID},
+			Type:      evergreen.ProjectResourceType,
+		}))
+		require.NoError(t, rm.UpdateRole(t.Context(), gimlet.Role{
+			ID:    "admin_role",
+			Scope: "admin_scope",
+			Permissions: gimlet.Permissions{
+				evergreen.PermissionProjectSettings: evergreen.ProjectSettingsEdit.Value,
+			},
+		}))
+
+		viewer = &user.DBUser{
+			Id:          "viewer",
+			SystemRoles: []string{"view_role"},
+		}
+		require.NoError(t, viewer.Insert(t.Context()))
+		admin = &user.DBUser{
+			Id:          "project-admin",
+			SystemRoles: []string{"view_role", "admin_role"},
+		}
+		require.NoError(t, admin.Insert(t.Context()))
+		return viewer, admin
+	}
+
+	makeSubscription := func(resourceType, subscriberType string, selectors map[string]string) restModel.APISubscription {
+		sub := restModel.APISubscription{
+			ResourceType: utility.ToStringPtr(resourceType),
+			Trigger:      utility.ToStringPtr(event.TriggerOutcome),
+			OwnerType:    utility.ToStringPtr(string(event.OwnerTypePerson)),
+			Subscriber: restModel.APISubscriber{
+				Type:   utility.ToStringPtr(subscriberType),
+				Target: "a@domain.invalid",
+			},
+		}
+		switch subscriberType {
+		case event.EvergreenWebhookSubscriberType:
+			webhookSubscriber := restModel.APIWebhookSubscriber{
+				URL:    utility.ToStringPtr("https://example.com"),
+				Secret: utility.ToStringPtr("webhook_secret"),
+			}
+			sub.Subscriber.Target = webhookSubscriber
+			sub.Subscriber.WebhookSubscriber = &webhookSubscriber
+		case event.JIRAIssueSubscriberType:
+			jiraIssueSubscriber := restModel.APIJIRAIssueSubscriber{
+				Project:   utility.ToStringPtr("PROJ"),
+				IssueType: utility.ToStringPtr("Bug"),
+			}
+			sub.Subscriber.Target = jiraIssueSubscriber
+			sub.Subscriber.JiraIssueSubscriber = &jiraIssueSubscriber
+		}
+		for selectorType, data := range selectors {
+			sub.Selectors = append(sub.Selectors, restModel.APISelector{
+				Type: utility.ToStringPtr(selectorType),
+				Data: utility.ToStringPtr(data),
+			})
+		}
+		return sub
+	}
+
+	for tName, tCase := range map[string]struct {
+		asAdmin        bool
+		isProjectOwner bool
+		subscription   restModel.APISubscription
+		expectedStatus int
+	}{
+		"WebhookForProjectWithSettingsEditSucceeds": {
+			asAdmin: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorProject: adminProject,
+			}),
+		},
+		"WebhookForProjectWithoutSettingsEditFails": {
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorProject: viewableProject,
+			}),
+			expectedStatus: http.StatusUnauthorized,
+		},
+		"WebhookForRepoWithRepoSettingsEditSucceeds": {
+			asAdmin: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorProject: repoID,
+			}),
+		},
+		"WebhookForRepoWithoutRepoSettingsEditFails": {
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorProject: repoID,
+			}),
+			expectedStatus: http.StatusUnauthorized,
+		},
+		"WebhookForNonexistentProjectFails": {
+			asAdmin: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorProject: "nonexistent-project",
+			}),
+			expectedStatus: http.StatusNotFound,
+		},
+		"WebhookWithoutProjectSelectorFails": {
+			asAdmin: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorID: viewableProject + "-task",
+			}),
+			expectedStatus: http.StatusBadRequest,
+		},
+		"WebhookForProjectWithSettingsEditAndTaskInOtherProjectSucceeds": {
+			asAdmin: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorProject: adminProject,
+				event.SelectorID:      viewableProject + "-task",
+			}),
+		},
+		"ProjectWebhookForOtherProjectWithoutSettingsEditFails": {
+			asAdmin:        true,
+			isProjectOwner: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.EvergreenWebhookSubscriberType, map[string]string{
+				event.SelectorProject: viewableProject,
+			}),
+			expectedStatus: http.StatusUnauthorized,
+		},
+		"JiraIssueForProjectWithSettingsEditSucceeds": {
+			asAdmin: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.JIRAIssueSubscriberType, map[string]string{
+				event.SelectorProject: adminProject,
+			}),
+		},
+		"JiraIssueForProjectWithoutSettingsEditFails": {
+			subscription: makeSubscription(event.ResourceTypeTask, event.JIRAIssueSubscriberType, map[string]string{
+				event.SelectorProject: viewableProject,
+			}),
+			expectedStatus: http.StatusUnauthorized,
+		},
+		"JiraIssueWithoutProjectSelectorFails": {
+			asAdmin: true,
+			subscription: makeSubscription(event.ResourceTypeTask, event.JIRAIssueSubscriberType, map[string]string{
+				event.SelectorID: viewableProject + "-task",
+			}),
+			expectedStatus: http.StatusBadRequest,
+		},
+		"EmailForProjectWithoutSettingsEditSucceeds": {
+			subscription: makeSubscription(event.ResourceTypeTask, event.EmailSubscriberType, map[string]string{
+				event.SelectorProject: viewableProject,
+			}),
+		},
+		"SlackForTaskWithoutSettingsEditSucceeds": {
+			subscription: makeSubscription(event.ResourceTypeTask, event.SlackSubscriberType, map[string]string{
+				event.SelectorID: viewableProject + "-task",
+			}),
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			viewer, admin := setup(t)
+			u := viewer
+			if tCase.asAdmin {
+				u = admin
+			}
+			owner := u.Id
+			ownerType := event.OwnerTypePerson
+			if tCase.isProjectOwner {
+				owner = adminProject
+				ownerType = event.OwnerTypeProject
+			}
+
+			err := SaveSubscriptions(t.Context(), u, owner, []restModel.APISubscription{tCase.subscription}, tCase.isProjectOwner)
+			subs, findErr := event.FindSubscriptionsByOwner(t.Context(), owner, ownerType)
+			require.NoError(t, findErr)
+			if tCase.expectedStatus == 0 {
+				require.NoError(t, err)
+				assert.Len(t, subs, 1)
+				return
+			}
+			require.Error(t, err)
+			gimletErr, ok := err.(gimlet.ErrorResponse)
+			require.True(t, ok, "error should be a gimlet error response")
+			assert.Equal(t, tCase.expectedStatus, gimletErr.StatusCode, gimletErr.Message)
+			assert.Empty(t, subs, "rejected subscription should not be saved")
 		})
 	}
 }
