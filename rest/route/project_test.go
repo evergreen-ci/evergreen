@@ -223,6 +223,13 @@ func (s *ProjectPatchByIDSuite) setupRepoChangeFixture() {
 	s.Require().NotNil(pRef)
 	pRef.RepoRefId = "old_repo_ref"
 	s.Require().NoError(pRef.Replace(ctx))
+	rm := s.env.RoleManager()
+	s.Require().NoError(rm.AddScope(ctx, gimlet.Scope{
+		ID:        serviceModel.GetRepoAdminScope("old_repo_ref"),
+		Type:      evergreen.ProjectResourceType,
+		Resources: []string{"old_repo_ref"},
+	}))
+	s.Require().NoError(rm.AddResourceToScope(ctx, serviceModel.GetRepoAdminScope("old_repo_ref"), "dimoxinil"))
 }
 
 func (s *ProjectPatchByIDSuite) patchOwnerRepo(ctx context.Context, owner, repo string) gimlet.Responder {
@@ -237,12 +244,6 @@ func (s *ProjectPatchByIDSuite) TestRunRepoChangeWithoutDestinationRepoAdminIsRe
 	rm := s.env.RoleManager()
 	ctx := s.T().Context()
 	s.setupRepoChangeFixture()
-	s.Require().NoError(rm.AddScope(ctx, gimlet.Scope{
-		ID:        serviceModel.GetRepoAdminScope("old_repo_ref"),
-		Type:      evergreen.ProjectResourceType,
-		Resources: []string{"old_repo_ref"},
-	}))
-	s.Require().NoError(rm.AddResourceToScope(ctx, serviceModel.GetRepoAdminScope("old_repo_ref"), "dimoxinil"))
 
 	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "attacker"})
 	s.Equal(http.StatusForbidden, s.patchOwnerRepo(ctx, "dimoxinil", "dest-repo").Status())
@@ -261,12 +262,6 @@ func (s *ProjectPatchByIDSuite) TestRunRepoChangeWithDestinationRepoAdminReattac
 	rm := s.env.RoleManager()
 	ctx := s.T().Context()
 	s.setupRepoChangeFixture()
-	s.Require().NoError(rm.AddScope(ctx, gimlet.Scope{
-		ID:        serviceModel.GetRepoAdminScope("old_repo_ref"),
-		Type:      evergreen.ProjectResourceType,
-		Resources: []string{"old_repo_ref"},
-	}))
-	s.Require().NoError(rm.AddResourceToScope(ctx, serviceModel.GetRepoAdminScope("old_repo_ref"), "dimoxinil"))
 	s.Require().NoError(rm.AddScope(ctx, gimlet.Scope{
 		ID:        serviceModel.GetRepoAdminScope("dest_repo_ref"),
 		Type:      evergreen.ProjectResourceType,

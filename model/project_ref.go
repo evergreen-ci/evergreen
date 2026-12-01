@@ -1146,10 +1146,9 @@ func (p *ProjectRef) checkCanCreateNewRepoRef(ctx context.Context, u *user.DBUse
 }
 
 // CheckRepoAttachmentAuthorization verifies that the user is authorized to
-// attach the project to the repo given by its current Owner and Repo, whether
-// or not a repo ref already exists for it. Callers that detach the project
-// from its current repo before reattaching must run this first so a rejected
-// attach leaves the project's existing scope membership untouched.
+// attach the project to the repo given by its current Owner and Repo.
+// Callers that detach the project from its current repo before reattaching
+// must run this first so a rejected attach leaves scope membership untouched.
 func (p *ProjectRef) CheckRepoAttachmentAuthorization(ctx context.Context, u *user.DBUser) error {
 	_, err := p.findRepoRefForAttachment(ctx, u)
 	return err

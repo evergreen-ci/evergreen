@@ -401,8 +401,8 @@ func (h *projectIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 	// if owner/repo has changed and the project is attached to repo, update scope and repo accordingly
 	reattached := false
 	if h.newProjectRef.UseRepoSettings() && h.ownerRepoChanged() {
-		// Authorize the destination repo before detaching from the old one so that a
-		// rejected update leaves the project in its current repo scope.
+		// Authorize the destination repo before detaching so a rejected update
+		// leaves the old repo scope intact.
 		if err = h.newProjectRef.CheckRepoAttachmentAuthorization(ctx, h.user); err != nil {
 			if errors.Is(err, dbModel.ErrRepoRefUnauthorized) {
 				return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
@@ -427,8 +427,7 @@ func (h *projectIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 	}
 
 	if reattached {
-		// Audit the reattachment like the explicit attach endpoints; a logging
-		// failure should not fail the update.
+		// Audit the reattachment like the explicit attach endpoints; a logging failure should not fail the update.
 		if logErr := dbModel.GetAndLogProjectRepoAttachment(ctx, h.newProjectRef.Id, h.user.Id, event.EventTypeProjectAttachedToRepo, false, before); logErr != nil {
 			grip.Error(ctx, errors.Wrap(logErr, "logging project repo attachment event"))
 		}
