@@ -190,6 +190,22 @@ func (h *hostModifyHandler) Run(ctx context.Context) gimlet.Responder {
 		return gimlet.MakeJSONErrorResponder(errors.New("cannot modify a terminated host"))
 	}
 
+	if h.options.AttachVolume != "" {
+		v, err := host.FindVolumeByID(ctx, h.options.AttachVolume)
+		if err != nil {
+			return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding volume '%s'", h.options.AttachVolume))
+		}
+		if v == nil {
+			return gimlet.MakeJSONErrorResponder(errors.Errorf("volume '%s' does not exist", h.options.AttachVolume))
+		}
+		if user.Id != v.CreatedBy {
+			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+				StatusCode: http.StatusUnauthorized,
+				Message:    fmt.Sprintf("not authorized to attach volume '%s'", v.ID),
+			})
+		}
+	}
+
 	// Validate host modify request
 	catcher := grip.NewBasicCatcher()
 	catcher.Wrap(checkTemporaryExemption(foundHost, h.options.AddTemporaryExemptionHours), "checking temporary exemption")
