@@ -593,14 +593,14 @@ type artifactDownload struct {
 // Else, the format is `artifacts-{build_variant}_{task_name}`.
 // Note that build_variant will be truncated if it exceeds 100 characters.
 func getArtifactFolderName(task *restModel.APITask) string {
-	buildVariantName := utility.FromStringPtr(task.BuildVariant)
+	buildVariantName := util.CleanForPath(utility.FromStringPtr(task.BuildVariant))
 	bvTruncated := buildVariantName
 	if len(buildVariantName) > 99 {
 		bvTruncated = buildVariantName[:100]
 	}
 
 	requester := utility.FromStringPtr(task.Requester)
-	displayName := utility.FromStringPtr(task.DisplayName)
+	displayName := util.CleanForPath(utility.FromStringPtr(task.DisplayName))
 	if evergreen.IsPatchRequester(requester) {
 		return fmt.Sprintf("artifacts-patch-%v_%v_%v", task.Order, bvTruncated, displayName)
 	}
