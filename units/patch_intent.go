@@ -1680,11 +1680,16 @@ func IsGitHubUserAuthorizedForCI(ctx context.Context, requiredOrganization, owne
 		}
 	}
 
-	// Verify external collaborators against the base repository.
+	// Verify external collaborators against the base repository. A failed lookup
+	// is treated as unauthorized rather than an error so the PR waits for
+	// someone to approve it instead of showing an error.
 	hasWritePermission, err := githubUserHasWritePermission(ctx, owner, repo, user.GetLogin())
-	if err != nil {
-		return false, errors.Wrap(err, "checking write permission for repo")
-	}
+	grip.Error(ctx, message.WrapError(err, message.Fields{
+		"message": "failed to check if user has write permission for repo",
+		"user":    user.GetLogin(),
+		"owner":   owner,
+		"repo":    repo,
+	}))
 	return hasWritePermission, nil
 }
 

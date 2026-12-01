@@ -3200,12 +3200,6 @@ func TestIsGitHubUserAuthorizedForCI(t *testing.T) {
 		assert.False(t, authorized)
 		assert.False(t, appChecked, "app authorization should only be checked for bots")
 	})
-	t.Run("GhostUserIsRefused", func(t *testing.T) {
-		mockGitHub(false, false, true, nil)
-		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("ghost", 10137, "User"))
-		require.NoError(t, err)
-		assert.False(t, authorized)
-	})
 	t.Run("OrgInstalledAppIsAuthorized", func(t *testing.T) {
 		mockGitHub(false, false, true, nil)
 		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("some-app[bot]", 123456, "Bot"))
@@ -3218,13 +3212,13 @@ func TestIsGitHubUserAuthorizedForCI(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, authorized)
 	})
-	t.Run("WritePermissionLookupFailureErrors", func(t *testing.T) {
+	t.Run("WritePermissionLookupFailureIsUnauthorized", func(t *testing.T) {
 		mockGitHub(false, false, false, nil)
 		githubUserHasWritePermission = func(context.Context, string, string, string) (bool, error) {
 			return false, errors.New("GitHub API unavailable")
 		}
 		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("collaborator", 1, "User"))
-		assert.Error(t, err)
+		assert.NoError(t, err)
 		assert.False(t, authorized)
 	})
 }

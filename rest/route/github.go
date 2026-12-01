@@ -354,11 +354,16 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 			// Reopening is an action by the sender, not a push by the PR author, so the sender
 			// must be authorized to trigger CI like a comment author. Opened and synchronize
 			// events are gated downstream on the PR author instead.
-			var sender *github.User
 			if action == githubActionReopened {
-				sender = event.GetSender()
+				authorized, err := gh.authorizeGitHubUser(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.PullRequest.GetNumber(), event.GetSender())
+				if err != nil {
+					return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "commenting on PR about unauthorized sender"))
+				}
+				if !authorized {
+					break
+				}
 			}
-			if err := gh.AddIntentForPR(ctx, event.PullRequest, event.PullRequest.GetUser().GetLogin(), patch.AutomatedCaller, "", sender, false); err != nil {
+			if err := gh.AddIntentForPR(ctx, event.PullRequest, event.PullRequest.GetUser().GetLogin(), patch.AutomatedCaller, "", nil, false); err != nil {
 				grip.Error(ctx, message.WrapError(err, message.Fields{
 					"source":    "GitHub hook",
 					"msg_id":    gh.msgID,
@@ -1419,10 +1424,23 @@ func (gh *githubHookApi) handlePRLabeled(ctx context.Context, event *github.Pull
 	}
 
 	// Labeling is an action by the sender, not the PR author, so the sender must be
-	// authorized to trigger CI like a comment author.
-	authorized, err := gh.authorizeGitHubUser(ctx, owner, repo, prNumber, event.GetSender())
+	// authorized to trigger CI. Unlike a comment or reopen, a label may have nothing
+	// to do with Evergreen, so an unauthorized sender is ignored without a PR comment.
+	authorized, err := gh.isGitHubUserAuthorized(ctx, gh.settings.GithubPRCreatorOrg, owner, repo, event.GetSender())
+	if err != nil {
+		return errors.Wrap(err, "checking sender authorization")
+	}
 	if !authorized {
-		return err
+		grip.Warning(ctx, message.Fields{
+			"source":    "GitHub hook",
+			"msg_id":    gh.msgID,
+			"message":   "GitHub user is not authorized to trigger CI, ignoring labeled event",
+			"sender":    event.GetSender().GetLogin(),
+			"owner":     owner,
+			"repo":      repo,
+			"pr_number": prNumber,
+		})
+		return nil
 	}
 
 	v, err := model.VersionFindOneId(ctx, existingPatch.Version)

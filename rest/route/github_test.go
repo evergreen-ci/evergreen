@@ -774,8 +774,7 @@ func TestDefaultIsGitHubUserAuthorized(t *testing.T) {
 	})
 }
 
-func TestReopenedPREventAuthorizesSender(t *testing.T) {
-	require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection))
+func TestPREventSenderAuthorization(t *testing.T) {
 	owner := "evergreen-ci"
 	repoName := "evergreen"
 	fullName := owner + "/" + repoName
@@ -784,38 +783,48 @@ func TestReopenedPREventAuthorizesSender(t *testing.T) {
 	headSHA := "abc123"
 	prUser := "pr-author"
 	sender := "triage-user"
-	require.NoError(t, (&model.ProjectRef{
-		Id: "test-project", Owner: owner, Repo: repoName, Branch: branch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
-	}).Insert(t.Context()))
 
-	checkedSender := ""
-	gh := &githubHookApi{
-		sc:        &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
-		settings:  &evergreen.Settings{GithubPRCreatorOrg: "mongodb", Ui: evergreen.UIConfig{StagingEnvironment: "test"}},
-		eventType: "pull_request",
-		event: &github.PullRequestEvent{
-			Action: utility.ToStringPtr(githubActionReopened),
-			Repo:   &github.Repository{Name: &repoName, Owner: &github.User{Login: &owner}},
-			Sender: &github.User{Login: &sender},
-			PullRequest: &github.PullRequest{
-				Number: &prNum,
-				User:   &github.User{Login: &prUser},
-				Base:   &github.PullRequestBranch{Ref: &branch, Repo: &github.Repository{FullName: &fullName, Name: &repoName}, User: &github.User{Login: &owner}},
-				Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &branch},
-			},
-		},
-		isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
-			checkedSender = sender.GetLogin()
-			return false, nil
-		},
+	for action, shouldCheckSender := range map[string]bool{
+		githubActionOpened:      false,
+		githubActionSynchronize: false,
+		githubActionReopened:    true,
+	} {
+		t.Run(action, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection))
+			checkedSender := ""
+			gh := &githubHookApi{
+				sc:        &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
+				settings:  &evergreen.Settings{GithubPRCreatorOrg: "mongodb", Ui: evergreen.UIConfig{StagingEnvironment: "test"}},
+				eventType: "pull_request",
+				event: &github.PullRequestEvent{
+					Action: utility.ToStringPtr(action),
+					Repo:   &github.Repository{Name: &repoName, Owner: &github.User{Login: &owner}},
+					Sender: &github.User{Login: &sender},
+					PullRequest: &github.PullRequest{
+						Number: &prNum,
+						User:   &github.User{Login: &prUser},
+						Base:   &github.PullRequestBranch{Ref: &branch, Repo: &github.Repository{FullName: &fullName, Name: &repoName}, User: &github.User{Login: &owner}},
+						Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &branch},
+					},
+				},
+				isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+					checkedSender = sender.GetLogin()
+					return false, nil
+				},
+			}
+
+			resp := gh.Run(t.Context())
+			assert.Equal(t, http.StatusOK, resp.Status())
+			if shouldCheckSender {
+				assert.Equal(t, sender, checkedSender)
+			} else {
+				assert.Empty(t, checkedSender)
+			}
+			count, err := db.CountQ(t.Context(), patch.IntentCollection, db.Query(bson.M{}))
+			require.NoError(t, err)
+			assert.Zero(t, count)
+		})
 	}
-
-	resp := gh.Run(t.Context())
-	assert.Equal(t, http.StatusOK, resp.Status())
-	assert.Equal(t, sender, checkedSender)
-	count, err := db.CountQ(t.Context(), patch.IntentCollection, db.Query(bson.M{}))
-	require.NoError(t, err)
-	assert.Zero(t, count)
 }
 
 func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
