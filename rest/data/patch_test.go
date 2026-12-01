@@ -590,7 +590,9 @@ func TestUpdatePatchModule(t *testing.T) {
 
 func TestPermittedProjectsForUserPatches(t *testing.T) {
 	testutil.EnablePermissionsForTests()
-	t.Cleanup(testutil.DisablePermissionsForTests)
+	// Permissions are enabled by default in this package's tests, so restore
+	// that state; disabling them on cleanup leaks into downstream authz tests.
+	t.Cleanup(testutil.EnablePermissionsForTests)
 
 	require.NoError(t, db.ClearCollections(evergreen.RoleCollection, evergreen.ScopeCollection))
 	roleManager := evergreen.GetEnvironment().RoleManager()
