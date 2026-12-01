@@ -3,6 +3,7 @@ package validator
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,10 @@ import (
 const (
 	unauthorizedDistroCharacters = "|"
 )
+
+// invalidUserChars matches a distro login user that is unsafe to place on a
+// command line.
+var invalidUserChars = regexp.MustCompile(`^-|[[:space:]\x60$;&'"\\<>()|]`)
 
 type distroValidator func(context.Context, *distro.Distro, *evergreen.Settings) ValidationErrors
 
@@ -107,6 +112,11 @@ func ensureHasRequiredFields(ctx context.Context, d *distro.Distro, _ *evergreen
 	if d.User == "" {
 		errs = append(errs, ValidationError{
 			Message: fmt.Sprintf("distro '%v' cannot be blank", distro.UserKey),
+			Level:   Error,
+		})
+	} else if invalidUserChars.MatchString(d.User) {
+		errs = append(errs, ValidationError{
+			Message: fmt.Sprintf("distro '%v' login user '%s' is invalid: it cannot start with '-' or contain whitespace or shell metacharacters", d.Id, d.User),
 			Level:   Error,
 		})
 	}
