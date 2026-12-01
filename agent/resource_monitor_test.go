@@ -130,6 +130,7 @@ func TestResourceMonitorSampleLogsNothing(t *testing.T) {
 
 	msg, ok := sender.GetMessageSafe()
 	assert.False(t, ok, "unexpected log message: %v", msg)
+	assert.Greater(t, rm.peakMemoryPercent, 0.0)
 }
 
 func TestResourceMonitorBothConstrained(t *testing.T) {
