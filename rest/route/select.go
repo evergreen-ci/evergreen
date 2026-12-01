@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
+	dbModel "github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/rest/data"
 	"github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/gimlet"
@@ -55,7 +56,10 @@ func (t *selectTestsHandler) Parse(ctx context.Context, r *http.Request) error {
 	catcher.NewWhen(t.selectTests.BuildVariant == "", "build variant is required")
 	catcher.NewWhen(t.selectTests.TaskID == "", "task ID is required")
 	catcher.NewWhen(t.selectTests.TaskName == "", "task name is required")
-	return catcher.Resolve()
+	if catcher.HasErrors() {
+		return catcher.Resolve()
+	}
+	return t.authorize(ctx)
 }
 
 func (t *selectTestsHandler) Run(ctx context.Context) gimlet.Responder {
@@ -81,6 +85,38 @@ func (t *selectTestsHandler) Run(ctx context.Context) gimlet.Responder {
 	rhResp := t.selectTests
 	rhResp.Tests = selectedTests
 	return gimlet.NewJSONResponse(rhResp)
+}
+
+// authorize checks that a user caller can view tasks in the requested project,
+// or that a task caller is selecting tests for itself.
+func (t *selectTestsHandler) authorize(ctx context.Context) error {
+	projectID, err := dbModel.GetIdForProject(ctx, t.selectTests.Project)
+	if err != nil {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusNotFound,
+			Message:    errors.Wrapf(err, "finding project '%s'", t.selectTests.Project).Error(),
+		}
+	}
+
+	unauthorized := gimlet.ErrorResponse{
+		StatusCode: http.StatusUnauthorized,
+		Message:    "not authorized",
+	}
+	if tsk := GetTask(ctx); tsk != nil {
+		if tsk.Id != t.selectTests.TaskID || tsk.Project != projectID {
+			return unauthorized
+		}
+		return nil
+	}
+	if !MustHaveUser(ctx).HasPermission(ctx, gimlet.PermissionOpts{
+		Resource:      projectID,
+		ResourceType:  evergreen.ProjectResourceType,
+		Permission:    evergreen.PermissionTasks,
+		RequiredLevel: evergreen.TasksView.Value,
+	}) {
+		return unauthorized
+	}
+	return nil
 }
 
 func makeSelectTestsErrorResponse(err error) gimlet.Responder {
