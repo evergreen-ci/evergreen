@@ -407,7 +407,6 @@ func CheckProjectSettings(ctx context.Context, settings *evergreen.Settings, p *
 	return validationErrs
 }
 
-// startValidatorSpan starts a span named after the validator function.
 func startValidatorSpan(ctx context.Context, validator any) (context.Context, trace.Span) {
 	name := runtime.FuncForPC(reflect.ValueOf(validator).Pointer()).Name()
 	return tracer.Start(ctx, name[strings.LastIndex(name, ".")+1:])
