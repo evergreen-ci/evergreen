@@ -40,7 +40,13 @@ import (
 )
 
 // BbCreateTicket is the resolver for the bbCreateTicket field.
-func (r *mutationResolver) BbCreateTicket(ctx context.Context, opts BbCreateTicketInput) (bool, error) {
+func (r *mutationResolver) BbCreateTicket(ctx context.Context, taskID *string, execution *int, opts *BbCreateTicketInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &BbCreateTicketInput{TaskID: *taskID, Execution: *execution}
+	}
 	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
@@ -54,7 +60,13 @@ func (r *mutationResolver) BbCreateTicket(ctx context.Context, opts BbCreateTick
 }
 
 // AddAnnotationIssue is the resolver for the addAnnotationIssue field.
-func (r *mutationResolver) AddAnnotationIssue(ctx context.Context, opts AddAnnotationIssueInput) (bool, error) {
+func (r *mutationResolver) AddAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *restModel.APIIssueLink, isIssue *bool, opts *AddAnnotationIssueInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &AddAnnotationIssueInput{TaskID: *taskID, Execution: *execution, APIIssue: apiIssue, IsIssue: *isIssue}
+	}
 	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
@@ -78,7 +90,13 @@ func (r *mutationResolver) AddAnnotationIssue(ctx context.Context, opts AddAnnot
 }
 
 // EditAnnotationNote is the resolver for the editAnnotationNote field.
-func (r *mutationResolver) EditAnnotationNote(ctx context.Context, opts EditAnnotationNoteInput) (bool, error) {
+func (r *mutationResolver) EditAnnotationNote(ctx context.Context, taskID *string, execution *int, originalMessage *string, newMessage *string, opts *EditAnnotationNoteInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || originalMessage == nil || newMessage == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &EditAnnotationNoteInput{TaskID: *taskID, Execution: *execution, OriginalMessage: *originalMessage, NewMessage: *newMessage}
+	}
 	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
@@ -91,7 +109,13 @@ func (r *mutationResolver) EditAnnotationNote(ctx context.Context, opts EditAnno
 }
 
 // MoveAnnotationIssue is the resolver for the moveAnnotationIssue field.
-func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, opts MoveAnnotationIssueInput) (bool, error) {
+func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *restModel.APIIssueLink, isIssue *bool, opts *MoveAnnotationIssueInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &MoveAnnotationIssueInput{TaskID: *taskID, Execution: *execution, IssueKey: utility.FromStringPtr(apiIssue.IssueKey), IsIssue: *isIssue}
+	}
 	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
@@ -104,7 +128,13 @@ func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, opts MoveAnn
 }
 
 // RemoveAnnotationIssue is the resolver for the removeAnnotationIssue field.
-func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, opts RemoveAnnotationIssueInput) (bool, error) {
+func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *restModel.APIIssueLink, isIssue *bool, opts *RemoveAnnotationIssueInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &RemoveAnnotationIssueInput{TaskID: *taskID, Execution: *execution, IssueKey: utility.FromStringPtr(apiIssue.IssueKey), URL: apiIssue.URL, IsIssue: *isIssue}
+	}
 	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
@@ -127,7 +157,13 @@ func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, opts Remov
 }
 
 // SetAnnotationMetadataLinks is the resolver for the setAnnotationMetadataLinks field.
-func (r *mutationResolver) SetAnnotationMetadataLinks(ctx context.Context, opts SetAnnotationMetadataLinksInput) (bool, error) {
+func (r *mutationResolver) SetAnnotationMetadataLinks(ctx context.Context, taskID *string, execution *int, metadataLinks []*restModel.APIMetadataLink, opts *SetAnnotationMetadataLinksInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || metadataLinks == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &SetAnnotationMetadataLinksInput{TaskID: *taskID, Execution: *execution, MetadataLinks: metadataLinks}
+	}
 	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err

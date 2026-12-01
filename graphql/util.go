@@ -1378,6 +1378,8 @@ func hasAnnotationPermission(ctx context.Context, obj *restModel.APITask, requir
 	return isPatchAuthorForTask(ctx, obj)
 }
 
+const missingAnnotationOptsMessage = "opts is required"
+
 func annotationPermissionHelper(ctx context.Context, taskID string, execution int) error {
 	t, err := getTask(ctx, taskID, utility.ToIntPtr(execution), "")
 	if err != nil {
