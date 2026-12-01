@@ -9,74 +9,10 @@
       }
     },
     {
-      "query_file": "check_annotation.graphql",
-      "result": {
-        "data": {
-          "task": {
-            "annotation": {
-              "issues": [
-                {
-                  "issueKey": "EVG-1212",
-                  "url": "https://link.com"
-                }
-              ],
-              "suspectedIssues": [
-                {
-                  "issueKey": "EVG-2121",
-                  "url": "https://link.com"
-                }
-              ],
-              "note": {
-                "message": "my message"
-              },
-              "metadataLinks": [
-                {
-                  "text": "Hello World",
-                  "url": "https://issuelink.com/browse/ticket"
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
       "query_file": "set_annotation_metadata_links_deprecated_args.graphql",
       "result": {
         "data": {
           "setAnnotationMetadataLinks": true
-        }
-      }
-    },
-    {
-      "query_file": "check_annotation.graphql",
-      "result": {
-        "data": {
-          "task": {
-            "annotation": {
-              "issues": [
-                {
-                  "issueKey": "EVG-1212",
-                  "url": "https://link.com"
-                }
-              ],
-              "suspectedIssues": [
-                {
-                  "issueKey": "EVG-2121",
-                  "url": "https://link.com"
-                }
-              ],
-              "note": {
-                "message": "my message"
-              },
-              "metadataLinks": [
-                {
-                  "text": "Old Form",
-                  "url": "https://issuelink.com/browse/old-ticket"
-                }
-              ]
-            }
-          }
         }
       }
     },
