@@ -209,12 +209,7 @@ func PermittedProjectsForUserPatches(ctx context.Context, usr *user.DBUser, auth
 	if usr.Username() == authorID {
 		return nil, nil
 	}
-	if usr.HasPermission(ctx, gimlet.PermissionOpts{
-		Resource:      evergreen.SuperUserPermissionsID,
-		ResourceType:  evergreen.SuperUserResourceType,
-		Permission:    evergreen.PermissionProjectCreate,
-		RequiredLevel: evergreen.ProjectCreate.Value,
-	}) {
+	if usr.HasSuperuserProjectPermission(ctx) {
 		return nil, nil
 	}
 
