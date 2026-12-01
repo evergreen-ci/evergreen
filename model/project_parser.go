@@ -127,10 +127,6 @@ type ParserProject struct {
 	// configuration parsed from the main file and all included files. It is
 	// intentionally unexported so that it's never persisted to the DB and it only exists in memory.
 	projectConfigFields *ProjectConfigFields
-	// redefinedProjectConfigSettings records version-controlled settings
-	// structs that were defined in more than one YAML file. It is
-	// intentionally unexported so that it's never persisted to the DB and it only exists in memory.
-	redefinedProjectConfigSettings []string
 	// parseWarnings records user-facing warnings encountered while parsing. It
 	// is intentionally unexported so that it's never persisted to the DB and it
 	// only exists in memory.
@@ -1357,7 +1353,7 @@ const (
 // a file from a remote source (i.e. GitHub). If ReadFileFrom is empty, the
 // default behavior is that it reads from a remote source.
 func readFromRemoteSource(readFrom string) bool {
-	return utility.StringSliceContains([]string{"", ReadFromGithub, ReadFromPatch, ReadFromPatchDiff}, readFrom)
+	return slices.Contains([]string{"", ReadFromGithub, ReadFromPatch, ReadFromPatchDiff}, readFrom)
 }
 
 type GetProjectOpts struct {
@@ -1685,6 +1681,7 @@ func (pp *ParserProject) setProjectConfigFields(parseBytes []byte) error {
 		yamlErr := thirdparty.YAMLFormatError{Message: err.Error()}
 		return errors.Wrap(yamlErr, TranslateProjectConfigError)
 	}
+	pcf.foldMergeQueueAliases()
 	if !pcf.isEmpty() {
 		pp.projectConfigFields = &pcf
 	}
@@ -1700,7 +1697,6 @@ func (pp *ParserProject) MergedProjectConfig(identifier string) *ProjectConfig {
 	pc := &ProjectConfig{
 		CreateTime:          time.Now(),
 		ProjectConfigFields: *pp.projectConfigFields,
-		RedefinedSettings:   pp.redefinedProjectConfigSettings,
 	}
 	if identifier != "" {
 		pc.Project = identifier
@@ -2041,7 +2037,7 @@ func evaluateBuildVariants(tse *taskSelectorEvaluator, tgse *tagSelectorEvaluato
 					toRemove = append(toRemove, removed...)
 				}
 				for _, t := range bv.Tasks {
-					if !utility.StringSliceContains(toRemove, t.Name) {
+					if !slices.Contains(toRemove, t.Name) {
 						prunedTasks = append(prunedTasks, t)
 					}
 				}
@@ -2179,7 +2175,7 @@ func evaluateBVTasks(tse *taskSelectorEvaluator, tgse *tagSelectorEvaluator, vse
 
 		initialUnmatchedCriteriaLen := len(unmatchedCriteriaFromTasks)
 		for _, unmatchedTask := range unmatchedCriteriaFromTasks {
-			if utility.StringSliceContains(unmatchedCriteriaFromTaskGroups, unmatchedTask) {
+			if slices.Contains(unmatchedCriteriaFromTaskGroups, unmatchedTask) {
 				unmatchedCriteria = append(unmatchedCriteria, unmatchedTask)
 			}
 		}
@@ -2428,7 +2424,7 @@ func evaluateRequesters(userRequesters []evergreen.UserRequester) []string {
 	requesters := make([]string, 0, len(userRequesters))
 	for _, userRequester := range userRequesters {
 		requester := evergreen.UserRequesterToInternalRequester(userRequester)
-		if !utility.StringSliceContains(evergreen.AllRequesterTypes, requester) {
+		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			continue
 		}
 		requesters = append(requesters, requester)

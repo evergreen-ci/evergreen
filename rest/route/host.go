@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"github.com/evergreen-ci/evergreen"
@@ -70,7 +71,7 @@ func (h *hostsChangeStatusesHandler) Parse(ctx context.Context, r *http.Request)
 	}
 
 	for hostID, status := range h.HostToStatus {
-		if !utility.StringSliceContains(evergreen.ValidUserSetHostStatus, status.Status) {
+		if !slices.Contains(evergreen.ValidUserSetHostStatus, status.Status) {
 			return errors.Errorf("invalid host status '%s' for host '%s'", status.Status, hostID)
 		}
 	}

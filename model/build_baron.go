@@ -52,7 +52,6 @@ func (mss *MultiSourceSuggest) Suggest(ctx context.Context, t *task.Task) ([]thi
 }
 
 // GetBuildBaronSettings retrieves build baron settings from project settings.
-// Project page settings takes precedence, otherwise fallback to project config yaml.
 // Returns build baron settings and ok if found.
 func GetBuildBaronSettings(ctx context.Context, projectId string, version string) (evergreen.BuildBaronSettings, bool) {
 	projectRef, err := FindMergedProjectRefSecondary(ctx, projectId, version, true)

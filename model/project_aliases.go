@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/evergreen-ci/evergreen"
@@ -311,7 +312,7 @@ func ConstructMergedAliasesByPrecedence(ctx context.Context, projectRef *Project
 			if IsPatchAlias(aliasName) {
 				aliasName = patchAliasKey
 			}
-			if !utility.StringSliceContains(uncoveredAliases, aliasName) { // Only add alias if there aren't project aliases
+			if !slices.Contains(uncoveredAliases, aliasName) { // Only add alias if there aren't project aliases
 				continue
 			}
 			alias.Source = AliasSourceRepo
@@ -539,7 +540,7 @@ func RemoveProjectAlias(ctx context.Context, projectId, id string) error {
 }
 
 func IsPatchAlias(alias string) bool {
-	return !utility.StringSliceContains(evergreen.InternalAliases, alias)
+	return !slices.Contains(evergreen.InternalAliases, alias)
 }
 
 // HasMatchingGitTag determines whether or not the given git tag name matches
@@ -680,12 +681,12 @@ func isValidRegexOrTag(curItem string, curTags, aliasTags []string, aliasRegex *
 				negated = true
 				tagName = criterion[1:]
 			}
-			if negated && utility.StringSliceContains(curTags, tagName) {
+			if negated && slices.Contains(curTags, tagName) {
 				// Negation - tag matches the item's tags.
 				allCriteriaSatisfied = false
 				break
 			}
-			if !negated && !utility.StringSliceContains(curTags, tagName) {
+			if !negated && !slices.Contains(curTags, tagName) {
 				// Intersection - tag does not match the item's tags.
 				allCriteriaSatisfied = false
 				break

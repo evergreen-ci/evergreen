@@ -22,25 +22,22 @@ type ProjectConfig struct {
 	// ProjectConfigFields are the properties on the project config that do not duplicate parser project's fields to allow strict unmarshalling of a full config file.
 	// Since a config file gets split into ParserProject and ProjectConfig, strict unmarshalling does not work when duplicate fields exist (e.g. Id, CreateTime).
 	ProjectConfigFields `yaml:",inline" bson:",inline"`
-	// RedefinedSettings lists version-controlled settings structs that were
-	// defined in more than one YAML file, cached for validation. It is not
-	// persisted.
-	RedefinedSettings []string `yaml:"-" bson:"-"`
 }
 
 type ProjectConfigFields struct {
 	// These fields can be set for the ProjectRef struct on the project page, or in the project config yaml.
 	// Values for the below fields set on the project page will take precedence over this struct and will
 	// be the configs used for a given project during runtime.
-	BuildBaronSettings     *evergreen.BuildBaronSettings `yaml:"build_baron_settings,omitempty" bson:"build_baron_settings,omitempty"`
-	CommitQueueAliases     []ProjectAlias                `yaml:"commit_queue_aliases,omitempty" bson:"commit_queue_aliases,omitempty"`
-	GitHubPRAliases        []ProjectAlias                `yaml:"github_pr_aliases,omitempty" bson:"github_pr_aliases,omitempty"`
-	GitTagAliases          []ProjectAlias                `yaml:"git_tag_aliases,omitempty" bson:"git_tag_aliases,omitempty"`
-	GitHubChecksAliases    []ProjectAlias                `yaml:"github_checks_aliases,omitempty" bson:"github_checks_aliases,omitempty"`
-	PatchAliases           []ProjectAlias                `yaml:"patch_aliases,omitempty" bson:"patch_aliases,omitempty"`
-	WorkstationConfig      *WorkstationConfig            `yaml:"workstation_config,omitempty" bson:"workstation_config,omitempty"`
-	GithubPRTriggerAliases []string                      `yaml:"github_trigger_aliases,omitempty" bson:"github_trigger_aliases,omitempty"`
-	GithubMQTriggerAliases []string                      `yaml:"github_mq_trigger_aliases,omitempty" bson:"github_mq_trigger_aliases,omitempty"`
+	CommitQueueAliases     []ProjectAlias `yaml:"commit_queue_aliases,omitempty" bson:"commit_queue_aliases,omitempty"`
+	GitHubPRAliases        []ProjectAlias `yaml:"github_pr_aliases,omitempty" bson:"github_pr_aliases,omitempty"`
+	GitTagAliases          []ProjectAlias `yaml:"git_tag_aliases,omitempty" bson:"git_tag_aliases,omitempty"`
+	GitHubChecksAliases    []ProjectAlias `yaml:"github_checks_aliases,omitempty" bson:"github_checks_aliases,omitempty"`
+	PatchAliases           []ProjectAlias `yaml:"patch_aliases,omitempty" bson:"patch_aliases,omitempty"`
+	GithubPRTriggerAliases []string       `yaml:"github_trigger_aliases,omitempty" bson:"github_trigger_aliases,omitempty"`
+	GithubMQTriggerAliases []string       `yaml:"github_mq_trigger_aliases,omitempty" bson:"github_mq_trigger_aliases,omitempty"`
+	// MergeQueueAliases is an alternate YAML key for CommitQueueAliases. It's
+	// folded into CommitQueueAliases when the config is parsed.
+	MergeQueueAliases []ProjectAlias `yaml:"merge_queue_aliases,omitempty" bson:"-"`
 }
 
 // Comment above is used by the linter to detect the end of the struct.
@@ -71,6 +68,11 @@ func (pcf *ProjectConfigFields) isEmpty() bool {
 		}
 	}
 	return true
+}
+
+func (pcf *ProjectConfigFields) foldMergeQueueAliases() {
+	pcf.CommitQueueAliases = append(pcf.CommitQueueAliases, pcf.MergeQueueAliases...)
+	pcf.MergeQueueAliases = nil
 }
 
 func (pc *ProjectConfig) SetInternalAliases() {
@@ -104,6 +106,7 @@ func CreateProjectConfig(yml []byte, identifier string) (*ProjectConfig, error) 
 		yamlErr := thirdparty.YAMLFormatError{Message: err.Error()}
 		return nil, errors.Wrap(yamlErr, TranslateProjectConfigError)
 	}
+	p.foldMergeQueueAliases()
 	if p.isEmpty() {
 		return nil, nil
 	}

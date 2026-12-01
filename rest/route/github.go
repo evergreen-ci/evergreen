@@ -514,7 +514,7 @@ func (gh *githubHookApi) rerunCheckRun(ctx context.Context, owner, repo string, 
 		})
 		return errors.Wrapf(taskErr, "finding task '%s' for check run", taskIDFromCheckrun)
 	}
-	if !utility.StringSliceContains(evergreen.TaskCompletedStatuses, taskToRestart.Status) {
+	if !slices.Contains(evergreen.TaskCompletedStatuses, taskToRestart.Status) {
 		return errors.Errorf("task '%s' is not in a completed state", taskIDFromCheckrun)
 	}
 	githubUser, err := user.FindByGithubUID(ctx, uid)

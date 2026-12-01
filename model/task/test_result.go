@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -442,7 +443,7 @@ func filterTestResults(results []testresult.TestResult, opts *FilterOptions) ([]
 				continue
 			}
 		}
-		if len(opts.Statuses) > 0 && !utility.StringSliceContains(opts.Statuses, result.Status) {
+		if len(opts.Statuses) > 0 && !slices.Contains(opts.Statuses, result.Status) {
 			continue
 		}
 		if opts.GroupID != "" && opts.GroupID != result.GroupID {

@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -232,7 +233,7 @@ func (d *Distro) SetBSON(raw mgobson.Raw) error {
 // for legacy or non-legacy bootstrapping.
 func (d *Distro) ValidateBootstrapSettings() error {
 	catcher := grip.NewBasicCatcher()
-	if !utility.StringSliceContains(validBootstrapMethods, d.BootstrapSettings.Method) {
+	if !slices.Contains(validBootstrapMethods, d.BootstrapSettings.Method) {
 		catcher.Errorf("'%s' is not a valid bootstrap method", d.BootstrapSettings.Method)
 	}
 
@@ -240,7 +241,7 @@ func (d *Distro) ValidateBootstrapSettings() error {
 		return catcher.Resolve()
 	}
 
-	if !utility.StringSliceContains(validCommunicationMethods, d.BootstrapSettings.Communication) {
+	if !slices.Contains(validCommunicationMethods, d.BootstrapSettings.Communication) {
 		catcher.Errorf("'%s' is not a valid communication method", d.BootstrapSettings.Communication)
 	}
 
@@ -521,7 +522,7 @@ func (d *Distro) Platform() (string, string) {
 }
 
 func (d *Distro) IsEphemeral() bool {
-	return utility.StringSliceContains(evergreen.ProviderSpawnable, d.Provider)
+	return slices.Contains(evergreen.ProviderSpawnable, d.Provider)
 }
 
 // WarningNoteMessage returns the distro's warning note
@@ -699,7 +700,7 @@ func (d *Distro) GetRegionsList(ctx context.Context, allowedRegions []string) []
 			continue
 		}
 		// admins don't allow this region
-		if !utility.StringSliceContains(allowedRegions, region) {
+		if !slices.Contains(allowedRegions, region) {
 			continue
 		}
 		regions = append(regions, region)
@@ -747,7 +748,7 @@ func (d *Distro) GetResolvedHostAllocatorSettings(s *evergreen.Settings) (HostAl
 		resolved.Version = config.HostAllocator
 	}
 
-	if !utility.StringSliceContains(evergreen.ValidHostAllocators, resolved.Version) {
+	if !slices.Contains(evergreen.ValidHostAllocators, resolved.Version) {
 		catcher.Errorf("'%s' is not a valid host allocator version", resolved.Version)
 	}
 
@@ -810,7 +811,7 @@ func (d *Distro) GetResolvedPlannerSettings(s *evergreen.Settings) (PlannerSetti
 	if resolved.Version == "" {
 		resolved.Version = evergreen.PlannerVersionTunable
 	}
-	if !utility.StringSliceContains(evergreen.ValidTaskPlannerVersions, resolved.Version) {
+	if !slices.Contains(evergreen.ValidTaskPlannerVersions, resolved.Version) {
 		catcher.Errorf("'%s' is not a valid planner version", resolved.Version)
 	}
 

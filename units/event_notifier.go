@@ -122,7 +122,8 @@ func (j *eventNotifierJob) processEvent(ctx context.Context, e *event.EventLogEn
 	jobs, err := notificationJobs(ctx, n, j.flags, utility.RoundPartOfMinute(0))
 	// Continue on error even if some jobs couldn't be marked disabled.
 	catcher.Add(errors.Wrap(err, "getting notification jobs"))
-	catcher.Add(errors.Wrap(j.q.PutMany(ctx, jobs), "enqueueing notification jobs"))
+	// Subscriptions that share a subscriber produce the same notification, and so the same send job.
+	catcher.Wrap(amboy.EnqueueManyUniqueJobs(ctx, j.q, jobs), "enqueueing notification jobs")
 
 	endTime := time.Now()
 	totalDuration := endTime.Sub(startTime)

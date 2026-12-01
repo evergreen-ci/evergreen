@@ -119,10 +119,6 @@ type SharedCommunicator interface {
 	CreateHost(context.Context, TaskData, apimodels.CreateHost) ([]string, error)
 	ListHosts(context.Context, TaskData) (restmodel.HostListResults, error)
 
-	// ConcludeMerge reports the status of a commit queue merge back to the server
-	ConcludeMerge(ctx context.Context, patchId, status string, td TaskData) error
-	GetAdditionalPatches(ctx context.Context, patchId string, td TaskData) ([]string, error)
-
 	SetDownstreamParams(ctx context.Context, downstreamParams []patchmodel.Parameter, taskData TaskData) error
 
 	// SelectTests calls the test selection API to get a filtered list of tests to run.
@@ -152,9 +148,6 @@ type SharedCommunicator interface {
 
 	// AssumeRole assumes an AWS role and returns the credentials.
 	AssumeRole(ctx context.Context, td TaskData, request apimodels.AssumeRoleRequest) (*apimodels.AWSCredentials, error)
-
-	// S3Credentials returns the S3 credentials for the task when uploading to devprod owned buckets.
-	S3Credentials(ctx context.Context, td TaskData, bucket string) (*apimodels.AWSCredentials, error)
 
 	// SourceCacheCredentials returns source cache credentials scoped by the app
 	// server to the exact restore and save keys for the given clone shape.

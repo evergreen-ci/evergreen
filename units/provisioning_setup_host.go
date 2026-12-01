@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -836,7 +837,7 @@ func getMostRecentlyAddedDevice(ctx context.Context, env evergreen.Environment, 
 	}
 
 	lastDevice := filteredDevices[len(filteredDevices)-1]
-	if len(lastDevice.Children) != 0 || !utility.StringSliceContains([]string{"", h.Distro.HomeDir()}, lastDevice.MountPoint) {
+	if len(lastDevice.Children) != 0 || !slices.Contains([]string{"", h.Distro.HomeDir()}, lastDevice.MountPoint) {
 		return blockDevice{}, errors.New("device hasn't been attached yet")
 	}
 
