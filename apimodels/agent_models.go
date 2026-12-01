@@ -406,21 +406,6 @@ type SourceCacheCredentialsResponse struct {
 	SaveKey SourceCacheRestoreKey `json:"save_key"`
 }
 
-// S3CredentialsRequest contains the s3 bucket to access.
-type S3CredentialsRequest struct {
-	// Bucket is the name of the S3 bucket to access.
-	Bucket string `json:"bucket"`
-}
-
-// Validate checks that the request has valid values.
-func (ar *S3CredentialsRequest) Validate() error {
-	catcher := grip.NewBasicCatcher()
-
-	catcher.NewWhen(ar.Bucket == "", "must specify bucket name")
-
-	return catcher.Resolve()
-}
-
 func (ted *TaskEndDetail) IsEmpty() bool {
 	return ted == nil || ted.Status == ""
 }
