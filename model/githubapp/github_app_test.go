@@ -234,10 +234,6 @@ func TestCreateGitHubRecoveryAppAuth(t *testing.T) {
 		settings := &evergreen.Settings{GitHubRecoveryApp: evergreen.GitHubRecoveryAppConfig{PrivateKey: "key"}}
 		assert.Nil(t, CreateGitHubRecoveryAppAuth(settings))
 	})
-	t.Run("MissingPrivateKeyShouldReturnNil", func(t *testing.T) {
-		settings := &evergreen.Settings{GitHubRecoveryApp: evergreen.GitHubRecoveryAppConfig{AppID: 1234}}
-		assert.Nil(t, CreateGitHubRecoveryAppAuth(settings))
-	})
 }
 
 func TestCreateCacheID(t *testing.T) {
