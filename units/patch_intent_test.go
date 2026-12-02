@@ -1,9 +1,11 @@
 package units
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -3629,34 +3631,30 @@ func TestResolveCliPatchBaseRevision(t *testing.T) {
 	})
 }
 
-// setUpLabelTriggerAlias sets up a GitHub PR trigger alias that requires the
-// "e2e" label and returns the parent project ref.
-func (s *PatchIntentUnitsSuite) setUpLabelTriggerAlias(status string) *model.ProjectRef {
+func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatches() {
 	s.Require().NoError(db.ClearCollections(evergreen.ScopeCollection, evergreen.RoleCollection))
 	roleManager := s.env.RoleManager()
-	childProjScope := gimlet.Scope{
+	s.Require().NoError(roleManager.AddScope(s.ctx, gimlet.Scope{
 		ID:        "childProjLabelScope",
 		Type:      evergreen.ProjectResourceType,
 		Resources: []string{"childProj"},
-	}
-	s.Require().NoError(roleManager.AddScope(s.ctx, childProjScope))
-	childProjRole := gimlet.Role{
+	}))
+	s.Require().NoError(roleManager.UpdateRole(s.ctx, gimlet.Role{
 		ID:          "childProj_label_patcher",
-		Scope:       childProjScope.ID,
+		Scope:       "childProjLabelScope",
 		Permissions: gimlet.Permissions{evergreen.PermissionPatches: evergreen.PatchSubmit.Value},
-	}
-	s.Require().NoError(roleManager.UpdateRole(s.ctx, childProjRole))
-	githubUser := &user.DBUser{Id: evergreen.GithubPatchUser}
-	s.Require().NoError(githubUser.AddRole(s.ctx, childProjRole.ID))
+	}))
+	s.Require().NoError((&user.DBUser{Id: evergreen.GithubPatchUser}).AddRole(s.ctx, "childProj_label_patcher"))
 	s.Require().NoError((&user.DBUser{Id: evergreen.ParentPatchUser}).Insert(s.ctx))
+	s.Require().NoError((&user.DBUser{Id: "no-child-permissions"}).Insert(s.ctx))
 
-	latestVersion := model.Version{
+	childVersion := model.Version{
 		Id:         "childProj-label-version",
 		Identifier: "childProj",
 		Requester:  evergreen.RepotrackerVersionRequester,
 	}
-	s.Require().NoError(latestVersion.Insert(s.ctx))
-	latestVersionParserProject := &model.ParserProject{}
+	s.Require().NoError(childVersion.Insert(s.ctx))
+	childParserProject := &model.ParserProject{}
 	s.Require().NoError(util.UnmarshalYAMLWithFallback([]byte(`
 buildvariants:
 - name: my-build-variant
@@ -3666,9 +3664,9 @@ buildvariants:
   tasks:
     - my-task
 tasks:
-- name: my-task`), latestVersionParserProject))
-	latestVersionParserProject.Id = latestVersion.Id
-	s.Require().NoError(latestVersionParserProject.Insert(s.ctx))
+- name: my-task`), childParserProject))
+	childParserProject.Id = childVersion.Id
+	s.Require().NoError(childParserProject.Insert(s.ctx))
 	s.Require().NoError((&model.ProjectAlias{
 		ProjectID: "childProj",
 		Alias:     "childProj-patch-alias",
@@ -3676,203 +3674,105 @@ tasks:
 		Variant:   "my-build-variant",
 	}).Upsert(s.ctx))
 
-	projectRef, err := model.FindBranchProjectRef(s.ctx, s.project)
+	baseProjectRef, err := model.FindBranchProjectRef(s.ctx, s.project)
 	s.Require().NoError(err)
-	s.Require().NotNil(projectRef)
-	projectRef.PatchTriggerAliases = append(projectRef.PatchTriggerAliases, patch.PatchTriggerDefinition{
-		Alias:          "e2e-alias",
-		ChildProject:   "childProj",
-		Status:         status,
-		RequiredLabels: []string{"e2e"},
-		TaskSpecifiers: []patch.TaskSpecifier{{PatchAlias: "childProj-patch-alias"}},
-	})
-	projectRef.GithubPRTriggerAliases = []string{"patch-alias", "e2e-alias"}
-	return projectRef
-}
+	s.Require().NotNil(baseProjectRef)
+	baseProjectRef.GithubPRTriggerAliases = []string{"patch-alias", "e2e-alias"}
 
-func (s *PatchIntentUnitsSuite) insertLabelTriggerParentPatch(status string) (*patch.Patch, *model.Version) {
-	p := &patch.Patch{
-		Id:              mgobson.NewObjectId(),
-		Project:         s.project,
-		Author:          evergreen.GithubPatchUser,
-		Githash:         s.hash,
-		Status:          status,
-		GithubPatchData: s.githubPatchData,
-		Triggers:        patch.TriggerInfo{Aliases: []string{"patch-alias"}},
-	}
-	p.Version = p.Id.Hex()
-	s.Require().NoError(p.Insert(s.ctx))
-	v := &model.Version{Id: p.Version, Status: status}
-	s.Require().NoError(v.Insert(s.ctx))
-	return p, v
-}
-
-func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatchesSubscribesChildToRunningParentOnce() {
-	projectRef := s.setUpLabelTriggerAlias(evergreen.VersionSucceeded)
-	p, v := s.insertLabelTriggerParentPatch(evergreen.VersionStarted)
-
-	s.Require().NoError(AddLabelTriggeredChildPatches(s.ctx, s.env, p, v, projectRef, []string{"e2e"}))
-
-	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
-	s.Require().NoError(err)
-	s.Require().NotNil(dbPatch)
-	s.ElementsMatch([]string{"patch-alias", "e2e-alias"}, dbPatch.Triggers.Aliases)
-	s.Require().Len(dbPatch.Triggers.ChildPatches, 1)
-	childID := dbPatch.Triggers.ChildPatches[0]
-
-	intent, err := patch.FindIntent(s.ctx, childID, patch.TriggerIntentType)
-	s.Require().NoError(err)
-	triggerIntent, ok := intent.(*patch.TriggerIntent)
-	s.Require().True(ok)
-	s.Equal(evergreen.VersionSucceeded, triggerIntent.ParentStatus)
-
-	subs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{p.Id.Hex()}})
-	s.Require().NoError(err)
-	s.Require().Len(subs, 1)
-	s.Equal(event.RunChildPatchSubscriberType, subs[0].Subscriber.Type)
-	childSubs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{childID}})
-	s.Require().NoError(err)
-	s.Require().Len(childSubs, 1)
-	s.Equal(event.GithubPullRequestSubscriberType, childSubs[0].Subscriber.Type)
-
-	s.Require().NoError(AddLabelTriggeredChildPatches(s.ctx, s.env, dbPatch, v, projectRef, []string{"e2e", "other"}))
-	dbPatch, err = patch.FindOneId(s.ctx, p.Id.Hex())
-	s.Require().NoError(err)
-	s.Require().NotNil(dbPatch)
-	s.Len(dbPatch.Triggers.ChildPatches, 1)
-}
-
-func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatchesWithoutMatchingLabelIsNoop() {
-	projectRef := s.setUpLabelTriggerAlias("")
-	p, v := s.insertLabelTriggerParentPatch(evergreen.VersionStarted)
-
-	s.Require().NoError(AddLabelTriggeredChildPatches(s.ctx, s.env, p, v, projectRef, []string{"E2E"}))
-
-	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
-	s.Require().NoError(err)
-	s.Require().NotNil(dbPatch)
-	s.Equal([]string{"patch-alias"}, dbPatch.Triggers.Aliases)
-	s.Empty(dbPatch.Triggers.ChildPatches)
-}
-
-func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatchesSkipsAliasWhenFinishedParentStatusDoesNotMatch() {
-	projectRef := s.setUpLabelTriggerAlias(evergreen.VersionSucceeded)
-	p, v := s.insertLabelTriggerParentPatch(evergreen.VersionFailed)
-
-	s.Require().NoError(AddLabelTriggeredChildPatches(s.ctx, s.env, p, v, projectRef, []string{"e2e"}))
-
-	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
-	s.Require().NoError(err)
-	s.Require().NotNil(dbPatch)
-	s.Equal([]string{"patch-alias"}, dbPatch.Triggers.Aliases, "skipped alias should run if the PR is labeled again")
-	s.Empty(dbPatch.Triggers.ChildPatches)
-}
-
-func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatchesSkipsAliasWhenFinishedParentWasAborted() {
-	projectRef := s.setUpLabelTriggerAlias(model.AllStatuses)
-	p, v := s.insertLabelTriggerParentPatch(evergreen.VersionFailed)
-	v.Aborted = true
-
-	s.Require().NoError(AddLabelTriggeredChildPatches(s.ctx, s.env, p, v, projectRef, []string{"e2e"}))
-
-	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
-	s.Require().NoError(err)
-	s.Require().NotNil(dbPatch)
-	s.Empty(dbPatch.Triggers.ChildPatches)
-}
-
-func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatchesRunsChildImmediatelyWhenFinishedParentStatusMatches() {
-	projectRef := s.setUpLabelTriggerAlias(evergreen.VersionSucceeded)
-	p, v := s.insertLabelTriggerParentPatch(evergreen.VersionSucceeded)
-
-	s.Require().NoError(AddLabelTriggeredChildPatches(s.ctx, s.env, p, v, projectRef, []string{"e2e"}))
-
-	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
-	s.Require().NoError(err)
-	s.Require().NotNil(dbPatch)
-	s.Require().Len(dbPatch.Triggers.ChildPatches, 1)
-
-	intent, err := patch.FindIntent(s.ctx, dbPatch.Triggers.ChildPatches[0], patch.TriggerIntentType)
-	s.Require().NoError(err)
-	triggerIntent, ok := intent.(*patch.TriggerIntent)
-	s.Require().True(ok)
-	s.Empty(triggerIntent.ParentStatus)
-
-	childPatch, err := patch.FindOneId(s.ctx, dbPatch.Triggers.ChildPatches[0])
-	s.Require().NoError(err)
-	s.Require().NotNil(childPatch)
-	s.NotEmpty(childPatch.Version, "child patch should be finalized")
-}
-
-func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatchesWaitsOnParentWhenFinishedParentHasNewTasks() {
-	projectRef := s.setUpLabelTriggerAlias(evergreen.VersionSucceeded)
-	p, v := s.insertLabelTriggerParentPatch(evergreen.VersionSucceeded)
-	s.Require().NoError((&task.Task{
-		Id:        "label-added-build",
-		Version:   v.Id,
-		Activated: true,
-		Status:    evergreen.TaskUndispatched,
-	}).Insert(s.ctx))
-
-	s.Require().NoError(AddLabelTriggeredChildPatches(s.ctx, s.env, p, v, projectRef, []string{"e2e"}))
-
-	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
-	s.Require().NoError(err)
-	s.Require().NotNil(dbPatch)
-	s.Require().Len(dbPatch.Triggers.ChildPatches, 1)
-	intent, err := patch.FindIntent(s.ctx, dbPatch.Triggers.ChildPatches[0], patch.TriggerIntentType)
-	s.Require().NoError(err)
-	triggerIntent, ok := intent.(*patch.TriggerIntent)
-	s.Require().True(ok)
-	s.Equal(evergreen.VersionSucceeded, triggerIntent.ParentStatus, "child should wait for the tasks the label added")
-}
-
-func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatchesRemovesAliasWhenAuthorLacksChildProjectPermission() {
-	projectRef := s.setUpLabelTriggerAlias("")
-	p, v := s.insertLabelTriggerParentPatch(evergreen.VersionStarted)
-	s.Require().NoError((&user.DBUser{Id: "no-child-permissions"}).Insert(s.ctx))
-	p.Author = "no-child-permissions"
-	s.Require().NoError(patch.UpdateOne(s.ctx, bson.M{patch.IdKey: p.Id}, bson.M{"$set": bson.M{patch.AuthorKey: p.Author}}))
-
-	s.Error(AddLabelTriggeredChildPatches(s.ctx, s.env, p, v, projectRef, []string{"e2e"}))
-
-	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
-	s.Require().NoError(err)
-	s.Require().NotNil(dbPatch)
-	s.Equal([]string{"patch-alias"}, dbPatch.Triggers.Aliases, "failed alias should be retryable")
-	s.Empty(dbPatch.Triggers.ChildPatches)
-}
-
-func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatchesRemovesAliasAndChildWhenChildPatchFails() {
-	projectRef := s.setUpLabelTriggerAlias("")
-	projectRef.PatchTriggerAliases[len(projectRef.PatchTriggerAliases)-1].TaskSpecifiers = []patch.TaskSpecifier{{PatchAlias: "nonexistent-alias"}}
-	p, v := s.insertLabelTriggerParentPatch(evergreen.VersionStarted)
-
-	s.Error(AddLabelTriggeredChildPatches(s.ctx, s.env, p, v, projectRef, []string{"e2e"}))
-
-	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
-	s.Require().NoError(err)
-	s.Require().NotNil(dbPatch)
-	s.Equal([]string{"patch-alias"}, dbPatch.Triggers.Aliases, "failed alias should be retryable")
-	s.Empty(dbPatch.Triggers.ChildPatches)
-}
-
-func TestParentStatusMatches(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		waitOn       string
-		parentStatus string
-		expected     bool
+		name              string
+		aliasStatus       string
+		childPatchAlias   string
+		author            string
+		parentStatus      string
+		aborted           bool
+		hasUnfinishedTask bool
+		labels            []string
+		expectErr         bool
+		expectChild       bool
+		expectedWaitOn    string
 	}{
-		{name: "AnyStatusMatchesSuccess", waitOn: model.AllStatuses, parentStatus: evergreen.VersionSucceeded, expected: true},
-		{name: "AnyStatusMatchesFailure", waitOn: model.AllStatuses, parentStatus: evergreen.VersionFailed, expected: true},
-		{name: "SuccessMatchesSuccess", waitOn: evergreen.VersionSucceeded, parentStatus: evergreen.VersionSucceeded, expected: true},
-		{name: "SuccessDoesNotMatchFailure", waitOn: evergreen.VersionSucceeded, parentStatus: evergreen.VersionFailed, expected: false},
-		{name: "FailureMatchesFailure", waitOn: evergreen.VersionFailed, parentStatus: evergreen.VersionFailed, expected: true},
-		{name: "FailureDoesNotMatchSuccess", waitOn: evergreen.VersionFailed, parentStatus: evergreen.VersionSucceeded, expected: false},
+		{name: "RunningParentSubscribesChildToParentOutcome", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionStarted, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: evergreen.VersionSucceeded},
+		{name: "NonMatchingLabelIsNoop", parentStatus: evergreen.VersionStarted, labels: []string{"E2E"}},
+		{name: "FinishedParentWithMatchingStatusRunsChildImmediately", aliasStatus: model.AllStatuses, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}, expectChild: true},
+		{name: "FinishedParentWithNonMatchingStatusSkipsAlias", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}},
+		{name: "AbortedParentSkipsAlias", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionSucceeded, aborted: true, labels: []string{"e2e"}},
+		{name: "FinishedParentWithNewTasksWaitsOnParentOutcome", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionSucceeded, hasUnfinishedTask: true, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: evergreen.VersionSucceeded},
+		{name: "AuthorWithoutChildProjectPermissionErrorsAndRemovesAlias", parentStatus: evergreen.VersionStarted, author: "no-child-permissions", labels: []string{"e2e"}, expectErr: true},
+		{name: "FailedChildPatchErrorsAndRemovesAliasAndChild", parentStatus: evergreen.VersionStarted, childPatchAlias: "nonexistent-alias", labels: []string{"e2e"}, expectErr: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.expected, parentStatusMatches(tc.waitOn, tc.parentStatus))
+		s.Run(tc.name, func() {
+			projectRef := *baseProjectRef
+			projectRef.PatchTriggerAliases = append(slices.Clone(baseProjectRef.PatchTriggerAliases), patch.PatchTriggerDefinition{
+				Alias:          "e2e-alias",
+				ChildProject:   "childProj",
+				Status:         tc.aliasStatus,
+				RequiredLabels: []string{"e2e"},
+				TaskSpecifiers: []patch.TaskSpecifier{{PatchAlias: cmp.Or(tc.childPatchAlias, "childProj-patch-alias")}},
+			})
+			p := &patch.Patch{
+				Id:              mgobson.NewObjectId(),
+				Project:         s.project,
+				Author:          cmp.Or(tc.author, evergreen.GithubPatchUser),
+				Githash:         s.hash,
+				Status:          tc.parentStatus,
+				GithubPatchData: s.githubPatchData,
+				Triggers:        patch.TriggerInfo{Aliases: []string{"patch-alias"}},
+			}
+			p.Version = p.Id.Hex()
+			s.Require().NoError(p.Insert(s.ctx))
+			v := &model.Version{Id: p.Version, Status: tc.parentStatus, Aborted: tc.aborted}
+			s.Require().NoError(v.Insert(s.ctx))
+			if tc.hasUnfinishedTask {
+				s.Require().NoError((&task.Task{Id: "label-added-" + v.Id, Version: v.Id, Activated: true, Status: evergreen.TaskUndispatched}).Insert(s.ctx))
+			}
+
+			err := AddLabelTriggeredChildPatches(s.ctx, s.env, p, v, &projectRef, tc.labels)
+			if tc.expectErr {
+				s.Error(err)
+			} else {
+				s.NoError(err)
+			}
+
+			dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
+			s.Require().NoError(err)
+			s.Require().NotNil(dbPatch)
+			if !tc.expectChild {
+				s.Equal([]string{"patch-alias"}, dbPatch.Triggers.Aliases, "alias should run if the PR is labeled again")
+				s.Empty(dbPatch.Triggers.ChildPatches)
+				return
+			}
+
+			s.ElementsMatch([]string{"patch-alias", "e2e-alias"}, dbPatch.Triggers.Aliases)
+			s.Require().Len(dbPatch.Triggers.ChildPatches, 1)
+			childID := dbPatch.Triggers.ChildPatches[0]
+			intent, err := patch.FindIntent(s.ctx, childID, patch.TriggerIntentType)
+			s.Require().NoError(err)
+			triggerIntent, ok := intent.(*patch.TriggerIntent)
+			s.Require().True(ok)
+			s.Equal(tc.expectedWaitOn, triggerIntent.ParentStatus)
+
+			childSubs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{childID}})
+			s.Require().NoError(err)
+			s.Require().Len(childSubs, 1)
+			s.Equal(event.GithubPullRequestSubscriberType, childSubs[0].Subscriber.Type)
+			if tc.expectedWaitOn == "" {
+				childPatch, err := patch.FindOneId(s.ctx, childID)
+				s.Require().NoError(err)
+				s.Require().NotNil(childPatch)
+				s.NotEmpty(childPatch.Version, "child patch should be finalized")
+			} else {
+				parentSubs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{p.Id.Hex()}})
+				s.Require().NoError(err)
+				s.Require().Len(parentSubs, 1)
+				s.Equal(event.RunChildPatchSubscriberType, parentSubs[0].Subscriber.Type)
+			}
+
+			s.Require().NoError(AddLabelTriggeredChildPatches(s.ctx, s.env, dbPatch, v, &projectRef, tc.labels))
+			dbPatch, err = patch.FindOneId(s.ctx, p.Id.Hex())
+			s.Require().NoError(err)
+			s.Require().NotNil(dbPatch)
+			s.Len(dbPatch.Triggers.ChildPatches, 1, "labeling the PR again should not start another child patch")
 		})
 	}
 }

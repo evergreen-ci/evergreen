@@ -677,15 +677,9 @@ func (p *Patch) AddTriggerAliasIfMissing(ctx context.Context, alias string) (boo
 // RemoveTriggerAliasesAndChildPatches removes the given trigger aliases and
 // child patch IDs from the patch.
 func (p *Patch) RemoveTriggerAliasesAndChildPatches(ctx context.Context, aliases, childPatchIDs []string) error {
-	pull := bson.M{}
-	if len(aliases) > 0 {
-		pull[bsonutil.GetDottedKeyName(TriggersKey, TriggerInfoAliasesKey)] = bson.M{"$in": aliases}
-	}
+	pull := bson.M{bsonutil.GetDottedKeyName(TriggersKey, TriggerInfoAliasesKey): bson.M{"$in": aliases}}
 	if len(childPatchIDs) > 0 {
 		pull[bsonutil.GetDottedKeyName(TriggersKey, TriggerInfoChildPatchesKey)] = bson.M{"$in": childPatchIDs}
-	}
-	if len(pull) == 0 {
-		return nil
 	}
 	if err := UpdateOne(ctx, bson.M{IdKey: p.Id}, bson.M{"$pull": pull}); err != nil {
 		return err
