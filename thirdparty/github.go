@@ -290,7 +290,9 @@ func (g *GithubMergeGroup) GetPullRequest(ctx context.Context, ghAppAuth *github
 	if err != nil {
 		return nil, errors.Wrapf(err, "parsing PR number from HeadBranch '%s'", g.HeadBranch)
 	}
-	return GetGithubPullRequestWithAppAuth(ctx, ghAppAuth, g.Org, g.Repo, prNum)
+	return getGithubPullRequest(ctx, g.Org, g.Repo, prNum, func(ctx context.Context) (string, error) {
+		return ghAppAuth.CreateCachedInstallationToken(ctx, g.Org, g.Repo, defaultGitHubAPIRequestLifetime, nil, false)
+	})
 }
 
 // BuildGithubHeadPRURL constructs the GitHub PR URL for the HEAD PR from a merge queue head ref.
@@ -1737,14 +1739,6 @@ func GetPullRequestMergeBase(ctx context.Context, pr *github.PullRequest) (strin
 func GetGithubPullRequest(ctx context.Context, baseOwner, baseRepo string, prNumber int) (*github.PullRequest, error) {
 	return getGithubPullRequest(ctx, baseOwner, baseRepo, prNumber, func(ctx context.Context) (string, error) {
 		return getInstallationToken(ctx, baseOwner, baseRepo, nil)
-	})
-}
-
-// GetGithubPullRequestWithAppAuth is the same as GetGithubPullRequest but uses
-// the given GitHub app instead of Evergreen's app.
-func GetGithubPullRequestWithAppAuth(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth, baseOwner, baseRepo string, prNumber int) (*github.PullRequest, error) {
-	return getGithubPullRequest(ctx, baseOwner, baseRepo, prNumber, func(ctx context.Context) (string, error) {
-		return ghAppAuth.CreateCachedInstallationToken(ctx, baseOwner, baseRepo, defaultGitHubAPIRequestLifetime, nil, false)
 	})
 }
 
