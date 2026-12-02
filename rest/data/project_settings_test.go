@@ -1715,7 +1715,7 @@ func TestCopyProjectReplacingHiddenProjectPermissions(t *testing.T) {
 				assert.Equal(t, repo.Id, after.RepoRefId)
 			} else {
 				require.Error(t, err)
-				assert.Contains(t, err.Error(), model.ErrRepoRefUnauthorized.Error())
+				assert.Contains(t, err.Error(), "is not an admin of repo 'owner/repo'")
 				assert.Nil(t, copied)
 				assert.True(t, after.IsHidden())
 				assert.Empty(t, after.Identifier)

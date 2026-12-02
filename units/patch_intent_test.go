@@ -458,6 +458,36 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
 	s.Equal("patch has no build variants or tasks", err.Error())
 }
 
+func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
+	resp, err := http.Get(s.diffURL)
+	s.Require().NoError(err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	s.Require().NoError(err)
+
+	// Resolving a branch or tag base needs GitHub App credentials, so use a
+	// full SHA as the base to keep the test hermetic.
+	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
+		User:         s.user,
+		Project:      s.project,
+		BaseGitHash:  s.hash,
+		PatchContent: string(body),
+		Description:  s.desc,
+	})
+	s.NoError(err)
+	s.Require().NotNil(intent)
+	s.NoError(intent.Insert(s.ctx))
+
+	j := NewPatchIntentProcessor(s.env, mgobson.NewObjectId(), intent).(*patchIntentProcessor)
+	patchDoc := intent.NewPatch()
+	s.Require().Equal(s.hash, patchDoc.Patches[0].Githash)
+	s.NoError(j.buildCliPatchDoc(s.ctx, patchDoc))
+
+	s.Equal(s.hash, patchDoc.Githash)
+	s.Require().NotEmpty(patchDoc.Patches)
+	s.Equal(s.hash, patchDoc.Patches[0].Githash)
+}
+
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
 	resp, err := http.Get(s.diffURL)
 	s.Require().NoError(err)
@@ -2331,6 +2361,40 @@ tasks:
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
 	s.NoError(err)
 	s.Empty(dbPatch.Triggers.ChildPatches)
+}
+
+func TestSetGitHubPatchingError(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		err      error
+		expected string
+	}{
+		"IncludeFetchGitHubServerErrorShouldSetGitHubInternalError": {
+			err:      errors.Wrapf(thirdparty.APIRequestError{StatusCode: http.StatusBadGateway, Message: "Server Error"}, "%s: retrieving file for include 'foo.yml'", model.LoadProjectError),
+			expected: GitHubInternalError,
+		},
+		"LoadProjectErrorShouldSetInvalidConfig": {
+			err:      errors.Wrap(errors.New("yaml: line 3: mapping values are not allowed"), model.LoadProjectError),
+			expected: InvalidConfig,
+		},
+		"TranslateProjectConfigErrorShouldSetInvalidConfig": {
+			err:      errors.Wrap(errors.New("unknown field"), model.TranslateProjectConfigError),
+			expected: InvalidConfig,
+		},
+		"EmptyConfigErrorShouldSetEmptyConfig": {
+			err:      errors.New(model.EmptyConfigurationError),
+			expected: EmptyConfig,
+		},
+		"UnrecognizedErrorShouldNotSetGitHubError": {
+			err:      errors.New("something else"),
+			expected: "",
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			j := &patchIntentProcessor{}
+			assert.Equal(t, tCase.err, j.setGitHubPatchingError(tCase.err))
+			assert.Equal(t, tCase.expected, j.gitHubError)
+		})
+	}
 }
 
 func TestMakeMergeQueueDescription(t *testing.T) {

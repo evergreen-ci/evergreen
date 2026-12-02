@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -741,7 +742,7 @@ func TestDefaultAndApplyExpansionsToEnv(t *testing.T) {
 			}
 			env := defaultAndApplyExpansionsToEnv(map[string]string{}, opts)
 			for k, v := range exp.Map() {
-				if utility.StringSliceContains(include, k) {
+				if slices.Contains(include, k) {
 					assert.Equal(t, v, env[k])
 				} else {
 					_, ok := env[k]
@@ -759,7 +760,7 @@ func TestDefaultAndApplyExpansionsToEnv(t *testing.T) {
 			}
 			env := defaultAndApplyExpansionsToEnv(map[string]string{}, opts)
 			for k, v := range exp.Map() {
-				if utility.StringSliceContains(include, k) {
+				if slices.Contains(include, k) {
 					assert.Equal(t, v, env[k])
 				} else {
 					_, ok := env[k]

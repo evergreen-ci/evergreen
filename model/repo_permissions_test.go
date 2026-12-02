@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -133,7 +134,7 @@ func TestReplacingHiddenProjectUpdatesRepoAndRestrictionScopes(t *testing.T) {
 				scope, err := rm.GetScope(ctx, scopeID)
 				require.NoError(t, err)
 				require.NotNil(t, scope)
-				assert.Equal(t, shouldContain, utility.StringSliceContains(scope.Resources, project.Id))
+				assert.Equal(t, shouldContain, slices.Contains(scope.Resources, project.Id))
 			}
 		})
 	}

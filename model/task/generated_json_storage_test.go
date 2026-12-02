@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path"
@@ -61,6 +62,20 @@ func TestGeneratedJSONS3Storage(t *testing.T) {
 			assert.NoError(t, err)
 			require.NotNil(t, storedFiles)
 			assert.Equal(t, files, storedFiles)
+		},
+		"FindExcludesFilesForTaskWithMatchingIDPrefix": func(ctx context.Context, t *testing.T, env *mock.Environment, tsk *Task) {
+			fileStorage, err := newGeneratedJSONS3Storage(ctx, env.Settings().Providers.AWS.ParserProject)
+			require.NoError(t, err)
+
+			siblingTaskID := tsk.Id + "_prefix_collision"
+			require.NoError(t, fileStorage.bucket.Put(ctx, fileStorage.bucket.Join(siblingTaskID, "0"), bytes.NewBufferString(`{"injected": true}`)))
+
+			files := GeneratedJSONFiles{`{"key": "value"}`}
+			assert.NoError(t, fileStorage.Insert(ctx, tsk, files))
+
+			storedFiles, err := fileStorage.Find(ctx, tsk)
+			assert.NoError(t, err)
+			assert.Equal(t, files, storedFiles, "find should not return files from a task whose ID has this task's ID as a prefix")
 		},
 		"InsertNoopsForExistingGeneratedJSONFiles": func(ctx context.Context, t *testing.T, env *mock.Environment, tsk *Task) {
 			fileStorage, err := newGeneratedJSONS3Storage(ctx, env.Settings().Providers.AWS.ParserProject)

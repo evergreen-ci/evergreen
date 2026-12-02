@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen/model"
@@ -281,7 +282,7 @@ func (vars *APIProjectVars) IsPrivate(key string) bool {
 	if vars.PrivateVars[key] {
 		return true
 	}
-	return utility.StringSliceContains(vars.PrivateVarsList, key)
+	return slices.Contains(vars.PrivateVarsList, key)
 }
 
 func (g *APIGithubAppAuth) ToService() *githubapp.GithubAppAuth {

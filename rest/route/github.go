@@ -514,7 +514,7 @@ func (gh *githubHookApi) rerunCheckRun(ctx context.Context, owner, repo string, 
 		})
 		return errors.Wrapf(taskErr, "finding task '%s' for check run", taskIDFromCheckrun)
 	}
-	if !utility.StringSliceContains(evergreen.TaskCompletedStatuses, taskToRestart.Status) {
+	if !slices.Contains(evergreen.TaskCompletedStatuses, taskToRestart.Status) {
 		return errors.Errorf("task '%s' is not in a completed state", taskIDFromCheckrun)
 	}
 	githubUser, err := user.FindByGithubUID(ctx, uid)
@@ -758,7 +758,14 @@ func (gh *githubHookApi) handleMergeGroupDestroyed(ctx context.Context, event *g
 		"message":  "merge group destroyed",
 	})
 
-	updatedPatches, err := patch.MarkMergeQueuePatchesRemovedFromQueue(ctx, org, repo, headSHA, reason)
+	updatedPatches, err := model.RemoveMergeGroupFromQueue(ctx, model.MergeGroupRemovalOptions{
+		Org:           org,
+		Repo:          repo,
+		HeadSHA:       headSHA,
+		HeadRef:       event.GetMergeGroup().GetHeadRef(),
+		Reason:        reason,
+		EndTimeSource: patch.MergeQueueEndTimeSourceGitHubWebhookDestroyed,
+	})
 	if err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
 			"source":   "GitHub hook",
@@ -768,45 +775,10 @@ func (gh *githubHookApi) handleMergeGroupDestroyed(ctx context.Context, event *g
 			"repo":     repo,
 			"head_sha": headSHA,
 			"reason":   reason,
-			"message":  "error marking merge queue patches as removed from queue",
+			"message":  "error removing merge group's patches from the merge queue",
 		}))
-		return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "marking patches as removed from queue"))
+		return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "removing merge group's patches from the merge queue"))
 	}
-
-	catcher := grip.NewSimpleCatcher()
-	for _, p := range updatedPatches {
-		// Patches may not be finalized if the merge group was destroyed before
-		// the patch intent was processed into a version with tasks.
-		if p.Version == "" {
-			continue
-		}
-		err := model.CancelPatch(ctx, &p, task.AbortInfo{User: evergreen.GithubMergeUser})
-		grip.Error(ctx, message.WrapError(err, message.Fields{
-			"source":     "GitHub hook",
-			"msg_id":     gh.msgID,
-			"event":      gh.eventType,
-			"org":        org,
-			"repo":       repo,
-			"head_sha":   headSHA,
-			"reason":     reason,
-			"patch_id":   p.Id.Hex(),
-			"version_id": p.Version,
-			"message":    "error cancelling merge queue patch",
-		}))
-		catcher.Wrapf(err, "cancelling patch '%s'", p.Id.Hex())
-	}
-
-	if catcher.HasErrors() {
-		return gimlet.NewJSONInternalErrorResponse(errors.Wrap(catcher.Resolve(), "cancelling merge queue patches"))
-	}
-
-	updatedPatchIDs := make([]string, 0, len(updatedPatches))
-	for _, p := range updatedPatches {
-		updatedPatchIDs = append(updatedPatchIDs, p.Id.Hex())
-	}
-	model.EmitMergeQueueDestroyedSpans(ctx, updatedPatchIDs, org, repo, headSHA, event.GetMergeGroup().GetHeadRef(), reason)
-
-	model.EmitMergeQueueCompletionMetricsFromWebhook(ctx, updatedPatchIDs)
 
 	// Start a new job to collect metrics about the item if it wasn't merged.
 	if rootPatchIdx := slices.IndexFunc(updatedPatches, func(p patch.Patch) bool { return !p.IsChild() }); rootPatchIdx >= 0 && reason != thirdparty.MergeQueueReasonMerged {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -399,18 +400,39 @@ func (h *projectIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 	}
 
 	// if owner/repo has changed and the project is attached to repo, update scope and repo accordingly
+	reattached := false
 	if h.newProjectRef.UseRepoSettings() && h.ownerRepoChanged() {
+		// Authorize the destination repo before detaching so a rejected update
+		// leaves the old repo scope intact.
+		if _, err = h.newProjectRef.FindRepoRefForAttachment(ctx, h.user); err != nil {
+			if errors.Is(err, dbModel.ErrRepoRefUnauthorized) {
+				return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+					StatusCode: http.StatusForbidden,
+					Message:    err.Error(),
+				})
+			}
+			return gimlet.MakeJSONInternalErrorResponder(err)
+		}
 		if err = h.newProjectRef.RemoveFromRepoScope(ctx); err != nil {
 			return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "removing project from old repo scope"))
 		}
 		if err = h.newProjectRef.AddToRepoScope(ctx, h.user); err != nil { // will re-add using the new owner/repo
 			return gimlet.MakeJSONInternalErrorResponder(err)
 		}
+		reattached = true
 	}
 
 	// Complete all updates to the project ref.
 	if err = h.newProjectRef.Replace(ctx); err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "updating project '%s'", h.newProjectRef.Id))
+	}
+
+	if reattached {
+		// Audit the reattachment like the explicit attach endpoints; a logging failure should not fail the update.
+		// This must run after Replace so the logged "after" settings read the persisted project ref.
+		if logErr := dbModel.GetAndLogProjectRepoAttachment(ctx, h.newProjectRef.Id, h.user.Id, event.EventTypeProjectAttachedToRepo, false, before); logErr != nil {
+			grip.Error(ctx, errors.Wrap(logErr, "logging project repo attachment event"))
+		}
 	}
 
 	if err = dbModel.UpdateAdminRoles(ctx, h.newProjectRef, adminsToAdd, adminsToDelete); err != nil {
@@ -1148,7 +1170,7 @@ func (h *getProjectTasksHandler) Parse(ctx context.Context, r *http.Request) err
 		return errors.New("start must be a non-negative integer")
 	}
 	for _, requester := range h.opts.Requesters {
-		if !utility.StringSliceContains(evergreen.AllRequesterTypes, requester) {
+		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			return errors.Errorf("'%s' is not a valid requester type", requester)
 		}
 	}
@@ -1240,7 +1262,7 @@ func (h *getProjectTaskExecutionsHandler) Parse(ctx context.Context, r *http.Req
 	}
 
 	for _, requester := range h.opts.Requesters {
-		if !utility.StringSliceContains(evergreen.AllRequesterTypes, requester) {
+		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			return errors.Errorf("'%s' is not a valid requester type", requester)
 		}
 	}
@@ -1472,7 +1494,7 @@ func (p *backstageVariablesPostHandler) Parse(ctx context.Context, r *http.Reque
 	}
 	for _, projVar := range p.opts.Vars {
 		name := projVar.Name
-		if !utility.StringSliceContains(allowedBackstageVariableNames, name) {
+		if !slices.Contains(allowedBackstageVariableNames, name) {
 			return gimlet.ErrorResponse{
 				StatusCode: http.StatusForbidden,
 				Message:    fmt.Sprintf("project variable '%s' cannot be modified by Backstage", name),
@@ -1486,7 +1508,7 @@ func (p *backstageVariablesPostHandler) Parse(ctx context.Context, r *http.Reque
 		}
 	}
 	for _, name := range p.opts.VarsToDelete {
-		if !utility.StringSliceContains(allowedBackstageVariableNames, name) {
+		if !slices.Contains(allowedBackstageVariableNames, name) {
 			return gimlet.ErrorResponse{
 				StatusCode: http.StatusForbidden,
 				Message:    fmt.Sprintf("project variable '%s' cannot be deleted by Backstage", name),

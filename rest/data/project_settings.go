@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/evergreen-ci/evergreen"
@@ -175,7 +176,7 @@ func PromoteVarsToRepo(ctx context.Context, projectIdentifier string, varNames [
 		VarsDescriptions: map[string]string{},
 	}
 	for key, value := range projectVars.Vars {
-		if !utility.StringSliceContains(varNames, key) {
+		if !slices.Contains(varNames, key) {
 			apiProjectVars.Vars[key] = value
 		}
 	}
@@ -436,7 +437,7 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 		// Remove any subscriptions that only existed in the original state.
 		toDelete := []string{}
 		for _, originalSub := range before.Subscriptions {
-			if !utility.StringSliceContains(subscriptionsToKeep, originalSub.ID) {
+			if !slices.Contains(subscriptionsToKeep, originalSub.ID) {
 				modified = true
 				toDelete = append(toDelete, originalSub.ID)
 			}
@@ -662,18 +663,14 @@ func getSubscription[T any](subscriptions []event.Subscription, id string) (*T, 
 	return nil, nil
 }
 
+// validateModifiedIdentifier maps the shared identifier validation onto a bad
+// request error so both rename paths (settings page and REST route) fail the
+// same way.
 func validateModifiedIdentifier(ctx context.Context, pRef *model.ProjectRef) error {
-	conflictingRef, err := model.FindBranchProjectRef(ctx, pRef.Identifier)
-	if err != nil {
-		return errors.Wrapf(err, "checking for conflicting project ref")
-	}
-	if conflictingRef != nil && conflictingRef.Id != pRef.Id {
-		return errors.Errorf("identifier '%s' is already being used for another project", conflictingRef.Id)
-	}
-	if !projectIDRegexp.MatchString(pRef.Identifier) {
+	if err := pRef.ValidateIdentifier(ctx); err != nil {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
-			Message:    fmt.Sprintf("project identifier '%s' contains invalid characters", pRef.Identifier),
+			Message:    err.Error(),
 		}
 	}
 	return nil

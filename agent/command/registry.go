@@ -19,12 +19,8 @@ func init() {
 	evgRegistry = newCommandRegistry()
 
 	cmds := map[string]CommandFactory{
-		"archive.auto_pack":                     autoArchiveCreateFactory,
-		"archive.auto_extract":                  autoExtractFactory,
 		"archive.targz_pack":                    tarballCreateFactory,
 		"archive.targz_extract":                 tarballExtractFactory,
-		"archive.zip_pack":                      zipArchiveCreateFactory,
-		"archive.zip_extract":                   zipExtractFactory,
 		evergreen.AttachResultsCommandName:      attachResultsFactory,
 		evergreen.AttachXUnitResultsCommandName: xunitResultsFactory,
 		evergreen.AttachArtifactsCommandName:    attachArtifactsFactory,
@@ -50,7 +46,6 @@ func init() {
 		"s3Copy.copy":                           s3CopyFactory,
 		evergreen.ShellExecCommandName:          shellExecFactory,
 		"subprocess.exec":                       subprocessExecFactory,
-		"setup.initial":                         initialSetupFactory,
 		"test_selection.get":                    testSelectionGetFactory,
 		"timeout.update":                        timeoutUpdateFactory,
 		"virtual_tasks.complete":                completeVirtualTasksFactory,

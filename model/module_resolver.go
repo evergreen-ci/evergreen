@@ -13,7 +13,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/manifest"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/evergreen/util"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
@@ -165,7 +164,7 @@ func (r *ModuleResolver) resolvedModulesKey() string {
 }
 
 func (r *ModuleResolver) shouldUseBaseRevision() bool {
-	return utility.StringSliceContains(evergreen.PatchRequesters, r.opts.Requester) || r.opts.Requester == evergreen.AdHocRequester
+	return slices.Contains(evergreen.PatchRequesters, r.opts.Requester) || r.opts.Requester == evergreen.AdHocRequester
 }
 
 func (r *ModuleResolver) shouldCarryForward() bool {

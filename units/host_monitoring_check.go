@@ -3,6 +3,7 @@ package units
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -11,7 +12,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/event"
 	"github.com/evergreen-ci/evergreen/model/host"
 	"github.com/evergreen-ci/evergreen/model/task"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/amboy"
 	"github.com/mongodb/amboy/job"
 	"github.com/mongodb/amboy/registry"
@@ -95,7 +95,7 @@ func (j *hostMonitorExternalStateCheckJob) Run(ctx context.Context) {
 
 	// Skip monitoring if host is already in a down state. Another job has already handled
 	// termination, so checking the cloud provider would be redundant and waste API calls.
-	if utility.StringSliceContains(evergreen.DownHostStatus, j.host.Status) {
+	if slices.Contains(evergreen.DownHostStatus, j.host.Status) {
 		return
 	}
 
@@ -119,7 +119,7 @@ func (j *hostMonitorExternalStateCheckJob) handleUnresponsiveStaticHost(ctx cont
 	if j.host.Provider != evergreen.ProviderNameStatic {
 		return nil
 	}
-	if utility.StringSliceContains(evergreen.DownHostStatus, j.host.Status) {
+	if slices.Contains(evergreen.DownHostStatus, j.host.Status) {
 		return nil
 	}
 
