@@ -164,15 +164,20 @@ func setTasksScheduled(ctx context.Context, url string, isActive bool, tasks []t
 	for _, t := range tasks {
 		taskIDs = append(taskIDs, t.Id)
 	}
-	updatedTasks, err := findAllTasksByIds(ctx, taskIDs...)
+	return findAPITasksByIDs(ctx, url, taskIDs)
+}
+
+// findAPITasksByIDs returns the tasks with the given IDs as they currently are in the database.
+func findAPITasksByIDs(ctx context.Context, logURL string, taskIDs []string) ([]*restModel.APITask, error) {
+	tasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
 		return nil, err
 	}
 	apiTasks := []*restModel.APITask{}
-	for _, t := range updatedTasks {
+	for _, t := range tasks {
 		apiTask := restModel.APITask{}
 		err = apiTask.BuildFromService(ctx, &t, &restModel.APITaskArgs{
-			LogURL: url,
+			LogURL: logURL,
 		})
 		if err != nil {
 			return nil, InternalServerError.Send(ctx, err.Error())
