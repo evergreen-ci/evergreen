@@ -14,7 +14,8 @@ These are the only outside PRs we accept:
   - Needs a staging deploy or staging access, for example because it touches a feature that crosses systems within Evergreen.
   - Changes more than 300 lines. Tests count toward the limit, generated code doesn't.
 - **Performance improvements** with a well-defined scope, clear metrics with before and after data that show the improvement, and effectively no behavior change.
-- **Features and larger changes** with a DEVPROD ticket that the Evergreen team triaged before you opened the PR.
+
+We don't accept PRs for features or larger changes. [File a ticket](#filing-an-evergreen-ticket) instead and the Evergreen team will do the work.
 
 Every accepted PR must also:
 
