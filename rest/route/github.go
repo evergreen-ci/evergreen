@@ -727,7 +727,7 @@ func (gh *githubHookApi) AddIntentForGithubMerge(ctx context.Context, mg *github
 	if err != nil {
 		return errors.Wrap(err, "creating GitHub merge intent")
 	}
-	if err := data.AddGithubMergeIntent(ctx, intent, projectID, gh.queue); err != nil {
+	if err := data.AddGitHubIntent(ctx, intent, projectID, gh.queue); err != nil {
 		return errors.Wrap(err, "saving GitHub merge intent")
 	}
 	return nil
@@ -1336,7 +1336,7 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 
 	// If no conflicting patches exist, we can create the patch
 	if len(conflictingPatches) == 0 {
-		return errors.Wrap(data.AddPRPatchIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
+		return errors.Wrap(data.AddGitHubIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
 	}
 
 	// If we don't want to override any existing patches, comment to inform the user and no-op.
@@ -1359,7 +1359,7 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 		return errors.Wrap(err, "overriding other PRs")
 	}
 
-	return errors.Wrap(data.AddPRPatchIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
+	return errors.Wrap(data.AddGitHubIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
 }
 
 // handlePRLabeled processes a GitHub PR "labeled" event by finding the existing
