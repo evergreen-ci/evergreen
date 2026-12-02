@@ -425,6 +425,26 @@ type ExternalLink struct {
 	URLTemplate string   `bson:"url_template,omitempty" json:"url_template,omitempty" yaml:"url_template,omitempty"`
 }
 
+// FormatURL returns the link's URL with the version ID and revision placeholders substituted.
+func (l ExternalLink) FormatURL(versionID, revision string) string {
+	formatted := strings.ReplaceAll(l.URLTemplate, "{version_id}", versionID)
+	return strings.ReplaceAll(formatted, "{revision}", revision)
+}
+
+// ValidateExternalLinks returns an error if any of the project's external links has an overlong display name
+// or a URL template that isn't a valid http(s) URL.
+func (p *ProjectRef) ValidateExternalLinks() error {
+	catcher := grip.NewBasicCatcher()
+	for _, link := range p.ExternalLinks {
+		if link.DisplayName == "" || link.URLTemplate == "" {
+			continue
+		}
+		catcher.ErrorfWhen(len(link.DisplayName) > 40, "link display name, %s, must be 40 characters or less", link.DisplayName)
+		catcher.Wrapf(util.CheckURL(link.FormatURL("version", "revision")), "validating URL for external link '%s'", link.DisplayName)
+	}
+	return errors.Wrap(catcher.Resolve(), "validating external links")
+}
+
 type CommitQueueParams struct {
 	Enabled     *bool  `bson:"enabled" json:"enabled" yaml:"enabled"`
 	MergeMethod string `bson:"merge_method" json:"merge_method" yaml:"merge_method"`
