@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/go-github/v70/github"
+	"github.com/mongodb/grip"
+	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
 )
 
@@ -35,10 +37,16 @@ func (g *GithubAppAuth) ListHookDeliveries(ctx context.Context, since time.Time,
 			deliveries = append(deliveries, d)
 		}
 		if resp.Cursor == "" {
-			break
+			return deliveries, nil
 		}
 		opts.Cursor = resp.Cursor
 	}
+	grip.Warning(ctx, message.Fields{
+		"message":    "stopped listing app webhook deliveries at the page limit before reaching the lookback",
+		"max_pages":  maxPages,
+		"since":      since,
+		"deliveries": len(deliveries),
+	})
 	return deliveries, nil
 }
 
@@ -71,7 +79,8 @@ func (g *GithubAppAuth) RedeliverHookDelivery(ctx context.Context, deliveryID in
 		resp.Body.Close()
 	}
 	// GitHub accepts redeliveries asynchronously.
-	if errors.Is(err, &github.AcceptedError{}) {
+	var accepted *github.AcceptedError
+	if errors.As(err, &accepted) {
 		return nil
 	}
 	return errors.Wrapf(err, "redelivering app webhook delivery %d", deliveryID)
