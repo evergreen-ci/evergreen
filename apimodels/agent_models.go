@@ -376,6 +376,10 @@ type SourceCacheCredentialsRequest struct {
 	Branch            string `json:"branch"`
 	CloneDepth        int    `json:"clone_depth"`
 	RecurseSubmodules bool   `json:"recurse_submodules"`
+	// Module is the project config module name the request is for; empty means the task's own project source.
+	Module string `json:"module,omitempty"`
+	// Revision is the commit the agent resolved for the module; the server never trusts it for the task's own source plan.
+	Revision string `json:"revision,omitempty"`
 }
 
 // SourceCacheClaimResponse reports whether this task may save the source cache artifact.
