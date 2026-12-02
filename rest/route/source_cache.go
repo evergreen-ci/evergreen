@@ -383,17 +383,27 @@ func buildModuleSourceCachePlan(ctx context.Context, t *task.Task, req apimodels
 		return nil, sourceCacheConflictf("module '%s' has an owner or repo that cannot appear in a source cache policy: %s", req.Module, err)
 	}
 
-	// A revision that disagrees with the manifest came from a patch or a command parameter, so it lands in the CLI namespace.
-	namespace := evergreen.SourceCacheCLINamespace
-	if req.Revision == entry.Revision {
-		namespace = evergreen.SourceCacheBaseNamespace
-	}
+	// The requester decides the namespace, so patch, PR, and merge queue tasks never write the base cache a mainline build restores.
+	namespace := sourceCacheNamespaceForTask(t)
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheNamespaceAttribute, namespace))
 
+	// Base holds the tree mainline produced; a patch may restore it, never overwrite it.
+	candidates := []sourceCacheCandidate{{revision: req.Revision, namespace: namespace}}
+	if namespace != evergreen.SourceCacheBaseNamespace && req.Revision == entry.Revision {
+		candidates = append(candidates, sourceCacheCandidate{revision: entry.Revision, namespace: evergreen.SourceCacheBaseNamespace})
+	}
+
 	// The branch is pinned empty because module clones carry no branch, so a request cannot mint the key shape another project's primary source uses.
-	key := evergreen.SourceCacheObjectKey(tenant, entry.Owner, entry.Repo, namespace, "", req.Revision, req.CloneDepth, req.RecurseSubmodules)
-	restoreKey := apimodels.SourceCacheRestoreKey{Revision: req.Revision, Key: key}
-	return &sourceCachePlan{restoreKeys: []apimodels.SourceCacheRestoreKey{restoreKey}, saveKey: restoreKey}, nil
+	plan := &sourceCachePlan{}
+	for i, candidate := range candidates {
+		key := evergreen.SourceCacheObjectKey(tenant, entry.Owner, entry.Repo, candidate.namespace, "", candidate.revision, req.CloneDepth, req.RecurseSubmodules)
+		restoreKey := apimodels.SourceCacheRestoreKey{Revision: candidate.revision, Key: key}
+		plan.restoreKeys = append(plan.restoreKeys, restoreKey)
+		if i == 0 {
+			plan.saveKey = restoreKey
+		}
+	}
+	return plan, nil
 }
 
 // sourceCachePRRevision returns the commit a PR or merge queue checkout leaves HEAD

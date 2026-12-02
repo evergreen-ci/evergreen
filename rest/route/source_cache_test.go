@@ -578,15 +578,18 @@ func newModuleSourceCacheCredentialsRequest(t *testing.T, moduleName, revision s
 func TestModuleSourceCacheCredentialsRun(t *testing.T) {
 	const versionID = "5bedc62ee4055d31f0340b1d"
 	for tName, tCase := range map[string]struct {
-		moduleName       string
-		requestRevision  string
-		manifestOwner    string
-		manifestRepo     string
-		manifestRevision string
-		expectedStatus   int
-		wantNamespace    string
-		wantKeyRevision  string
-		wantOwnerAndRepo string
+		moduleName          string
+		requester           string
+		requestRevision     string
+		manifestOwner       string
+		manifestRepo        string
+		manifestRevision    string
+		expectedStatus      int
+		wantNamespace       string
+		wantKeyRevision     string
+		wantOwnerAndRepo    string
+		wantRestoreKeyCount int
+		insertPatchDoc      func(t *testing.T, versionID string)
 	}{
 		"ModuleMatchingTheManifestGetsABaseKeyUnderTheManifestRepo": {
 			moduleName: "module1", requestRevision: sourceCacheModuleSHA,
@@ -596,14 +599,26 @@ func TestModuleSourceCacheCredentialsRun(t *testing.T) {
 			wantKeyRevision:  sourceCacheModuleSHA,
 			wantOwnerAndRepo: "module-org/module-repo",
 		},
-		"ModuleRevisionDisagreeingWithTheManifestGetsACLIKey": {
-			// A revision mainline has not built must not land in the base namespace.
+		"ModuleRevisionDisagreeingWithTheManifestStillKeysOnTheRequester": {
 			moduleName: "module1", requestRevision: sourceCacheModuleManifestSHA,
 			manifestOwner: "module-org", manifestRepo: "module-repo", manifestRevision: sourceCacheModuleSHA,
 			expectedStatus:   http.StatusOK,
-			wantNamespace:    "cli",
+			wantNamespace:    "base",
 			wantKeyRevision:  sourceCacheModuleManifestSHA,
 			wantOwnerAndRepo: "module-org/module-repo",
+		},
+		"PatchRequesterMatchingTheManifestGetsACLIKeyAndABaseRestoreKey": {
+			moduleName: "module1", requester: evergreen.PatchVersionRequester, requestRevision: sourceCacheModuleSHA,
+			manifestOwner: "module-org", manifestRepo: "module-repo", manifestRevision: sourceCacheModuleSHA,
+			expectedStatus:      http.StatusOK,
+			wantNamespace:       "cli",
+			wantKeyRevision:     sourceCacheModuleSHA,
+			wantOwnerAndRepo:    "module-org/module-repo",
+			wantRestoreKeyCount: 2,
+			insertPatchDoc: func(t *testing.T, versionID string) {
+				patchDoc := patch.Patch{Id: mgobson.ObjectIdHex(versionID)}
+				require.NoError(t, patchDoc.Insert(t.Context()))
+			},
 		},
 		"BranchResolvedRevisionIsRefused": {
 			moduleName: "module1", requestRevision: "main",
@@ -644,8 +659,15 @@ func TestModuleSourceCacheCredentialsRun(t *testing.T) {
 			t.Cleanup(func() {
 				require.NoError(t, (&evergreen.ServiceFlags{}).Set(context.Background()))
 			})
-			insertSourceCacheTask(t, evergreen.RepotrackerVersionRequester, versionID, "abc123", "some-org", "some-repo")
+			requester := tCase.requester
+			if requester == "" {
+				requester = evergreen.RepotrackerVersionRequester
+			}
+			insertSourceCacheTask(t, requester, versionID, "abc123", "some-org", "some-repo")
 			insertModuleManifest(t, versionID, "module1", tCase.manifestOwner, tCase.manifestRepo, tCase.manifestRevision)
+			if tCase.insertPatchDoc != nil {
+				tCase.insertPatchDoc(t, versionID)
+			}
 
 			require.NoError(t, handler.Parse(t.Context(), newModuleSourceCacheCredentialsRequest(t, tCase.moduleName, tCase.requestRevision)))
 			resp := handler.Run(t.Context())
@@ -657,7 +679,7 @@ func TestModuleSourceCacheCredentialsRun(t *testing.T) {
 
 			creds, ok := resp.Data().(apimodels.SourceCacheCredentialsResponse)
 			require.True(t, ok)
-			require.Len(t, creds.RestoreKeys, 1)
+			require.Len(t, creds.RestoreKeys, max(tCase.wantRestoreKeyCount, 1))
 			assert.Equal(t, creds.RestoreKeys[0], creds.SaveKey)
 			namespace, revision := sourceCachePlanKeyParts(creds.RestoreKeys[0].Key)
 			assert.Equal(t, tCase.wantNamespace, namespace)

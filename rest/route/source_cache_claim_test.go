@@ -156,7 +156,6 @@ func TestSourceCacheModuleClaimKeysOnTheModuleSaveKey(t *testing.T) {
 	require.True(t, ok)
 	require.True(t, claim.Claimed)
 
-	// Two projects saving the same module hold separate tenant-scoped claims and cache separate artifacts.
 	claimKey := evergreen.SourceCacheClaimID(sourceCacheTestSettings().Buckets.SourceCacheBucket.Name,
 		evergreen.SourceCacheObjectKey(sourceCacheProjectID, "module-org", "module-repo", evergreen.SourceCacheBaseNamespace, "", sourceCacheModuleSHA, 50, false))
 	stored := findStoredClaim(t, claimKey)
