@@ -1087,8 +1087,8 @@ func TestGetMergeQueueStats(t *testing.T) {
 
 	for _, p := range []Patch{
 		newMergeQueuePatch(evergreen.VersionSucceeded, nil),
-		newMergeQueuePatch(evergreen.VersionSucceeded, nil),
-		newMergeQueuePatch(evergreen.VersionFailed, nil),
+		newMergeQueuePatch(evergreen.VersionSucceeded, invalidatedByUpstream),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = start }),
 		newMergeQueuePatch(evergreen.VersionFailed, invalidatedByUpstream),
 		newMergeQueuePatch(evergreen.VersionStarted, nil),
 		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.Project = "other-project" }),

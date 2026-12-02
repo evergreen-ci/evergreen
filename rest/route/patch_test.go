@@ -1778,8 +1778,13 @@ func TestMergeQueueStatsHandlerParse(t *testing.T) {
 			query:        "start_time=2026-12-02T00:00:00.000Z&end_time=2026-12-01T00:00:00.000Z",
 			expectsError: true,
 		},
+		"MaxRangeIsAllowed": {
+			query:         "start_time=2026-11-24T00:00:00.000Z&end_time=2026-12-01T00:00:00.000Z",
+			expectedStart: time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC),
+			expectedEnd:   time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		},
 		"RangeLongerThanMaxShouldError": {
-			query:        "start_time=2026-11-01T00:00:00.000Z&end_time=2026-12-01T00:00:00.000Z",
+			query:        "start_time=2026-11-24T00:00:00.000Z&end_time=2026-12-01T00:00:00.001Z",
 			expectsError: true,
 		},
 		"InvalidTimeShouldError": {

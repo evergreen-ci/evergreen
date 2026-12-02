@@ -656,8 +656,8 @@ func FindFinalizedMergeQueuePatchesMissingCompletionMetrics(ctx context.Context,
 // MergeQueueStats counts a project's finished merge queue patches by outcome.
 type MergeQueueStats struct {
 	Succeeded int `bson:"succeeded"`
-	// Failed only counts patches that failed on their own, not ones that were
-	// invalidated because an item ahead of them in the queue failed.
+	// Failed doesn't count patches that were invalidated because an item ahead
+	// of them in the queue failed. Those are counted in InvalidatedByUpstream.
 	Failed                int `bson:"failed"`
 	InvalidatedByUpstream int `bson:"invalidated_by_upstream"`
 }
