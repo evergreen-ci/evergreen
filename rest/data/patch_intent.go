@@ -36,6 +36,13 @@ func AddPRPatchIntent(ctx context.Context, intent patch.Intent, projectID string
 			"message":   "GitHub pull request not queued for processing",
 			"intent_id": intent.ID(),
 		}))
+		// Remove the intent so a redelivery of the same webhook can save it
+		// again.
+		grip.Error(ctx, message.WrapError(patch.RemoveIntent(ctx, intent.ID()), message.Fields{
+			"source":    "GitHub hook",
+			"message":   "could not remove unqueued GitHub pull request intent",
+			"intent_id": intent.ID(),
+		}))
 
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusInternalServerError,

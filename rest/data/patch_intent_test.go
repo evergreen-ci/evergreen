@@ -6,6 +6,7 @@ import (
 
 	"github.com/evergreen-ci/evergreen/db"
 	"github.com/evergreen-ci/evergreen/model/patch"
+	"github.com/evergreen-ci/evergreen/testutil"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/amboy/queue"
@@ -46,6 +47,24 @@ func TestAddGithubMergeIntentRemovesIntentWhenEnqueueFails(t *testing.T) {
 	// The queue is never started, so enqueueing the processor job fails.
 	q := queue.NewLocalLimitedSize(1, 10)
 	assert.Error(t, AddGithubMergeIntent(t.Context(), intent, "project", q))
+
+	count, err := db.Count(t.Context(), patch.IntentCollection, bson.M{})
+	require.NoError(t, err)
+	assert.Zero(t, count)
+}
+
+func TestAddPRPatchIntentRemovesIntentWhenEnqueueFails(t *testing.T) {
+	require.NoError(t, db.ClearCollections(patch.IntentCollection, patch.Collection))
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(patch.IntentCollection, patch.Collection))
+	})
+
+	intent, err := patch.NewGithubIntent(t.Context(), "delivery_id", "", "", "", "", testutil.NewGithubPR(1, "evergreen-ci/evergreen", "base_hash", "octocat/evergreen", "head_hash", "octocat", "title"))
+	require.NoError(t, err)
+
+	// The queue is never started, so enqueueing the processor job fails.
+	q := queue.NewLocalLimitedSize(1, 10)
+	assert.Error(t, AddPRPatchIntent(t.Context(), intent, "project", q))
 
 	count, err := db.Count(t.Context(), patch.IntentCollection, bson.M{})
 	require.NoError(t, err)
