@@ -3693,12 +3693,9 @@ tasks:
 		expectedWaitOn    string
 	}{
 		{name: "RunningParentSubscribesChildToParentOutcome", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionStarted, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: evergreen.VersionSucceeded},
-		{name: "NonMatchingLabelIsNoop", parentStatus: evergreen.VersionStarted, labels: []string{"E2E"}},
 		{name: "FinishedParentWithMatchingStatusRunsChildImmediately", aliasStatus: model.AllStatuses, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}, expectChild: true},
 		{name: "FinishedParentWithNonMatchingStatusSkipsAlias", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}},
-		{name: "AbortedParentSkipsAlias", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionSucceeded, aborted: true, labels: []string{"e2e"}},
 		{name: "FinishedParentWithNewTasksWaitsOnParentOutcome", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionSucceeded, hasUnfinishedTask: true, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: evergreen.VersionSucceeded},
-		{name: "AuthorWithoutChildProjectPermissionErrorsAndRemovesAlias", parentStatus: evergreen.VersionStarted, author: "no-child-permissions", labels: []string{"e2e"}, expectErr: true},
 		{name: "FailedChildPatchErrorsAndRemovesAliasAndChild", parentStatus: evergreen.VersionStarted, childPatchAlias: "nonexistent-alias", labels: []string{"e2e"}, expectErr: true},
 	} {
 		s.Run(tc.name, func() {

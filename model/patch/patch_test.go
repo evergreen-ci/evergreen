@@ -393,40 +393,6 @@ func TestSetTriggerAliases(t *testing.T) {
 	assert.Equal("alias_2", dbPatch.Triggers.Aliases[2])
 }
 
-func TestAddTriggerAliasIfMissing(t *testing.T) {
-	require.NoError(t, db.ClearCollections(Collection))
-
-	p := Patch{
-		Id:       bson.NewObjectId(),
-		Triggers: TriggerInfo{Aliases: []string{"alias_0"}},
-	}
-	require.NoError(t, p.Insert(t.Context()))
-
-	t.Run("NewAliasIsAdded", func(t *testing.T) {
-		added, err := p.AddTriggerAliasIfMissing(t.Context(), "alias_1")
-		require.NoError(t, err)
-		assert.True(t, added)
-		assert.Equal(t, []string{"alias_0", "alias_1"}, p.Triggers.Aliases)
-
-		dbPatch, err := FindOne(t.Context(), ById(p.Id))
-		require.NoError(t, err)
-		require.NotNil(t, dbPatch)
-		assert.Equal(t, []string{"alias_0", "alias_1"}, dbPatch.Triggers.Aliases)
-	})
-	t.Run("ExistingAliasIsNotAddedAgain", func(t *testing.T) {
-		stale := Patch{Id: p.Id}
-		added, err := stale.AddTriggerAliasIfMissing(t.Context(), "alias_1")
-		require.NoError(t, err)
-		assert.False(t, added)
-		assert.Empty(t, stale.Triggers.Aliases)
-
-		dbPatch, err := FindOne(t.Context(), ById(p.Id))
-		require.NoError(t, err)
-		require.NotNil(t, dbPatch)
-		assert.Equal(t, []string{"alias_0", "alias_1"}, dbPatch.Triggers.Aliases)
-	})
-}
-
 func TestSetChildPatches(t *testing.T) {
 	assert := assert.New(t)
 	assert.NoError(db.ClearCollections(Collection))

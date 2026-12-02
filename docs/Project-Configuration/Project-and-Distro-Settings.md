@@ -361,24 +361,16 @@ satisfied.
 
 ##### GitHub Trigger Aliases
 
-A [patch trigger alias](#patch-trigger-aliases) can also set required labels. When the alias
-is added as a GitHub Trigger Alias, it only starts its child patch for PRs that have at least
-one of the listed labels. Labels follow the same rules as `required_labels` on
-`github_pr_aliases`: any one label is enough, and matching is exact and case sensitive.
-Required labels have no effect when the alias is used through `--trigger-alias` on the CLI or
-selected on the patch configure page.
+A [patch trigger alias](#patch-trigger-aliases) can also set required labels. As a GitHub
+Trigger Alias, it then only starts its child patch for PRs with at least one of those labels,
+following the same label rules as `github_pr_aliases` above. Required labels are ignored when
+the alias is used from the CLI or the patch configure page.
 
-If a matching label is added after the PR patch has been created, Evergreen starts the child
-patch for the existing PR patch. If the alias waits on a parent status and the parent patch has
-already finished, the child patch starts right away when the parent's status matches. If the
-status doesn't match, the child patch isn't created. Removing a label is a no-op, and child
-patches that already started are not canceled. As with PR aliases, a label added while the PR
-patch is still being created won't take effect until the next push or `evergreen retry`.
+If the label is added after the parent patch finished, a child patch that waits on a parent
+status starts right away if the status matches, and isn't created otherwise.
 
-To have one label add a build to the PR patch and also start a child patch that depends on
-it, set the same label on a `github_pr_aliases` entry and on a patch trigger alias that waits
-on the parent's status. The child patch then waits for the build that the label added, even
-if the rest of the PR patch has already finished.
+To have one label add a build and start a child patch that depends on it, put the label on a
+`github_pr_aliases` entry and on a trigger alias that waits on the parent's status.
 
 #### Limiting when PR patches will run
 
@@ -561,9 +553,9 @@ Options:
 - **Patch alias, variant and task regexes**: Run a subset of tasks in the
   downstream project by specifying an alias or by specifying task and
   variant regexes.
-- **Required labels**: If the alias is a GitHub Trigger Alias, only start
-  the child patch for PRs that have at least one of these labels. See
-  [GitHub Trigger Aliases](#github-trigger-aliases) for details.
+- **Required labels**: As a GitHub Trigger Alias, only start the child
+  patch for PRs with one of these labels. See
+  [GitHub Trigger Aliases](#github-trigger-aliases).
 
 Once the Patch alias is created, you can use it when creating a patch
 build, either by appending `--trigger-alias my_alias` to the evergreen

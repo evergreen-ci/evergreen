@@ -715,8 +715,6 @@ func filterAliasesByLabels(aliases []ProjectAlias, prLabels []string) []ProjectA
 	return filtered
 }
 
-// requiredLabelsSatisfied returns whether the PR has at least one of the
-// required labels, or true if there are none.
 func requiredLabelsSatisfied(requiredLabels, prLabels []string) bool {
 	if len(requiredLabels) == 0 {
 		return true

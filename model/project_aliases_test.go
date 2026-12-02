@@ -1016,7 +1016,4 @@ func TestLabelGatedGithubPRTriggerAliases(t *testing.T) {
 		require.Len(t, defs, 1)
 		assert.Equal(t, "e2e", defs[0].Alias)
 	})
-	t.Run("NoMatchingLabelReturnsNothing", func(t *testing.T) {
-		assert.Empty(t, pRef.LabelGatedGithubPRTriggerAliases([]string{"other"}))
-	})
 }

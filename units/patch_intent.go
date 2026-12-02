@@ -1033,16 +1033,13 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 }
 
 // AddLabelTriggeredChildPatches starts child patches for the GitHub PR trigger
-// aliases that match the PR labels and haven't already run for the finalized
-// patch. If a child patch can't be started, its aliases are removed from the
-// patch so that labeling the PR again retries them.
+// aliases that match the PR labels and haven't already run for the finalized patch.
 func AddLabelTriggeredChildPatches(ctx context.Context, env evergreen.Environment, p *patch.Patch, v *model.Version, projectRef *model.ProjectRef, prLabels []string) error {
 	defs := projectRef.LabelGatedGithubPRTriggerAliases(prLabels)
 	if len(defs) == 0 {
 		return nil
 	}
 
-	// The caller's patch was read before the label's tasks were added.
 	patchID := p.Id.Hex()
 	p, err := patch.FindOneId(ctx, patchID)
 	if err != nil {
@@ -1065,7 +1062,6 @@ func AddLabelTriggeredChildPatches(ctx context.Context, env evergreen.Environmen
 			if v.Aborted || !parentStatusMatches(def.Status, p.Status) {
 				continue
 			}
-			// The parent outcome the child waits on already happened.
 			def.Status = ""
 		}
 		claimed, err := p.AddTriggerAliasIfMissing(ctx, def.Alias)
@@ -1085,19 +1081,15 @@ func AddLabelTriggeredChildPatches(ctx context.Context, env evergreen.Environmen
 		startedChild = startedChild || err == nil
 	}
 	if parentFinished && startedChild {
-		// The parent's last GitHub status didn't include the new child patches.
 		catcher.Wrap(amboy.EnqueueUniqueJob(ctx, env.RemoteQueue(), NewGithubStatusRefreshJob(p)), "enqueueing GitHub status refresh job")
 	}
 	return catcher.Resolve()
 }
 
-// startLabelTriggeredChildPatch starts one child patch for the trigger
-// definitions. If it fails, it removes their aliases and the child patch from
-// the parent.
+// startLabelTriggeredChildPatch starts one child patch for the trigger definitions.
 func startLabelTriggeredChildPatch(ctx context.Context, env evergreen.Environment, p *patch.Patch, definitions []patch.PatchTriggerDefinition) error {
 	numExistingChildren := len(p.Triggers.ChildPatches)
 	err := processTriggerDefinitions(ctx, p, env, definitions, "")
-	// Clone since removing the child patches from p modifies the same array.
 	childPatchIDs := slices.Clone(p.Triggers.ChildPatches[numExistingChildren:])
 	if err == nil {
 		err = scheduleLabelTriggeredChildPatches(ctx, p, childPatchIDs)
@@ -1128,9 +1120,6 @@ func scheduleLabelTriggeredChildPatches(ctx context.Context, p *patch.Patch, chi
 	return nil
 }
 
-// isParentPatchFinished returns whether the patch has finished with no activated
-// tasks left to run. Tasks added to a finished patch don't change its status
-// until they start.
 func isParentPatchFinished(ctx context.Context, p *patch.Patch) (bool, error) {
 	if !p.IsFinished() {
 		return false, nil
@@ -1142,8 +1131,6 @@ func isParentPatchFinished(ctx context.Context, p *patch.Patch) (bool, error) {
 	return !hasUnfinishedTasks, nil
 }
 
-// parentStatusMatches returns whether a finished parent's status matches the
-// status that a trigger alias waits on.
 func parentStatusMatches(waitOnStatus, parentStatus string) bool {
 	switch waitOnStatus {
 	case model.AllStatuses:
