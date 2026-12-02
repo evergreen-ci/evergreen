@@ -207,6 +207,16 @@ func isPRUnchanged(deliveryPR, currentPR *github.PullRequest) bool {
 		currentPR.GetBase().GetRef() == deliveryPR.GetBase().GetRef()
 }
 
+// isPatchForDelivery returns whether the PR patch tests the delivery's commit
+// and was created after the delivery's event, such as by an earlier attempt
+// that timed out. A patch from before the event doesn't count, since closing
+// a PR aborts its patch and reopening it on the same commit needs a new one.
+func isPatchForDelivery(p *patch.Patch, deliveryPR *github.PullRequest) bool {
+	return p != nil &&
+		p.GithubPatchData.HeadHash == deliveryPR.GetHead().GetSHA() &&
+		!p.CreateTime.Before(deliveryPR.GetUpdatedAt().Time)
+}
+
 // redeliverIfUntested redelivers a failed pull request delivery if the PR
 // still needs a patch for it.
 func (j *githubWebhookRedeliveryJob) redeliverIfUntested(ctx context.Context, appAuth *githubapp.GithubAppAuth, d *github.HookDelivery, pr *github.PullRequest) error {
@@ -217,7 +227,7 @@ func (j *githubWebhookRedeliveryJob) redeliverIfUntested(ctx context.Context, ap
 	if err != nil {
 		return errors.Wrap(err, "finding latest PR patch")
 	}
-	if latest != nil && latest.GithubPatchData.HeadHash == pr.GetHead().GetSHA() {
+	if isPatchForDelivery(latest, pr) {
 		return nil
 	}
 	current, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, pr.GetNumber())

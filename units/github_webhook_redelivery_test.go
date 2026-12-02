@@ -7,6 +7,9 @@ import (
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
+	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
+	"github.com/evergreen-ci/evergreen/model/patch"
+	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/amboy/pool"
 	"github.com/mongodb/amboy/queue"
@@ -109,8 +112,12 @@ func newTestPR(number int, headSHA, baseRef, state string) *github.PullRequest {
 		State:  github.Ptr(state),
 		Head:   &github.PullRequestBranch{SHA: github.Ptr(headSHA)},
 		Base: &github.PullRequestBranch{
-			Ref:  github.Ptr(baseRef),
-			Repo: &github.Repository{FullName: github.Ptr("evergreen-ci/evergreen")},
+			Ref: github.Ptr(baseRef),
+			Repo: &github.Repository{
+				FullName: github.Ptr("evergreen-ci/evergreen"),
+				Owner:    &github.User{Login: github.Ptr("evergreen-ci")},
+				Name:     github.Ptr("evergreen"),
+			},
 		},
 	}
 }
@@ -130,6 +137,57 @@ func TestIsPRUnchanged(t *testing.T) {
 			assert.Equal(t, tCase.unchanged, isPRUnchanged(deliveryPR, tCase.current))
 		})
 	}
+}
+
+func TestIsPatchForDelivery(t *testing.T) {
+	eventTime := time.Now().Add(-time.Hour)
+	deliveryPR := newTestPR(1, "sha", "main", "open")
+	deliveryPR.UpdatedAt = &github.Timestamp{Time: eventTime}
+	prPatch := func(headSHA string, createTime time.Time) *patch.Patch {
+		return &patch.Patch{
+			CreateTime:      createTime,
+			GithubPatchData: thirdparty.GithubPatch{HeadHash: headSHA},
+		}
+	}
+
+	for tName, tCase := range map[string]struct {
+		patch    *patch.Patch
+		expected bool
+	}{
+		"NoPatchIsNotForDelivery":                  {},
+		"PatchForOtherCommitIsNotForDelivery":      {patch: prPatch("other_sha", eventTime.Add(time.Minute))},
+		"PatchCreatedAfterEventIsForDelivery":      {patch: prPatch("sha", eventTime.Add(time.Minute)), expected: true},
+		"PatchCreatedBeforeReopenIsNotForDelivery": {patch: prPatch("sha", eventTime.Add(-time.Minute))},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			assert.Equal(t, tCase.expected, isPatchForDelivery(tCase.patch, deliveryPR))
+		})
+	}
+}
+
+func TestRedeliverIfUntested(t *testing.T) {
+	require.NoError(t, db.ClearCollections(patch.Collection))
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(patch.Collection))
+	})
+
+	pr := newTestPR(1, "sha", "main", "open")
+	pr.UpdatedAt = &github.Timestamp{Time: time.Now().Add(-time.Minute)}
+	p := patch.Patch{
+		Id:         mgobson.NewObjectId(),
+		CreateTime: time.Now(),
+		GithubPatchData: thirdparty.GithubPatch{
+			BaseOwner: "evergreen-ci",
+			BaseRepo:  "evergreen",
+			PRNumber:  1,
+			HeadHash:  "sha",
+		},
+	}
+	require.NoError(t, p.Insert(t.Context()))
+
+	j := &githubWebhookRedeliveryJob{}
+	// If this doesn't skip, it checks the PR on GitHub, which fails in tests.
+	assert.NoError(t, j.redeliverIfUntested(t.Context(), nil, &github.HookDelivery{ID: github.Ptr(int64(1))}, pr))
 }
 
 func TestPopulateGitHubWebhookRedeliveryJobs(t *testing.T) {
