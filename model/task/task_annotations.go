@@ -85,17 +85,16 @@ func AddIssueToAnnotation(ctx context.Context, taskId string, execution int, iss
 	return UpdateHasAnnotations(ctx, taskId, execution, true)
 }
 
-// RemoveIssueFromAnnotation removes the issues matching issueMatch from an existing annotation, and unsets its
+// RemoveIssueFromAnnotation removes an issue from an existing annotation, and unsets its
 // associated task document as having annotations if this was the last issue removed from the annotation.
-// issueMatch is a $pull condition, such as an IssueLink to match on all of its set fields, or ByIssueKeyOrURL.
-func RemoveIssueFromAnnotation(ctx context.Context, taskId string, execution int, issueMatch any) error {
+func RemoveIssueFromAnnotation(ctx context.Context, taskId string, execution int, issue annotations.IssueLink) error {
 	annotation := &annotations.TaskAnnotation{}
 	_, err := db.FindAndModify(ctx,
 		annotations.Collection,
 		annotations.ByTaskIdAndExecution(taskId, execution),
 		nil,
 		adb.Change{
-			Update:    bson.M{"$pull": bson.M{annotations.IssuesKey: issueMatch}},
+			Update:    bson.M{"$pull": bson.M{annotations.IssuesKey: issue}},
 			ReturnNew: true,
 		},
 		annotation,

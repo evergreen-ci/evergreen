@@ -28,11 +28,7 @@ input MoveAnnotationIssueInput {
 input RemoveAnnotationIssueInput {
   taskId: String!
   execution: Int!
-  issueKey: String!
-  """
-  url is used to find the issue when issueKey is empty.
-  """
-  url: String
+  issue: IssueLinkInput!
   isIssue: Boolean!
 }
 

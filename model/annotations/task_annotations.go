@@ -148,14 +148,12 @@ func AddSuspectedIssueToAnnotation(ctx context.Context, taskId string, execution
 	return errors.Wrapf(err, "adding task annotation suspected issue for task '%s'", taskId)
 }
 
-// RemoveSuspectedIssueFromAnnotation removes the suspected issues matching issueMatch from an existing annotation.
-// issueMatch is a $pull condition, such as an IssueLink to match on all of its set fields, or ByIssueKeyOrURL.
-func RemoveSuspectedIssueFromAnnotation(ctx context.Context, taskId string, execution int, issueMatch any) error {
+func RemoveSuspectedIssueFromAnnotation(ctx context.Context, taskId string, execution int, issue IssueLink) error {
 	return db.Update(
 		ctx,
 		Collection,
 		ByTaskIdAndExecution(taskId, execution),
-		bson.M{"$pull": bson.M{SuspectedIssuesKey: issueMatch}},
+		bson.M{"$pull": bson.M{SuspectedIssuesKey: issue}},
 	)
 }
 

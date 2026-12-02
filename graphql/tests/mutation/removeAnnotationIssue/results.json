@@ -17,26 +17,11 @@
       }
     },
     {
-      "query_file": "remove_keyless_issue_by_url.graphql",
+      "query_file": "remove_keyless_issue.graphql",
       "result": {
         "data": {
           "removeAnnotationIssue": true
         }
-      }
-    },
-    {
-      "query_file": "empty_issue_key_and_url.graphql",
-      "result": {
-        "data": null,
-        "errors": [
-          {
-            "message": "issue key or URL is required",
-            "path": ["removeAnnotationIssue"],
-            "extensions": {
-              "code": "INPUT_VALIDATION_ERROR"
-            }
-          }
-        ]
       }
     },
     {
@@ -45,7 +30,12 @@
         "data": {
           "task": {
             "annotation": {
-              "issues": [],
+              "issues": [
+                {
+                  "issueKey": "EVG-1212",
+                  "url": "https://other.link.com"
+                }
+              ],
               "suspectedIssues": [
                 {
                   "issueKey": "EVG-3030",
@@ -79,7 +69,12 @@
         "data": {
           "task": {
             "annotation": {
-              "issues": [],
+              "issues": [
+                {
+                  "issueKey": "EVG-1212",
+                  "url": "https://other.link.com"
+                }
+              ],
               "suspectedIssues": [
                 {
                   "issueKey": "EVG-3030",

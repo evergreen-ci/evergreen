@@ -90613,7 +90613,7 @@ func (ec *executionContext) unmarshalInputRemoveAnnotationIssueInput(ctx context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"taskId", "execution", "issueKey", "url", "isIssue"}
+	fieldsInOrder := [...]string{"taskId", "execution", "issue", "isIssue"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -90634,20 +90634,13 @@ func (ec *executionContext) unmarshalInputRemoveAnnotationIssueInput(ctx context
 				return it, err
 			}
 			it.Execution = data
-		case "issueKey":
-			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("issueKey"))
-			data, err := ec.unmarshalNString2string(ctx, v)
+		case "issue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("issue"))
+			data, err := ec.unmarshalNIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx, v)
 			if err != nil {
 				return it, err
 			}
-			it.IssueKey = data
-		case "url":
-			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("url"))
-			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
-			if err != nil {
-				return it, err
-			}
-			it.URL = data
+			it.Issue = data
 		case "isIssue":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("isIssue"))
 			data, err := ec.unmarshalNBoolean2bool(ctx, v)

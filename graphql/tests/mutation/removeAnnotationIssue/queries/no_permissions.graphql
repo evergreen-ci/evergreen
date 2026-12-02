@@ -3,7 +3,7 @@ mutation {
     opts: {
       taskId: "no_permissions"
       execution: 1
-      issueKey: "EVG-2018"
+      issue: { url: "https://link.com", issueKey: "EVG-2018" }
       isIssue: false
     }
   )

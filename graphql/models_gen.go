@@ -494,12 +494,10 @@ type RefreshGitHubStatusesPayload struct {
 }
 
 type RemoveAnnotationIssueInput struct {
-	TaskID    string `json:"taskId"`
-	Execution int    `json:"execution"`
-	IssueKey  string `json:"issueKey"`
-	// url is used to find the issue when issueKey is empty.
-	URL     *string `json:"url,omitempty"`
-	IsIssue bool    `json:"isIssue"`
+	TaskID    string              `json:"taskId"`
+	Execution int                 `json:"execution"`
+	Issue     *model.APIIssueLink `json:"issue"`
+	IsIssue   bool                `json:"isIssue"`
 }
 
 type RemoveFavoriteProjectInput struct {
