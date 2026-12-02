@@ -1,13 +1,28 @@
 ---
+version: "2"
 linters:
-  disable-all: true
+  default: none
   enable:
     - asciicheck
     - errcheck
-    - ineffassign
-    - goimports
-    - gosimple
     - govet
+    - ineffassign
     - misspell
+    - staticcheck
     - unconvert
     - unused
+  settings:
+    staticcheck:
+      # Only the simplification checks, which matches what gosimple ran before v2.
+      checks:
+        - "S1*"
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+formatters:
+  enable:
+    - goimports

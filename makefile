@@ -107,8 +107,8 @@ ldFlags := $(if $(DEBUG_ENABLED),,-w -s )-X=github.com/evergreen-ci/evergreen.Bu
 gcFlags := $(if $(STAGING_ONLY),-N -l,)
 karmaFlags := $(if $(KARMA_REPORTER),--reporters $(KARMA_REPORTER),)
 
-golangciLintVersion := "v1.64.5"
-golangciLintInstallerChecksum := "9e99d38f3213411a1b6175e5b535c72e37c7ed42ccf251d331385a3f97b695e7"
+golangciLintVersion := "v2.11.4"
+golangciLintInstallerChecksum := "edfa587f31bde70db161d1e5b783e086a1627d7e2f7c91de5f7cca79bcdf8631"
 # end evergreen specific configuration
 
 ######################################################################
