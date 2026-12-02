@@ -303,7 +303,7 @@ Evergreen emits OpenTelemetry spans at key points in the merge queue lifecycle:
 - `merge_queue.intent_created` - When a merge queue patch is created
 - `merge_queue.patch_processing` - When patch processing begins
 - `merge_queue.patch_completed` - When a merge queue version completes. Status is determined from removal reason if the patch was removed from the queue by GitHub, otherwise from the final version status.
-- `merge_queue.destroyed` - When GitHub sends a "destroyed" MergeGroupEvent webhook. Emitted for all removal reasons (merged, invalidated, dequeued).
+- `merge_queue.destroyed` - When GitHub sends a "destroyed" MergeGroupEvent webhook, or when Evergreen finds a patch's merge group missing from GitHub's merge queue without having received that webhook. Emitted for all removal reasons (merged, invalidated, dequeued, recovered).
 
 **Latency Metrics (Patch-Level):**
 
@@ -311,15 +311,15 @@ Evergreen emits OpenTelemetry spans at key points in the merge queue lifecycle:
 - `evergreen.merge_queue.time_to_first_task_ms` - The time from merge queue entry to when the first task in the patch starts. Queue entry time is determined the same way as `time_in_queue_ms`.
 - `evergreen.merge_queue.slowest_task_duration_ms` - The duration of the slowest task in the patch.
 - `evergreen.merge_queue.queue_entry_source` - Indicates which timestamp was used for queue entry time calculations (e.g., `time_in_queue_ms`, `time_to_first_task_ms`, `oldest_patch_age_ms`). Values are `"head_commit_date"` (preferred, when the GitHub commit timestamp is available) or `"create_time"` (fallback, when the head commit timestamp is unavailable). Use this attribute to filter metrics for consistent measurement methodology.
-- `evergreen.merge_queue.end_time_source` - Indicates which timestamp was used as the end time for `time_in_queue_ms`. Values are `"evergreen.merge_queue.github_webhook_destroyed"` (from the GitHub destroyed webhook, most accurate), `"evergreen.merge_queue.end_time_polling"` (from the GitHub PR API, used when the webhook was missed), or `"evergreen.merge_queue.evergreen_collective_finish"` (Evergreen task completion time, used when GitHub data is unavailable).
+- `evergreen.merge_queue.end_time_source` - Indicates which timestamp was used as the end time for `time_in_queue_ms`. Values are `"evergreen.merge_queue.github_webhook_destroyed"` (from the GitHub destroyed webhook, most accurate), `"evergreen.merge_queue.queue_sync"` (when Evergreen found the merge group missing from GitHub's merge queue, used when the webhook was missed for a patch that is still running; this is the detection time, not the actual removal time), `"evergreen.merge_queue.end_time_polling"` (from the GitHub PR API, used when the webhook was missed), or `"evergreen.merge_queue.evergreen_collective_finish"` (Evergreen task completion time, used when GitHub data is unavailable).
 
 **Health & Failure Metrics:**
 
 - `evergreen.merge_queue.status` - The outcome of the merge queue build, emitted in `merge_queue.patch_completed` spans when the version finishes. Determined from `removal_reason` if present (patch was removed from queue), otherwise from final version status. Values:
   - `"success"` - Merged successfully (reason: "merged") or version succeeded
   - `"failed"` - Failed status checks (reason: "invalidated") or version failed
-  - `"removed"` - Manually dequeued or other removal (reason: "dequeued")
-- `evergreen.merge_queue.removal_reason` - The reason GitHub removed the patch from the queue ("invalidated", "merged", or "dequeued"). Present in `merge_queue.patch_completed` spans when the patch was removed from the queue before completion, and always present in `merge_queue.destroyed` spans when the webhook arrives.
+  - `"removed"` - Manually dequeued or other removal (reason: "dequeued" or "recovered")
+- `evergreen.merge_queue.removal_reason` - The reason the patch was removed from the queue: "invalidated", "merged", or "dequeued" from GitHub's webhook, or "recovered" when Evergreen found the merge group missing from GitHub's merge queue without receiving the webhook. Present in `merge_queue.patch_completed` spans when the patch was removed from the queue before completion, and always present in `merge_queue.destroyed` spans.
 - `evergreen.merge_queue.has_test_failure` - Whether the version contains any tasks that failed due to test failures
 - `evergreen.merge_queue.has_system_failure` - Whether the version contains any tasks that failed due to system failures
 - `evergreen.merge_queue.has_setup_failure` - Whether the version contains any tasks that failed due to setup failures
