@@ -1136,9 +1136,12 @@ func TestGetMergeQueueStats(t *testing.T) {
 		return p
 	}
 	invalidatedByUpstream := func(p *Patch) { p.GithubMergeData.InvalidatedByUpstream = true }
+	merged := func(p *Patch) { p.GithubMergeData.RemovalReason = thirdparty.MergeQueueReasonMerged }
 
 	for _, p := range []Patch{
 		newMergeQueuePatch(evergreen.VersionSucceeded, nil),
+		newMergeQueuePatch(evergreen.VersionFailed, merged),
+		newMergeQueuePatch(evergreen.VersionStarted, merged),
 		newMergeQueuePatch(evergreen.VersionSucceeded, invalidatedByUpstream),
 		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = start }),
 		newMergeQueuePatch(evergreen.VersionFailed, invalidatedByUpstream),
@@ -1156,7 +1159,7 @@ func TestGetMergeQueueStats(t *testing.T) {
 		stats, err := GetMergeQueueStats(t.Context(), "my-project", start, end)
 		require.NoError(t, err)
 		require.NotNil(t, stats)
-		assert.Equal(t, MergeQueueStats{Succeeded: 1, Failed: 1, InvalidatedByUpstream: 3}, *stats)
+		assert.Equal(t, MergeQueueStats{Succeeded: 3, Failed: 1, InvalidatedByUpstream: 3}, *stats)
 	})
 
 	t.Run("NoPatchesReturnsZeroCounts", func(t *testing.T) {

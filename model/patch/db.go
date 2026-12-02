@@ -655,8 +655,9 @@ func FindFinalizedMergeQueuePatchesMissingCompletionMetrics(ctx context.Context,
 
 // MergeQueueStats counts a project's merge queue patches by outcome.
 type MergeQueueStats struct {
-	// Succeeded and Failed don't count patches that were invalidated because
-	// an item ahead of them in the queue failed. Those are counted in
+	// Succeeded counts patches GitHub merged, whatever their status. Succeeded
+	// and Failed don't count patches that were invalidated because an item
+	// ahead of them in the queue failed. Those are counted in
 	// InvalidatedByUpstream whether or not they finished.
 	Succeeded             int `bson:"succeeded"`
 	Failed                int `bson:"failed"`
@@ -691,12 +692,17 @@ func ResolveMergeQueueStatsWindow(start, end *time.Time) (time.Time, time.Time, 
 }
 
 // GetMergeQueueStats returns stats for the project's merge queue patches that
-// were created in [start, end) and either finished or were invalidated by
-// upstream.
+// were created in [start, end) and either finished, were merged, or were
+// invalidated by upstream.
 func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.Time) (*MergeQueueStats, error) {
 	invalidatedByUpstreamKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupInvalidatedByUpstreamKey)
+	removalReasonKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovalReasonKey)
 	invalidatedByUpstream := bson.M{"$eq": []any{"$" + invalidatedByUpstreamKey, true}}
 	notInvalidated := bson.M{"$not": []any{invalidatedByUpstream}}
+	// Evergreen aborts a merged patch's remaining tasks, so a merged patch can
+	// finish as failed or never finish.
+	merged := bson.M{"$eq": []any{"$" + removalReasonKey, thirdparty.MergeQueueReasonMerged}}
+	notMerged := bson.M{"$not": []any{merged}}
 	hasStatus := func(status string) bson.M {
 		return bson.M{"$eq": []any{"$" + StatusKey, status}}
 	}
@@ -711,13 +717,14 @@ func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.T
 			"$or": []bson.M{
 				{StatusKey: bson.M{"$in": []string{evergreen.VersionSucceeded, evergreen.VersionFailed}}},
 				{invalidatedByUpstreamKey: true},
+				{removalReasonKey: thirdparty.MergeQueueReasonMerged},
 			},
 		}},
 		{"$group": bson.M{
 			"_id":                     nil,
-			"succeeded":               countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionSucceeded), notInvalidated}}),
-			"failed":                  countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionFailed), notInvalidated}}),
-			"invalidated_by_upstream": countIf(invalidatedByUpstream),
+			"succeeded":               countIf(bson.M{"$or": []any{merged, bson.M{"$and": []any{hasStatus(evergreen.VersionSucceeded), notInvalidated}}}}),
+			"failed":                  countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionFailed), notInvalidated, notMerged}}),
+			"invalidated_by_upstream": countIf(bson.M{"$and": []any{invalidatedByUpstream, notMerged}}),
 		}},
 	}
 
