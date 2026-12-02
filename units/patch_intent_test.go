@@ -2,8 +2,9 @@ package units
 
 import (
 	"context"
-	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -54,7 +55,6 @@ type PatchIntentUnitsSuite struct {
 	user            string
 	hash            string
 	baseHash        string
-	diffURL         string
 	desc            string
 	project         string
 	variants        []string
@@ -221,7 +221,6 @@ func (s *PatchIntentUnitsSuite) SetupTest() {
 	s.user = evergreen.GithubPatchUser
 	s.hash = "8b9b7ee42ef46d40e391910e3afd00e187a9dae8"
 	s.baseHash = "7c38f3f63c05675329518c148d3a176e1da6ec2d"
-	s.diffURL = "https://github.com/evergreen-ci/evergreen/pull/5290.diff"
 	s.githubPatchData = thirdparty.GithubPatch{
 		PRNumber:   448,
 		BaseOwner:  "evergreen-ci",
@@ -428,14 +427,10 @@ func TestBuildGithubMergeDocOnRetryWithOwnPatchAlreadyInsertedDoesNotSkip(t *tes
 	assert.Equal(t, mergeGroupTestProjectID, patchDoc.Project)
 }
 
-// fetchDiffContent fails on a non-200, since an error page stored as patch
-// content only surfaces later as a confusing git apply error.
+// fetchDiffContent returns the vendored fixture diff, so the suite does not
+// depend on GitHub's diff endpoint, whose 503s broke CI.
 func (s *PatchIntentUnitsSuite) fetchDiffContent() string {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	s.Require().Equalf(http.StatusOK, resp.StatusCode, "fetching fixture diff from '%s'", s.diffURL)
-	body, err := io.ReadAll(resp.Body)
+	body, err := os.ReadFile(filepath.Join("testdata", "cli-patch.diff"))
 	s.Require().NoError(err)
 	return string(body)
 }
