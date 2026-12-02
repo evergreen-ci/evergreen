@@ -661,12 +661,12 @@ func (g *APIGithubMergeGroup) ToService() thirdparty.GithubMergeGroup {
 	return res
 }
 
-// APIMergeQueueStats counts a project's finished merge queue patches by outcome.
+// APIMergeQueueStats counts a project's merge queue patches by outcome.
 type APIMergeQueueStats struct {
-	// Number of merge queue patches that succeeded.
+	// Number of merge queue patches that succeeded, not counting ones that were invalidated by an item ahead of them in the queue.
 	Succeeded int `json:"succeeded"`
 	// Number of merge queue patches that failed, not counting ones that were invalidated by an item ahead of them in the queue.
 	Failed int `json:"failed"`
-	// Number of merge queue patches that failed because an item ahead of them in the queue failed.
+	// Number of merge queue patches that were invalidated because an item ahead of them in the queue failed, whether or not they finished.
 	InvalidatedByUpstream int `json:"invalidated_by_upstream"`
 }

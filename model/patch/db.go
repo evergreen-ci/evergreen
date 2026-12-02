@@ -653,20 +653,26 @@ func FindFinalizedMergeQueuePatchesMissingCompletionMetrics(ctx context.Context,
 	return Find(ctx, db.Query(query))
 }
 
-// MergeQueueStats counts a project's finished merge queue patches by outcome.
+// MergeQueueStats counts a project's merge queue patches by outcome.
 type MergeQueueStats struct {
-	Succeeded int `bson:"succeeded"`
-	// Failed doesn't count patches that were invalidated because an item ahead
-	// of them in the queue failed. Those are counted in InvalidatedByUpstream.
+	// Succeeded and Failed don't count patches that were invalidated because
+	// an item ahead of them in the queue failed. Those are counted in
+	// InvalidatedByUpstream whether or not they finished.
+	Succeeded             int `bson:"succeeded"`
 	Failed                int `bson:"failed"`
 	InvalidatedByUpstream int `bson:"invalidated_by_upstream"`
 }
 
 // GetMergeQueueStats returns stats for the project's merge queue patches that
-// were created in [start, end) and have finished.
+// were created in [start, end) and either finished or were invalidated by
+// upstream.
 func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.Time) (*MergeQueueStats, error) {
-	invalidatedByUpstream := bson.M{"$eq": []any{"$" + bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupInvalidatedByUpstreamKey), true}}
-	isFailed := bson.M{"$eq": []any{"$" + StatusKey, evergreen.VersionFailed}}
+	invalidatedByUpstreamKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupInvalidatedByUpstreamKey)
+	invalidatedByUpstream := bson.M{"$eq": []any{"$" + invalidatedByUpstreamKey, true}}
+	notInvalidated := bson.M{"$not": []any{invalidatedByUpstream}}
+	hasStatus := func(status string) bson.M {
+		return bson.M{"$eq": []any{"$" + StatusKey, status}}
+	}
 	countIf := func(cond any) bson.M {
 		return bson.M{"$sum": bson.M{"$cond": []any{cond, 1, 0}}}
 	}
@@ -675,13 +681,16 @@ func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.T
 			ProjectKey:    projectID,
 			CreateTimeKey: bson.M{"$gte": start, "$lt": end},
 			AliasKey:      evergreen.CommitQueueAlias,
-			StatusKey:     bson.M{"$in": []string{evergreen.VersionSucceeded, evergreen.VersionFailed}},
+			"$or": []bson.M{
+				{StatusKey: bson.M{"$in": []string{evergreen.VersionSucceeded, evergreen.VersionFailed}}},
+				{invalidatedByUpstreamKey: true},
+			},
 		}},
 		{"$group": bson.M{
 			"_id":                     nil,
-			"succeeded":               countIf(bson.M{"$eq": []any{"$" + StatusKey, evergreen.VersionSucceeded}}),
-			"failed":                  countIf(bson.M{"$and": []any{isFailed, bson.M{"$not": []any{invalidatedByUpstream}}}}),
-			"invalidated_by_upstream": countIf(bson.M{"$and": []any{isFailed, invalidatedByUpstream}}),
+			"succeeded":               countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionSucceeded), notInvalidated}}),
+			"failed":                  countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionFailed), notInvalidated}}),
+			"invalidated_by_upstream": countIf(invalidatedByUpstream),
 		}},
 	}
 

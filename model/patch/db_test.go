@@ -1090,6 +1090,7 @@ func TestGetMergeQueueStats(t *testing.T) {
 		newMergeQueuePatch(evergreen.VersionSucceeded, invalidatedByUpstream),
 		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = start }),
 		newMergeQueuePatch(evergreen.VersionFailed, invalidatedByUpstream),
+		newMergeQueuePatch(evergreen.VersionCreated, invalidatedByUpstream),
 		newMergeQueuePatch(evergreen.VersionStarted, nil),
 		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.Project = "other-project" }),
 		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.Alias = evergreen.GithubPRAlias }),
@@ -1099,11 +1100,11 @@ func TestGetMergeQueueStats(t *testing.T) {
 		require.NoError(t, db.Insert(t.Context(), Collection, p))
 	}
 
-	t.Run("CountsFinishedMergeQueuePatchesInWindow", func(t *testing.T) {
+	t.Run("CountsMergeQueuePatchesInWindow", func(t *testing.T) {
 		stats, err := GetMergeQueueStats(t.Context(), "my-project", start, end)
 		require.NoError(t, err)
 		require.NotNil(t, stats)
-		assert.Equal(t, MergeQueueStats{Succeeded: 2, Failed: 1, InvalidatedByUpstream: 1}, *stats)
+		assert.Equal(t, MergeQueueStats{Succeeded: 1, Failed: 1, InvalidatedByUpstream: 3}, *stats)
 	})
 
 	t.Run("NoPatchesReturnsZeroCounts", func(t *testing.T) {

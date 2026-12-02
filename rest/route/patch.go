@@ -465,7 +465,7 @@ func makeGetMergeQueueStats() gimlet.RouteHandler {
 // Factory creates an instance of the handler.
 //
 //	@Summary		Get merge queue patch stats
-//	@Description	Returns the number of finished merge queue patches for a project that succeeded, failed, or failed because an item ahead of them in the queue failed (these aren't included in failed). Only patches created between start_time and end_time are counted, and the range can't be longer than 7 days.
+//	@Description	Returns the number of merge queue patches for a project that succeeded, failed, or were invalidated because an item ahead of them in the queue failed. Invalidated patches are counted whether or not they finished, and aren't included in succeeded or failed. Only patches created between start_time and end_time are counted, and the range can't be longer than 7 days.
 //	@Tags			patches
 //	@Router			/projects/{project_id}/merge_queue_stats [get]
 //	@Security		Api-User || Api-Key
