@@ -1186,7 +1186,7 @@ func (gh *githubHookApi) authorizeGitHubUser(ctx context.Context, owner, repo st
 	if authorized {
 		return true, nil
 	}
-	grip.Warning(ctx, message.Fields{
+	grip.Debug(ctx, message.Fields{
 		"message": "GitHub user is not authorized to trigger CI",
 		"sender":  sender.GetLogin(),
 		"owner":   owner,
