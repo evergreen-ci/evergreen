@@ -4108,6 +4108,33 @@ func GetTimeSpent(tasks []Task) (time.Duration, time.Duration) {
 	return timeTaken, latestFinishTime.Sub(earliestStartTime)
 }
 
+// GetMonitoredWorkloadMakespan returns the makespan of the tasks carrying the
+// monitored_workload tag. It returns false if no tagged task has valid
+// completed timings. Display-only tasks and tasks with missing or invalid
+// timings are excluded.
+func GetMonitoredWorkloadMakespan(tasks []Task) (time.Duration, bool) {
+	var earliestStart, latestFinish time.Time
+	found := false
+	for _, t := range tasks {
+		if t.DisplayOnly || !slices.Contains(t.Tags, evergreen.MonitoredWorkloadTag) ||
+			utility.IsZeroTime(t.StartTime) || utility.IsZeroTime(t.FinishTime) ||
+			t.FinishTime.Before(t.StartTime) {
+			continue
+		}
+		if !found || t.StartTime.Before(earliestStart) {
+			earliestStart = t.StartTime
+		}
+		if !found || t.FinishTime.After(latestFinish) {
+			latestFinish = t.FinishTime
+		}
+		found = true
+	}
+	if !found {
+		return 0, false
+	}
+	return latestFinish.Sub(earliestStart), true
+}
+
 // GetFormattedTimeSpent returns the total time_taken and makespan of tasks as a formatted string
 func GetFormattedTimeSpent(tasks []Task) (string, string) {
 	timeTaken, makespan := GetTimeSpent(tasks)
