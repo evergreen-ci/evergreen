@@ -106,7 +106,6 @@ var (
 	containerIsolationEnabledKey            = bsonutil.MustHaveTag(ServiceFlags{}, "ContainerIsolationEnabled")
 	sourceCacheAllProjectsEnabledKey        = bsonutil.MustHaveTag(ServiceFlags{}, "SourceCacheAllProjectsEnabled")
 	taskQueueAutoUnscheduleDisabledKey      = bsonutil.MustHaveTag(ServiceFlags{}, "TaskQueueAutoUnscheduleDisabled")
-	virtualTasksDisabledKey                 = bsonutil.MustHaveTag(ServiceFlags{}, "VirtualTasksDisabled")
 	githubTokenReadOnlyEnabledKey           = bsonutil.MustHaveTag(ServiceFlags{}, "GitHubTokenReadOnlyEnabled")
 
 	// DiagnosticsConfig keys
