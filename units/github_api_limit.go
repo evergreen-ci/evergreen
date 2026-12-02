@@ -147,26 +147,8 @@ func (j *githubAPILimitJob) logProjectAppRateLimit(ctx context.Context) {
 			"percentage":        rateLimitInfo.remainingPercentage,
 		})
 
-		const prefix = "evergreen.github_api_limit"
-		appIDAttr := fmt.Sprintf("%s.app_id", prefix)
-		projectIDAttr := fmt.Sprintf("%s.project_ids", prefix)
-		remainingAttr := fmt.Sprintf("%s.remaining", prefix)
-		limitAttr := fmt.Sprintf("%s.limit", prefix)
-		resetAttr := fmt.Sprintf("%s.reset", prefix)
-		minsRemainingAttr := fmt.Sprintf("%s.minutes_remaining", prefix)
-		percentageAttr := fmt.Sprintf("%s.remaining_percentage", prefix)
-		// Send OTel information about GitHub app rate limits. Create a new root
-		// span so that it ignores sampling.
-		_, span := tracer.Start(ctx, "github-app-api-limit", trace.WithNewRoot(), trace.WithAttributes(
-			attribute.String(appIDAttr, fmt.Sprintf("%d", projectAppAuth.appAuth.AppID)),
-			attribute.StringSlice(projectIDAttr, projectAppAuth.projectIDs),
-			attribute.Int(remainingAttr, rateLimitInfo.remaining),
-			attribute.Int(limitAttr, rateLimitInfo.limit),
-			attribute.String(resetAttr, rateLimitInfo.resetAt.String()),
-			attribute.Float64(minsRemainingAttr, rateLimitInfo.minsRemainingToReset),
-			attribute.Float64(percentageAttr, rateLimitInfo.remainingPercentage),
-		))
-		span.End()
+		sendGitHubAppRateLimitSpan(ctx, projectAppAuth.appAuth.AppID, rateLimitInfo,
+			attribute.StringSlice(githubAPILimitAttributePrefix+".project_ids", projectAppAuth.projectIDs))
 	}
 }
 
@@ -195,33 +177,54 @@ func (j *githubAPILimitJob) logRecoveryAppRateLimit(ctx context.Context) {
 			continue
 		}
 		limit, err := thirdparty.CheckGithubAPILimit(ctx, pRef.Owner, pRef.Repo, recoveryAppAuth)
-		if err != nil {
-			if handleRecoveryAppNotInstalled(ctx, recoveryAppAuth, pRef.Owner, pRef.Repo, err) {
-				continue
-			}
-			j.AddError(errors.Wrapf(err, "checking GitHub recovery app API rate limit for owner '%s'", pRef.Owner))
-		} else {
-			rateLimitInfo := getRateLimitInfo(limit)
-			msg := message.Fields{
-				"message":           "GitHub recovery app API rate limit",
-				"app_id":            recoveryAppAuth.AppID,
-				"owner":             pRef.Owner,
-				"remaining":         rateLimitInfo.remaining,
-				"limit":             rateLimitInfo.limit,
-				"reset":             rateLimitInfo.resetAt,
-				"minutes_remaining": rateLimitInfo.minsRemainingToReset,
-				"percentage":        rateLimitInfo.remainingPercentage,
-			}
-			// The merge queue recovery job reads the queue through the GraphQL
-			// API, which has its own rate limit.
-			if limit.GraphQL != nil {
-				msg["graphql_remaining"] = limit.GraphQL.Remaining
-				msg["graphql_limit"] = limit.GraphQL.Limit
-			}
-			grip.Info(ctx, msg)
+		if handleRecoveryAppNotInstalled(ctx, recoveryAppAuth, pRef.Owner, pRef.Repo, err) {
+			continue
 		}
 		checkedOwners[pRef.Owner] = true
+		if err != nil {
+			j.AddError(errors.Wrapf(err, "checking GitHub recovery app API rate limit for owner '%s'", pRef.Owner))
+			continue
+		}
+
+		rateLimitInfo := getRateLimitInfo(limit)
+		msg := message.Fields{
+			"message":           "GitHub recovery app API rate limit",
+			"app_id":            recoveryAppAuth.AppID,
+			"owner":             pRef.Owner,
+			"remaining":         rateLimitInfo.remaining,
+			"limit":             rateLimitInfo.limit,
+			"reset":             rateLimitInfo.resetAt,
+			"minutes_remaining": rateLimitInfo.minsRemainingToReset,
+			"percentage":        rateLimitInfo.remainingPercentage,
+		}
+		// The merge queue recovery job reads the queue through the GraphQL
+		// API, which has its own rate limit.
+		if limit.GraphQL != nil {
+			msg["graphql_remaining"] = limit.GraphQL.Remaining
+			msg["graphql_limit"] = limit.GraphQL.Limit
+		}
+		grip.Info(ctx, msg)
+
+		sendGitHubAppRateLimitSpan(ctx, recoveryAppAuth.AppID, rateLimitInfo,
+			attribute.String(githubAPILimitAttributePrefix+".owner", pRef.Owner))
 	}
+}
+
+const githubAPILimitAttributePrefix = "evergreen.github_api_limit"
+
+// sendGitHubAppRateLimitSpan sends OTel information about a GitHub app's rate
+// limit. It creates a new root span so that it ignores sampling.
+func sendGitHubAppRateLimitSpan(ctx context.Context, appID int64, rateLimitInfo ghRateLimitInfo, extraAttrs ...attribute.KeyValue) {
+	attrs := append([]attribute.KeyValue{
+		attribute.String(githubAPILimitAttributePrefix+".app_id", fmt.Sprintf("%d", appID)),
+		attribute.Int(githubAPILimitAttributePrefix+".remaining", rateLimitInfo.remaining),
+		attribute.Int(githubAPILimitAttributePrefix+".limit", rateLimitInfo.limit),
+		attribute.String(githubAPILimitAttributePrefix+".reset", rateLimitInfo.resetAt.String()),
+		attribute.Float64(githubAPILimitAttributePrefix+".minutes_remaining", rateLimitInfo.minsRemainingToReset),
+		attribute.Float64(githubAPILimitAttributePrefix+".remaining_percentage", rateLimitInfo.remainingPercentage),
+	}, extraAttrs...)
+	_, span := tracer.Start(ctx, "github-app-api-limit", trace.WithNewRoot(), trace.WithAttributes(attrs...))
+	span.End()
 }
 
 // ghRateLimitInfo contains GitHub API rate limit information.
