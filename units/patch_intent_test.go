@@ -428,18 +428,26 @@ func TestBuildGithubMergeDocOnRetryWithOwnPatchAlreadyInsertedDoesNotSkip(t *tes
 	assert.Equal(t, mergeGroupTestProjectID, patchDoc.Project)
 }
 
-func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
+// fetchDiffContent fails on a non-200, since an error page stored as patch
+// content only surfaces later as a confusing git apply error.
+func (s *PatchIntentUnitsSuite) fetchDiffContent() string {
 	resp, err := http.Get(s.diffURL)
 	s.Require().NoError(err)
 	defer resp.Body.Close()
+	s.Require().Equalf(http.StatusOK, resp.StatusCode, "fetching fixture diff from '%s'", s.diffURL)
 	body, err := io.ReadAll(resp.Body)
 	s.Require().NoError(err)
+	return string(body)
+}
+
+func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
+	body := s.fetchDiffContent()
 
 	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Finalize:     true,
 		Alias:        "doesntexist",
@@ -459,11 +467,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
 }
 
 func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	// Resolving a branch or tag base needs GitHub App credentials, so use a
 	// full SHA as the base to keep the test hermetic.
@@ -471,7 +475,7 @@ func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 	})
 	s.NoError(err)
@@ -489,17 +493,13 @@ func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
 }
 
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Finalize:     true,
 		Alias:        "typo",
@@ -519,11 +519,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
 }
 
 func (s *PatchIntentUnitsSuite) TestCantFinishCommitQueuePatchWithNoTasksAndVariants() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	s.NoError(db.ClearCollections(model.ProjectAliasCollection))
 
@@ -536,7 +532,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinishCommitQueuePatchWithNoTasksAndVari
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Alias:        evergreen.CommitQueueAlias,
 	})
