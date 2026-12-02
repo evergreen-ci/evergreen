@@ -82,17 +82,38 @@ func (j *githubWebhookRedeliveryJob) Run(ctx context.Context) {
 		return
 	}
 
+	var failed []prDelivery
 	for _, d := range failedPRDeliveries(deliveries, now.Add(-webhookRedeliveryMinAge)) {
-		if err := j.redeliverIfUntested(ctx, appAuth, d.GetID()); err != nil {
-			grip.Error(ctx, message.WrapError(err, message.Fields{
-				"message":     "redelivering failed GitHub webhook",
-				"delivery_id": d.GetID(),
-				"guid":        d.GetGUID(),
-				"job_id":      j.ID(),
-			}))
-			j.AddError(err)
+		pr, err := getDeliveryPR(ctx, appAuth, d.GetID())
+		if err != nil {
+			j.logRedeliveryError(ctx, err, d.GetID(), d.GetGUID())
+			continue
+		}
+		failed = append(failed, prDelivery{id: d.GetID(), guid: d.GetGUID(), action: d.GetAction(), pr: pr})
+	}
+	for _, d := range newestPerPRCommit(failed) {
+		if err := j.redeliverIfUntested(ctx, appAuth, d); err != nil {
+			j.logRedeliveryError(ctx, err, d.id, d.guid)
 		}
 	}
+}
+
+func (j *githubWebhookRedeliveryJob) logRedeliveryError(ctx context.Context, err error, deliveryID int64, guid string) {
+	grip.Error(ctx, message.WrapError(err, message.Fields{
+		"message":     "redelivering failed GitHub webhook",
+		"delivery_id": deliveryID,
+		"guid":        guid,
+		"job_id":      j.ID(),
+	}))
+	j.AddError(err)
+}
+
+// prDelivery is a failed pull request delivery and the PR from its payload.
+type prDelivery struct {
+	id     int64
+	guid   string
+	action string
+	pr     *github.PullRequest
 }
 
 // failedPRDeliveries returns the pull request deliveries that would have
@@ -126,60 +147,86 @@ func isSuccessfulDelivery(d *github.HookDelivery) bool {
 	return d.GetStatusCode() >= 200 && d.GetStatusCode() < 400
 }
 
-// redeliverIfUntested redelivers a failed pull request delivery if the PR is
-// still open at the same commit and Evergreen has no patch for it.
-func (j *githubWebhookRedeliveryJob) redeliverIfUntested(ctx context.Context, appAuth *githubapp.GithubAppAuth, deliveryID int64) error {
+// getDeliveryPR returns the pull request from a pull request delivery's
+// payload.
+func getDeliveryPR(ctx context.Context, appAuth *githubapp.GithubAppAuth, deliveryID int64) (*github.PullRequest, error) {
 	delivery, err := appAuth.GetHookDelivery(ctx, deliveryID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if delivery.Request == nil {
-		return errors.New("delivery has no request payload")
+		return nil, errors.New("delivery has no request payload")
 	}
 	payload, err := delivery.ParseRequestPayload()
 	if err != nil {
-		return errors.Wrap(err, "parsing delivery payload")
+		return nil, errors.Wrap(err, "parsing delivery payload")
 	}
 	event, ok := payload.(*github.PullRequestEvent)
 	if !ok {
-		return errors.Errorf("expected a pull request event but got %T", payload)
+		return nil, errors.Errorf("expected a pull request event but got %T", payload)
 	}
+	return event.GetPullRequest(), nil
+}
 
-	pr := event.GetPullRequest()
-	owner := pr.GetBase().GetRepo().GetOwner().GetLogin()
-	repo := pr.GetBase().GetRepo().GetName()
-	headSHA := pr.GetHead().GetSHA()
+// newestPerPRCommit keeps only the first delivery for each PR commit, which
+// is the newest since deliveries are listed newest first. Redelivering more
+// than one would create a patch for each.
+func newestPerPRCommit(deliveries []prDelivery) []prDelivery {
+	seen := map[string]bool{}
+	var newest []prDelivery
+	for _, d := range deliveries {
+		key := fmt.Sprintf("%s/%d/%s", d.pr.GetBase().GetRepo().GetFullName(), d.pr.GetNumber(), d.pr.GetHead().GetSHA())
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		newest = append(newest, d)
+	}
+	return newest
+}
 
-	latest, err := patch.FindLatestGithubPRPatch(ctx, owner, repo, pr.GetNumber())
+// isPRUnchanged returns whether the PR is still open with the same commit and
+// base branch as in the delivery. Redelivering a delivery for an older commit
+// or base branch would test code or a project that's no longer on the PR.
+func isPRUnchanged(deliveryPR, currentPR *github.PullRequest) bool {
+	return currentPR.GetState() == "open" &&
+		currentPR.GetHead().GetSHA() == deliveryPR.GetHead().GetSHA() &&
+		currentPR.GetBase().GetRef() == deliveryPR.GetBase().GetRef()
+}
+
+// redeliverIfUntested redelivers a failed pull request delivery if the PR
+// still needs a patch for it.
+func (j *githubWebhookRedeliveryJob) redeliverIfUntested(ctx context.Context, appAuth *githubapp.GithubAppAuth, d prDelivery) error {
+	owner := d.pr.GetBase().GetRepo().GetOwner().GetLogin()
+	repo := d.pr.GetBase().GetRepo().GetName()
+
+	latest, err := patch.FindLatestGithubPRPatch(ctx, owner, repo, d.pr.GetNumber())
 	if err != nil {
 		return errors.Wrap(err, "finding latest PR patch")
 	}
-	if latest != nil && latest.GithubPatchData.HeadHash == headSHA {
+	if latest != nil && latest.GithubPatchData.HeadHash == d.pr.GetHead().GetSHA() {
 		return nil
 	}
-
-	// Redelivering a delivery for an older commit would test code that's no
-	// longer on the PR.
-	current, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, pr.GetNumber())
+	current, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, d.pr.GetNumber())
 	if err != nil {
 		return errors.Wrap(err, "getting PR")
 	}
-	if current.GetState() != "open" || current.GetHead().GetSHA() != headSHA {
+	if !isPRUnchanged(d.pr, current) {
 		return nil
 	}
 
-	if err := appAuth.RedeliverHookDelivery(ctx, deliveryID); err != nil {
+	if err := appAuth.RedeliverHookDelivery(ctx, d.id); err != nil {
 		return err
 	}
 	grip.Info(ctx, message.Fields{
 		"message":     "redelivered failed GitHub PR webhook",
-		"delivery_id": deliveryID,
-		"guid":        delivery.GetGUID(),
-		"action":      delivery.GetAction(),
+		"delivery_id": d.id,
+		"guid":        d.guid,
+		"action":      d.action,
 		"owner":       owner,
 		"repo":        repo,
-		"pr_number":   pr.GetNumber(),
-		"head_sha":    headSHA,
+		"pr_number":   d.pr.GetNumber(),
+		"head_sha":    d.pr.GetHead().GetSHA(),
 		"job_id":      j.ID(),
 	})
 	return nil
