@@ -674,6 +674,23 @@ func TestRunGitHubOpNoFallback(t *testing.T) {
 	assert.Contains(t, err.Error(), "getting installation token with external GitHub app")
 }
 
+func TestAppAuthCallsWithoutAppAuthShouldNotFallBack(t *testing.T) {
+	ctx := t.Context()
+	const notConfigured = "GitHub app is not configured"
+
+	_, _, _, err := GetMergeQueueFrontEntry(ctx, nil, "owner", "repo", "main")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), notConfigured)
+
+	_, err = GetCommitEventWithAppAuth(ctx, nil, "owner", "repo", "uncached-sha")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), notConfigured)
+
+	_, err = GetGithubPullRequestWithAppAuth(ctx, nil, "owner", "repo", 1)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), notConfigured)
+}
+
 func TestBuildGithubHeadPRURL(t *testing.T) {
 	for tName, tCase := range map[string]struct {
 		org      string
