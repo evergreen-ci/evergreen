@@ -1,11 +1,9 @@
 # Contributing
-Pull requests to improve Evergreen are always welcome! To get started contributing, please follow these steps:
 
-1. Sign the [contributor's agreement](http://www.mongodb.com/contributor). This will allow us to review and accept
-   contributions.
-2. Evergreen uses [Jira](https://jira.mongodb.org/projects/EVG) to track work. If you're contributing a new change
-   that's not already tracked in an existing Jira ticket, file a ticket under the EVG project with a description of the
-   intended changes.
-3. Make the code changes and open a pull request. The pull request title should be prefixed with the Jira ticket number
-   and include a brief summary of the changes. An Evergreen developer will review the code changes and run automated
-   tests. If the change looks good, it will be merged.
+We only accept pull requests from MongoDB employees. From employees outside the Evergreen team, we only accept these kinds of PRs:
+
+1. Small bug fixes that meet the criteria in our [contribution policy](https://docs.devprod.prod.corp.mongodb.com/evergreen/Contributing#which-pull-requests-we-accept).
+2. Performance improvements with a well-defined scope, before and after metrics, and effectively no behavior change.
+3. Features and larger changes with a DEVPROD ticket that the Evergreen team triaged.
+
+For anything else, [file a ticket](https://docs.devprod.prod.corp.mongodb.com/evergreen/Contributing#filing-an-evergreen-ticket) instead of opening a PR. Every accepted PR must also meet the general requirements in the policy, like explaining why the change is needed and including tests, and follow [AGENTS.md](AGENTS.md) and the [pull request template](.github/pull_request_template.md). PRs that don't fit the policy will be closed with a link to it.
