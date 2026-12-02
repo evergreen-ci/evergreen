@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -172,9 +171,15 @@ func newSourceCache(ctx context.Context, comm client.Communicator, conf *interna
 		CloneDepth:        opts.cloneDepth,
 		RecurseSubmodules: opts.recurseSubmodules,
 	}
+	return sc.withCredentials(ctx, comm, request, "getting source cache credentials")
+}
+
+// withCredentials fetches the cache keys for request and returns the cache or
+// why it is off; credErrPrefix keeps module skip reasons worded like the project's.
+func (sc *sourceCache) withCredentials(ctx context.Context, comm client.Communicator, request apimodels.SourceCacheCredentialsRequest, credErrPrefix string) (*sourceCache, string) {
 	creds, err := comm.SourceCacheCredentials(ctx, sc.taskData, request)
 	if err != nil {
-		return nil, fmt.Sprintf("getting source cache credentials: %s", err)
+		return nil, fmt.Sprintf("%s: %s", credErrPrefix, err)
 	}
 	if creds == nil || len(creds.RestoreKeys) == 0 || creds.SaveKey.Key == "" {
 		return nil, "the app server granted no source cache keys"
@@ -203,7 +208,8 @@ func newModuleSourceCache(ctx context.Context, comm client.Communicator, conf *i
 	if moduleUsesGitHubParentPRCheckout(conf, modulePatch) {
 		return nil, "the module checks out a PR head"
 	}
-	if !isFullGitSHA(revision) || revision != strings.ToLower(revision) {
+	// Only a full lowercase SHA guarantees HEAD verification against the manifest revision.
+	if !gitRevisionRegexp.MatchString(revision) {
 		return nil, "the module resolved to a branch or HEAD rather than a commit SHA"
 	}
 
@@ -226,23 +232,7 @@ func newModuleSourceCache(ctx context.Context, comm client.Communicator, conf *i
 		CloneDepth:        opts.cloneDepth,
 		RecurseSubmodules: opts.recurseSubmodules,
 	}
-	creds, err := comm.SourceCacheCredentials(ctx, sc.taskData, request)
-	if err != nil {
-		return nil, fmt.Sprintf("getting module source cache credentials: %s", err)
-	}
-	if creds == nil || len(creds.RestoreKeys) == 0 || creds.SaveKey.Key == "" {
-		return nil, "the app server granted no source cache keys"
-	}
-	sc.restoreKeys = creds.RestoreKeys
-	sc.saveKey = creds.SaveKey
-	sc.claimRequest = request
-
-	provider, err := newCachedSourceCacheCredentials(comm, sc.taskData, request, creds)
-	if err != nil {
-		return nil, fmt.Sprintf("parsing source cache credentials: %s", err)
-	}
-	sc.creds = provider
-	return sc, ""
+	return sc.withCredentials(ctx, comm, request, "getting module source cache credentials")
 }
 
 func (sc *sourceCache) projectDir() string {

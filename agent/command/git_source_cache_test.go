@@ -178,7 +178,7 @@ func TestBuildPostRestoreCommand(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			joined := strings.Join(c.buildPostRestoreCommand(tc.conf, tc.opts, tc.revision, tc.runPRCheckout), "\n")
+			joined := strings.Join(c.buildPostRestoreCommand(tc.conf, c.Directory, tc.opts, tc.revision, tc.runPRCheckout), "\n")
 			for _, want := range tc.wantContains {
 				assert.Contains(t, joined, want)
 			}
@@ -191,7 +191,7 @@ func TestBuildPostRestoreCommand(t *testing.T) {
 
 func TestBuildPreSaveCommandScrubsHooksAndToken(t *testing.T) {
 	c := &gitFetchProject{Directory: "src"}
-	joined := strings.Join(c.buildPreSaveCommand(cloneOpts{owner: "some-org", repo: "some-repo", token: projectGitHubToken}), "\n")
+	joined := strings.Join(c.buildPreSaveCommand(c.Directory, cloneOpts{owner: "some-org", repo: "some-repo", token: projectGitHubToken}), "\n")
 	assert.Contains(t, joined, "rm -rf .git/hooks")
 	assert.Contains(t, joined, "git remote set-url origin https://github.com/some-org/some-repo.git")
 	assert.NotContains(t, joined, projectGitHubToken)
@@ -244,17 +244,17 @@ func TestPostRestoreCommandFailsOnWrongRevision(t *testing.T) {
 	opts := cloneOpts{owner: "some-org", repo: "some-repo"}
 
 	// The revision the task asked for isn't the one in the restored tree.
-	assert.Error(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, opts, conf.Task.Revision, false)))
+	assert.Error(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, c.Directory, opts, conf.Task.Revision, false)))
 
 	headBytes, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output()
 	require.NoError(t, err)
 	conf.Task.Revision = strings.TrimSpace(string(headBytes))
-	assert.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, opts, conf.Task.Revision, false)))
+	assert.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, c.Directory, opts, conf.Task.Revision, false)))
 
 	// The branch is part of the cache key, so a restored tree keeps the branch
 	// the producer left in it.
 	branchOpts := cloneOpts{owner: "some-org", repo: "some-repo", branch: "release-v1"}
-	require.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, branchOpts, conf.Task.Revision, false)))
+	require.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, c.Directory, branchOpts, conf.Task.Revision, false)))
 	branchBytes, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "--abbrev-ref", "HEAD").Output()
 	require.NoError(t, err)
 	assert.Equal(t, "main", strings.TrimSpace(string(branchBytes)))
@@ -308,7 +308,7 @@ func TestPostRestoreCommandFetchesTagsSavedAfterTheArchive(t *testing.T) {
 	taskLogger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
 	require.NoError(t, err)
 
-	require.NoError(t, c.runCommands(ctx, taskLogger, conf, c.buildPostRestoreCommand(conf, cloneOpts{owner: "some-org", repo: "some-repo"}, revision, false)))
+	require.NoError(t, c.runCommands(ctx, taskLogger, conf, c.buildPostRestoreCommand(conf, c.Directory, cloneOpts{owner: "some-org", repo: "some-repo"}, revision, false)))
 	require.NoError(t, c.runCommands(ctx, taskLogger, conf, c.buildRefreshTagsCommand(revision, false)))
 
 	describe, err := exec.CommandContext(ctx, "git", "-C", consumerDir, "describe", "--tags").Output()
@@ -391,7 +391,7 @@ func TestPRCheckoutBoundedFetchGitDescribe(t *testing.T) {
 			require.NoError(t, err)
 
 			opts := cloneOpts{owner: "some-org", repo: "some-repo", token: projectGitHubToken, cloneDepth: tc.fetchDepth}
-			require.NoError(t, c.runCommands(ctx, taskLogger, conf, c.buildPostRestoreCommand(conf, opts, baseRevision, true)))
+			require.NoError(t, c.runCommands(ctx, taskLogger, conf, c.buildPostRestoreCommand(conf, c.Directory, opts, baseRevision, true)))
 			require.NoError(t, c.refreshTagsOnRestoredSource(ctx, taskLogger, conf, apimodels.SourceCacheRestoreKey{Revision: baseRevision}))
 
 			recorder := tracetest.NewSpanRecorder()
@@ -646,7 +646,7 @@ func TestPreSaveCommandScrubsSubmoduleTokens(t *testing.T) {
 	workDir, parentConfig, moduleConfig := newRepoWithSubmoduleCredentials(t)
 
 	c := &gitFetchProject{Directory: "src"}
-	runScriptInWorkDir(t, workDir, c.buildPreSaveCommand(cloneOpts{owner: "some-org", repo: "some-repo", token: projectGitHubToken}))
+	runScriptInWorkDir(t, workDir, c.buildPreSaveCommand(c.Directory, cloneOpts{owner: "some-org", repo: "some-repo", token: projectGitHubToken}))
 
 	for _, config := range []string{parentConfig, moduleConfig} {
 		contents, err := os.ReadFile(config)
@@ -664,8 +664,8 @@ func TestPostSaveCommandRestoresSubmoduleTokens(t *testing.T) {
 
 	c := &gitFetchProject{Directory: "src"}
 	opts := cloneOpts{owner: "some-org", repo: "some-repo", token: projectGitHubToken}
-	runScriptInWorkDir(t, workDir, c.buildPreSaveCommand(opts))
-	runScriptInWorkDir(t, workDir, c.buildPostSaveCommand(opts))
+	runScriptInWorkDir(t, workDir, c.buildPreSaveCommand(c.Directory, opts))
+	runScriptInWorkDir(t, workDir, c.buildPostSaveCommand(c.Directory, opts))
 
 	for _, config := range []string{parentConfig, moduleConfig} {
 		contents, err := os.ReadFile(config)
@@ -891,7 +891,7 @@ func TestSaveSourceCacheClaimsTheSaveBeforeArchiving(t *testing.T) {
 		comm, conf, c, sc, logger := newSaveCache(t)
 		comm.SourceCacheClaimResponse = &apimodels.SourceCacheClaimResponse{Claimed: false}
 
-		produced, err := saveSourceCache(ctx, comm, logger, conf, sc, c.buildPreSaveCommand(opts), c.buildPostSaveCommand(opts), c.runCommands)
+		produced, err := saveSourceCache(ctx, comm, logger, conf, sc, c.buildPreSaveCommand(c.Directory, opts), c.buildPostSaveCommand(c.Directory, opts), c.runCommands)
 		require.ErrorIs(t, err, errSourceCacheClaimDenied)
 		assert.False(t, produced)
 		assert.Equal(t, 1, comm.SourceCacheClaimCount)
@@ -909,7 +909,7 @@ func TestSaveSourceCacheClaimsTheSaveBeforeArchiving(t *testing.T) {
 		comm, conf, c, sc, logger := newSaveCache(t)
 		comm.SourceCacheClaimErr = errors.New("claim service unavailable")
 
-		produced, err := saveSourceCache(ctx, comm, logger, conf, sc, c.buildPreSaveCommand(opts), c.buildPostSaveCommand(opts), c.runCommands)
+		produced, err := saveSourceCache(ctx, comm, logger, conf, sc, c.buildPreSaveCommand(c.Directory, opts), c.buildPostSaveCommand(c.Directory, opts), c.runCommands)
 		// The save fails without real AWS, but the claim error must not have become a skip or surfaced itself.
 		require.Error(t, err)
 		assert.False(t, produced)
@@ -1109,7 +1109,7 @@ func TestNewModuleSourceCacheRequestsTheModulePlan(t *testing.T) {
 func TestBuildModulePostRestoreCommand(t *testing.T) {
 	c := &gitFetchProject{Directory: "src"}
 	opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: "module1", token: projectGitHubToken}
-	joined := strings.Join(c.buildModulePostRestoreCommand(opts, "abc123"), "\n")
+	joined := strings.Join(c.buildPostRestoreCommand(nil, "module1", opts, "abc123", false), "\n")
 	assert.Contains(t, joined, "cd 'module1'")
 	assert.Contains(t, joined, `test "$(git rev-parse HEAD)" = "abc123"`)
 	assert.Contains(t, joined, "git remote set-url origin https://x-access-token:"+projectGitHubToken+"@github.com/module-org/module-repo.git")
@@ -1118,7 +1118,7 @@ func TestBuildModulePostRestoreCommand(t *testing.T) {
 func TestBuildModulePreSaveCommandScrubsHooksAndToken(t *testing.T) {
 	c := &gitFetchProject{Directory: "src"}
 	opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: "module1", token: projectGitHubToken}
-	joined := strings.Join(c.buildModulePreSaveCommand(opts), "\n")
+	joined := strings.Join(c.buildPreSaveCommand("module1", opts), "\n")
 	assert.Contains(t, joined, "cd 'module1'")
 	assert.Contains(t, joined, "rm -rf .git/hooks")
 	assert.Contains(t, joined, "git remote set-url origin https://github.com/module-org/module-repo.git")
@@ -1157,10 +1157,11 @@ func TestModulePostRestoreCommandFailsOnWrongRevision(t *testing.T) {
 	require.NoError(t, err)
 
 	opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: "module1"}
+	moduleDir := filepath.Join(workDir, "src", "module1")
 
-	assert.Error(t, c.runModuleScript(ctx, logger, conf, c.buildModulePostRestoreCommand(opts, "0123456789abcdef0123456789abcdef01234567")))
+	assert.Error(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(nil, moduleDir, opts, "0123456789abcdef0123456789abcdef01234567", false)))
 
 	headBytes, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output()
 	require.NoError(t, err)
-	assert.NoError(t, c.runModuleScript(ctx, logger, conf, c.buildModulePostRestoreCommand(opts, strings.TrimSpace(string(headBytes)))))
+	assert.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(nil, moduleDir, opts, strings.TrimSpace(string(headBytes)), false)))
 }
