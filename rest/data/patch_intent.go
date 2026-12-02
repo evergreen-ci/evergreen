@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/evergreen-ci/evergreen"
@@ -16,60 +17,40 @@ import (
 
 // AddPRPatchIntent inserts the intent and adds it to the queue if PR testing is enabled for the branch.
 func AddPRPatchIntent(ctx context.Context, intent patch.Intent, projectID string, queue amboy.Queue) error {
-	if err := intent.Insert(ctx); err != nil {
-		grip.Error(ctx, message.WrapError(err, message.Fields{
-			"message":   "couldn't insert patch intent",
-			"id":        intent.ID(),
-			"type":      intent.GetType(),
-			"requester": intent.RequesterIdentity(),
-		}))
-		return gimlet.ErrorResponse{
-			StatusCode: http.StatusInternalServerError,
-			Message:    "couldn't insert patch intent",
-		}
-	}
-
-	job := units.NewGitHubPatchIntentProcessor(evergreen.GetEnvironment(), mgobson.NewObjectId(), intent, projectID)
-	if err := queue.Put(contextForQueuedJob(ctx), job); err != nil {
-		grip.Error(ctx, message.WrapError(err, message.Fields{
-			"source":    "GitHub hook",
-			"message":   "GitHub pull request not queued for processing",
-			"intent_id": intent.ID(),
-		}))
-		// Remove the intent so a redelivery of the same webhook can save it
-		// again.
-		grip.Error(ctx, message.WrapError(patch.RemoveIntent(ctx, intent.ID()), message.Fields{
-			"source":    "GitHub hook",
-			"message":   "could not remove unqueued GitHub pull request intent",
-			"intent_id": intent.ID(),
-		}))
-
-		return gimlet.ErrorResponse{
-			StatusCode: http.StatusInternalServerError,
-			Message:    "enqueueing patch intent for processing",
-		}
-	}
-
-	grip.Info(ctx, message.Fields{
-		"message":     "GitHub pull request queued",
-		"intent_type": intent.GetType(),
-		"intent_id":   intent.ID(),
+	return addGitHubIntent(ctx, intent, projectID, queue, githubIntentMessages{
+		kind:          "pull request",
+		insertFailed:  "couldn't insert patch intent",
+		enqueueFailed: "enqueueing patch intent for processing",
 	})
-
-	return nil
 }
 
 func AddGithubMergeIntent(ctx context.Context, intent patch.Intent, projectID string, queue amboy.Queue) error {
+	return addGitHubIntent(ctx, intent, projectID, queue, githubIntentMessages{
+		kind:          "merge group",
+		insertFailed:  "couldn't insert GitHub merge group intent",
+		enqueueFailed: "enqueueing GitHub merge group for processing",
+	})
+}
+
+// githubIntentMessages are the log and error messages for saving one kind of
+// GitHub intent.
+type githubIntentMessages struct {
+	kind          string
+	insertFailed  string
+	enqueueFailed string
+}
+
+func addGitHubIntent(ctx context.Context, intent patch.Intent, projectID string, queue amboy.Queue, msgs githubIntentMessages) error {
 	if err := intent.Insert(ctx); err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
-			"message":   "couldn't insert GitHub merge group intent",
+			"message":   msgs.insertFailed,
 			"id":        intent.ID(),
 			"type":      intent.GetType(),
 			"requester": intent.RequesterIdentity(),
 		}))
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusInternalServerError,
-			Message:    "couldn't insert GitHub merge group intent",
+			Message:    msgs.insertFailed,
 		}
 	}
 
@@ -77,25 +58,26 @@ func AddGithubMergeIntent(ctx context.Context, intent patch.Intent, projectID st
 	if err := queue.Put(contextForQueuedJob(ctx), job); err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
 			"source":    "GitHub hook",
-			"message":   "GitHub merge group not queued for processing",
+			"message":   fmt.Sprintf("GitHub %s not queued for processing", msgs.kind),
 			"intent_id": intent.ID(),
 		}))
-		// Remove the intent so it doesn't stay unprocessed forever and block
-		// merge queue patch recovery for this merge group.
+		// Remove the intent so it doesn't stay unprocessed forever. Otherwise,
+		// a redelivery of the same webhook can't save it again and it blocks
+		// merge queue patch recovery for its merge group.
 		grip.Error(ctx, message.WrapError(patch.RemoveIntent(ctx, intent.ID()), message.Fields{
 			"source":    "GitHub hook",
-			"message":   "could not remove unqueued GitHub merge group intent",
+			"message":   fmt.Sprintf("could not remove unqueued GitHub %s intent", msgs.kind),
 			"intent_id": intent.ID(),
 		}))
 
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusInternalServerError,
-			Message:    "enqueueing GitHub merge group for processing",
+			Message:    msgs.enqueueFailed,
 		}
 	}
 
 	grip.Info(ctx, message.Fields{
-		"message":     "GitHub merge group queued",
+		"message":     fmt.Sprintf("GitHub %s queued", msgs.kind),
 		"intent_type": intent.GetType(),
 		"intent_id":   intent.ID(),
 	})

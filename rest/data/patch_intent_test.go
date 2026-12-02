@@ -54,9 +54,9 @@ func TestAddGithubMergeIntentRemovesIntentWhenEnqueueFails(t *testing.T) {
 }
 
 func TestAddPRPatchIntentRemovesIntentWhenEnqueueFails(t *testing.T) {
-	require.NoError(t, db.ClearCollections(patch.IntentCollection, patch.Collection))
+	require.NoError(t, db.Clear(patch.IntentCollection))
 	t.Cleanup(func() {
-		assert.NoError(t, db.ClearCollections(patch.IntentCollection, patch.Collection))
+		assert.NoError(t, db.Clear(patch.IntentCollection))
 	})
 
 	intent, err := patch.NewGithubIntent(t.Context(), "delivery_id", "", "", "", "", testutil.NewGithubPR(1, "evergreen-ci/evergreen", "base_hash", "octocat/evergreen", "head_hash", "octocat", "title"))
