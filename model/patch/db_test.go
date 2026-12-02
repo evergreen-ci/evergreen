@@ -1063,3 +1063,53 @@ func TestFindDuplicateMergeQueuePatchID(t *testing.T) {
 		})
 	}
 }
+
+func TestGetMergeQueueStats(t *testing.T) {
+	require.NoError(t, db.ClearCollections(Collection))
+	t.Cleanup(func() { require.NoError(t, db.ClearCollections(Collection)) })
+
+	end := time.Now().Round(time.Millisecond)
+	start := end.Add(-24 * time.Hour)
+	newMergeQueuePatch := func(status string, modify func(p *Patch)) Patch {
+		p := Patch{
+			Id:         bson.NewObjectId(),
+			Project:    "my-project",
+			Alias:      evergreen.CommitQueueAlias,
+			Status:     status,
+			CreateTime: end.Add(-time.Hour),
+		}
+		if modify != nil {
+			modify(&p)
+		}
+		return p
+	}
+	invalidatedByUpstream := func(p *Patch) { p.GithubMergeData.InvalidatedByUpstream = true }
+
+	for _, p := range []Patch{
+		newMergeQueuePatch(evergreen.VersionSucceeded, nil),
+		newMergeQueuePatch(evergreen.VersionSucceeded, nil),
+		newMergeQueuePatch(evergreen.VersionFailed, nil),
+		newMergeQueuePatch(evergreen.VersionFailed, invalidatedByUpstream),
+		newMergeQueuePatch(evergreen.VersionStarted, nil),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.Project = "other-project" }),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.Alias = evergreen.GithubPRAlias }),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = start.Add(-time.Minute) }),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = end }),
+	} {
+		require.NoError(t, db.Insert(t.Context(), Collection, p))
+	}
+
+	t.Run("CountsFinishedMergeQueuePatchesInWindow", func(t *testing.T) {
+		stats, err := GetMergeQueueStats(t.Context(), "my-project", start, end)
+		require.NoError(t, err)
+		require.NotNil(t, stats)
+		assert.Equal(t, MergeQueueStats{Succeeded: 2, Failed: 1, InvalidatedByUpstream: 1}, *stats)
+	})
+
+	t.Run("NoPatchesReturnsZeroCounts", func(t *testing.T) {
+		stats, err := GetMergeQueueStats(t.Context(), "nonexistent", start, end)
+		require.NoError(t, err)
+		require.NotNil(t, stats)
+		assert.Zero(t, *stats)
+	})
+}
