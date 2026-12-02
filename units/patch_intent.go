@@ -397,6 +397,10 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		return errors.Wrap(err, BuildTasksAndVariantsError)
 	}
 
+	if patchDoc.IsGithubPRPatch() {
+		j.setRequiredStatusContexts(ctx, patchDoc)
+	}
+
 	ignoredVariants := j.filterOutIgnoredVariants(ctx, patchDoc, patchedProject)
 	// If all variants were filtered out, send success messages and don't create the patch.
 	if len(patchDoc.VariantsTasks) == 0 && len(ignoredVariants) > 0 {
@@ -415,10 +419,6 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 	// created its patch while this one was talking to GitHub.
 	if patchDoc.IsMergeQueuePatch() && j.hasDuplicateMergeQueuePatch(ctx, patchDoc, pref.Id) {
 		return nil
-	}
-
-	if patchDoc.IsGithubPRPatch() {
-		j.setRequiredStatusContexts(ctx, patchDoc)
 	}
 
 	// set the patch number based on patch author
@@ -563,21 +563,17 @@ func (j *patchIntentProcessor) createGitHubSubscriptions(ctx context.Context, p 
 	patchSub := event.NewExpiringPatchOutcomeSubscription(j.PatchID.Hex(), ghSub)
 	catcher.Wrap(patchSub.Upsert(ctx), "inserting patch subscription for GitHub PR")
 	buildSub := event.NewExpiringBuildOutcomeSubscriptionByVersion(j.PatchID.Hex(), ghSub)
-	hasBuildStatuses := true
-	if requiredContexts := p.GithubPatchData.RequiredStatusContexts; len(requiredContexts) > 0 {
-		var variants []string
-		for _, statusContext := range requiredContexts {
-			if variant, ok := strings.CutPrefix(statusContext, thirdparty.GithubStatusDefaultContext+"/"); ok {
-				variants = append(variants, regexp.QuoteMeta(variant))
+	if variants, filtered := p.GithubPatchData.RequiredVariants(); !filtered || len(variants) > 0 {
+		if filtered {
+			quoted := make([]string, 0, len(variants))
+			for _, variant := range variants {
+				quoted = append(quoted, regexp.QuoteMeta(variant))
 			}
+			buildSub.RegexSelectors = []event.Selector{{
+				Type: event.SelectorBuildVariant,
+				Data: fmt.Sprintf("^(%s)$", strings.Join(quoted, "|")),
+			}}
 		}
-		hasBuildStatuses = len(variants) > 0
-		buildSub.RegexSelectors = []event.Selector{{
-			Type: event.SelectorBuildVariant,
-			Data: fmt.Sprintf("^(%s)$", strings.Join(variants, "|")),
-		}}
-	}
-	if hasBuildStatuses {
 		catcher.Wrap(buildSub.Upsert(ctx), "inserting build subscription for GitHub PR")
 	}
 	if p.IsParent() {
@@ -1837,7 +1833,10 @@ func (j *patchIntentProcessor) sendGitHubSuccessMessageForIgnoredVariants(ctx co
 // Evergreen rules configured for the given project.
 func (j *patchIntentProcessor) sendGitHubSuccessMessages(ctx context.Context, patchDoc *patch.Patch, projectRef *model.ProjectRef) {
 	owner, repo, branch := j.gitHubStatusRuleTarget(patchDoc, projectRef)
-	rules, _ := j.getEvergreenRulesForStatuses(ctx, owner, repo, branch)
+	rules := patchDoc.GithubPatchData.RequiredStatusContexts
+	if len(rules) == 0 {
+		rules, _ = j.getEvergreenRulesForStatuses(ctx, owner, repo, branch)
+	}
 	for _, rule := range rules {
 		var update amboy.Job
 		if j.IntentType == patch.GithubIntentType {
