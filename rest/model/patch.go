@@ -660,3 +660,20 @@ func (g *APIGithubMergeGroup) ToService() thirdparty.GithubMergeGroup {
 	res.InvalidatedByUpstream = g.InvalidatedByUpstream
 	return res
 }
+
+// APIMergeQueueStats counts a project's finished merge queue patches by outcome.
+type APIMergeQueueStats struct {
+	// Number of merge queue patches that succeeded.
+	Succeeded int `json:"succeeded"`
+	// Number of merge queue patches that failed on their own.
+	Failed int `json:"failed"`
+	// Number of merge queue patches that failed because an item ahead of them in the queue failed.
+	InvalidatedByUpstream int `json:"invalidated_by_upstream"`
+}
+
+// BuildFromService converts service-layer merge queue stats to an APIMergeQueueStats.
+func (s *APIMergeQueueStats) BuildFromService(stats patch.MergeQueueStats) {
+	s.Succeeded = stats.Succeeded
+	s.Failed = stats.Failed
+	s.InvalidatedByUpstream = stats.InvalidatedByUpstream
+}
