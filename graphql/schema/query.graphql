@@ -35,6 +35,11 @@ type Query {
   
   # patch
   patch(patchId: String! @requireProjectAccess(permission: TASKS, access: VIEW)): Patch!
+  mergeQueueStats(
+    projectIdentifier: String! @requireProjectAccess(permission: TASKS, access: VIEW)
+    startTime: Time
+    endTime: Time
+  ): MergeQueueStats!
 
   # project
   githubProjectConflicts(projectId: String! @requireProjectAccess(permission: SETTINGS, access: VIEW)): GithubProjectConflicts!
