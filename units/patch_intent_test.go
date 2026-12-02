@@ -458,6 +458,36 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
 	s.Equal("patch has no build variants or tasks", err.Error())
 }
 
+func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
+	resp, err := http.Get(s.diffURL)
+	s.Require().NoError(err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	s.Require().NoError(err)
+
+	// Resolving a branch or tag base needs GitHub App credentials, so use a
+	// full SHA as the base to keep the test hermetic.
+	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
+		User:         s.user,
+		Project:      s.project,
+		BaseGitHash:  s.hash,
+		PatchContent: string(body),
+		Description:  s.desc,
+	})
+	s.NoError(err)
+	s.Require().NotNil(intent)
+	s.NoError(intent.Insert(s.ctx))
+
+	j := NewPatchIntentProcessor(s.env, mgobson.NewObjectId(), intent).(*patchIntentProcessor)
+	patchDoc := intent.NewPatch()
+	s.Require().Equal(s.hash, patchDoc.Patches[0].Githash)
+	s.NoError(j.buildCliPatchDoc(s.ctx, patchDoc))
+
+	s.Equal(s.hash, patchDoc.Githash)
+	s.Require().NotEmpty(patchDoc.Patches)
+	s.Equal(s.hash, patchDoc.Patches[0].Githash)
+}
+
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
 	resp, err := http.Get(s.diffURL)
 	s.Require().NoError(err)
@@ -1937,7 +1967,7 @@ tasks:
 	s.NoError(err)
 
 	s.Empty(p.Triggers.ChildPatches)
-	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}))
+	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, ""))
 
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
 	s.NoError(err)
@@ -2022,7 +2052,7 @@ tasks:
 	s.Require().Len(projectRef.PatchTriggerAliases, 1)
 	projectRef.PatchTriggerAliases[0].DownstreamRevision = "abc"
 
-	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}))
+	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, ""))
 
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
 	s.NoError(err)
@@ -2253,7 +2283,7 @@ tasks:
 	s.NoError(err)
 
 	s.Empty(p.Triggers.ChildPatches)
-	s.Error(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}), "should error if no tasks/variants match")
+	s.Error(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, ""), "should error if no tasks/variants match")
 	s.Len(p.Triggers.ChildPatches, 1)
 
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
@@ -2322,7 +2352,7 @@ tasks:
 
 	s.Empty(p.Triggers.ChildPatches)
 
-	err = processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"})
+	err = processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, "")
 	s.Error(err, "should error when user doesn't have adequate permissions")
 	s.Contains(err.Error(), "not authorized to submit patches on child project")
 
@@ -2331,6 +2361,40 @@ tasks:
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
 	s.NoError(err)
 	s.Empty(dbPatch.Triggers.ChildPatches)
+}
+
+func TestSetGitHubPatchingError(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		err      error
+		expected string
+	}{
+		"IncludeFetchGitHubServerErrorShouldSetGitHubInternalError": {
+			err:      errors.Wrapf(thirdparty.APIRequestError{StatusCode: http.StatusBadGateway, Message: "Server Error"}, "%s: retrieving file for include 'foo.yml'", model.LoadProjectError),
+			expected: GitHubInternalError,
+		},
+		"LoadProjectErrorShouldSetInvalidConfig": {
+			err:      errors.Wrap(errors.New("yaml: line 3: mapping values are not allowed"), model.LoadProjectError),
+			expected: InvalidConfig,
+		},
+		"TranslateProjectConfigErrorShouldSetInvalidConfig": {
+			err:      errors.Wrap(errors.New("unknown field"), model.TranslateProjectConfigError),
+			expected: InvalidConfig,
+		},
+		"EmptyConfigErrorShouldSetEmptyConfig": {
+			err:      errors.New(model.EmptyConfigurationError),
+			expected: EmptyConfig,
+		},
+		"UnrecognizedErrorShouldNotSetGitHubError": {
+			err:      errors.New("something else"),
+			expected: "",
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			j := &patchIntentProcessor{}
+			assert.Equal(t, tCase.err, j.setGitHubPatchingError(tCase.err))
+			assert.Equal(t, tCase.expected, j.gitHubError)
+		})
+	}
 }
 
 func TestMakeMergeQueueDescription(t *testing.T) {
@@ -3527,5 +3591,40 @@ func TestResolveGitHubPRAuthor(t *testing.T) {
 		resolvedUser, err := resolveGitHubPRAuthor(t.Context(), 12345)
 		assert.NoError(t, err)
 		assert.Equal(t, "github-user", resolvedUser.GetLogin())
+	})
+}
+
+func TestResolveCliPatchBaseRevision(t *testing.T) {
+	env := &mock.Environment{}
+	require.NoError(t, env.Configure(t.Context()))
+	testutil.ConfigureIntegrationTest(t, env.Settings())
+
+	const tagCommit = "da7cb3cbbce495e7bb66602d2c4cd79ae64ce668"
+	projectRef := &model.ProjectRef{Id: "evergreen", Owner: "evergreen-ci", Repo: "evergreen"}
+
+	t.Run("TagShouldResolveToCommit", func(t *testing.T) {
+		sha, err := resolveCliPatchBaseRevision(t.Context(), projectRef, "v1")
+		require.NoError(t, err)
+		assert.Equal(t, tagCommit, sha)
+	})
+	t.Run("ShortSHAShouldFallBackToGitHubAPI", func(t *testing.T) {
+		sha, err := resolveCliPatchBaseRevision(t.Context(), projectRef, tagCommit[:7])
+		require.NoError(t, err)
+		assert.Equal(t, tagCommit, sha)
+	})
+	t.Run("BranchShouldTakePrecedenceOverTagLikeGitHubAPI", func(t *testing.T) {
+		// commit-queue-sandbox has both a branch and a tag named demo that
+		// point to different commits.
+		sandboxRef := &model.ProjectRef{Id: "commit-queue-sandbox", Owner: "evergreen-ci", Repo: "commit-queue-sandbox"}
+		sha, err := resolveCliPatchBaseRevision(t.Context(), sandboxRef, "demo")
+		require.NoError(t, err)
+
+		commit, err := thirdparty.GetCommitEvent(t.Context(), sandboxRef.Owner, sandboxRef.Repo, "demo")
+		require.NoError(t, err)
+		assert.Equal(t, commit.GetSHA(), sha)
+	})
+	t.Run("NonexistentRefShouldError", func(t *testing.T) {
+		_, err := resolveCliPatchBaseRevision(t.Context(), projectRef, "nonexistent-ref")
+		assert.Error(t, err)
 	})
 }

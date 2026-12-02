@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestConfigModelHasMatchingFieldNames(t *testing.T) {
 
 	exclude := []string{"Id", "CredentialsNew", "Database", "KeysNew", "ExpansionsNew", "PluginsNew"}
 	for k, v := range matched {
-		if !utility.StringSliceContains(exclude, k) {
+		if !slices.Contains(exclude, k) {
 			assert.False(v, "config field '%s' is missing from APIAdminSettings", k)
 		}
 	}
@@ -225,6 +226,8 @@ func TestModelConversion(t *testing.T) {
 	assert.Equal(testSettings.Tracer.CollectorInternalEndpoint, *apiSettings.Tracer.CollectorInternalEndpoint)
 	assert.Equal(testSettings.Tracer.TraceURLTemplate, utility.FromStringPtr(apiSettings.Tracer.TraceURLTemplate))
 	assert.Equal(testSettings.GitHubCheckRun.CheckRunLimit, *apiSettings.GitHubCheckRun.CheckRunLimit)
+	assert.Equal(testSettings.GitHubRecoveryApp.AppID, utility.FromInt64Ptr(apiSettings.GitHubRecoveryApp.AppID))
+	assert.Equal(testSettings.GitHubRecoveryApp.PrivateKey, utility.FromStringPtr(apiSettings.GitHubRecoveryApp.PrivateKey))
 	assert.Equal(testSettings.Sage.BaseURL, utility.FromStringPtr(apiSettings.Sage.BaseURL))
 
 	// test converting from the API model back to a DB model
@@ -335,6 +338,7 @@ func TestModelConversion(t *testing.T) {
 	assert.EqualValues(testSettings.Tracer.CollectorInternalEndpoint, dbSettings.Tracer.CollectorInternalEndpoint)
 	assert.EqualValues(testSettings.Tracer.TraceURLTemplate, dbSettings.Tracer.TraceURLTemplate)
 	assert.EqualValues(testSettings.GitHubCheckRun.CheckRunLimit, dbSettings.GitHubCheckRun.CheckRunLimit)
+	assert.Equal(testSettings.GitHubRecoveryApp, dbSettings.GitHubRecoveryApp)
 	assert.EqualValues(testSettings.Sage.BaseURL, dbSettings.Sage.BaseURL)
 }
 
@@ -414,6 +418,8 @@ func TestAPIBucketsConfigServiceRoundTrip(t *testing.T) {
 		LogBucketLongRetention:          bucket("long"),
 		LogBucketFailedTasks:            bucket("failed"),
 		TestResultsBucket:               bucket("tr"),
+		SourceCacheBucket:               bucket("src-cache"),
+		GitHubFileCacheBucket:           bucket("gh-file-cache"),
 		LongRetentionProjects:           []string{"p1", "p2"},
 		SourceCacheOptOutProjects:       []string{"p1", "p2"},
 		RetryFailedLogMoveLookbackDays:  14,

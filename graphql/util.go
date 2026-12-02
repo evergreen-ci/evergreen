@@ -139,8 +139,8 @@ func findAllTasksByIds(ctx context.Context, taskIDs ...string) ([]task.Task, err
 	return tasks, nil
 }
 
+// TODO: Deprecate this function in favor of setTasksScheduled. Depends on DEVPROD-44506.
 func setManyTasksScheduled(ctx context.Context, url string, isActive bool, taskIDs ...string) ([]*restModel.APITask, error) {
-	usr := mustHaveUser(ctx)
 	tasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
 		return nil, err
@@ -150,17 +150,26 @@ func setManyTasksScheduled(ctx context.Context, url string, isActive bool, taskI
 			return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually scheduled.")
 		}
 	}
-	if err = model.SetActiveState(ctx, usr.Username(), isActive, tasks...); err != nil {
+	return setTasksScheduled(ctx, url, isActive, tasks)
+}
+
+func setTasksScheduled(ctx context.Context, url string, isActive bool, tasks []task.Task) ([]*restModel.APITask, error) {
+	usr := mustHaveUser(ctx)
+	if err := model.SetActiveState(ctx, usr.Username(), isActive, tasks...); err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
 
 	// Get the modified tasks back out of the db
-	tasks, err = findAllTasksByIds(ctx, taskIDs...)
+	taskIDs := make([]string, 0, len(tasks))
+	for _, t := range tasks {
+		taskIDs = append(taskIDs, t.Id)
+	}
+	updatedTasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
 		return nil, err
 	}
 	apiTasks := []*restModel.APITask{}
-	for _, t := range tasks {
+	for _, t := range updatedTasks {
 		apiTask := restModel.APITask{}
 		err = apiTask.BuildFromService(ctx, &t, &restModel.APITaskArgs{
 			LogURL: url,
@@ -379,7 +388,7 @@ func canRestartTask(ctx context.Context, t *task.Task) bool {
 	// It is possible to restart blocked display tasks. Later tasks in a display task could be blocked on
 	// earlier tasks in the display task, in which case restarting the entire display task may unblock them.
 	return (t.GetDisplayStatus() == evergreen.TaskStatusBlocked && t.DisplayOnly) ||
-		!utility.StringSliceContains(evergreen.TaskUncompletedStatuses, t.Status)
+		!slices.Contains(evergreen.TaskUncompletedStatuses, t.Status)
 }
 
 func canScheduleTask(ctx context.Context, t *task.Task) bool {
@@ -396,7 +405,7 @@ func canScheduleTask(ctx context.Context, t *task.Task) bool {
 func removeGeneralSubscriptions(usr *user.DBUser, subscriptions []event.Subscription) []string {
 	filteredSubscriptions := make([]string, 0, len(subscriptions))
 	for _, subscription := range subscriptions {
-		if !utility.StringSliceContains(usr.GeneralSubscriptionIDs(), subscription.ID) {
+		if !slices.Contains(usr.GeneralSubscriptionIDs(), subscription.ID) {
 			filteredSubscriptions = append(filteredSubscriptions, subscription.ID)
 		}
 	}
@@ -699,7 +708,7 @@ func groupProjects(ctx context.Context, projects []model.ProjectRef, onlyDefault
 // It returns an empty array if all is included as one of the entries
 func getValidTaskStatusesFilter(statuses []string) []string {
 	filteredStatuses := []string{}
-	if utility.StringSliceContains(statuses, evergreen.TaskAll) {
+	if slices.Contains(statuses, evergreen.TaskAll) {
 		return filteredStatuses
 	}
 	filteredStatuses = utility.StringSliceIntersection(evergreen.TaskStatuses, statuses)
@@ -1040,15 +1049,6 @@ func userHasVolumePermission(ctx context.Context, u *user.DBUser, volumeId strin
 	return u.Username() == createdBy || u.HasPermission(ctx, opts)
 }
 
-func userHasSuperuserProjectPermission(ctx context.Context, u *user.DBUser) bool {
-	return u.HasPermission(ctx, gimlet.PermissionOpts{
-		Resource:      evergreen.SuperUserPermissionsID,
-		ResourceType:  evergreen.SuperUserResourceType,
-		Permission:    evergreen.PermissionProjectCreate,
-		RequiredLevel: evergreen.ProjectCreate.Value,
-	})
-}
-
 // canViewUserSubscriptions returns whether the requesting user is allowed to
 // view the personal subscriptions belonging to ownerUserID. A user may view
 // their own subscriptions, and superusers may view anyone's.
@@ -1329,7 +1329,7 @@ func getProjectPermissionLevel(projectPermission ProjectPermission, access Acces
 func isPatchAuthorForTask(ctx context.Context, obj *restModel.APITask) (bool, error) {
 	authUser := gimlet.GetUser(ctx)
 	patchID := utility.FromStringPtr(obj.Version)
-	if utility.StringSliceContains(evergreen.PatchRequesters, utility.FromStringPtr(obj.Requester)) {
+	if slices.Contains(evergreen.PatchRequesters, utility.FromStringPtr(obj.Requester)) {
 		p, err := loaders.GetPatch(ctx, patchID)
 		if err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("finding patch '%s': %s", patchID, err.Error()), err)
@@ -1459,13 +1459,27 @@ func buildOptionsFromParentArgs(ctx context.Context, fc *graphql.FieldContext) (
 
 	// Get the parent object to determine if this is a project or user query.
 	// The parent.Parent should be a Project or User resolver.
-	if fc.Parent.Parent != nil {
-		switch grandparent := fc.Parent.Parent.Result.(type) {
-		case *restModel.APIProjectRef:
-			opts.Project = grandparent.Id
-		case *user.DBUser:
-			opts.Author = utility.ToStringPtr(grandparent.Id)
+	if fc.Parent.Parent == nil {
+		// Fail closed: proceeding without either parent would return
+		// unfiltered patches.
+		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "patches field queried without a project or user parent")
+	}
+	switch grandparent := fc.Parent.Parent.Result.(type) {
+	case *restModel.APIProjectRef:
+		opts.Project = grandparent.Id
+	case *user.DBUser:
+		opts.Author = utility.ToStringPtr(grandparent.Id)
+		// User patches are not gated by @requireProjectAccess like project
+		// queries, so restrict them to the caller's permitted projects.
+		permittedProjects, err := data.PermittedProjectsForUserPatches(ctx, mustHaveUser(ctx), grandparent.Id)
+		if err != nil {
+			return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, fmt.Sprintf("resolving caller's permitted projects: %s", err.Error()))
 		}
+		opts.PermittedProjects = permittedProjects
+	default:
+		// Fail closed: only project and user parents are supported, and
+		// proceeding without either would return unfiltered patches.
+		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "patches field queried without a project or user parent")
 	}
 
 	return opts, nil
@@ -1810,4 +1824,27 @@ func requiresDBRead(ctx context.Context, availableFields []string) bool {
 		}
 	}
 	return false
+}
+
+// getTasksByVersionOptions converts task filter options into the query options for fetching a version's tasks.
+func getTasksByVersionOptions(ctx context.Context, v *model.Version, f TaskFilterOptions) (task.GetTasksByVersionOptions, error) {
+	opts := task.GetTasksByVersionOptions{
+		Statuses:       getValidTaskStatusesFilter(f.Statuses),
+		BaseStatuses:   getValidTaskStatusesFilter(f.BaseStatuses),
+		Variants:       []string{utility.FromStringPtr(f.Variant)},
+		TaskNames:      []string{utility.FromStringPtr(f.TaskName)},
+		TaskTags:       f.TaskTags,
+		VariantTags:    f.VariantTags,
+		ExcludeTaskIDs: f.ExcludeTaskIds,
+		// If the version is mainline, include never-activated tasks regardless of the user's preference.
+		IncludeNeverActivatedTasks: utility.FromBoolPtr(f.IncludeNeverActivatedTasks) || !evergreen.IsPatchRequester(v.Requester),
+	}
+	baseVersion, err := v.FindBaseVersion(ctx, false)
+	if err != nil {
+		return task.GetTasksByVersionOptions{}, InternalServerError.Send(ctx, fmt.Sprintf("finding base version for version '%s': %s", v.Id, err.Error()))
+	}
+	if baseVersion != nil {
+		opts.BaseVersionID = baseVersion.Id
+	}
+	return opts, nil
 }

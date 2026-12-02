@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -960,7 +961,7 @@ func handleReprovisioning(ctx context.Context, env evergreen.Environment, h *hos
 	if h.NeedsReprovision == host.ReprovisionNone {
 		return apimodels.NextTaskResponse{}, nil
 	}
-	if !utility.StringSliceContains([]string{evergreen.HostProvisioning, evergreen.HostRunning}, h.Status) {
+	if !slices.Contains([]string{evergreen.HostProvisioning, evergreen.HostRunning}, h.Status) {
 		return apimodels.NextTaskResponse{}, nil
 	}
 

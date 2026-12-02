@@ -4,12 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
-	"github.com/evergreen-ci/evergreen/cloud"
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
@@ -70,9 +67,35 @@ func CreateProject(ctx context.Context, env evergreen.Environment, projectRef *m
 	if err := ValidateProjectName(ctx, projectRef.Id); err != nil {
 		return false, err
 	}
-	if err := validateProjectIDPrefix(projectRef.Id); err != nil {
-		return false, err
+	// Add authorizes the repo matching the project's owner/repo, but a supplied repo ref
+	// can point at a different owner/repo, so require repo-admin permission on the ref itself.
+	if projectRef.RepoRefId != "" {
+		repoRef, err := model.FindOneRepoRef(ctx, projectRef.RepoRefId)
+		if err != nil {
+			return false, gimlet.ErrorResponse{
+				StatusCode: http.StatusInternalServerError,
+				Message:    errors.Wrapf(err, "finding repo ref '%s'", projectRef.RepoRefId).Error(),
+			}
+		}
+		if repoRef == nil {
+			return false, gimlet.ErrorResponse{
+				StatusCode: http.StatusNotFound,
+				Message:    fmt.Sprintf("repo ref '%s' not found", projectRef.RepoRefId),
+			}
+		}
+		if !u.HasPermission(ctx, gimlet.PermissionOpts{
+			Resource:      repoRef.Id,
+			ResourceType:  evergreen.ProjectResourceType,
+			Permission:    evergreen.PermissionProjectSettings,
+			RequiredLevel: evergreen.ProjectSettingsEdit.Value,
+		}) {
+			return false, gimlet.ErrorResponse{
+				StatusCode: http.StatusForbidden,
+				Message:    fmt.Sprintf("user '%s' is not an admin of repo '%s/%s'", u.Username(), repoRef.Owner, repoRef.Repo),
+			}
+		}
 	}
+
 	// Always warn because created projects are never enabled.
 	warningCatcher := grip.NewBasicCatcher()
 	statusCode, err := model.ValidateEnabledProjectsLimit(ctx, env.Settings(), nil, projectRef)
@@ -87,6 +110,13 @@ func CreateProject(ctx context.Context, env evergreen.Environment, projectRef *m
 	}
 
 	if err = projectRef.Add(ctx, u); err != nil {
+		// Add authorizes the repo attachment itself; surface that denial as a 403.
+		if errors.Is(err, model.ErrRepoRefUnauthorized) {
+			return false, gimlet.ErrorResponse{
+				StatusCode: http.StatusForbidden,
+				Message:    fmt.Sprintf("user '%s' is not an admin of repo '%s/%s'", u.Username(), projectRef.Owner, projectRef.Repo),
+			}
+		}
 		return false, gimlet.ErrorResponse{
 			StatusCode: http.StatusInternalServerError,
 			Message:    errors.Wrapf(err, "inserting project '%s'", projectRef.Identifier).Error(),
@@ -102,15 +132,6 @@ func CreateProject(ctx context.Context, env evergreen.Environment, projectRef *m
 	}))
 	return true, warningCatcher.Resolve()
 }
-
-// projectIDRegexp includes all the allowed characters in a project
-// ID/identifier (i.e. those that do not require percent encoding for URLs).
-// These are listed in RFC-3986:
-// https://www.rfc-editor.org/rfc/rfc3986#section-2.3
-// Note that this also includes parentheses and spaces, which may actually
-// require percent encoding, for backward compatibility because some projects
-// have already chosen to use those characters in their project ID/identifier.
-var projectIDRegexp = regexp.MustCompile(`^[0-9a-zA-Z-._~\(\) ]*$`)
 
 // ValidateProjectName checks that a project ID / identifier is not already in use
 // and has only valid characters.
@@ -130,28 +151,20 @@ func ValidateProjectName(ctx context.Context, name string) error {
 		return errors.Wrapf(err, "Database error verifying project '%s' doesn't already exist", name)
 	}
 
-	if !projectIDRegexp.MatchString(name) {
+	if !model.ValidProjectIdentifier(name) {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
 			Message:    fmt.Sprintf("project name '%s' contains invalid characters", name),
 		}
 	}
 
-	return nil
-}
-
-// validateProjectIDPrefix checks that a project ID does not start with a prefix
-// reserved for AssumeRole external IDs.
-func validateProjectIDPrefix(id string) error {
-	lowerID := strings.ToLower(id)
-	for _, prefix := range cloud.ReservedProjectIDPrefixes {
-		if strings.HasPrefix(lowerID, prefix) {
-			return gimlet.ErrorResponse{
-				StatusCode: http.StatusBadRequest,
-				Message:    fmt.Sprintf("project ID '%s' cannot start with reserved prefix '%s'", id, prefix),
-			}
+	if err := model.ValidateReservedProjectIDPrefix(name); err != nil {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusBadRequest,
+			Message:    err.Error(),
 		}
 	}
+
 	return nil
 }
 

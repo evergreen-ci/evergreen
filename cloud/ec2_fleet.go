@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -89,7 +90,7 @@ func (c *instanceTypeSubnetCache) subnetsWithInstanceType(ctx context.Context, s
 	// Filter subnets to those that are in AZs that support the instance type.
 	subnets := make([]evergreen.Subnet, 0, len(candidateSubnets))
 	for _, subnet := range candidateSubnets {
-		if utility.StringSliceContains(supportingAZs, subnet.AZ) {
+		if slices.Contains(supportingAZs, subnet.AZ) {
 			subnets = append(subnets, subnet)
 		}
 	}
@@ -719,7 +720,7 @@ func (m *ec2FleetManager) spawnFleetHost(ctx context.Context, h *host.Host, ec2S
 
 	settings, err := evergreen.GetConfig(ctx)
 	if err != nil {
-		return errors.Wrap(err, "getting admin settings")
+		return fmt.Errorf("getting admin settings: %w", err)
 	}
 	useElasticIP := shouldAssignPublicIPv4Address(h, ec2Settings) && canUseElasticIP(settings, ec2Settings, m.account, h)
 	if useElasticIP && h.IPAllocationID == "" {

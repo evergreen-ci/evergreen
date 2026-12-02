@@ -602,9 +602,10 @@ func TestPopulateExpansions(t *testing.T) {
 	require.NoError(p.Insert(t.Context()))
 	expansions, err = PopulateExpansions(t.Context(), taskDoc, &h, "")
 	require.NoError(err)
-	require.Len(map[string]string(expansions), 31)
+	require.Len(map[string]string(expansions), 32)
 	assert.Equal("true", expansions.Get("is_patch"))
 	assert.Equal("true", expansions.Get("is_commit_queue"))
+	assert.Equal("true", expansions.Get("is_merge_queue"))
 	assert.Equal("github_merge_queue", expansions.Get("requester"))
 	assert.Equal("my_org", expansions.Get("github_org"))
 	assert.Equal("my_repo", expansions.Get("github_repo"))
@@ -1690,7 +1691,7 @@ tasks:
   depends_on:
     - name: dist-test
 `
-	intermediate, _, err := createIntermediateProject([]byte(projYml), false, nil)
+	intermediate, err := createIntermediateProject([]byte(projYml), false, nil)
 	s.NoError(err)
 	marshaled, err := yaml.Marshal(intermediate)
 	s.NoError(err)

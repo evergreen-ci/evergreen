@@ -52,12 +52,12 @@ func sourceCacheTestComm(namespace ...string) *client.Mock {
 	}
 	restoreKeys := []apimodels.SourceCacheRestoreKey{{
 		Revision: "abc123",
-		Key:      evergreen.SourceCacheObjectKey("some-org", "some-repo", ns, "main", "abc123", 1000, false),
+		Key:      evergreen.SourceCacheObjectKey("source_cache_project", "some-org", "some-repo", ns, "main", "abc123", 1000, false),
 	}}
 	if ns == evergreen.SourceCachePRNamespace {
 		restoreKeys = append(restoreKeys, apimodels.SourceCacheRestoreKey{
 			Revision: "abc123",
-			Key:      evergreen.SourceCacheObjectKey("some-org", "some-repo", evergreen.SourceCacheBaseNamespace, "main", "abc123", 1000, false),
+			Key:      evergreen.SourceCacheObjectKey("source_cache_project", "some-org", "some-repo", evergreen.SourceCacheBaseNamespace, "main", "abc123", 1000, false),
 		})
 	}
 	comm.SourceCacheCredentialsResponse = &apimodels.SourceCacheCredentialsResponse{

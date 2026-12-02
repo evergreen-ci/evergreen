@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -342,7 +343,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		patchedProjectConfig = patchConfig.PatchedProjectConfig
 	}
 	vErrs := validator.CheckProjectErrors(ctx, patchedProject)
-	vErrs = append(vErrs, validator.CheckProjectMixedValidations(patchedProject).AtLevel(validator.Error)...)
+	vErrs = append(vErrs, validator.CheckProjectMixedValidations(ctx, patchedProject).AtLevel(validator.Error)...)
 	if len(vErrs) != 0 {
 		validationCatcher.Errorf("invalid patched config syntax: %s", validator.ValidationErrorsToString(vErrs))
 	}
@@ -451,7 +452,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 			return errors.Wrapf(err, "inserting patch '%s'", patchDoc.Id.Hex())
 		}
 	}
-	if err = processTriggerAliases(ctx, patchDoc, pref, j.env, patchDoc.Triggers.Aliases); err != nil {
+	if err = processTriggerAliases(ctx, patchDoc, pref, j.env, patchDoc.Triggers.Aliases, j.intent.GetSubmittedBy()); err != nil {
 		if strings.Contains(err.Error(), noChildPatchTasksOrVariants) {
 			j.gitHubError = noChildPatchTasksOrVariants
 		} else if strings.Contains(err.Error(), "not authorized to submit patches on child project") {
@@ -530,16 +531,17 @@ func (j *patchIntentProcessor) setGitHubPatchingError(err error) error {
 		return nil
 	}
 
-	if strings.Contains(err.Error(), model.EmptyConfigurationError) {
-		j.gitHubError = EmptyConfig
-	}
-	if strings.Contains(err.Error(), thirdparty.Github502Error) {
+	switch {
+	// Check for GitHub failures first because a failure to retrieve an
+	// included file is also wrapped as a load project error.
+	case thirdparty.IsGitHubUnavailableError(err):
 		j.gitHubError = GitHubInternalError
-	}
-	if strings.Contains(err.Error(), model.LoadProjectError) ||
-		strings.Contains(err.Error(), model.TranslateProjectConfigError) {
+	case strings.Contains(err.Error(), model.LoadProjectError),
+		strings.Contains(err.Error(), model.TranslateProjectConfigError):
 		// We use the same GitHub error in these cases, because the remedy is the same.
 		j.gitHubError = InvalidConfig
+	case strings.Contains(err.Error(), model.EmptyConfigurationError):
+		j.gitHubError = EmptyConfig
 	}
 	return err
 }
@@ -768,17 +770,17 @@ func addDependenciesAndTaskGroups(ctx context.Context, tasks []task.Task, taskDi
 		return nil, errors.Wrap(err, "getting dependencies for activated tasks")
 	}
 	for _, t := range taskDependencies {
-		if utility.StringSliceContains(tasksInProjectVariant, t.DisplayName) && !utility.StringSliceContains(taskDisplayNames, t.DisplayName) {
+		if slices.Contains(tasksInProjectVariant, t.DisplayName) && !slices.Contains(taskDisplayNames, t.DisplayName) {
 			tasksToAdd = append(tasksToAdd, t.DisplayName)
 		}
 	}
 
 	for _, t := range tasks {
 		// Schedule all tasks in a single host task group because they may need to execute together to order to succeed.
-		if utility.StringSliceContains(tasksInProjectVariant, t.TaskGroup) && t.TaskGroup != "" && t.IsPartOfSingleHostTaskGroup() {
+		if slices.Contains(tasksInProjectVariant, t.TaskGroup) && t.TaskGroup != "" && t.IsPartOfSingleHostTaskGroup() {
 			taskGroup := project.FindTaskGroup(t.TaskGroup)
 			for _, t := range taskGroup.Tasks {
-				if !utility.StringSliceContains(taskDisplayNames, t) {
+				if !slices.Contains(taskDisplayNames, t) {
 					tasksToAdd = append(tasksToAdd, t)
 				}
 			}
@@ -873,7 +875,7 @@ func setToPreviousMainlineVersionDefinition(ctx context.Context, patchDoc *patch
 	return nil
 }
 
-func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *model.ProjectRef, env evergreen.Environment, aliasNames []string) error {
+func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *model.ProjectRef, env evergreen.Environment, aliasNames []string, submittedBy string) error {
 	if len(aliasNames) == 0 {
 		return nil
 	}
@@ -891,8 +893,17 @@ func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *mode
 		downstreamRevision string
 	}
 
+	// The authenticated submitter is checked first; when a patch is created on someone else's behalf, the submitter
+	// and the author can differ, and either having access is sufficient.
+	var submitter *user.DBUser
 	var u *user.DBUser
 	var err error
+	if submittedBy != "" {
+		submitter, err = user.FindOneById(ctx, submittedBy)
+		if err != nil {
+			return errors.Wrap(err, "getting submitting user")
+		}
+	}
 	if p.Author != "" {
 		u, err = user.FindOneById(ctx, p.Author)
 		if err != nil {
@@ -913,8 +924,10 @@ func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *mode
 			Permission:    evergreen.PermissionPatches,
 			RequiredLevel: evergreen.PatchSubmit.Value,
 		}
-		if u != nil && !u.HasPermission(ctx, opts) {
-			return errors.Errorf("user '%s' is not authorized to submit patches on child project '%s'", u.Id, alias.ChildProject)
+		if submitter == nil || !submitter.HasPermission(ctx, opts) {
+			if u != nil && !u.HasPermission(ctx, opts) {
+				return errors.Errorf("user '%s' is not authorized to submit patches on child project '%s'", u.Id, alias.ChildProject)
+			}
 		}
 
 		group := aliasGroup{
@@ -1016,19 +1029,25 @@ func (j *patchIntentProcessor) buildCliPatchDoc(ctx context.Context, patchDoc *p
 		return errors.Errorf("project ref '%s' not found", patchDoc.Project)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-
-	commit, err := thirdparty.GetCommitEvent(ctx, projectRef.Owner,
-		projectRef.Repo, patchDoc.Githash)
-	if err != nil {
-		return errors.Wrapf(err, "finding base revision '%s' for project '%s'",
-			patchDoc.Githash, projectRef.Id)
+	// With `evergreen patch-file`, a user can pass a branch name, tag, or
+	// short hash instead of a full hash. We must normalize this to a full
+	// lowercase hash before storing the patch doc.
+	if thirdparty.IsFullCommitSHA(patchDoc.Githash) {
+		patchDoc.Githash = strings.ToLower(patchDoc.Githash)
+	} else {
+		sha, err := resolveCliPatchBaseRevision(ctx, projectRef, patchDoc.Githash)
+		if err != nil {
+			return err
+		}
+		patchDoc.Githash = sha
 	}
-	// With `evergreen patch-file`, a user can pass a branch name or tag instead of a hash. We
-	// must normalize this to a hash before storing the patch doc.
-	if commit != nil && commit.SHA != nil && patchDoc.Githash != *commit.SHA {
-		patchDoc.Githash = *commit.SHA
+
+	// Store the resolved SHA on the base diff too, so the agent's reset targets
+	// the exact commit even if the branch or tag the user passed moves.
+	for i := range patchDoc.Patches {
+		if patchDoc.Patches[i].ModuleName == "" {
+			patchDoc.Patches[i].Githash = patchDoc.Githash
+		}
 	}
 
 	if len(patchDoc.Patches) > 0 {
@@ -1038,6 +1057,33 @@ func (j *patchIntentProcessor) buildCliPatchDoc(ctx context.Context, patchDoc *p
 	}
 
 	return nil
+}
+
+// resolveCliPatchBaseRevision resolves a base revision that isn't a full commit
+// hash using git so that it doesn't depend on the GitHub API being available.
+// Like the GitHub API, branches take precedence over tags with the same name.
+// It falls back to the GitHub API for revisions git can't resolve, such as
+// short hashes.
+func resolveCliPatchBaseRevision(ctx context.Context, projectRef *model.ProjectRef, revision string) (string, error) {
+	sha, gitErr := thirdparty.GitLsRemote(ctx, projectRef.Owner, projectRef.Repo, "refs/heads/"+revision, "refs/tags/"+revision)
+	if gitErr == nil {
+		return sha, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	commit, err := thirdparty.GetCommitEvent(ctx, projectRef.Owner, projectRef.Repo, revision)
+	if err != nil {
+		catcher := grip.NewBasicCatcher()
+		catcher.Add(gitErr)
+		catcher.Add(err)
+		return "", errors.Wrapf(catcher.Resolve(), "finding base revision '%s' for project '%s'", revision, projectRef.Id)
+	}
+	if commit == nil || commit.SHA == nil {
+		return "", errors.Errorf("base revision '%s' for project '%s' not found", revision, projectRef.Id)
+	}
+	return *commit.SHA, nil
 }
 
 // getModulePatch reads the patch from GridFS, processes it, and

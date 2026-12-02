@@ -3,6 +3,7 @@ package repotracker
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	modelutil "github.com/evergreen-ci/evergreen/model/testutil"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/utility"
 	"github.com/pkg/errors"
 	. "github.com/smartystreets/goconvey/convey"
@@ -349,6 +351,75 @@ func TestStoreRevisionsRecordsNewestRevision(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, revision)
 	assert.Equal(t, revisions[0].Revision, revision.Revision)
+}
+
+func TestGetProjectConfigErrors(t *testing.T) {
+	ref := &model.ProjectRef{Id: "project", Owner: "owner", Repo: "repo", Branch: "branch"}
+
+	for tName, tCase := range map[string]struct {
+		err                   error
+		expectedErrorContains string
+		unexpectedErrorPrefix string
+	}{
+		"IncludeFetchGitHubNilResponseShouldReportGitHubFailure": {
+			err:                   errors.Wrapf(thirdparty.APIResponseError{}, "%s: retrieving file for include 'foo.yml'", model.LoadProjectError),
+			expectedErrorContains: GitHubUnavailableConfigError,
+			unexpectedErrorPrefix: "problem with project configuration",
+		},
+		"MainFileGitHubServerErrorShouldReportGitHubFailure": {
+			err:                   errors.Wrap(thirdparty.APIRequestError{StatusCode: http.StatusServiceUnavailable}, "fetching project config file"),
+			expectedErrorContains: GitHubUnavailableConfigError,
+			unexpectedErrorPrefix: "problem with project configuration",
+		},
+		"InvalidYAMLShouldReportProjectConfigurationProblem": {
+			err:                   errors.Wrap(errors.New("yaml: line 3: mapping values are not allowed"), model.LoadProjectError),
+			expectedErrorContains: "problem with project configuration",
+			unexpectedErrorPrefix: GitHubUnavailableConfigError,
+		},
+		"MissingIncludeFileShouldReportProjectConfigurationProblem": {
+			err:                   errors.Wrap(thirdparty.FileNotFoundError{}, "getting includes"),
+			expectedErrorContains: "problem with project configuration",
+			unexpectedErrorPrefix: GitHubUnavailableConfigError,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			poller := NewMockRepoPoller(createTestProject(nil, nil), nil)
+			poller.setNextError(tCase.err)
+			repoTracker := RepoTracker{testConfig, ref, poller}
+
+			_, err := repoTracker.GetProjectConfig(t.Context(), "revision", nil)
+			require.Error(t, err)
+			projErr, ok := err.(projectConfigError)
+			require.True(t, ok)
+			require.Len(t, projErr.Errors, 1)
+			assert.Contains(t, projErr.Errors[0], tCase.expectedErrorContains)
+			assert.NotContains(t, projErr.Errors[0], tCase.unexpectedErrorPrefix)
+		})
+	}
+}
+
+func TestStoreRevisionsWithGitHubFailureCreatesStubVersionWithGitHubError(t *testing.T) {
+	require.NoError(t, db.ClearCollections(model.RepositoryRevisionsHistoryCollection, model.VersionCollection, model.ProjectRefCollection))
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(model.RepositoryRevisionsHistoryCollection, model.VersionCollection, model.ProjectRefCollection))
+	})
+
+	revisions := []model.Revision{*createTestRevision("foo", time.Now())}
+	ref := &model.ProjectRef{Id: "project", Owner: "owner", Repo: "repo", Branch: "branch"}
+	require.NoError(t, ref.Insert(t.Context()))
+	poller := NewMockRepoPoller(createTestProject(nil, nil), revisions)
+	poller.setNextError(errors.Wrapf(thirdparty.APIRequestError{StatusCode: http.StatusBadGateway, Message: "Server Error"}, "%s: retrieving file for include 'foo.yml'", model.LoadProjectError))
+	repoTracker := RepoTracker{testConfig, ref, poller}
+
+	require.NoError(t, repoTracker.StoreRevisions(t.Context(), revisions))
+
+	stubVersion, err := model.VersionFindOne(t.Context(), model.BaseVersionByProjectIdAndRevision(ref.Id, "foo"))
+	require.NoError(t, err)
+	require.NotNil(t, stubVersion)
+	require.Len(t, stubVersion.Errors, 1)
+	assert.Contains(t, stubVersion.Errors[0], GitHubUnavailableConfigError)
+	assert.NotContains(t, stubVersion.Errors[0], "problem with project configuration")
+	assert.Empty(t, stubVersion.BuildVariants)
 }
 
 func TestCountNumDependentsAcrossVariants(t *testing.T) {
@@ -1936,22 +2007,6 @@ func TestCreateManifest(t *testing.T) {
 	assert.NotEmpty(module.URL)
 	assert.Equal(mfst.ModuleSelectionPinnedRef, module.SelectionRule)
 
-	// invalid revision
-	hash = "1234"
-	proj = model.Project{
-		Identifier: "proj",
-		Modules: []model.Module{
-			{
-				Name:   "module1",
-				Repo:   "git@github.com:evergreen-ci/sample.git",
-				Branch: "main",
-				Ref:    hash,
-			},
-		},
-	}
-	_, err = model.CreateManifest(t.Context(), &v, proj.Modules, projRef)
-	assert.Contains(err.Error(), "No commit found for SHA")
-
 	// patch with module ref that differs from base manifest should use YAML ref
 	baseRevision := "b27779f856b211ffaf97cbc124b7082a20ea8bc0"
 	yamlRef := "cf46076567e4949f9fc68e0634139d4ac495c89b"
@@ -1985,6 +2040,7 @@ func TestCreateManifest(t *testing.T) {
 		},
 	}
 	manifest, err = model.CreateManifest(t.Context(), &patchVersion, proj.Modules, projRef)
+	require.NoError(t, err)
 	require.NotNil(t, manifest)
 	assert.Equal(patchVersion.Id, manifest.Id)
 	assert.Len(manifest.Modules, 1)

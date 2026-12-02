@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -18,7 +19,6 @@ import (
 	"github.com/evergreen-ci/evergreen/rest/client"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/thirdparty"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
@@ -289,7 +289,7 @@ func (p *patchParams) validatePatchCommand(ctx context.Context, conf *ClientSett
 			return nil, errors.Wrap(err, "fetching trigger aliases")
 		}
 		for _, alias := range p.TriggerAliases {
-			if !utility.StringSliceContains(validTriggerAliases, alias) {
+			if !slices.Contains(validTriggerAliases, alias) {
 				return nil, errors.Errorf("Trigger alias '%s' is not defined for project '%s'. Valid aliases are %v", alias, p.Project, validTriggerAliases)
 			}
 		}
@@ -797,7 +797,7 @@ func loadGitData(dir, remote, branch, ref, commits string, format bool, extraArg
 			return nil, errors.Wrap(err, "getting git formatted patch")
 		}
 	} else {
-		if !utility.StringSliceContains(extraArgs, "--binary") {
+		if !slices.Contains(extraArgs, "--binary") {
 			extraArgs = append(extraArgs, "--binary")
 		}
 		fullPatch, err = gitDiff(dir, mergeBase, ref, commits, extraArgs...)

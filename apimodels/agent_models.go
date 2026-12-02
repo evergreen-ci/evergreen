@@ -91,6 +91,8 @@ type VirtualTaskArtifact struct {
 	// Fields for S3 artifacts with signed visibility.
 	Bucket  string `json:"bucket,omitempty"`
 	FileKey string `json:"file_key,omitempty"`
+	// Region is the AWS region of the bucket. Defaults to us-east-1.
+	Region string `json:"region,omitempty"`
 	// AWSKeyVarName and AWSSecretVarName name the project variables holding the
 	// static credentials used to presign a signed artifact.
 	AWSKeyVarName    string `json:"aws_key_var_name,omitempty"`
@@ -190,6 +192,11 @@ type TaskEndDetail struct {
 type ExternalExecutionMetadata struct {
 	EngFlowInvocationID string `bson:"engflow_invocation_id,omitempty" json:"engflow_invocation_id,omitempty"`
 	ShardID             string `bson:"shard_id,omitempty" json:"shard_id,omitempty"`
+	// EstimatedCostUSD is the producer's cost estimate; the producer owns the
+	// pricing formula. WorkerHours and RateUSDPerWorkerHour are its inputs.
+	EstimatedCostUSD     float64 `bson:"estimated_cost_usd,omitempty" json:"estimated_cost_usd,omitempty"`
+	WorkerHours          float64 `bson:"worker_hours,omitempty" json:"worker_hours,omitempty"`
+	RateUSDPerWorkerHour float64 `bson:"rate_usd_per_worker_hour,omitempty" json:"rate_usd_per_worker_hour,omitempty"`
 }
 
 // FailingCommand represents a command that failed in a task.
@@ -399,21 +406,6 @@ type SourceCacheCredentialsResponse struct {
 	RestoreKeys []SourceCacheRestoreKey `json:"restore_keys"`
 	// SaveKey is the object the task uploads its own tree to.
 	SaveKey SourceCacheRestoreKey `json:"save_key"`
-}
-
-// S3CredentialsRequest contains the s3 bucket to access.
-type S3CredentialsRequest struct {
-	// Bucket is the name of the S3 bucket to access.
-	Bucket string `json:"bucket"`
-}
-
-// Validate checks that the request has valid values.
-func (ar *S3CredentialsRequest) Validate() error {
-	catcher := grip.NewBasicCatcher()
-
-	catcher.NewWhen(ar.Bucket == "", "must specify bucket name")
-
-	return catcher.Resolve()
 }
 
 func (ted *TaskEndDetail) IsEmpty() bool {

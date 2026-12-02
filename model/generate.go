@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -140,7 +141,7 @@ func (g *GeneratedProject) NewVersion(ctx context.Context, p *Project, pp *Parse
 	cachedProject := cacheProjectData(p)
 
 	// We've updated the parser project in a previous iteration of the generator job, so we don't try to update.
-	if utility.StringSliceContains(pp.UpdatedByGenerators, g.Task.Id) {
+	if slices.Contains(pp.UpdatedByGenerators, g.Task.Id) {
 		return p, pp, v, nil
 	}
 	// Validate generated project against original project.
@@ -208,7 +209,7 @@ func updateParserProject(ctx context.Context, settings *evergreen.Settings, v *V
 	ctx, span := tracer.Start(ctx, "update-parser-project")
 	defer span.End()
 
-	if utility.StringSliceContains(pp.UpdatedByGenerators, taskId) {
+	if slices.Contains(pp.UpdatedByGenerators, taskId) {
 		// This generator has already updated the parser project so continue.
 		span.SetAttributes(attribute.Bool(skippingGenerateTasksAttribute, true))
 		return nil
@@ -480,7 +481,7 @@ func validateGeneratedProjectMaxTasks(ctx context.Context, v *Version, taskID st
 	}
 	settings, err := evergreen.GetConfig(ctx)
 	if err != nil {
-		return errors.Wrap(err, "getting admin settings")
+		return fmt.Errorf("getting admin settings: %w", err)
 	}
 	totalTasks := numExistingTasks + tasksToBeCreated
 	if settings.TaskLimits.MaxTasksPerVersion > 0 && totalTasks > settings.TaskLimits.MaxTasksPerVersion {
@@ -702,7 +703,7 @@ func newSpecificActivationInfo() specificActivationInfo {
 }
 
 func (b *specificActivationInfo) variantHasSpecificActivation(variant string) bool {
-	return utility.StringSliceContains(b.activationVariants, variant)
+	return slices.Contains(b.activationVariants, variant)
 }
 
 func (b *specificActivationInfo) getActivationTasks(variant string) []string {
@@ -733,7 +734,7 @@ func (b *specificActivationInfo) getStepbackTask(variant, task string) *specific
 }
 
 func (b *specificActivationInfo) taskHasSpecificActivation(variant, task string) bool {
-	return utility.StringSliceContains(b.activationTasks[variant], task)
+	return slices.Contains(b.activationTasks[variant], task)
 }
 
 func (b *specificActivationInfo) taskOrVariantHasSpecificActivation(variant, task string) bool {
@@ -813,7 +814,7 @@ func (g *GeneratedProject) findTasksAndVariantsWithSpecificActivations(requester
 // isStepbackTask returns true if the task unit is supposed to be stepped back for this generator
 func isStepbackTask(generatorTask *task.Task, variant, taskName string) bool {
 	for bv, tasks := range generatorTask.GeneratedTasksToActivate {
-		if bv == variant && utility.StringSliceContains(tasks, taskName) {
+		if bv == variant && slices.Contains(tasks, taskName) {
 			return true
 		}
 	}

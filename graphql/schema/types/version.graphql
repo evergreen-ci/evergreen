@@ -13,19 +13,44 @@ TaskFilterOptions defines the parameters that are used when fetching tasks from 
 """
 input TaskFilterOptions {
   baseStatuses: [String!] = []
+  excludeTaskIds: [String!] = []
+  """
+  Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+  effect with generated tasks.
+  """
   includeNeverActivatedTasks: Boolean = false
   limit: Int = 0
   page: Int = 0
   sorts: [SortOrder!]
   statuses: [String!] = []
   taskName: String
+  taskTags: [String!] = []
   variant: String
+  variantTags: [String!] = []
+}
+
+"""
+BulkTaskOperationResult is the result of an operation applied to a set of tasks. Tasks that could not be modified are
+reported in taskErrors rather than failing the whole operation.
+"""
+type BulkTaskOperationResult {
+  modifiedTasks: [Task!]!
+  taskErrors: [TaskError!]!
+}
+
+type TaskError {
+  taskId: String!
+  reason: String!
 }
 
 """
 TaskCountOptions defines the parameters that are used when counting tasks from a Version.
 """
 input TaskCountOptions {
+  """
+  Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+  effect with generated tasks.
+  """
   includeNeverActivatedTasks: Boolean
 }
 

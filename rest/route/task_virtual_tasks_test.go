@@ -86,6 +86,7 @@ func TestCompleteVirtualTasks(t *testing.T) {
 					AWSKeyVarName:    "aws_key",
 					AWSSecretVarName: "aws_secret",
 					PresignDuration:  "1h",
+					Region:           "us-east-2",
 				},
 			}
 			h.body = apimodels.CompleteVirtualTasksRequest{Tasks: []apimodels.VirtualTaskCompletion{completion}}
@@ -102,6 +103,7 @@ func TestCompleteVirtualTasks(t *testing.T) {
 			assert.Equal(t, "aws_key", entry.Files[0].AWSKeyVarName)
 			assert.Equal(t, "aws_secret", entry.Files[0].AWSSecretVarName)
 			assert.Equal(t, time.Hour, entry.Files[0].PresignDuration)
+			assert.Equal(t, "us-east-2", entry.Files[0].Region)
 			assert.Empty(t, entry.Files[0].ExternalID)
 		},
 		"SignedArtifactWithRoleARNStoresRunnerExternalID": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
@@ -127,6 +129,7 @@ func TestCompleteVirtualTasks(t *testing.T) {
 			require.Len(t, entry.Files, 1)
 			assert.Equal(t, "arn:aws:iam::123456789012:role/test-role", entry.Files[0].AWSRoleARN)
 			assert.Equal(t, projectID+"-"+evergreen.PatchVersionRequester, entry.Files[0].ExternalID)
+			assert.Empty(t, entry.Files[0].Region)
 		},
 		"SignedArtifactMissingS3LocationFailsBeforeClaiming": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
 			completion := successfulCompletion()
@@ -206,6 +209,34 @@ func TestCompleteVirtualTasks(t *testing.T) {
 			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeFailed, results[0].Outcome)
 			assert.Contains(t, results[0].Reason, "cannot combine aws_role_arn with presign_duration")
 		},
+		"SignedArtifactWithInvalidRegionFails": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
+			completion := successfulCompletion()
+			completion.Artifacts = []apimodels.VirtualTaskArtifact{
+				{
+					Name:       "report.log",
+					URL:        "https://bucket.s3.amazonaws.com/report.log",
+					Visibility: artifact.Signed,
+					Bucket:     "bucket",
+					FileKey:    "report.log",
+					AWSRoleARN: "arn:aws:iam::123456789012:role/test-role",
+					Region:     "example.com/us-east-2",
+				},
+			}
+			h.body = apimodels.CompleteVirtualTasksRequest{Tasks: []apimodels.VirtualTaskCompletion{completion}}
+
+			results := requireResults(t, h.Run(ctx), 1)
+			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeFailed, results[0].Outcome)
+			assert.Contains(t, results[0].Reason, "not a valid AWS region")
+		},
+		"NegativeEstimatedCostUSDFails": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
+			completion := successfulCompletion()
+			completion.ExternalMetadata = &apimodels.ExternalExecutionMetadata{EstimatedCostUSD: -5}
+			h.body = apimodels.CompleteVirtualTasksRequest{Tasks: []apimodels.VirtualTaskCompletion{completion}}
+
+			results := requireResults(t, h.Run(ctx), 1)
+			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeFailed, results[0].Outcome)
+			assert.Contains(t, results[0].Reason, "estimated_cost_usd must be a finite non-negative number")
+		},
 		"PushCompletesVirtualTaskWithResultsAndArtifacts": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
 			createdAt := time.Now().UTC().Round(time.Millisecond)
 			h.body = apimodels.CompleteVirtualTasksRequest{Tasks: []apimodels.VirtualTaskCompletion{
@@ -221,8 +252,11 @@ func TestCompleteVirtualTasks(t *testing.T) {
 						{Name: "test.log", URL: "https://example.com/test.log", Visibility: artifact.Public},
 					},
 					ExternalMetadata: &apimodels.ExternalExecutionMetadata{
-						EngFlowInvocationID: "inv-xyz",
-						ShardID:             "shard-3",
+						EngFlowInvocationID:  "inv-xyz",
+						ShardID:              "shard-3",
+						EstimatedCostUSD:     0.38,
+						WorkerHours:          2.4,
+						RateUSDPerWorkerHour: 0.157,
 					},
 				},
 			}}
@@ -247,6 +281,8 @@ func TestCompleteVirtualTasks(t *testing.T) {
 			require.NotNil(t, vt.Details.ExternalExecutionMetadata)
 			assert.Equal(t, "inv-xyz", vt.Details.ExternalExecutionMetadata.EngFlowInvocationID)
 			assert.Equal(t, "shard-3", vt.Details.ExternalExecutionMetadata.ShardID)
+			assert.Equal(t, 0.38, vt.Details.ExternalExecutionMetadata.EstimatedCostUSD)
+			assert.Equal(t, 0.38, vt.TaskCost.AdjustedEngFlowCost, "the producer's estimate should be stored as the task's EngFlow cost component")
 			assert.NotNil(t, vt.TaskOutputInfo, "the task output info should be set so pushed results can be located")
 			assert.True(t, vt.HasTestResults)
 			assert.True(t, vt.ResultsFailed)

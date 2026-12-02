@@ -165,6 +165,10 @@ type ProjectOrUserPatchesOptions struct {
 	Project        *string
 	Requesters     []string
 	Statuses       []string
+	// PermittedProjects, when non-nil, restricts results to patches in these
+	// project IDs. Nil means no filter (unrestricted callers); empty matches
+	// nothing, so callers with no project access see no patches.
+	PermittedProjects []string
 }
 
 // Based off of the implementation for Patch.GetRequester.
@@ -222,6 +226,15 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 	}
 	if opts.Project != nil {
 		match[ProjectKey] = utility.FromStringPtr(opts.Project)
+	}
+	// PermittedProjects is an access filter, so it must narrow (AND) rather
+	// than override any exact project filter.
+	if opts.PermittedProjects != nil {
+		projectFilter := bson.M{"$in": opts.PermittedProjects}
+		if opts.Project != nil {
+			projectFilter["$eq"] = utility.FromStringPtr(opts.Project)
+		}
+		match[ProjectKey] = projectFilter
 	}
 
 	// Validate requesters and check if we're only filtering for merge queue patches.
@@ -360,13 +373,15 @@ func ProjectOrUserPatchesCount(ctx context.Context, opts ProjectOrUserPatchesOpt
 
 // ByUserPaginated produces a query that returns patches by the given user
 // before/after the input time, sorted by creation time and limited.
-// If projectIDs is non-empty, only patches belonging to those projects are returned.
-func ByUserPaginated(user string, ts time.Time, limit int, projectIDs ...string) db.Q {
+// If projectIDs is non-nil, only patches belonging to those projects are
+// returned; an empty non-nil slice matches nothing, so callers with no
+// project access see no patches. A nil slice applies no project filter.
+func ByUserPaginated(user string, ts time.Time, limit int, projectIDs []string) db.Q {
 	filter := bson.M{
 		AuthorKey:     user,
 		CreateTimeKey: bson.M{"$lte": ts},
 	}
-	if len(projectIDs) > 0 {
+	if projectIDs != nil {
 		filter[ProjectKey] = bson.M{"$in": projectIDs}
 	}
 	return db.Query(filter).Sort([]string{"-" + CreateTimeKey}).Limit(limit)

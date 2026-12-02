@@ -94,7 +94,7 @@ type SharedCommunicator interface {
 	NewPush(context.Context, TaskData, *apimodels.S3CopyRequest) (*model.PushLog, error)
 	UpdatePushStatus(context.Context, TaskData, *model.PushLog) error
 	AttachFiles(context.Context, TaskData, []*artifact.File) error
-	// ReportS3Usage reports the task's accumulated S3 usage to the server. When final is true, the server increments the version cost and emits the OTel span.
+	// ReportS3Usage reports the task's accumulated S3 usage to the server.
 	ReportS3Usage(context.Context, TaskData, s3usage.S3Usage, bool) error
 	// ReportHighExecTimeout reports to the app server that this task
 	// dynamically set an unusually high exec timeout.
@@ -118,10 +118,6 @@ type SharedCommunicator interface {
 	// Spawn-hosts for tasks methods
 	CreateHost(context.Context, TaskData, apimodels.CreateHost) ([]string, error)
 	ListHosts(context.Context, TaskData) (restmodel.HostListResults, error)
-
-	// ConcludeMerge reports the status of a commit queue merge back to the server
-	ConcludeMerge(ctx context.Context, patchId, status string, td TaskData) error
-	GetAdditionalPatches(ctx context.Context, patchId string, td TaskData) ([]string, error)
 
 	SetDownstreamParams(ctx context.Context, downstreamParams []patchmodel.Parameter, taskData TaskData) error
 
@@ -152,9 +148,6 @@ type SharedCommunicator interface {
 
 	// AssumeRole assumes an AWS role and returns the credentials.
 	AssumeRole(ctx context.Context, td TaskData, request apimodels.AssumeRoleRequest) (*apimodels.AWSCredentials, error)
-
-	// S3Credentials returns the S3 credentials for the task when uploading to devprod owned buckets.
-	S3Credentials(ctx context.Context, td TaskData, bucket string) (*apimodels.AWSCredentials, error)
 
 	// SourceCacheCredentials returns source cache credentials scoped by the app
 	// server to the exact restore and save keys for the given clone shape.

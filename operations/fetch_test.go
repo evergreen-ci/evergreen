@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -192,6 +193,15 @@ func TestGetArtifactFolderName(t *testing.T) {
 			},
 			expected: "artifacts-abcde1-variant_display",
 		},
+		"PathTraversalInNamesShouldBeSanitized": {
+			task: restModel.APITask{
+				BuildVariant: utility.ToStringPtr("../variant"),
+				Requester:    utility.ToStringPtr(evergreen.PatchVersionRequester),
+				Order:        123,
+				DisplayName:  utility.ToStringPtr("../../display"),
+			},
+			expected: "artifacts-patch-123_.._variant_.._.._display",
+		},
 	}
 
 	for name, tc := range testCases {
@@ -233,6 +243,10 @@ func TestDownloadUrls(t *testing.T) {
 
 func TestResolveModuleDir(t *testing.T) {
 	cloneDir := filepath.Join(os.TempDir(), "source-project")
+	absolutePrefix := "/etc"
+	if runtime.GOOS == "windows" {
+		absolutePrefix = `C:\etc`
+	}
 
 	for testName, testCase := range map[string]struct {
 		modulePrefix string
@@ -260,7 +274,7 @@ func TestResolveModuleDir(t *testing.T) {
 			expectError:  true,
 		},
 		"AbsolutePrefixIsRejected": {
-			modulePrefix: "/etc",
+			modulePrefix: absolutePrefix,
 			expectError:  true,
 		},
 	} {

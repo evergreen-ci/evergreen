@@ -31,6 +31,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/testresult"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
@@ -162,27 +163,7 @@ func TestAgentGetExpansionsAndVars(t *testing.T) {
 			assert.Equal(t, map[string]bool{"b": true}, data.PrivateVars)
 			assert.Equal(t, []string{"pass", "secret"}, data.RedactKeys)
 		},
-		"RunReturnsSourceCacheBucketForEnabledProject": func(ctx context.Context, t *testing.T, rh *getExpansionsAndVarsHandler) {
-			rh.settings.Buckets.SourceCacheBucket = evergreen.BucketConfig{Name: "source-cache"}
-			require.NoError(t, db.Update(ctx, model.ProjectRefCollection, mgobson.M{model.ProjectRefIdKey: "p1"}, mgobson.M{"$set": mgobson.M{model.ProjectRefSourceCacheModeKey: model.SourceCacheModeAll}}))
-			rh.taskID = "t1"
-			resp := rh.Run(ctx)
-			require.NotZero(t, resp)
-			data, ok := resp.Data().(apimodels.ExpansionsAndVars)
-			require.True(t, ok)
-			assert.Equal(t, "source-cache", data.SourceCacheBucket.Name)
-		},
-		"RunReturnsNoSourceCacheBucketForDisabledProject": func(ctx context.Context, t *testing.T, rh *getExpansionsAndVarsHandler) {
-			rh.settings.Buckets.SourceCacheBucket = evergreen.BucketConfig{Name: "source-cache"}
-			require.NoError(t, db.Update(ctx, model.ProjectRefCollection, mgobson.M{model.ProjectRefIdKey: "p1"}, mgobson.M{"$set": mgobson.M{model.ProjectRefSourceCacheModeKey: model.SourceCacheModeDisabled}}))
-			rh.taskID = "t1"
-			resp := rh.Run(ctx)
-			require.NotZero(t, resp)
-			data, ok := resp.Data().(apimodels.ExpansionsAndVars)
-			require.True(t, ok)
-			assert.Zero(t, data.SourceCacheBucket)
-		},
-		"RunReturnsSourceCacheBucketWhenFlagOverridesProjectSetting": func(ctx context.Context, t *testing.T, rh *getExpansionsAndVarsHandler) {
+		"RunReturnsSourceCacheBucketWhenFleetFlagEnabled": func(ctx context.Context, t *testing.T, rh *getExpansionsAndVarsHandler) {
 			rh.settings.Buckets.SourceCacheBucket = evergreen.BucketConfig{Name: "source-cache"}
 			flags := evergreen.ServiceFlags{SourceCacheAllProjectsEnabled: true}
 			require.NoError(t, flags.Set(ctx))
@@ -195,6 +176,15 @@ func TestAgentGetExpansionsAndVars(t *testing.T) {
 			data, ok := resp.Data().(apimodels.ExpansionsAndVars)
 			require.True(t, ok)
 			assert.Equal(t, "source-cache", data.SourceCacheBucket.Name)
+		},
+		"RunReturnsNoSourceCacheBucketWhenFleetFlagDisabled": func(ctx context.Context, t *testing.T, rh *getExpansionsAndVarsHandler) {
+			rh.settings.Buckets.SourceCacheBucket = evergreen.BucketConfig{Name: "source-cache"}
+			rh.taskID = "t1"
+			resp := rh.Run(ctx)
+			require.NotZero(t, resp)
+			data, ok := resp.Data().(apimodels.ExpansionsAndVars)
+			require.True(t, ok)
+			assert.Zero(t, data.SourceCacheBucket)
 		},
 		"RunReturnsNoSourceCacheBucketForOptedOutProject": func(ctx context.Context, t *testing.T, rh *getExpansionsAndVarsHandler) {
 			rh.settings.Buckets.SourceCacheBucket = evergreen.BucketConfig{Name: "source-cache"}
@@ -211,9 +201,8 @@ func TestAgentGetExpansionsAndVars(t *testing.T) {
 			require.True(t, ok)
 			assert.Zero(t, data.SourceCacheBucket)
 		},
-		"RunReturnsSourceCacheBucketForPatchWhenFlagOverridesProjectSetting": func(ctx context.Context, t *testing.T, rh *getExpansionsAndVarsHandler) {
+		"RunReturnsSourceCacheBucketForPatchWhenFleetFlagEnabled": func(ctx context.Context, t *testing.T, rh *getExpansionsAndVarsHandler) {
 			rh.settings.Buckets.SourceCacheBucket = evergreen.BucketConfig{Name: "source-cache"}
-			require.NoError(t, db.Update(ctx, model.ProjectRefCollection, mgobson.M{model.ProjectRefIdKey: "p1"}, mgobson.M{"$set": mgobson.M{model.ProjectRefSourceCacheModeKey: model.SourceCacheModeDisabled}}))
 			require.NoError(t, db.Update(ctx, task.Collection, mgobson.M{task.IdKey: "t1"}, mgobson.M{"$set": mgobson.M{task.RequesterKey: evergreen.PatchVersionRequester}}))
 			flags := evergreen.ServiceFlags{SourceCacheAllProjectsEnabled: true}
 			require.NoError(t, flags.Set(ctx))
@@ -344,7 +333,7 @@ func TestExpansionsAndVarsHostOwnership(t *testing.T) {
 	env := &mock.Environment{}
 	require.NoError(t, env.Configure(t.Context()))
 	testutil.ConfigureIntegrationTest(t, env.Settings())
-	require.NoError(t, db.ClearCollections(host.Collection, task.Collection, model.ProjectRefCollection, model.ProjectVarsCollection, fakeparameter.Collection, model.VersionCollection, model.ParserProjectCollection))
+	require.NoError(t, db.ClearCollections(host.Collection, task.Collection, model.ProjectRefCollection, model.RepoRefCollection, model.ProjectVarsCollection, fakeparameter.Collection, model.VersionCollection, model.ParserProjectCollection))
 
 	t1 := task.Task{
 		Id:      "t1",
@@ -446,6 +435,23 @@ func TestExpansionsAndVarsHostOwnership(t *testing.T) {
 		resp := rh.Run(userCtx)
 		require.NotZero(t, resp)
 		assert.Equal(t, http.StatusOK, resp.Status())
+	})
+
+	// An attached project with debug spawn hosts unset inherits the setting from
+	// its repo, so the check must use the merged ref, not the branch ref alone.
+	t.Run("UserRequestAllowsRepoInheritedDebugSpawnHosts", func(t *testing.T) {
+		repoRef := model.RepoRef{ProjectRef: model.ProjectRef{
+			Id:                      "repo_with_debug",
+			DebugSpawnHostsDisabled: utility.FalsePtr(),
+		}}
+		require.NoError(t, repoRef.Replace(t.Context()))
+		require.NoError(t, db.Update(t.Context(), model.ProjectRefCollection, mgobson.M{model.ProjectRefIdKey: "p1"}, mgobson.M{"$set": mgobson.M{model.ProjectRefRepoRefIdKey: "repo_with_debug"}}))
+
+		userCtx := gimlet.AttachUser(t.Context(), &user.DBUser{Id: "test_user"})
+		rh := &getExpansionsAndVarsHandler{settings: env.Settings(), taskID: "t1", hostID: "debug_host"}
+		resp := rh.Run(userCtx)
+		require.NotZero(t, resp)
+		assert.Equal(t, http.StatusOK, resp.Status(), resp.Data())
 	})
 
 	t.Run("UserRequestRedactsServicePassword", func(t *testing.T) {
@@ -1477,7 +1483,7 @@ func TestCreateGitHubDynamicAccessToken(t *testing.T) {
 			request = gimlet.SetURLVars(request, options)
 
 			require.NoError(t, handler.Parse(ctx, request))
-			require.True(t, handler.allPermissions)
+			require.True(t, handler.noPermissionsRequested)
 		},
 		"ParseSucceedsOnEmptyBody": func(ctx context.Context, t *testing.T, handler *createGitHubDynamicAccessToken) {
 			url := fmt.Sprintf(route, taskID, owner)
@@ -1488,7 +1494,7 @@ func TestCreateGitHubDynamicAccessToken(t *testing.T) {
 			request = gimlet.SetURLVars(request, options)
 
 			require.NoError(t, handler.Parse(ctx, request))
-			require.True(t, handler.allPermissions)
+			require.True(t, handler.noPermissionsRequested)
 		},
 		"ParseSucceeds": func(ctx context.Context, t *testing.T, handler *createGitHubDynamicAccessToken) {
 			url := fmt.Sprintf(route, taskID, owner)
@@ -1501,7 +1507,7 @@ func TestCreateGitHubDynamicAccessToken(t *testing.T) {
 			require.NoError(t, handler.Parse(ctx, request))
 			assert.Equal(t, owner, handler.owner)
 			require.NotNil(t, handler.permissions)
-			require.False(t, handler.allPermissions)
+			assert.False(t, handler.noPermissionsRequested)
 			assert.Equal(t, "read", utility.FromStringPtr(handler.permissions.Checks))
 			assert.Equal(t, "write", utility.FromStringPtr(handler.permissions.Actions))
 		},
@@ -1516,6 +1522,31 @@ func TestCreateGitHubDynamicAccessToken(t *testing.T) {
 			require.True(t, ok)
 
 			tCase(ctx, t, r)
+		})
+	}
+}
+
+func TestDefaultGitHubTokenPermissions(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		readOnlyEnabled bool
+		expected        model.GitHubDynamicTokenPermissionGroup
+	}{
+		"EnabledFlagShouldDefaultToContentsRead": {
+			readOnlyEnabled: true,
+			expected: model.GitHubDynamicTokenPermissionGroup{
+				Permissions: github.InstallationPermissions{
+					Contents: utility.ToStringPtr(thirdparty.GithubPermissionRead),
+				},
+			},
+		},
+		"DisabledFlagShouldDefaultToAllPermissions": {
+			readOnlyEnabled: false,
+			expected:        model.GitHubDynamicTokenPermissionGroup{AllPermissions: true},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			h := &createGitHubDynamicAccessToken{}
+			assert.Equal(t, tCase.expected, h.defaultGitHubTokenPermissions(tCase.readOnlyEnabled))
 		})
 	}
 }
@@ -1833,35 +1864,29 @@ func TestReportS3Usage(t *testing.T) {
 				assert.Equal(t, int64(8192), dbTask.S3Usage.Logs.UploadBytes)
 			},
 		},
-		"FinalCallSkipsVersionIncrementWhenCrashPathAlreadyTracked": {
-			insertTask: &task.Task{
-				Id:      "t4",
-				Status:  evergreen.TaskSystemFailed,
-				Version: "v4",
-				// Non-zero S3Usage signals the crash path already ran TrackVersionS3CostForTask.
-				S3Usage: s3usage.S3Usage{
-					Logs: s3usage.LogMetrics{S3UploadMetrics: s3usage.S3UploadMetrics{PutRequests: 3, UploadBytes: 256}},
-				},
-			},
-			insertVersion: &model.Version{Id: "v4"},
+		"FinalCallForUnfinishedVersionSavesTaskUsageWithoutUpdatingVersion": {
+			insertTask:    &task.Task{Id: "t5", Status: evergreen.TaskSucceeded, Version: "v5"},
+			insertVersion: &model.Version{Id: "v5", Status: evergreen.VersionStarted},
 			s3Usage: s3usage.S3Usage{
 				Artifacts: s3usage.ArtifactMetrics{
-					S3UploadMetrics: s3usage.S3UploadMetrics{PutRequests: 10, UploadBytes: 512},
-					Count:           1,
+					S3UploadMetrics: s3usage.S3UploadMetrics{PutRequests: 20, UploadBytes: 1024},
+					Count:           2,
 				},
 			},
 			final:      true,
 			wantStatus: http.StatusOK,
 			assertions: func(t *testing.T, dbTask *task.Task) {
-				dbVersion, err := model.VersionFindOneId(ctx, "v4")
+				assert.Equal(t, 20, dbTask.S3Usage.Artifacts.PutRequests)
+
+				dbVersion, err := model.VersionFindOneId(ctx, "v5")
 				require.NoError(t, err)
 				require.NotNil(t, dbVersion)
-				assert.Equal(t, 0, dbVersion.S3Usage.Artifacts.PutRequests, "version should not be incremented when crash path already tracked costs")
+				assert.Zero(t, dbVersion.S3Usage.Artifacts.PutRequests, "unfinished version should not be updated until it finishes")
 			},
 		},
-		"FinalCallSavesUsageAndReturnsOk": {
-			insertTask:    &task.Task{Id: "t3", Status: evergreen.TaskStarted, Version: "v3"},
-			insertVersion: &model.Version{Id: "v3"},
+		"FinalCallForFinishedVersionReaggregatesVersionUsage": {
+			insertTask:    &task.Task{Id: "t3", Status: evergreen.TaskSucceeded, Version: "v3"},
+			insertVersion: &model.Version{Id: "v3", Status: evergreen.VersionSucceeded},
 			s3Usage: s3usage.S3Usage{
 				Artifacts: s3usage.ArtifactMetrics{
 					S3UploadMetrics: s3usage.S3UploadMetrics{PutRequests: 20, UploadBytes: 1024},
@@ -2037,7 +2062,7 @@ func TestAttachTestResultsHandlerRun(t *testing.T) {
 
 		svc := task.NewTestResultService(env)
 		record := testresult.DbTaskTestResults{ID: matchingInfo.ID(), Info: matchingInfo}
-		require.NoError(t, svc.AppendQuarantinedTests(ctx, record, []testresult.QuarantinedTest{{TestName: "quarantined_test"}}))
+		require.NoError(t, svc.AppendTestSelectionResults(ctx, record, task.TestSelectionResultsUpdate{QuarantinedTests: []testresult.QuarantinedTest{{TestName: "quarantined_test"}}}))
 
 		createdAt := time.Now().UTC().Round(time.Millisecond)
 		h := makeHandler(apimodels.AttachTestResultsRequest{

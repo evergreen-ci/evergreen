@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -2571,7 +2572,7 @@ func TestDeactivateDependencies(t *testing.T) {
 	assert.Len(t, dbTasks, 6)
 
 	for _, task := range dbTasks {
-		if utility.StringSliceContains(updatedIDs, task.Id) {
+		if slices.Contains(updatedIDs, task.Id) {
 			assert.False(t, task.Activated)
 			assert.True(t, task.DeactivatedForDependency)
 			assert.Equal(t, evergreen.TaskUnscheduled, task.DisplayStatusCache,
@@ -2613,7 +2614,7 @@ func TestActivateDeactivatedDependencies(t *testing.T) {
 	assert.Len(t, dbTasks, 5)
 
 	for _, task := range dbTasks {
-		if utility.StringSliceContains(updatedIDs, task.Id) {
+		if slices.Contains(updatedIDs, task.Id) {
 			assert.True(t, task.Activated)
 			assert.False(t, task.DeactivatedForDependency)
 		} else {
@@ -2691,7 +2692,7 @@ func TestActivateTasks(t *testing.T) {
 
 		for _, task := range dbTasks {
 			assert.EqualValues(t, 0, task.Priority)
-			if utility.StringSliceContains(updatedIDs, task.Id) {
+			if slices.Contains(updatedIDs, task.Id) {
 				assert.True(t, task.Activated)
 				events, err := event.FindAllByResourceID(t.Context(), task.Id)
 				require.NoError(t, err)
@@ -2769,7 +2770,7 @@ func TestDeactivateTasks(t *testing.T) {
 	assert.Len(t, dbTasks, 8)
 
 	for _, task := range dbTasks {
-		if utility.StringSliceContains(updatedIDs, task.Id) {
+		if slices.Contains(updatedIDs, task.Id) {
 			assert.False(t, task.Activated)
 		} else {
 			for _, origTask := range tasks {
@@ -4601,7 +4602,7 @@ func TestFindAbortingAndResettingDependencies(t *testing.T) {
 			require.Len(t, found, 2)
 			expected := []string{depTasks[1].Id, depTasks[3].Id}
 			for _, foundTask := range found {
-				assert.True(t, utility.StringSliceContains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
+				assert.True(t, slices.Contains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
 			}
 		},
 		"ReturnsTransitiveMatchingDependencies": func(t *testing.T, tsk Task, depTasks []Task) {
@@ -4629,7 +4630,7 @@ func TestFindAbortingAndResettingDependencies(t *testing.T) {
 			require.Len(t, found, 2)
 			expected := []string{depTasks[1].Id, depTasks[3].Id}
 			for _, foundTask := range found {
-				assert.True(t, utility.StringSliceContains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
+				assert.True(t, slices.Contains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
 			}
 		},
 		"IgnoresAbortingAndResettingTasksNotInDependencies": func(t *testing.T, tsk Task, depTasks []Task) {

@@ -60,9 +60,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 	projectConfig := &ProjectConfig{
 		Id: "ident",
 		ProjectConfigFields: ProjectConfigFields{
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject: "random2",
-			},
+			GithubPRTriggerAliases: []string{"random2"},
 		},
 	}
 	assert.NoError(t, projectConfig.Insert(t.Context()))
@@ -154,7 +152,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 
 	assert.True(t, mergedProject.WorkstationConfig.ShouldGitClone())
 	assert.Len(t, mergedProject.WorkstationConfig.SetupCommands, 1)
-	assert.Equal(t, "random2", mergedProject.BuildBaronSettings.TicketCreateProject)
+	assert.Equal(t, []string{"random2"}, mergedProject.GithubPRTriggerAliases)
 	assert.Len(t, mergedProject.ParsleyFilters, 2)
 	assert.True(t, mergedProject.IsTestSelectionMainlineDefaultEnabled())
 
@@ -183,25 +181,6 @@ func TestFindMergedProjectRef(t *testing.T) {
 func TestFindMergedEnabledProjectRefsByIds(t *testing.T) {
 	require.NoError(t, db.ClearCollections(ProjectRefCollection, RepoRefCollection, ParserProjectCollection, ProjectConfigCollection))
 
-	projectConfig := &ProjectConfig{
-		Id: "ident",
-		ProjectConfigFields: ProjectConfigFields{
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject: "random2",
-			},
-		},
-	}
-	assert.NoError(t, projectConfig.Insert(t.Context()))
-
-	projectConfig = &ProjectConfig{
-		Id: "ident2",
-		ProjectConfigFields: ProjectConfigFields{
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject: "random2",
-			},
-		},
-	}
-	assert.NoError(t, projectConfig.Insert(t.Context()))
 	projectRef := &ProjectRef{
 		Owner:                 "mongodb",
 		RepoRefId:             "mongodb_mci",
@@ -3000,6 +2979,15 @@ func TestFindOneProjectRefWithCommitQueueByOwnerRepoAndBranch(t *testing.T) {
 	assert.Nil(projectRef)
 }
 
+func TestValidateReservedProjectIDPrefix(t *testing.T) {
+	for _, prefix := range reservedProjectIDPrefixes {
+		require.Error(t, ValidateReservedProjectIDPrefix(prefix+"example"))
+		require.Error(t, ValidateReservedProjectIDPrefix(strings.ToUpper(prefix)+"example"))
+	}
+	require.NoError(t, ValidateReservedProjectIDPrefix("example"))
+	require.NoError(t, ValidateReservedProjectIDPrefix("debugexample"))
+}
+
 func TestValidateEnabledRepotracker(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -3817,37 +3805,11 @@ func TestMergeWithProjectConfig(t *testing.T) {
 		Owner:              "mongodb",
 		Id:                 "ident",
 		DeactivatePrevious: utility.FalsePtr(),
-		TaskAnnotationSettings: evergreen.AnnotationsSettings{
-			FileTicketWebhook: evergreen.WebHook{
-				Endpoint: "random1",
-			},
-		},
-		WorkstationConfig: WorkstationConfig{
-			GitClone: utility.TruePtr(),
-			SetupCommands: []WorkstationSetupCommand{
-				{Command: "expeliarmus"},
-			},
-		},
-		BuildBaronSettings: evergreen.BuildBaronSettings{
-			TicketCreateProject:  "EVG",
-			TicketSearchProjects: []string{"BF", "BFG"},
-		},
-		PeriodicBuilds: []PeriodicBuildDefinition{{ID: "p1"}},
+		PeriodicBuilds:     []PeriodicBuildDefinition{{ID: "p1"}},
 	}
 	projectConfig := &ProjectConfig{
 		Id: "version1",
 		ProjectConfigFields: ProjectConfigFields{
-			WorkstationConfig: &WorkstationConfig{
-				GitClone: utility.FalsePtr(),
-				SetupCommands: []WorkstationSetupCommand{
-					{Command: "overridden"},
-				},
-			},
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject:   "BFG",
-				TicketCreateIssueType: "Bug",
-				TicketSearchProjects:  []string{"BF", "BFG"},
-			},
 			GithubPRTriggerAliases: []string{"one", "two"},
 			GithubMQTriggerAliases: []string{"three", "four"},
 		},
@@ -3859,14 +3821,6 @@ func TestMergeWithProjectConfig(t *testing.T) {
 	assert.NoError(t, err)
 	require.NotNil(t, projectRef)
 	assert.Equal(t, "ident", projectRef.Id)
-
-	assert.Equal(t, "random1", projectRef.TaskAnnotationSettings.FileTicketWebhook.Endpoint)
-	assert.True(t, *projectRef.WorkstationConfig.GitClone)
-	assert.Equal(t, "expeliarmus", projectRef.WorkstationConfig.SetupCommands[0].Command)
-
-	assert.Equal(t, "EVG", projectRef.BuildBaronSettings.TicketCreateProject)
-	assert.Equal(t, "Bug", projectRef.BuildBaronSettings.TicketCreateIssueType)
-	assert.Equal(t, []string{"BF", "BFG"}, projectRef.BuildBaronSettings.TicketSearchProjects)
 	assert.Equal(t, []string{"one", "two"}, projectRef.GithubPRTriggerAliases)
 	assert.Equal(t, []string{"three", "four"}, projectRef.GithubMQTriggerAliases)
 	assert.Equal(t, "p1", projectRef.PeriodicBuilds[0].ID)
@@ -4525,25 +4479,6 @@ func TestGetRepoRefIDForProject(t *testing.T) {
 	}
 }
 
-func TestSourceCacheEnabled(t *testing.T) {
-	for tName, tCase := range map[string]struct {
-		mode    SourceCacheMode
-		isPatch bool
-		want    bool
-	}{
-		"DisabledIsNeverEnabled":   {mode: SourceCacheModeDisabled, isPatch: false, want: false},
-		"UnsetIsNeverEnabled":      {mode: "", isPatch: false, want: false},
-		"AllIsEnabledForMainline":  {mode: SourceCacheModeAll, isPatch: false, want: true},
-		"AllIsEnabledForPatch":     {mode: SourceCacheModeAll, isPatch: true, want: true},
-		"WaterfallOnlyForMainline": {mode: SourceCacheModeWaterfall, isPatch: false, want: true},
-		"WaterfallOffForPatch":     {mode: SourceCacheModeWaterfall, isPatch: true, want: false},
-	} {
-		t.Run(tName, func(t *testing.T) {
-			assert.Equal(t, tCase.want, SourceCacheEnabled(tCase.mode, tCase.isPatch))
-		})
-	}
-}
-
 func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 	require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
 	t.Cleanup(func() {
@@ -4623,4 +4558,20 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, status)
 	})
+}
+
+func TestValidateIdentifier(t *testing.T) {
+	for _, identifier := range []string{"../evil", "a/b", `a\b`, "new\nline", ".", "..", ""} {
+		ref := &ProjectRef{Id: "project", Identifier: identifier}
+		require.ErrorContains(t, ref.ValidateIdentifier(t.Context()), "invalid characters", "identifier %q should be rejected", identifier)
+	}
+
+	ref := &ProjectRef{Id: "project", Identifier: "project"}
+	assert.NoError(t, ref.ValidateIdentifier(t.Context()))
+
+	require.NoError(t, db.ClearCollections(ProjectRefCollection))
+	for _, identifier := range []string{"new_identifier", "legacy project (fork)"} {
+		ref = &ProjectRef{Id: "project", Identifier: identifier}
+		assert.NoError(t, ref.ValidateIdentifier(t.Context()), "identifier %q should be accepted", identifier)
+	}
 }

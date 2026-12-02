@@ -26,23 +26,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const (
-	taskCollection         = "tasks"
-	oldTaskCollection      = "old_tasks"
-	taskVersionKey         = "version"
-	taskDisplayOnlyKey     = "display_only"
-	taskCostKey            = "cost"
-	taskPredictedCostKey   = "predicted_cost"
-	taskOnDemandCostKey    = "on_demand_ec2_cost"
-	taskAdjustedCostKey    = "adjusted_ec2_cost"
-	taskS3UsageKey         = "s3_usage"
-	taskS3ArtifactsKey     = "artifacts"
-	taskS3LogsKey          = "logs"
-	taskS3PutRequestsKey   = "put_requests"
-	taskS3UploadBytesKey   = "upload_bytes"
-	taskS3ArtifactCountKey = "count"
-)
-
 type Version struct {
 	Id string `bson:"_id" json:"id,omitempty"`
 	// CreateTime is the logical time associated with this version: typically the
@@ -462,29 +445,16 @@ func (v *Version) SplitTaskBatchTimes() (Version, *VersionTaskBatchTimes) {
 	}
 }
 
-// versionS3CostBSONFields returns BSON pairs for the S3-only cost fields; EC2/EBS fields are managed by UpdateAggregateTaskCosts.
-func versionS3CostBSONFields(prefix string, c cost.Cost) bson.D {
-	return bson.D{
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.OnDemandS3ArtifactPutCostKey), Value: c.OnDemandS3ArtifactPutCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.AdjustedS3ArtifactPutCostKey), Value: c.AdjustedS3ArtifactPutCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.OnDemandS3LogPutCostKey), Value: c.OnDemandS3LogPutCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.AdjustedS3LogPutCostKey), Value: c.AdjustedS3LogPutCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.OnDemandS3ArtifactStorageCostKey), Value: c.OnDemandS3ArtifactStorageCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.AdjustedS3ArtifactStorageCostKey), Value: c.AdjustedS3ArtifactStorageCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.OnDemandS3LogStorageCostKey), Value: c.OnDemandS3LogStorageCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.AdjustedS3LogStorageCostKey), Value: c.AdjustedS3LogStorageCost},
-	}
-}
-
-// UpdateAggregateTaskCosts aggregates the actual and predicted costs from all execution tasks
-// in the version and updates the version's Cost and PredictedCost fields in the database.
+// UpdateAggregateTaskCosts aggregates the actual and predicted costs and the S3 usage from all
+// execution tasks in the version and updates the version's Cost, PredictedCost, and S3Usage fields
+// in the database.
 func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 	env := evergreen.GetEnvironment()
-	tasksColl := env.DB().Collection(taskCollection)
+	tasksColl := env.DB().Collection(task.Collection)
 
 	match := bson.M{
-		taskVersionKey: v.Id,
-		taskDisplayOnlyKey: bson.M{
+		task.VersionKey: v.Id,
+		task.DisplayOnlyKey: bson.M{
 			"$ne": true,
 		},
 	}
@@ -492,35 +462,49 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 	pipeline := []bson.M{
 		{"$match": match},
 		{"$unionWith": bson.M{
-			"coll": oldTaskCollection,
+			"coll": task.OldCollection,
 			"pipeline": []bson.M{
 				{"$match": match},
 			},
 		}},
 		{"$group": bson.M{
 			"_id": nil,
-			// Actual EC2/EBS per-task costs; S3 actual costs are accumulated per-task by IncrementVersionS3CostAndUsage.
-			"total_on_demand":                bson.M{"$sum": "$" + taskCostKey + "." + taskOnDemandCostKey},
-			"total_adjusted":                 bson.M{"$sum": "$" + taskCostKey + "." + taskAdjustedCostKey},
-			"total_on_demand_ebs_throughput": bson.M{"$sum": "$" + taskCostKey + "." + cost.OnDemandEBSThroughputCostKey},
-			"total_adjusted_ebs_throughput":  bson.M{"$sum": "$" + taskCostKey + "." + cost.AdjustedEBSThroughputCostKey},
-			"total_on_demand_ebs_storage":    bson.M{"$sum": "$" + taskCostKey + "." + cost.OnDemandEBSStorageCostKey},
-			"total_adjusted_ebs_storage":     bson.M{"$sum": "$" + taskCostKey + "." + cost.AdjustedEBSStorageCostKey},
+			// Actual per-task costs.
+			"total_on_demand":                          bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandEC2CostKey},
+			"total_adjusted":                           bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedEC2CostKey},
+			"total_on_demand_ebs_throughput":           bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandEBSThroughputCostKey},
+			"total_adjusted_ebs_throughput":            bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedEBSThroughputCostKey},
+			"total_on_demand_ebs_storage":              bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandEBSStorageCostKey},
+			"total_adjusted_ebs_storage":               bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedEBSStorageCostKey},
+			"total_adjusted_engflow":                   bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedEngFlowCostKey},
+			"total_on_demand_s3_artifact_put_cost":     bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandS3ArtifactPutCostKey},
+			"total_adjusted_s3_artifact_put_cost":      bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedS3ArtifactPutCostKey},
+			"total_on_demand_s3_log_put_cost":          bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandS3LogPutCostKey},
+			"total_adjusted_s3_log_put_cost":           bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedS3LogPutCostKey},
+			"total_on_demand_s3_artifact_storage_cost": bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandS3ArtifactStorageCostKey},
+			"total_adjusted_s3_artifact_storage_cost":  bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedS3ArtifactStorageCostKey},
+			"total_on_demand_s3_log_storage_cost":      bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandS3LogStorageCostKey},
+			"total_adjusted_s3_log_storage_cost":       bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedS3LogStorageCostKey},
+			"total_s3_artifact_put_requests":           bson.M{"$sum": "$" + bsonutil.GetDottedKeyName(task.S3UsageKey, s3usage.ArtifactsKey, s3usage.PutRequestsKey)},
+			"total_s3_artifact_upload_bytes":           bson.M{"$sum": "$" + bsonutil.GetDottedKeyName(task.S3UsageKey, s3usage.ArtifactsKey, s3usage.UploadBytesKey)},
+			"total_s3_artifact_count":                  bson.M{"$sum": "$" + bsonutil.GetDottedKeyName(task.S3UsageKey, s3usage.ArtifactsKey, s3usage.ArtifactCountKey)},
+			"total_s3_log_put_requests":                bson.M{"$sum": "$" + bsonutil.GetDottedKeyName(task.S3UsageKey, s3usage.LogsKey, s3usage.PutRequestsKey)},
+			"total_s3_log_upload_bytes":                bson.M{"$sum": "$" + bsonutil.GetDottedKeyName(task.S3UsageKey, s3usage.LogsKey, s3usage.UploadBytesKey)},
 			// Predicted per-task costs (all components including S3).
-			"expected_on_demand":                          bson.M{"$sum": "$" + taskPredictedCostKey + "." + taskOnDemandCostKey},
-			"expected_adjusted":                           bson.M{"$sum": "$" + taskPredictedCostKey + "." + taskAdjustedCostKey},
-			"expected_on_demand_ebs_throughput":           bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandEBSThroughputCostKey},
-			"expected_adjusted_ebs_throughput":            bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedEBSThroughputCostKey},
-			"expected_on_demand_ebs_storage":              bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandEBSStorageCostKey},
-			"expected_adjusted_ebs_storage":               bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedEBSStorageCostKey},
-			"expected_on_demand_s3_artifact_put_cost":     bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandS3ArtifactPutCostKey},
-			"expected_adjusted_s3_artifact_put_cost":      bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedS3ArtifactPutCostKey},
-			"expected_on_demand_s3_log_put_cost":          bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandS3LogPutCostKey},
-			"expected_adjusted_s3_log_put_cost":           bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedS3LogPutCostKey},
-			"expected_on_demand_s3_artifact_storage_cost": bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandS3ArtifactStorageCostKey},
-			"expected_adjusted_s3_artifact_storage_cost":  bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedS3ArtifactStorageCostKey},
-			"expected_on_demand_s3_log_storage_cost":      bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandS3LogStorageCostKey},
-			"expected_adjusted_s3_log_storage_cost":       bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedS3LogStorageCostKey},
+			"expected_on_demand":                          bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandEC2CostKey},
+			"expected_adjusted":                           bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedEC2CostKey},
+			"expected_on_demand_ebs_throughput":           bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandEBSThroughputCostKey},
+			"expected_adjusted_ebs_throughput":            bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedEBSThroughputCostKey},
+			"expected_on_demand_ebs_storage":              bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandEBSStorageCostKey},
+			"expected_adjusted_ebs_storage":               bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedEBSStorageCostKey},
+			"expected_on_demand_s3_artifact_put_cost":     bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandS3ArtifactPutCostKey},
+			"expected_adjusted_s3_artifact_put_cost":      bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedS3ArtifactPutCostKey},
+			"expected_on_demand_s3_log_put_cost":          bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandS3LogPutCostKey},
+			"expected_adjusted_s3_log_put_cost":           bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedS3LogPutCostKey},
+			"expected_on_demand_s3_artifact_storage_cost": bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandS3ArtifactStorageCostKey},
+			"expected_adjusted_s3_artifact_storage_cost":  bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedS3ArtifactStorageCostKey},
+			"expected_on_demand_s3_log_storage_cost":      bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandS3LogStorageCostKey},
+			"expected_adjusted_s3_log_storage_cost":       bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedS3LogStorageCostKey},
 		}},
 	}
 
@@ -537,6 +521,22 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 		TotalAdjustedEBSThroughput float64 `bson:"total_adjusted_ebs_throughput"`
 		TotalOnDemandEBSStorage    float64 `bson:"total_on_demand_ebs_storage"`
 		TotalAdjustedEBSStorage    float64 `bson:"total_adjusted_ebs_storage"`
+		TotalAdjustedEngFlow       float64 `bson:"total_adjusted_engflow"`
+
+		TotalOnDemandS3ArtifactPutCost     float64 `bson:"total_on_demand_s3_artifact_put_cost"`
+		TotalAdjustedS3ArtifactPutCost     float64 `bson:"total_adjusted_s3_artifact_put_cost"`
+		TotalOnDemandS3LogPutCost          float64 `bson:"total_on_demand_s3_log_put_cost"`
+		TotalAdjustedS3LogPutCost          float64 `bson:"total_adjusted_s3_log_put_cost"`
+		TotalOnDemandS3ArtifactStorageCost float64 `bson:"total_on_demand_s3_artifact_storage_cost"`
+		TotalAdjustedS3ArtifactStorageCost float64 `bson:"total_adjusted_s3_artifact_storage_cost"`
+		TotalOnDemandS3LogStorageCost      float64 `bson:"total_on_demand_s3_log_storage_cost"`
+		TotalAdjustedS3LogStorageCost      float64 `bson:"total_adjusted_s3_log_storage_cost"`
+
+		TotalS3ArtifactPutRequests int   `bson:"total_s3_artifact_put_requests"`
+		TotalS3ArtifactUploadBytes int64 `bson:"total_s3_artifact_upload_bytes"`
+		TotalS3ArtifactCount       int   `bson:"total_s3_artifact_count"`
+		TotalS3LogPutRequests      int   `bson:"total_s3_log_put_requests"`
+		TotalS3LogUploadBytes      int64 `bson:"total_s3_log_upload_bytes"`
 		// Predicted costs (summed from task predicted_cost).
 		PredictedOnDemand              float64 `bson:"expected_on_demand"`
 		PredictedAdjusted              float64 `bson:"expected_adjusted"`
@@ -559,6 +559,7 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 	}
 
 	var total, predicted cost.Cost
+	var usage s3usage.S3Usage
 	if len(results) > 0 {
 		total.OnDemandEC2Cost = results[0].TotalOnDemand
 		total.AdjustedEC2Cost = results[0].TotalAdjusted
@@ -566,6 +567,15 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 		total.AdjustedEBSThroughputCost = results[0].TotalAdjustedEBSThroughput
 		total.OnDemandEBSStorageCost = results[0].TotalOnDemandEBSStorage
 		total.AdjustedEBSStorageCost = results[0].TotalAdjustedEBSStorage
+		total.AdjustedEngFlowCost = results[0].TotalAdjustedEngFlow
+		total.OnDemandS3ArtifactPutCost = results[0].TotalOnDemandS3ArtifactPutCost
+		total.AdjustedS3ArtifactPutCost = results[0].TotalAdjustedS3ArtifactPutCost
+		total.OnDemandS3LogPutCost = results[0].TotalOnDemandS3LogPutCost
+		total.AdjustedS3LogPutCost = results[0].TotalAdjustedS3LogPutCost
+		total.OnDemandS3ArtifactStorageCost = results[0].TotalOnDemandS3ArtifactStorageCost
+		total.AdjustedS3ArtifactStorageCost = results[0].TotalAdjustedS3ArtifactStorageCost
+		total.OnDemandS3LogStorageCost = results[0].TotalOnDemandS3LogStorageCost
+		total.AdjustedS3LogStorageCost = results[0].TotalAdjustedS3LogStorageCost
 
 		predicted.OnDemandEC2Cost = results[0].PredictedOnDemand
 		predicted.AdjustedEC2Cost = results[0].PredictedAdjusted
@@ -581,6 +591,12 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 		predicted.AdjustedS3ArtifactStorageCost = results[0].PredictedAdjustedS3ArtifactStorageCost
 		predicted.OnDemandS3LogStorageCost = results[0].PredictedOnDemandS3LogStorageCost
 		predicted.AdjustedS3LogStorageCost = results[0].PredictedAdjustedS3LogStorageCost
+
+		usage.Artifacts.PutRequests = results[0].TotalS3ArtifactPutRequests
+		usage.Artifacts.UploadBytes = results[0].TotalS3ArtifactUploadBytes
+		usage.Artifacts.Count = results[0].TotalS3ArtifactCount
+		usage.Logs.PutRequests = results[0].TotalS3LogPutRequests
+		usage.Logs.UploadBytes = results[0].TotalS3LogUploadBytes
 	}
 
 	if err := VersionUpdateOne(ctx, bson.M{VersionIdKey: v.Id}, bson.M{
@@ -608,44 +624,52 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedEBSThroughputCostKey): total.AdjustedEBSThroughputCost,
 			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandEBSStorageCostKey):    total.OnDemandEBSStorageCost,
 			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedEBSStorageCostKey):    total.AdjustedEBSStorageCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedEngFlowCostKey):       total.AdjustedEngFlowCost,
+
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandS3ArtifactPutCostKey):     total.OnDemandS3ArtifactPutCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedS3ArtifactPutCostKey):     total.AdjustedS3ArtifactPutCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandS3LogPutCostKey):          total.OnDemandS3LogPutCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedS3LogPutCostKey):          total.AdjustedS3LogPutCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandS3ArtifactStorageCostKey): total.OnDemandS3ArtifactStorageCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedS3ArtifactStorageCostKey): total.AdjustedS3ArtifactStorageCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandS3LogStorageCostKey):      total.OnDemandS3LogStorageCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedS3LogStorageCostKey):      total.AdjustedS3LogStorageCost,
+
+			bsonutil.GetDottedKeyName(VersionS3UsageKey, s3usage.ArtifactsKey, s3usage.PutRequestsKey):   usage.Artifacts.PutRequests,
+			bsonutil.GetDottedKeyName(VersionS3UsageKey, s3usage.ArtifactsKey, s3usage.UploadBytesKey):   usage.Artifacts.UploadBytes,
+			bsonutil.GetDottedKeyName(VersionS3UsageKey, s3usage.ArtifactsKey, s3usage.ArtifactCountKey): usage.Artifacts.Count,
+			bsonutil.GetDottedKeyName(VersionS3UsageKey, s3usage.LogsKey, s3usage.PutRequestsKey):        usage.Logs.PutRequests,
+			bsonutil.GetDottedKeyName(VersionS3UsageKey, s3usage.LogsKey, s3usage.UploadBytesKey):        usage.Logs.UploadBytes,
 		},
 	}); err != nil {
 		return errors.Wrap(err, "updating version aggregated task costs")
 	}
 
-	total.OnDemandS3ArtifactPutCost = v.Cost.OnDemandS3ArtifactPutCost
-	total.AdjustedS3ArtifactPutCost = v.Cost.AdjustedS3ArtifactPutCost
-	total.OnDemandS3LogPutCost = v.Cost.OnDemandS3LogPutCost
-	total.AdjustedS3LogPutCost = v.Cost.AdjustedS3LogPutCost
-	total.OnDemandS3ArtifactStorageCost = v.Cost.OnDemandS3ArtifactStorageCost
-	total.AdjustedS3ArtifactStorageCost = v.Cost.AdjustedS3ArtifactStorageCost
-	total.OnDemandS3LogStorageCost = v.Cost.OnDemandS3LogStorageCost
-	total.AdjustedS3LogStorageCost = v.Cost.AdjustedS3LogStorageCost
-
 	v.Cost = total
 	v.PredictedCost = predicted
+	v.S3Usage = usage
 	return nil
 }
 
-// IncrementVersionS3CostAndUsage atomically increments the version's S3 cost and usage fields by one task's contribution.
-func IncrementVersionS3CostAndUsage(ctx context.Context, versionID string, taskCost cost.Cost, s3Usage s3usage.S3Usage) error {
-	if taskCost.IsZero() && s3Usage.IsZero() {
+// refreshFinishedVersionCosts recalculates the version's costs if the version
+// has already finished, so that S3 usage reported after the version finished is
+// included (e.g. for teardown group).
+func refreshFinishedVersionCosts(ctx context.Context, versionID string) error {
+	v, err := VersionFindOne(ctx, VersionById(versionID).WithFields(VersionIdKey, VersionStatusKey))
+	if err != nil {
+		return errors.Wrapf(err, "finding version '%s'", versionID)
+	}
+	if v == nil || !evergreen.IsFinishedVersionStatus(v.Status) {
 		return nil
 	}
-	inc := versionS3CostBSONFields(VersionCostKey, taskCost)
-	inc = append(inc,
-		bson.E{Key: bsonutil.GetDottedKeyName(VersionS3UsageKey, taskS3ArtifactsKey, taskS3PutRequestsKey), Value: s3Usage.Artifacts.PutRequests},
-		bson.E{Key: bsonutil.GetDottedKeyName(VersionS3UsageKey, taskS3ArtifactsKey, taskS3UploadBytesKey), Value: s3Usage.Artifacts.UploadBytes},
-		bson.E{Key: bsonutil.GetDottedKeyName(VersionS3UsageKey, taskS3ArtifactsKey, taskS3ArtifactCountKey), Value: s3Usage.Artifacts.Count},
-		bson.E{Key: bsonutil.GetDottedKeyName(VersionS3UsageKey, taskS3LogsKey, taskS3PutRequestsKey), Value: s3Usage.Logs.PutRequests},
-		bson.E{Key: bsonutil.GetDottedKeyName(VersionS3UsageKey, taskS3LogsKey, taskS3UploadBytesKey), Value: s3Usage.Logs.UploadBytes},
-	)
-	return VersionUpdateOne(ctx, bson.D{{Key: VersionIdKey, Value: versionID}}, bson.D{{Key: "$inc", Value: inc}})
+	return errors.Wrapf(v.UpdateAggregateTaskCosts(ctx), "aggregating task costs for finished version '%s'", versionID)
 }
 
-// TrackVersionS3CostForTask increments the version's S3 cost and usage by this task's contribution
-// and emits an OTel span. source should be evergreen.TaskSucceeded when the agent ran teardown
-// (full data) or evergreen.TaskSystemFailed when the agent was dead and data is from the last
+// TrackVersionS3CostForTask emits an OTel span for this task's S3 cost and
+// usage. If the version has already finished, it also recalculates the
+// version's costs to include this task's S3 cost and usage. source should be
+// evergreen.TaskSucceeded when the agent ran teardown (full data) or
+// evergreen.TaskSystemFailed when the agent was dead and data is from the last
 // intermediate report.
 func TrackVersionS3CostForTask(ctx context.Context, taskID, versionID, source string, taskCost cost.Cost, s3Usage s3usage.S3Usage) error {
 	var avgFilePutCost, maxFilePutCost, minFilePutCost float64
@@ -660,6 +684,7 @@ func TrackVersionS3CostForTask(ctx context.Context, taskID, versionID, source st
 		trace.WithNewRoot(),
 		trace.WithAttributes(
 			attribute.String(evergreen.TaskIDOtelAttribute, taskID),
+			attribute.String(evergreen.VersionIDOtelAttribute, versionID),
 			attribute.String(evergreen.TaskS3CostTaskStatusOtelAttribute, source),
 			attribute.Int(evergreen.TaskS3ArtifactPutRequestsOtelAttribute, s3Usage.Artifacts.PutRequests),
 			attribute.Int64(evergreen.TaskS3ArtifactUploadBytesOtelAttribute, s3Usage.Artifacts.UploadBytes),
@@ -690,7 +715,7 @@ func TrackVersionS3CostForTask(ctx context.Context, taskID, versionID, source st
 		))
 	span.End()
 
-	return IncrementVersionS3CostAndUsage(ctx, versionID, taskCost, s3Usage)
+	return refreshFinishedVersionCosts(ctx, versionID)
 }
 
 // GetHighestTaskExecution returns the highest execution number of all tasks in the version.
@@ -890,17 +915,31 @@ func GetMainlineCommitVersionsWithOptions(ctx context.Context, projectId string,
 
 // GetVersionsOptions is a struct that holds the options for retrieving a list of versions
 type GetVersionsOptions struct {
-	Start          int       `json:"start"`
-	RevisionEnd    int       `json:"revision_end"`
-	Requesters     []string  `json:"requesters"`
-	Limit          int       `json:"limit"`
-	Skip           int       `json:"skip"`
-	IncludeBuilds  bool      `json:"include_builds"`
-	IncludeTasks   bool      `json:"include_tasks"`
-	ByBuildVariant string    `json:"by_build_variant"`
-	ByTask         string    `json:"by_task"`
-	CreatedAfter   time.Time `json:"created_after"`
-	CreatedBefore  time.Time `json:"created_before"`
+	// Start is the version revision order number to start at; returns versions older than it (for pagination).
+	Start int `json:"start"`
+	// RevisionEnd returns versions with revision order numbers greater than or equal to it.
+	RevisionEnd int `json:"revision_end"`
+	// Requesters returns versions for these requesters only.
+	Requesters []string `json:"requesters"`
+	// Limit is the number of versions to return per page; defaults to 5 and cannot exceed 100.
+	Limit int `json:"limit"`
+	// Skip is the number of versions to skip before the page begins; applied on every request, so do not combine
+	// with Start when following the Link header. Cannot exceed 1000 when include_builds is set.
+	Skip int `json:"skip"`
+	// IncludeBuilds returns some information for each build in the version.
+	IncludeBuilds bool `json:"include_builds"`
+	// IncludeTasks returns some information for each task in the included builds; requires IncludeBuilds.
+	IncludeTasks bool `json:"include_tasks"`
+	// ByBuildVariant only includes information for this build, and only returns versions with this build activated;
+	// requires IncludeBuilds.
+	ByBuildVariant string `json:"by_build_variant"`
+	// ByTask only includes information for this task, and only returns versions with this task activated; requires
+	// IncludeTasks.
+	ByTask string `json:"by_task"`
+	// CreatedAfter returns versions created at or after this time.
+	CreatedAfter time.Time `json:"created_after"`
+	// CreatedBefore returns versions created at or before this time.
+	CreatedBefore time.Time `json:"created_before"`
 }
 
 // MaxVersionsScannedWithBuilds bounds how many versions past the skip one GetVersionsWithOptions call joins
@@ -1198,81 +1237,71 @@ func getManifestModule(ctx context.Context, projectRef *ProjectRef, module Modul
 		}, nil
 	}
 
-	if module.Ref == "" {
-		ghCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		defer cancel()
-
-		var revision, url string
-		var rule manifest.ModuleSelectionRule
-		useHistory := !evergreen.IsPatchRequester(requester) && requester != evergreen.AdHocRequester
-
-		// For versions aligned by ingest time, use the latest module revision Evergreen had ingested.
-		// Otherwise, use the current module branch head.
-		if useHistory {
-			repoRevision, err := FindLatestRepositoryRevisionByIngestTime(ctx, owner, repo, module.Branch, ingestTime)
-			if err != nil {
-				return nil, errors.Wrapf(err, "finding latest repository revision by ingest time for module '%s' in '%s/%s'", module.Name, owner, repo)
-			}
-			if repoRevision != nil {
-				revision = repoRevision.Revision
-				rule = manifest.ModuleSelectionLatestIngested
-				githubCommit, err := thirdparty.GetCommitEvent(ghCtx, owner, repo, revision)
-				if err == nil {
-					url = githubCommit.GetURL()
-				}
-			}
-		}
-
-		if revision == "" {
-			opts := &github.CommitsListOptions{
-				SHA: module.Branch,
-				ListOptions: github.ListOptions{
-					PerPage: 1,
-				},
-			}
-			if useHistory {
-				opts.Until = ingestTime
-			}
-			githubCommits, _, err := thirdparty.GetGithubCommits(ghCtx, owner, repo, opts)
-			if err != nil {
-				return nil, errors.Wrapf(err, "retrieving git commit for module '%s' on branch '%s'", module.Name, module.Branch)
-			}
-			if len(githubCommits) == 0 {
-				return nil, errors.Errorf("no commits found for module '%s' on branch '%s'", module.Name, module.Branch)
-			}
-			revision = githubCommits[0].GetSHA()
-			url = githubCommits[0].GetURL()
-			rule = manifest.ModuleSelectionGitHubFallback
-		}
-
-		return &manifest.Module{
-			Branch:        module.Branch,
-			Revision:      revision,
-			Repo:          repo,
-			Owner:         owner,
-			URL:           url,
-			SelectionRule: rule,
-		}, nil
-	}
-
-	ghCtx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-
-	sha := module.Ref
-	gitCommit, err := thirdparty.GetCommitEvent(ghCtx, owner, repo, module.Ref)
+	revision, rule, err := resolveModuleRevision(ctx, owner, repo, module, requester, ingestTime)
 	if err != nil {
-		return nil, errors.Wrapf(err, "retrieving getting git commit for module '%s' with hash '%s'", module.Name, module.Ref)
+		return nil, err
 	}
-	url := gitCommit.GetURL()
-
 	return &manifest.Module{
 		Branch:        module.Branch,
-		Revision:      sha,
+		Revision:      revision,
 		Repo:          repo,
 		Owner:         owner,
-		URL:           url,
-		SelectionRule: manifest.ModuleSelectionPinnedRef,
+		URL:           thirdparty.GitHubCommitURL(owner, repo, revision),
+		SelectionRule: rule,
 	}, nil
+}
+
+// resolveModuleRevision returns the module commit to use for a version and how
+// it was chosen.
+func resolveModuleRevision(ctx context.Context, owner, repo string, module Module, requester string, ingestTime time.Time) (string, manifest.ModuleSelectionRule, error) {
+	if module.Ref != "" {
+		return module.Ref, manifest.ModuleSelectionPinnedRef, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+
+	var until time.Time
+	if evergreen.IsPatchRequester(requester) || requester == evergreen.AdHocRequester {
+		// Patches use the current branch head, resolved with git so it doesn't
+		// depend on the GitHub API being available.
+		if sha, err := thirdparty.GitLsRemote(ctx, owner, repo, moduleBranchRef(module.Branch)); err == nil {
+			return sha, manifest.ModuleSelectionGitHubFallback, nil
+		}
+	} else {
+		// Versions aligned by ingest time use the latest module commit
+		// Evergreen had ingested by then.
+		repoRevision, err := FindLatestRepositoryRevisionByIngestTime(ctx, owner, repo, module.Branch, ingestTime)
+		if err != nil {
+			return "", "", errors.Wrapf(err, "finding latest repository revision by ingest time for module '%s' in '%s/%s'", module.Name, owner, repo)
+		}
+		if repoRevision != nil {
+			return repoRevision.Revision, manifest.ModuleSelectionLatestIngested, nil
+		}
+		until = ingestTime
+	}
+
+	githubCommits, _, err := thirdparty.GetGithubCommits(ctx, owner, repo, &github.CommitsListOptions{
+		SHA:         module.Branch,
+		Until:       until,
+		ListOptions: github.ListOptions{PerPage: 1},
+	})
+	if err != nil {
+		return "", "", errors.Wrapf(err, "retrieving git commit for module '%s' on branch '%s'", module.Name, module.Branch)
+	}
+	if len(githubCommits) == 0 {
+		return "", "", errors.Errorf("no commits found for module '%s' on branch '%s'", module.Name, module.Branch)
+	}
+	return githubCommits[0].GetSHA(), manifest.ModuleSelectionGitHubFallback, nil
+}
+
+// moduleBranchRef returns the git ref for a module branch. Modules without a
+// branch use the repo's default branch.
+func moduleBranchRef(branch string) string {
+	if branch == "" {
+		return "HEAD"
+	}
+	return "refs/heads/" + branch
 }
 
 // CreateManifest inserts a newly constructed manifest into the DB.
