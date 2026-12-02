@@ -115,21 +115,6 @@ func newTestPR(number int, headSHA, baseRef, state string) *github.PullRequest {
 	}
 }
 
-func TestNewestPerPRCommit(t *testing.T) {
-	deliveries := []prDelivery{
-		{id: 3, pr: newTestPR(1, "sha", "main", "open")},
-		{id: 2, pr: newTestPR(1, "sha", "main", "open")},
-		{id: 1, pr: newTestPR(1, "other_sha", "main", "open")},
-		{id: 0, pr: newTestPR(2, "sha", "main", "open")},
-	}
-
-	var ids []int64
-	for _, d := range newestPerPRCommit(deliveries) {
-		ids = append(ids, d.id)
-	}
-	assert.Equal(t, []int64{3, 1, 0}, ids)
-}
-
 func TestIsPRUnchanged(t *testing.T) {
 	deliveryPR := newTestPR(1, "sha", "main", "open")
 	for tName, tCase := range map[string]struct {
