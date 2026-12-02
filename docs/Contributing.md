@@ -15,7 +15,7 @@ These are the only outside PRs we accept:
   - Changes more than 300 lines. Tests count toward the limit, generated code doesn't.
 - **Performance improvements** with a well-defined scope, clear metrics with before and after data that show the improvement, and effectively no behavior change.
 
-We don't accept PRs for features or larger changes. [File a ticket](#filing-an-evergreen-ticket) instead and the Evergreen team will do the work.
+We don't accept PRs for features or larger changes. [File a ticket](#filing-an-evergreen-ticket) instead and we'll triage it.
 
 Every accepted PR must also:
 
