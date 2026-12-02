@@ -16,6 +16,7 @@ import (
 	"github.com/evergreen-ci/evergreen/agent/internal/client"
 	"github.com/evergreen-ci/evergreen/apimodels"
 	"github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
@@ -890,7 +891,7 @@ func TestSaveSourceCacheClaimsTheSaveBeforeArchiving(t *testing.T) {
 		comm, conf, c, sc, logger := newSaveCache(t)
 		comm.SourceCacheClaimResponse = &apimodels.SourceCacheClaimResponse{Claimed: false}
 
-		produced, err := c.saveSourceCache(ctx, comm, logger, conf, sc, opts)
+		produced, err := saveSourceCache(ctx, comm, logger, conf, sc, c.buildPreSaveCommand(opts), c.buildPostSaveCommand(opts), c.runCommands)
 		require.ErrorIs(t, err, errSourceCacheClaimDenied)
 		assert.False(t, produced)
 		assert.Equal(t, 1, comm.SourceCacheClaimCount)
@@ -908,7 +909,7 @@ func TestSaveSourceCacheClaimsTheSaveBeforeArchiving(t *testing.T) {
 		comm, conf, c, sc, logger := newSaveCache(t)
 		comm.SourceCacheClaimErr = errors.New("claim service unavailable")
 
-		produced, err := c.saveSourceCache(ctx, comm, logger, conf, sc, opts)
+		produced, err := saveSourceCache(ctx, comm, logger, conf, sc, c.buildPreSaveCommand(opts), c.buildPostSaveCommand(opts), c.runCommands)
 		// The save fails without real AWS, but the claim error must not have become a skip or surfaced itself.
 		require.Error(t, err)
 		assert.False(t, produced)
@@ -1041,4 +1042,125 @@ func TestSourceCacheSaveBudgetIsOutOfBudgetPastTheDeadline(t *testing.T) {
 	budget, known := sourceCacheSaveBudget(conf)
 	require.True(t, known)
 	assert.LessOrEqual(t, budget, sourceCacheSaveMinHeadroom)
+}
+
+func TestNewModuleSourceCacheSkips(t *testing.T) {
+	const moduleSHA = "0123456789abcdef0123456789abcdef01234567"
+	module := &model.Module{Name: "module1"}
+	conf := sourceCacheTestConfig()
+	c := &gitFetchProject{Directory: "src"}
+	opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: "module1", cloneDepth: 50}
+
+	t.Run("NonLinuxAgentSkips", func(t *testing.T) {
+		sc, reason := newModuleSourceCache(t.Context(), sourceCacheTestComm(), conf, c, module, nil, opts, moduleSHA, "windows")
+		assert.Nil(t, sc)
+		assert.Contains(t, reason, "Linux")
+	})
+	t.Run("NoBucketConfiguredSkips", func(t *testing.T) {
+		noBucket := sourceCacheTestConfig()
+		noBucket.SourceCacheBucket = evergreen.BucketConfig{}
+		sc, reason := newModuleSourceCache(t.Context(), sourceCacheTestComm(), noBucket, c, module, nil, opts, moduleSHA, "linux")
+		assert.Nil(t, sc)
+		assert.Contains(t, reason, "no source cache bucket")
+	})
+	t.Run("PRCheckoutModuleSkips", func(t *testing.T) {
+		prConf := sourceCacheTestConfig()
+		prConf.GitHubParentPRCheckout = &patch.GitHubParentPRCheckout{
+			PRNumber:  9001,
+			HeadHash:  moduleSHA,
+			ForModule: "module1",
+		}
+		sc, reason := newModuleSourceCache(t.Context(), sourceCacheTestComm(), prConf, c, module, &patch.ModulePatch{ModuleName: "module1"}, opts, moduleSHA, "linux")
+		assert.Nil(t, sc)
+		assert.Contains(t, reason, "PR head")
+	})
+	t.Run("BranchResolvedRevisionSkips", func(t *testing.T) {
+		sc, reason := newModuleSourceCache(t.Context(), sourceCacheTestComm(), conf, c, module, nil, opts, "main", "linux")
+		assert.Nil(t, sc)
+		assert.Contains(t, reason, "commit SHA")
+	})
+}
+
+func TestNewModuleSourceCacheRequestsTheModulePlan(t *testing.T) {
+	const moduleSHA = "0123456789abcdef0123456789abcdef01234567"
+	comm := sourceCacheTestComm()
+	module := &model.Module{Name: "module1"}
+	conf := sourceCacheTestConfig()
+	c := &gitFetchProject{Directory: "src"}
+	opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: "module1", cloneDepth: 50}
+
+	sc, reason := newModuleSourceCache(t.Context(), comm, conf, c, module, nil, opts, moduleSHA, "linux")
+	require.NotNil(t, sc, reason)
+	assert.Equal(t, 1, comm.SourceCacheCredentialsCount)
+	assert.Equal(t, "module1", comm.SourceCacheCredentialsRequest.Module)
+	assert.Equal(t, moduleSHA, comm.SourceCacheCredentialsRequest.Revision)
+	assert.Equal(t, 50, comm.SourceCacheCredentialsRequest.CloneDepth)
+	assert.Empty(t, comm.SourceCacheCredentialsRequest.Branch, "module clones carry no branch")
+
+	// The per-module provider must reuse the initial response instead of requesting again.
+	_, err := sc.creds.Retrieve(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, comm.SourceCacheCredentialsCount)
+
+	// A module's paths are relative to the project directory, not the task working directory.
+	assert.Equal(t, filepath.Join(conf.WorkDir, "src", "module1"), sc.projectDir())
+}
+
+func TestBuildModulePostRestoreCommand(t *testing.T) {
+	c := &gitFetchProject{Directory: "src"}
+	opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: "module1", token: projectGitHubToken}
+	joined := strings.Join(c.buildModulePostRestoreCommand(opts, "abc123"), "\n")
+	assert.Contains(t, joined, "cd 'module1'")
+	assert.Contains(t, joined, `test "$(git rev-parse HEAD)" = "abc123"`)
+	assert.Contains(t, joined, "git remote set-url origin https://x-access-token:"+projectGitHubToken+"@github.com/module-org/module-repo.git")
+}
+
+func TestBuildModulePreSaveCommandScrubsHooksAndToken(t *testing.T) {
+	c := &gitFetchProject{Directory: "src"}
+	opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: "module1", token: projectGitHubToken}
+	joined := strings.Join(c.buildModulePreSaveCommand(opts), "\n")
+	assert.Contains(t, joined, "cd 'module1'")
+	assert.Contains(t, joined, "rm -rf .git/hooks")
+	assert.Contains(t, joined, "git remote set-url origin https://github.com/module-org/module-repo.git")
+	assert.NotContains(t, joined, projectGitHubToken)
+}
+
+// TestModulePostRestoreCommandFailsOnWrongRevision runs the module scripts in the directory a real task runs them in.
+func TestModulePostRestoreCommandFailsOnWrongRevision(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	ctx := t.Context()
+
+	workDir := t.TempDir()
+	projectDir := filepath.Join(workDir, "src")
+	repoDir := filepath.Join(projectDir, "module1")
+	require.NoError(t, os.MkdirAll(projectDir, 0755))
+	for _, args := range [][]string{
+		{"init", "--initial-branch=main", repoDir},
+		{"-C", repoDir, "commit", "--allow-empty", "-m", "initial", "--author=t <t@t>"},
+		{"-C", repoDir, "remote", "add", "origin", "https://github.com/module-org/module-repo.git"},
+	} {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		require.NoError(t, cmd.Run())
+	}
+
+	jpm, err := jasper.NewSynchronizedManager(false)
+	require.NoError(t, err)
+	c := &gitFetchProject{Directory: "src"}
+	c.SetJasperManager(jpm)
+	comm := client.NewMock("http://localhost.com")
+	conf := sourceCacheTestConfig()
+	conf.WorkDir = workDir
+	logger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
+	require.NoError(t, err)
+
+	opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: "module1"}
+
+	assert.Error(t, c.runModuleScript(ctx, logger, conf, c.buildModulePostRestoreCommand(opts, "0123456789abcdef0123456789abcdef01234567")))
+
+	headBytes, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	assert.NoError(t, c.runModuleScript(ctx, logger, conf, c.buildModulePostRestoreCommand(opts, strings.TrimSpace(string(headBytes)))))
 }

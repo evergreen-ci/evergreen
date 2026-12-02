@@ -14,6 +14,7 @@ import (
 	"github.com/evergreen-ci/evergreen/apimodels"
 	"github.com/evergreen-ci/evergreen/cloud"
 	"github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/manifest"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/gimlet"
@@ -25,6 +26,9 @@ import (
 
 // sourceCacheNamespaceAttribute names the source cache namespace a task resolves to.
 const sourceCacheNamespaceAttribute = "evergreen.command.git_get_project.source_cache.namespace"
+
+// sourceCacheModuleAttribute names the module a module credentials request resolves to.
+const sourceCacheModuleAttribute = "evergreen.route.source_cache.module"
 
 // sourceCacheEnabledForTask reports whether the task may use the source cache:
 // the admin opt-out list always wins, then all projects are enabled when the
@@ -44,7 +48,7 @@ func sourceCacheEnabledForTask(ctx context.Context, settings *evergreen.Settings
 // sourceCacheClaimedAttribute records whether a save claim granted the task the right to produce the artifact.
 const sourceCacheClaimedAttribute = "evergreen.command.git_get_project.source_cache.claimed"
 
-// resolveSourceCacheScope returns the task and project ref behind a source cache route once the bucket, owner, and repo are fit to key artifacts on, or a non-nil responder carrying the error response.
+// resolveSourceCacheScope returns the task and project ref behind a source cache route once the bucket is configured, or a non-nil responder carrying the error response.
 func resolveSourceCacheScope(ctx context.Context, taskID string, settings *evergreen.Settings) (*task.Task, *model.ProjectRef, gimlet.Responder) {
 	bucket := settings.Buckets.SourceCacheBucket
 	t, err := task.FindOneId(ctx, taskID)
@@ -78,18 +82,6 @@ func resolveSourceCacheScope(ctx context.Context, taskID string, settings *everg
 		return nil, nil, gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
 			StatusCode: http.StatusConflict,
 			Message:    fmt.Sprintf("no source cache bucket is configured for project '%s'", t.Project),
-		})
-	}
-	if pRef.Owner == "" || pRef.Repo == "" {
-		return nil, nil, gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
-			StatusCode: http.StatusConflict,
-			Message:    fmt.Sprintf("project '%s' has no owner and repo to scope source cache artifacts to", t.Project),
-		})
-	}
-	if err := validateSourceCacheRepoComponents(pRef.Owner, pRef.Repo); err != nil {
-		return nil, nil, gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
-			StatusCode: http.StatusConflict,
-			Message:    fmt.Sprintf("project '%s' has an owner or repo that cannot appear in a source cache artifact: %s", t.Project, err),
 		})
 	}
 	return t, pRef, nil
@@ -143,10 +135,9 @@ func (h *sourceCacheCredentials) Run(ctx context.Context) gimlet.Responder {
 			Message:    "no role is configured for the source cache bucket",
 		})
 	}
-
-	plan, err := buildSourceCachePlan(ctx, t, pRef, h.req)
+	plan, err := buildSourceCachePlanForRequest(ctx, t, pRef, h.req)
 	if err != nil {
-		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "computing the source cache plan"))
+		return gimlet.MakeJSONInternalErrorResponder(err)
 	}
 
 	policy, err := sourceCacheSessionPolicy(bucket.Name, plan.restoreKeys, plan.saveKey)
@@ -215,9 +206,9 @@ func (h *sourceCacheClaim) Run(ctx context.Context) gimlet.Responder {
 		return errResp
 	}
 
-	plan, err := buildSourceCachePlan(ctx, t, pRef, h.req)
+	plan, err := buildSourceCachePlanForRequest(ctx, t, pRef, h.req)
 	if err != nil {
-		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "computing the source cache plan"))
+		return gimlet.MakeJSONInternalErrorResponder(err)
 	}
 
 	claimID := evergreen.SourceCacheClaimID(bucket.Name, plan.saveKey.Key)
@@ -274,6 +265,42 @@ type sourceCacheCandidate struct {
 	namespace string
 }
 
+// buildSourceCachePlanForRequest keys a module request on the version's manifest and the task's own source on the project ref.
+func buildSourceCachePlanForRequest(ctx context.Context, t *task.Task, pRef *model.ProjectRef, req apimodels.SourceCacheCredentialsRequest) (*sourceCachePlan, error) {
+	if req.Module == "" {
+		if pRef.Owner == "" || pRef.Repo == "" {
+			return nil, sourceCacheConflictf("project '%s' has no owner and repo to scope source cache artifacts to", t.Project)
+		}
+		if err := validateSourceCacheRepoComponents(pRef.Owner, pRef.Repo); err != nil {
+			return nil, sourceCacheConflictf("project '%s' has an owner or repo that cannot appear in a source cache artifact: %s", t.Project, err)
+		}
+		plan, err := buildSourceCachePlan(ctx, t, pRef, req)
+		return plan, errors.Wrap(err, "computing the source cache plan")
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheModuleAttribute, req.Module))
+	// The module's owner and repo come from the manifest, but the tenant is still
+	// the task's own project: an unattached project cannot reach another project's
+	// module cache by declaring that project's module repo.
+	tenant, err := sourceCacheTenant(pRef, t.Project)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := buildModuleSourceCachePlan(ctx, t, req, tenant)
+	return plan, errors.Wrap(err, "computing the module source cache plan")
+}
+
+// sourceCacheTenant returns the project's unique, immutable id as the tenant; the settable repo ref id would make the tenant claimable.
+func sourceCacheTenant(pRef *model.ProjectRef, projectName string) (string, error) {
+	tenant := pRef.Id
+	if tenant == "." || tenant == ".." || !sourceCacheRepoComponentRegexp.MatchString(tenant) {
+		return "", &gimlet.ErrorResponse{
+			StatusCode: http.StatusConflict,
+			Message:    fmt.Sprintf("project '%s' has an id that cannot appear in a source cache artifact", projectName),
+		}
+	}
+	return tenant, nil
+}
+
 // buildSourceCachePlan resolves the ordered restore keys and the save key from the
 // task, the patch, and the clone shape the agent resolved.
 func buildSourceCachePlan(ctx context.Context, t *task.Task, pRef *model.ProjectRef, req apimodels.SourceCacheCredentialsRequest) (*sourceCachePlan, error) {
@@ -283,19 +310,9 @@ func buildSourceCachePlan(ctx context.Context, t *task.Task, pRef *model.Project
 			Message:    "task has no revision to key the source cache object on",
 		}
 	}
-	// The tenant is the project's own id: unique across the instance and immutable
-	// after creation, so a project declaring another project's owner/repo cannot
-	// reach that project's artifacts. The repo ref id is deliberately not used
-	// even for attached projects: it is settable through project settings updates,
-	// which would make the tenant claimable again.
-	tenant := pRef.Id
-	// Legacy project ids can contain dots, so a tenant that could widen or escape
-	// the key and IAM resource pattern is refused outright.
-	if tenant == "." || tenant == ".." || !sourceCacheRepoComponentRegexp.MatchString(tenant) {
-		return nil, &gimlet.ErrorResponse{
-			StatusCode: http.StatusConflict,
-			Message:    fmt.Sprintf("project '%s' has an id that cannot appear in a source cache artifact", t.Project),
-		}
+	tenant, err := sourceCacheTenant(pRef, t.Project)
+	if err != nil {
+		return nil, err
 	}
 	namespace := sourceCacheNamespaceForTask(t)
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheNamespaceAttribute, namespace))
@@ -329,6 +346,54 @@ func buildSourceCachePlan(ctx context.Context, t *task.Task, pRef *model.Project
 		}
 	}
 	return plan, nil
+}
+
+// sourceCacheModuleSHARegexp matches the full lowercase 40-char hex SHA git emits, which HEAD verification requires.
+var sourceCacheModuleSHARegexp = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// sourceCacheConflictf returns the 409 a source cache plan rejects a request with.
+func sourceCacheConflictf(format string, args ...any) error {
+	return &gimlet.ErrorResponse{StatusCode: http.StatusConflict, Message: fmt.Sprintf(format, args...)}
+}
+
+// buildModuleSourceCachePlan keys a module on the manifest's owner, repo, and revision, scoped to the task's own tenant.
+func buildModuleSourceCachePlan(ctx context.Context, t *task.Task, req apimodels.SourceCacheCredentialsRequest, tenant string) (*sourceCachePlan, error) {
+	if !sourceCacheModuleSHARegexp.MatchString(req.Revision) {
+		return nil, sourceCacheConflictf("module '%s' has no full SHA revision to key the source cache object on", req.Module)
+	}
+	m, err := manifest.FindFromVersion(ctx, t.Version, t.Project, t.Revision, t.Requester)
+	if err != nil {
+		return nil, errors.Wrapf(err, "finding the manifest for version '%s'", t.Version)
+	}
+	if m == nil {
+		return nil, sourceCacheConflictf("no manifest exists for version '%s'", t.Version)
+	}
+	entry, ok := m.Modules[req.Module]
+	if !ok || entry == nil {
+		return nil, sourceCacheConflictf("module '%s' is not in the manifest for version '%s'", req.Module, t.Version)
+	}
+	// Wiki modules clone at remote HEAD with no revision, so the HEAD-verification invariant cannot be satisfied.
+	if model.IsWikiRepo(entry.Repo) {
+		return nil, sourceCacheConflictf("module '%s' clones the wiki repo '%s', which the source cache does not serve", req.Module, entry.Repo)
+	}
+	if !sourceCacheModuleSHARegexp.MatchString(entry.Revision) {
+		return nil, sourceCacheConflictf("module '%s' has no full SHA revision in the manifest to verify a restored tree against", req.Module)
+	}
+	if err := validateSourceCacheRepoComponents(entry.Owner, entry.Repo); err != nil {
+		return nil, sourceCacheConflictf("module '%s' has an owner or repo that cannot appear in a source cache policy: %s", req.Module, err)
+	}
+
+	// A revision that disagrees with the manifest came from a patch or a command parameter, so it lands in the CLI namespace.
+	namespace := evergreen.SourceCacheCLINamespace
+	if req.Revision == entry.Revision {
+		namespace = evergreen.SourceCacheBaseNamespace
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheNamespaceAttribute, namespace))
+
+	// The branch is pinned empty because module clones carry no branch, so a request cannot mint the key shape another project's primary source uses.
+	key := evergreen.SourceCacheObjectKey(tenant, entry.Owner, entry.Repo, namespace, "", req.Revision, req.CloneDepth, req.RecurseSubmodules)
+	restoreKey := apimodels.SourceCacheRestoreKey{Revision: req.Revision, Key: key}
+	return &sourceCachePlan{restoreKeys: []apimodels.SourceCacheRestoreKey{restoreKey}, saveKey: restoreKey}, nil
 }
 
 // sourceCachePRRevision returns the commit a PR or merge queue checkout leaves HEAD
