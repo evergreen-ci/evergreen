@@ -202,7 +202,7 @@ func (j *githubAPILimitJob) logRecoveryAppRateLimit(ctx context.Context) {
 			j.AddError(errors.Wrapf(err, "checking GitHub recovery app API rate limit for owner '%s'", pRef.Owner))
 		} else {
 			rateLimitInfo := getRateLimitInfo(limit)
-			grip.Info(ctx, message.Fields{
+			msg := message.Fields{
 				"message":           "GitHub recovery app API rate limit",
 				"app_id":            recoveryAppAuth.AppID,
 				"owner":             pRef.Owner,
@@ -211,7 +211,14 @@ func (j *githubAPILimitJob) logRecoveryAppRateLimit(ctx context.Context) {
 				"reset":             rateLimitInfo.resetAt,
 				"minutes_remaining": rateLimitInfo.minsRemainingToReset,
 				"percentage":        rateLimitInfo.remainingPercentage,
-			})
+			}
+			// The merge queue recovery job reads the queue through the GraphQL
+			// API, which has its own rate limit.
+			if limit.GraphQL != nil {
+				msg["graphql_remaining"] = limit.GraphQL.Remaining
+				msg["graphql_limit"] = limit.GraphQL.Limit
+			}
+			grip.Info(ctx, msg)
 		}
 		checkedOwners[pRef.Owner] = true
 	}
