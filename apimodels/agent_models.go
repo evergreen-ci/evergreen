@@ -91,6 +91,8 @@ type VirtualTaskArtifact struct {
 	// Fields for S3 artifacts with signed visibility.
 	Bucket  string `json:"bucket,omitempty"`
 	FileKey string `json:"file_key,omitempty"`
+	// Region is the AWS region of the bucket. Defaults to us-east-1.
+	Region string `json:"region,omitempty"`
 	// AWSKeyVarName and AWSSecretVarName name the project variables holding the
 	// static credentials used to presign a signed artifact.
 	AWSKeyVarName    string `json:"aws_key_var_name,omitempty"`
