@@ -185,6 +185,19 @@ type GithubPatch struct {
 	// the patchId to copy the definitions for for the next patch the pr creates
 	RepeatPatchIdNextPatch string   `bson:"repeat_patch_id_next_patch"`
 	Labels                 []string `bson:"labels,omitempty"`
+	// RequiredStatusContexts are the Evergreen status contexts the base branch
+	// requires, always including the default context. It's empty if they
+	// weren't looked up, in which case every variant status is sent.
+	RequiredStatusContexts []string `bson:"required_status_contexts,omitempty"`
+}
+
+// ShouldSendVariantStatus returns whether a status should be sent to the PR
+// for the given build variant.
+func (p GithubPatch) ShouldSendVariantStatus(variant string) bool {
+	if len(p.RequiredStatusContexts) == 0 {
+		return true
+	}
+	return slices.Contains(p.RequiredStatusContexts, fmt.Sprintf("%s/%s", GithubStatusDefaultContext, variant))
 }
 
 // GithubMergeGroup stores patch data for patches created from GitHub merge groups
@@ -1969,6 +1982,9 @@ func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string) (
 	if resp != nil {
 		defer resp.Body.Close()
 		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
+	}
+	if errors.Is(err, github.ErrBranchNotProtected) {
+		return nil, nil
 	}
 	if err != nil {
 		return nil, errors.Wrap(err, "can't get branch protection rules")
