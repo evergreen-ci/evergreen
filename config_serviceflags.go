@@ -47,6 +47,9 @@ type ServiceFlags struct {
 	// GitHubStatusResyncEnabled lets Evergreen resend GitHub statuses that
 	// failed to send.
 	GitHubStatusResyncEnabled bool `bson:"github_status_resync_enabled" json:"github_status_resync_enabled"`
+	// GitHubWebhookRedeliveryEnabled lets Evergreen redeliver PR webhooks
+	// that GitHub failed to deliver.
+	GitHubWebhookRedeliveryEnabled bool `bson:"github_webhook_redelivery_enabled" json:"github_webhook_redelivery_enabled"`
 	// TaskQueueAutoUnscheduleDisabled stops the scheduler from unscheduling the patch tasks in a
 	// distro queue that has reached set threshold.
 	TaskQueueAutoUnscheduleDisabled bool `bson:"task_queue_auto_unschedule_disabled" json:"task_queue_auto_unschedule_disabled"`
@@ -129,6 +132,7 @@ func (c *ServiceFlags) Set(ctx context.Context) error {
 			retryFailedLogMoveEnabledKey:            c.RetryFailedLogMoveEnabled,
 			projectTranslationCacheEnabledKey:       c.ProjectTranslationCacheEnabled,
 			githubStatusResyncEnabledKey:            c.GitHubStatusResyncEnabled,
+			githubWebhookRedeliveryEnabledKey:       c.GitHubWebhookRedeliveryEnabled,
 			secondaryReadsDisabledKey:               c.SecondaryReadsDisabled,
 			apiRateLimiterDisabledKey:               c.APIRateLimiterDisabled,
 			graphqlComplexityLimiterDisabledKey:     c.GraphQLComplexityLimiterDisabled,
