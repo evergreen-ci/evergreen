@@ -165,11 +165,7 @@ func unscheduleOperation(logURL string, abort bool) bulkTaskOperation {
 				modified = append(modified, unscheduled...)
 			}
 			if len(inProgressIDs) > 0 {
-				abortInfo := task.AbortInfo{User: mustHaveUser(ctx).Username()}
-				if err := task.AbortTasksByIDs(ctx, inProgressIDs, abortInfo); err != nil {
-					return nil, err
-				}
-				aborted, err := findAPITasksByIDs(ctx, logURL, inProgressIDs)
+				aborted, err := abortTasksByIDs(ctx, logURL, inProgressIDs)
 				if err != nil {
 					return nil, err
 				}
