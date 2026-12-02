@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -396,7 +397,9 @@ func copyScript(ctx context.Context, env evergreen.Environment, settings *evergr
 func buildScpCommand(src, dst string, h *host.Host, opts ...string) []string {
 	target := fmt.Sprintf("%s@%s:%s", h.User, h.Host, dst)
 	scpCmd := append([]string{"scp", "-vvv"}, opts...)
-	return append(scpCmd, src, target)
+	// Terminate option parsing before the positional args so the target is
+	// never parsed as an scp option.
+	return append(scpCmd, "--", src, target)
 }
 
 // Build the setup script that will need to be run on the specified host.
@@ -836,7 +839,7 @@ func getMostRecentlyAddedDevice(ctx context.Context, env evergreen.Environment, 
 	}
 
 	lastDevice := filteredDevices[len(filteredDevices)-1]
-	if len(lastDevice.Children) != 0 || !utility.StringSliceContains([]string{"", h.Distro.HomeDir()}, lastDevice.MountPoint) {
+	if len(lastDevice.Children) != 0 || !slices.Contains([]string{"", h.Distro.HomeDir()}, lastDevice.MountPoint) {
 		return blockDevice{}, errors.New("device hasn't been attached yet")
 	}
 

@@ -18,13 +18,6 @@ type ParserProjectStorage interface {
 	// nil parser project and nil error. Implementations may or may not respect
 	// the context.
 	FindOneByID(ctx context.Context, id string) (*ParserProject, error)
-	// FindOneByIDWithFields finds a parser project using its ID and returns the
-	// parser project with at least the requested fields populated.
-	// Implementations may choose to return more fields than those explicitly
-	// requested. If the parser project does not exist in the underlying
-	// storage, implementations must return a nil parser project and nil error.
-	// Implementations may or may not respect the context.
-	FindOneByIDWithFields(ctx context.Context, id string, fields ...string) (*ParserProject, error)
 	// FindOneByIDRaw is the same as FindOneByID but it returns the raw parser
 	// project bytes without decoding it.
 	FindOneByIDRaw(ctx context.Context, id string) ([]byte, error)

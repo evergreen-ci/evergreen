@@ -3,6 +3,7 @@ package cloud
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -787,7 +788,7 @@ func (m *ec2Manager) TerminateInstance(ctx context.Context, h *host.Host, user, 
 
 // StopInstance stops a running EC2 instance.
 func (m *ec2Manager) StopInstance(ctx context.Context, h *host.Host, shouldKeepOff bool, user string) error {
-	if !utility.StringSliceContains(evergreen.StoppableHostStatuses, h.Status) {
+	if !slices.Contains(evergreen.StoppableHostStatuses, h.Status) {
 		return errors.Errorf("host cannot be stopped because its status ('%s') is not a stoppable state", h.Status)
 	}
 
@@ -870,7 +871,7 @@ func (m *ec2Manager) StopInstance(ctx context.Context, h *host.Host, shouldKeepO
 
 // StartInstance starts a stopped EC2 instance.
 func (m *ec2Manager) StartInstance(ctx context.Context, h *host.Host, user string) error {
-	if !utility.StringSliceContains(evergreen.StartableHostStatuses, h.Status) {
+	if !slices.Contains(evergreen.StartableHostStatuses, h.Status) {
 		return errors.Errorf("host cannot be started because its status ('%s') is not a startable state", h.Status)
 	}
 

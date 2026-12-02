@@ -193,6 +193,20 @@ func TestPatchOwnershipChecks(t *testing.T) {
 		assert.Equal(t, "injected", dbPatch.Patches[0].Githash)
 	})
 
+	t.Run("UpdateModuleWithShellMetacharsInGithashShouldBeInvalid", func(t *testing.T) {
+		p, _ := setup(t)
+		injected := routeCase{handler: as.updatePatchModule, method: http.MethodPost, path: "/",
+			body: `{"module": "mod", "githash": "HEAD';touch /tmp/pwned;echo '", "patch_bytes": ""}`}
+		w := do(t, owner, p, injected)
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+
+		dbPatch, err := patch.FindOneId(t.Context(), p.Id.Hex())
+		require.NoError(t, err)
+		require.NotNil(t, dbPatch)
+		require.Len(t, dbPatch.Patches, 1)
+		assert.Equal(t, "original", dbPatch.Patches[0].Githash)
+	})
+
 	t.Run("DeleteModuleByNonOwnerShouldBeUnauthorized", func(t *testing.T) {
 		p, _ := setup(t)
 		w := do(t, other, p, deleteModule)

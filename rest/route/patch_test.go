@@ -798,7 +798,7 @@ func TestPatchesByUserPermissionFiltering(t *testing.T) {
 		ID:    "super_role",
 		Scope: "super_scope",
 		Permissions: gimlet.Permissions{
-			evergreen.PermissionProjectSettings: evergreen.ProjectSettingsEdit.Value,
+			evergreen.PermissionProjectCreate: evergreen.ProjectCreate.Value,
 		},
 	}))
 
@@ -821,6 +821,40 @@ func TestPatchesByUserPermissionFiltering(t *testing.T) {
 			ap := item.(restModel.APIPatch)
 			assert.Equal(t, allowedProject.Id, utility.FromStringPtr(ap.ProjectId))
 		}
+	})
+
+	t.Run("NoRolesSeesNoPatches", func(t *testing.T) {
+		caller := &user.DBUser{Id: "no_roles", SystemRoles: []string{}}
+		userCtx := gimlet.AttachUser(t.Context(), caller)
+
+		route := &patchesByUserHandler{
+			user:  "target",
+			key:   now.Add(10 * time.Second),
+			limit: 10,
+			url:   "http://evergreen.example.net/",
+		}
+		resp := route.Run(userCtx)
+		require.Equal(t, http.StatusOK, resp.Status())
+
+		payload := resp.Data().([]any)
+		assert.Len(t, payload, 0)
+	})
+
+	t.Run("CallerListingOwnPatchesSeesAll", func(t *testing.T) {
+		caller := &user.DBUser{Id: "target", SystemRoles: []string{}}
+		userCtx := gimlet.AttachUser(t.Context(), caller)
+
+		route := &patchesByUserHandler{
+			user:  "target",
+			key:   now.Add(10 * time.Second),
+			limit: 10,
+			url:   "http://evergreen.example.net/",
+		}
+		resp := route.Run(userCtx)
+		require.Equal(t, http.StatusOK, resp.Status())
+
+		payload := resp.Data().([]any)
+		assert.Len(t, payload, 6)
 	})
 
 	t.Run("SuperUserSeesAllPatches", func(t *testing.T) {

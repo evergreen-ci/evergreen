@@ -76,7 +76,6 @@ type ServiceFlags struct {
 	GraphQLComplexityLimiterDisabled     bool `bson:"graphql_complexity_limiter_disabled" json:"graphql_complexity_limiter_disabled"`
 	GraphQLComplexityRateLimiterDisabled bool `bson:"graphql_complexity_rate_limiter_disabled" json:"graphql_complexity_rate_limiter_disabled"`
 
-	VirtualTasksDisabled       bool `bson:"virtual_tasks_disabled" json:"virtual_tasks_disabled"`
 	GitHubTokenReadOnlyEnabled bool `bson:"github_token_read_only_enabled" json:"github_token_read_only_enabled"`
 }
 
@@ -137,7 +136,6 @@ func (c *ServiceFlags) Set(ctx context.Context) error {
 			sourceCacheAllProjectsEnabledKey:        c.SourceCacheAllProjectsEnabled,
 			liveArtifactCredentialsDisabledKey:      c.LiveArtifactCredentialsDisabled,
 			taskQueueAutoUnscheduleDisabledKey:      c.TaskQueueAutoUnscheduleDisabled,
-			virtualTasksDisabledKey:                 c.VirtualTasksDisabled,
 			githubTokenReadOnlyEnabledKey:           c.GitHubTokenReadOnlyEnabled,
 		}}), "updating config section '%s'", c.SectionId(),
 	)

@@ -125,7 +125,7 @@ func TestSourceCacheClaimRun(t *testing.T) {
 			if tCase.wantClaimed {
 				// The claim ID is keyed on the mainline namespace because the test task is not a patch.
 				claimKey := evergreen.SourceCacheClaimID(sourceCacheTestSettings().Buckets.SourceCacheBucket.Name,
-					evergreen.SourceCacheObjectKey("some-org", "some-repo", evergreen.SourceCacheBaseNamespace, "", sourceCacheRevision, 0, false))
+					evergreen.SourceCacheObjectKey(sourceCacheProjectID, "some-org", "some-repo", evergreen.SourceCacheBaseNamespace, "", sourceCacheRevision, 0, false))
 				stored := findStoredClaim(t, claimKey)
 				require.NotNil(t, stored)
 				assert.Equal(t, sourceCacheTaskID, stored.Owner, "the claim must be owned by the task that won it")

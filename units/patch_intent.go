@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -342,7 +343,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		patchedProjectConfig = patchConfig.PatchedProjectConfig
 	}
 	vErrs := validator.CheckProjectErrors(ctx, patchedProject)
-	vErrs = append(vErrs, validator.CheckProjectMixedValidations(patchedProject).AtLevel(validator.Error)...)
+	vErrs = append(vErrs, validator.CheckProjectMixedValidations(ctx, patchedProject).AtLevel(validator.Error)...)
 	if len(vErrs) != 0 {
 		validationCatcher.Errorf("invalid patched config syntax: %s", validator.ValidationErrorsToString(vErrs))
 	}
@@ -530,16 +531,17 @@ func (j *patchIntentProcessor) setGitHubPatchingError(err error) error {
 		return nil
 	}
 
-	if strings.Contains(err.Error(), model.EmptyConfigurationError) {
-		j.gitHubError = EmptyConfig
-	}
-	if strings.Contains(err.Error(), thirdparty.Github502Error) {
+	switch {
+	// Check for GitHub failures first because a failure to retrieve an
+	// included file is also wrapped as a load project error.
+	case thirdparty.IsGitHubUnavailableError(err):
 		j.gitHubError = GitHubInternalError
-	}
-	if strings.Contains(err.Error(), model.LoadProjectError) ||
-		strings.Contains(err.Error(), model.TranslateProjectConfigError) {
+	case strings.Contains(err.Error(), model.LoadProjectError),
+		strings.Contains(err.Error(), model.TranslateProjectConfigError):
 		// We use the same GitHub error in these cases, because the remedy is the same.
 		j.gitHubError = InvalidConfig
+	case strings.Contains(err.Error(), model.EmptyConfigurationError):
+		j.gitHubError = EmptyConfig
 	}
 	return err
 }
@@ -768,17 +770,17 @@ func addDependenciesAndTaskGroups(ctx context.Context, tasks []task.Task, taskDi
 		return nil, errors.Wrap(err, "getting dependencies for activated tasks")
 	}
 	for _, t := range taskDependencies {
-		if utility.StringSliceContains(tasksInProjectVariant, t.DisplayName) && !utility.StringSliceContains(taskDisplayNames, t.DisplayName) {
+		if slices.Contains(tasksInProjectVariant, t.DisplayName) && !slices.Contains(taskDisplayNames, t.DisplayName) {
 			tasksToAdd = append(tasksToAdd, t.DisplayName)
 		}
 	}
 
 	for _, t := range tasks {
 		// Schedule all tasks in a single host task group because they may need to execute together to order to succeed.
-		if utility.StringSliceContains(tasksInProjectVariant, t.TaskGroup) && t.TaskGroup != "" && t.IsPartOfSingleHostTaskGroup() {
+		if slices.Contains(tasksInProjectVariant, t.TaskGroup) && t.TaskGroup != "" && t.IsPartOfSingleHostTaskGroup() {
 			taskGroup := project.FindTaskGroup(t.TaskGroup)
 			for _, t := range taskGroup.Tasks {
-				if !utility.StringSliceContains(taskDisplayNames, t) {
+				if !slices.Contains(taskDisplayNames, t) {
 					tasksToAdd = append(tasksToAdd, t)
 				}
 			}
@@ -1038,6 +1040,14 @@ func (j *patchIntentProcessor) buildCliPatchDoc(ctx context.Context, patchDoc *p
 			return err
 		}
 		patchDoc.Githash = sha
+	}
+
+	// Store the resolved SHA on the base diff too, so the agent's reset targets
+	// the exact commit even if the branch or tag the user passed moves.
+	for i := range patchDoc.Patches {
+		if patchDoc.Patches[i].ModuleName == "" {
+			patchDoc.Patches[i].Githash = patchDoc.Githash
+		}
 	}
 
 	if len(patchDoc.Patches) > 0 {

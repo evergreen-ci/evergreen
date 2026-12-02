@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -109,7 +110,7 @@ func TestRestartVersion(t *testing.T) {
 		tsk, err := task.FindOneId(t.Context(), taskID)
 		require.NoError(t, err)
 
-		if !utility.StringSliceContains(evergreen.TaskCompletedStatuses, tsk.Status) {
+		if !slices.Contains(evergreen.TaskCompletedStatuses, tsk.Status) {
 			assert.Equal(t, task.AbortInfo{User: "caller"}, tsk.AbortInfo, taskID)
 			assert.True(t, tsk.Aborted)
 			assert.True(t, tsk.ResetWhenFinished)

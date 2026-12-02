@@ -39,12 +39,19 @@ type APIEntry struct {
 func (f *APIFile) BuildFromService(file artifact.File) {
 	f.ContentType = utility.ToStringPtr(file.ContentType)
 	f.Name = utility.ToStringPtr(file.Name)
-	f.Link = utility.ToStringPtr(file.Link)
+	link := file.Link
+	if artifact.ValidateLink(link) != nil {
+		link = ""
+	}
+	f.Link = utility.ToStringPtr(link)
 	f.Visibility = utility.ToStringPtr(file.Visibility)
 	f.IgnoreForFetch = file.IgnoreForFetch
 
 	associatedLinks := []APIAssociatedLink{}
 	for _, link := range file.AssociatedLinks {
+		if artifact.ValidateLink(link.Link) != nil {
+			continue
+		}
 		apiLink := APIAssociatedLink{
 			Name: utility.ToStringPtr(link.Name),
 			Link: utility.ToStringPtr(link.Link),

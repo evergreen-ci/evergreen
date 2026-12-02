@@ -146,10 +146,6 @@ type ProjectRef struct {
 	// Test selection settings
 	TestSelection TestSelectionSettings `bson:"test_selection,omitempty" json:"test_selection,omitzero" yaml:"test_selection,omitempty"`
 
-	// VirtualTasksEnabled controls whether virtual task registration is enabled
-	// for the project.
-	VirtualTasksEnabled *bool `bson:"virtual_tasks_enabled,omitempty" json:"virtual_tasks_enabled,omitempty" yaml:"virtual_tasks_enabled,omitempty"`
-
 	// TaskOwnership contains default team ownership settings for tasks. This is related to Foliage Web Services (FWS).
 	TaskOwnership TaskOwnershipSettings `bson:"task_ownership,omitempty" json:"task_ownership,omitzero" yaml:"task_ownership,omitempty"`
 
@@ -308,7 +304,7 @@ func (p *ProjectRef) ValidateGitHubPermissionGroupsByRequester() error {
 	}
 	for requester, groupName := range p.GitHubPermissionGroupByRequester {
 		catcher.ErrorfWhen(
-			!utility.StringSliceContains(evergreen.AllRequesterTypes, requester),
+			!slices.Contains(evergreen.AllRequesterTypes, requester),
 			"requester '%s' is not a valid requester", requester)
 
 		_, found := p.GetGitHubPermissionGroup(requester)
@@ -582,7 +578,6 @@ var (
 	projectRefLastAutoRestartedTaskAtKey            = bsonutil.MustHaveTag(ProjectRef{}, "LastAutoRestartedTaskAt")
 	projectRefNumAutoRestartedTasksKey              = bsonutil.MustHaveTag(ProjectRef{}, "NumAutoRestartedTasks")
 	projectRefTestSelectionKey                      = bsonutil.MustHaveTag(ProjectRef{}, "TestSelection")
-	projectRefVirtualTasksEnabledKey                = bsonutil.MustHaveTag(ProjectRef{}, "VirtualTasksEnabled")
 	projectRefTaskOwnershipKey                      = bsonutil.MustHaveTag(ProjectRef{}, "TaskOwnership")
 
 	commitQueueEnabledKey       = bsonutil.MustHaveTag(CommitQueueParams{}, "Enabled")
@@ -697,10 +692,6 @@ func (p *ProjectRef) AliasesNeeded() bool {
 	return p.IsGithubChecksEnabled() || p.IsGitTagVersionsEnabled() || p.IsGithubChecksEnabled() || p.IsPRTestingEnabled()
 }
 
-func (p *ProjectRef) IsVirtualTasksEnabled() bool {
-	return utility.FromBoolPtr(p.VirtualTasksEnabled)
-}
-
 func (p *ProjectRef) IsTestSelectionAllowed() bool {
 	return utility.FromBoolPtr(p.TestSelection.Allowed)
 }
@@ -795,7 +786,7 @@ func (p *ProjectRef) Add(ctx context.Context, creator *user.DBUser) error {
 	var repoRef *RepoRef
 	if p.UseRepoSettings() {
 		var err error
-		if repoRef, err = p.findRepoRefForAttachment(ctx, creator); err != nil {
+		if repoRef, err = p.FindRepoRefForAttachment(ctx, creator); err != nil {
 			return err
 		}
 	}
@@ -878,12 +869,6 @@ func (p *ProjectRef) MergeWithProjectConfig(ctx context.Context, version string)
 			GithubPRTriggerAliases: projectConfig.GithubPRTriggerAliases,
 			GithubMQTriggerAliases: projectConfig.GithubMQTriggerAliases,
 		}
-		if projectConfig.WorkstationConfig != nil {
-			pRefToMerge.WorkstationConfig = *projectConfig.WorkstationConfig
-		}
-		if projectConfig.BuildBaronSettings != nil {
-			pRefToMerge.BuildBaronSettings = *projectConfig.BuildBaronSettings
-		}
 		reflectedRef := reflect.ValueOf(p).Elem()
 		reflectedConfig := reflect.ValueOf(pRefToMerge)
 		util.RecursivelySetUndefinedFields(ctx, reflectedRef, reflectedConfig)
@@ -940,14 +925,20 @@ func DefaultGithubAppCredentialsToRepo(ctx context.Context, projectId string) er
 // adds the branch to the unrestricted branches under repo scope, and
 // adds repo view permission for branch admins, and adds branch edit access for repo admins.
 func (p *ProjectRef) AddToRepoScope(ctx context.Context, u *user.DBUser) error {
-	repoRef, err := p.findRepoRefForAttachment(ctx, u)
+	repoRef, err := p.FindRepoRefForAttachment(ctx, u)
 	if err != nil {
 		return err
 	}
 	return p.addToRepoScope(ctx, repoRef, u)
 }
 
-func (p *ProjectRef) findRepoRefForAttachment(ctx context.Context, u *user.DBUser) (*RepoRef, error) {
+// FindRepoRefForAttachment returns the repo ref for the project's current
+// Owner and Repo after verifying the user is authorized to attach to it. A
+// nil repo ref with no error means no repo ref exists yet and the user is
+// authorized to create one. Callers that detach the project from its current
+// repo before reattaching must run this first so a rejected attach leaves
+// scope membership untouched.
+func (p *ProjectRef) FindRepoRefForAttachment(ctx context.Context, u *user.DBUser) (*RepoRef, error) {
 	repoRef, err := FindRepoRefByOwnerAndRepo(ctx, p.Owner, p.Repo)
 	if err != nil {
 		return nil, errors.Wrapf(err, "finding repo ref '%s'", p.RepoRefId)
@@ -1066,7 +1057,7 @@ func (p *ProjectRef) DetachFromRepo(ctx context.Context, u *user.DBUser) error {
 	hasInternalAliases := map[string]bool{}
 	hasPatchAlias := false
 	for _, a := range before.Aliases {
-		if utility.StringSliceContains(evergreen.InternalAliases, a.Alias) {
+		if slices.Contains(evergreen.InternalAliases, a.Alias) {
 			hasInternalAliases[a.Alias] = true
 		} else { // if it's not an internal alias, it's a patch alias. Only add repo patch aliases if no patch aliases exist for the project.
 			hasPatchAlias = true
@@ -1086,7 +1077,7 @@ func (p *ProjectRef) DetachFromRepo(ctx context.Context, u *user.DBUser) error {
 	if !hasPatchAlias {
 		// if the branch doesn't have patch aliases set, add any non-internal aliases that exist for the repo
 		for _, repoAlias := range repoAliases {
-			if !utility.StringSliceContains(evergreen.InternalAliases, repoAlias.Alias) {
+			if !slices.Contains(evergreen.InternalAliases, repoAlias.Alias) {
 				repoAliasesToCopy = append(repoAliasesToCopy, repoAlias)
 			}
 		}
@@ -2530,7 +2521,6 @@ func SaveProjectPageForSection(ctx context.Context, projectId string, p *Project
 			ProjectRefDisabledStatsCacheKey:      p.DisabledStatsCache,
 			projectRefDebugSpawnHostsDisabledKey: p.DebugSpawnHostsDisabled,
 			projectRefRunEveryMainlineCommitKey:  p.RunEveryMainlineCommit,
-			projectRefVirtualTasksEnabledKey:     p.VirtualTasksEnabled,
 		}
 		// Allow a user to modify owner and repo only if they are editing an unattached project
 		if !isRepo && !p.UseRepoSettings() && !defaultToRepo {
@@ -2733,7 +2723,7 @@ func DefaultSectionToRepo(ctx context.Context, projectId string, section Project
 	case ProjectPagePullRequestsSection, ProjectPageGitTagsSection, ProjectPageMergeQueueSection, ProjectPageCommitChecksSection:
 		for _, a := range before.Aliases {
 			// remove only internal aliases; any alias without these labels is a patch alias
-			if utility.StringSliceContains(evergreen.InternalAliases, a.Alias) {
+			if slices.Contains(evergreen.InternalAliases, a.Alias) {
 				err = RemoveProjectAlias(ctx, projectId, a.ID.Hex())
 				if err == nil {
 					modified = true // track if any aliases here were correctly modified so we can log the changes
@@ -2754,7 +2744,7 @@ func DefaultSectionToRepo(ctx context.Context, projectId string, section Project
 		catcher := grip.NewBasicCatcher()
 		// remove only patch aliases, i.e. aliases without an Evergreen-internal label
 		for _, a := range before.Aliases {
-			if !utility.StringSliceContains(evergreen.InternalAliases, a.Alias) {
+			if !slices.Contains(evergreen.InternalAliases, a.Alias) {
 				err = RemoveProjectAlias(ctx, projectId, a.ID.Hex())
 				if err == nil {
 					modified = true // track if any aliases were correctly modified so we can log the changes
@@ -3173,13 +3163,54 @@ func (p *ProjectRef) ValidateOwnerAndRepo(validOrgs []string) error {
 }
 
 func validateOwner(owner string, validOrgs []string) error {
-	if len(validOrgs) > 0 && !utility.StringSliceContains(validOrgs, owner) {
+	if len(validOrgs) > 0 && !slices.Contains(validOrgs, owner) {
 		return errors.New("owner not authorized")
 	}
 	return nil
 }
 
+const (
+	// DebugExternalIDPrefix is the prefix Evergreen puts on the AssumeRole
+	// external ID for user-initiated role assumptions.
+	DebugExternalIDPrefix = "debug-"
+	// UntrackedExternalIDPrefix is the prefix Evergreen puts on the
+	// AssumeRole external ID for untracked (repo-based) branches.
+	UntrackedExternalIDPrefix = "untracked-"
+)
+
+// reservedProjectIDPrefixes are the prefixes Evergreen puts on AssumeRole
+// external IDs before the project ID. Project IDs must not start with one of
+// them; identifiers never appear in external IDs.
+var reservedProjectIDPrefixes = []string{DebugExternalIDPrefix, UntrackedExternalIDPrefix}
+
+// ValidateReservedProjectIDPrefix returns an error if the given project ID
+// starts with a reserved prefix. The check is case-insensitive.
+func ValidateReservedProjectIDPrefix(id string) error {
+	lowerID := strings.ToLower(id)
+	for _, prefix := range reservedProjectIDPrefixes {
+		if strings.HasPrefix(lowerID, prefix) {
+			return fmt.Errorf("project ID '%s' cannot start with reserved prefix '%s'", id, prefix)
+		}
+	}
+	return nil
+}
+
+// projectIDRegexp matches the characters allowed in a project ID/identifier:
+// RFC-3986 unreserved characters (https://www.rfc-editor.org/rfc/rfc3986#section-2.3),
+// plus parentheses and spaces for backward compatibility.
+var projectIDRegexp = regexp.MustCompile(`^[0-9a-zA-Z-._~\(\) ]+$`)
+
+// ValidProjectIdentifier reports whether the identifier is safe to use in file
+// paths and URLs: only allowed characters, and never empty or a dot-only name.
+func ValidProjectIdentifier(identifier string) bool {
+	return identifier != "." && identifier != ".." && projectIDRegexp.MatchString(identifier)
+}
+
 func (p *ProjectRef) ValidateIdentifier(ctx context.Context) error {
+	// The identifier names files in tooling like "admin all-configs", so it must not contain path separators.
+	if !ValidProjectIdentifier(p.Identifier) {
+		return errors.Errorf("identifier '%s' contains invalid characters", p.Identifier)
+	}
 	if p.Id == p.Identifier { // we already know the id is unique
 		return nil
 	}
@@ -3314,7 +3345,7 @@ func (p *ProjectRef) removeFromAdminsList(user string) {
 }
 
 func (p *ProjectRef) AuthorizedForGitTag(ctx context.Context, githubUser, owner, repo string) bool {
-	if utility.StringSliceContains(p.GitTagAuthorizedUsers, githubUser) {
+	if slices.Contains(p.GitTagAuthorizedUsers, githubUser) {
 		return true
 	}
 	// check if user has permissions with mana before asking github about the teams
@@ -3618,7 +3649,7 @@ func ValidateTriggerDefinition(ctx context.Context, definition patch.PatchTrigge
 		return definition, errors.Wrapf(err, "finding child project '%s'", definition.ChildProject)
 	}
 
-	if !utility.StringSliceContains(validTriggerStatuses, definition.Status) {
+	if !slices.Contains(validTriggerStatuses, definition.Status) {
 		return definition, errors.Errorf("invalid status: %s", definition.Status)
 	}
 
