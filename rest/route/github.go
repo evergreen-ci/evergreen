@@ -36,10 +36,6 @@ import (
 const (
 	githubActionClosed          = "closed"
 	githubActionCreated         = "created"
-	githubActionOpened          = "opened"
-	githubActionSynchronize     = "synchronize"
-	githubActionReopened        = "reopened"
-	githubActionAutoBaseChange  = "automatic_base_change_succeeded"
 	githubActionLabeled         = "labeled"
 	githubActionUnlabeled       = "unlabeled"
 	githubActionChecksRequested = "checks_requested"
@@ -234,9 +230,8 @@ func githubWebhookLag(event any, receivedAt time.Time) (time.Duration, bool) {
 // are skipped because GitHub may not update the repo's pushed_at for them.
 func webhookSentAt(event any) time.Time {
 	if e, ok := event.(*github.PullRequestEvent); ok {
-		prActions := []string{githubActionOpened, githubActionSynchronize, githubActionReopened, githubActionAutoBaseChange,
-			githubActionClosed, githubActionLabeled, githubActionUnlabeled}
-		if slices.Contains(prActions, e.GetAction()) {
+		prActions := []string{githubActionClosed, githubActionLabeled, githubActionUnlabeled}
+		if slices.Contains(thirdparty.GithubPRPatchActions, e.GetAction()) || slices.Contains(prActions, e.GetAction()) {
 			return e.GetPullRequest().GetUpdatedAt().Time
 		}
 	} else if e, ok := event.(*github.PushEvent); ok {
@@ -298,8 +293,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 		}
 
 		action := utility.FromStringPtr(event.Action)
-		if action == githubActionOpened || action == githubActionSynchronize ||
-			action == githubActionReopened || action == githubActionAutoBaseChange {
+		if slices.Contains(thirdparty.GithubPRPatchActions, action) {
 			grip.Info(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,

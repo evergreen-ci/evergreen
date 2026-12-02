@@ -781,7 +781,7 @@ func TestGitHubWebhookLag(t *testing.T) {
 		expectedLag time.Duration
 	}{
 		"PullRequestOpenedUsesUpdatedAt": {
-			event:       prEvent(githubActionOpened, sentAt),
+			event:       prEvent(thirdparty.GithubPRActionOpened, sentAt),
 			expectOK:    true,
 			expectedLag: 30 * time.Second,
 		},
@@ -814,23 +814,23 @@ func TestGitHubWebhookLag(t *testing.T) {
 			},
 		},
 		"MissingTimestampHasNoLag": {
-			event: &github.PullRequestEvent{Action: utility.ToStringPtr(githubActionOpened)},
+			event: &github.PullRequestEvent{Action: utility.ToStringPtr(thirdparty.GithubPRActionOpened)},
 		},
 		"ZeroLagIsAccepted": {
-			event:       prEvent(githubActionOpened, receivedAt),
+			event:       prEvent(thirdparty.GithubPRActionOpened, receivedAt),
 			expectOK:    true,
 			expectedLag: 0,
 		},
 		"LagAtMaxIsAccepted": {
-			event:       prEvent(githubActionOpened, receivedAt.Add(-maxGitHubWebhookLag)),
+			event:       prEvent(thirdparty.GithubPRActionOpened, receivedAt.Add(-maxGitHubWebhookLag)),
 			expectOK:    true,
 			expectedLag: maxGitHubWebhookLag,
 		},
 		"FutureTimestampIsDiscarded": {
-			event: prEvent(githubActionOpened, receivedAt.Add(time.Minute)),
+			event: prEvent(thirdparty.GithubPRActionOpened, receivedAt.Add(time.Minute)),
 		},
 		"LagOverMaxIsDiscarded": {
-			event: prEvent(githubActionOpened, receivedAt.Add(-maxGitHubWebhookLag-time.Second)),
+			event: prEvent(thirdparty.GithubPRActionOpened, receivedAt.Add(-maxGitHubWebhookLag-time.Second)),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -867,7 +867,7 @@ func TestRecordWebhookLag(t *testing.T) {
 		attrs := recordAttributes(t, &githubHookApi{
 			eventType: "pull_request",
 			event: &github.PullRequestEvent{
-				Action:      utility.ToStringPtr(githubActionOpened),
+				Action:      utility.ToStringPtr(thirdparty.GithubPRActionOpened),
 				Repo:        repo,
 				PullRequest: &github.PullRequest{UpdatedAt: &github.Timestamp{Time: receivedAt.Add(-2 * time.Second)}},
 			},

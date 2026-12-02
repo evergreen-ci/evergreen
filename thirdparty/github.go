@@ -250,6 +250,18 @@ const (
 	MergeQueueStatusRemoved = "removed" // Other removal reasons
 )
 
+// GitHub pull request webhook actions.
+const (
+	GithubPRActionOpened         = "opened"
+	GithubPRActionSynchronize    = "synchronize"
+	GithubPRActionReopened       = "reopened"
+	GithubPRActionAutoBaseChange = "automatic_base_change_succeeded"
+)
+
+// GithubPRPatchActions are the pull request webhook actions that create a PR
+// patch.
+var GithubPRPatchActions = []string{GithubPRActionOpened, GithubPRActionSynchronize, GithubPRActionReopened, GithubPRActionAutoBaseChange}
+
 // GetMergeQueueStatusFromReason maps a GitHub merge queue removal reason to a status value for metrics.
 func GetMergeQueueStatusFromReason(reason string) string {
 	switch reason {

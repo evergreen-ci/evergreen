@@ -36,9 +36,6 @@ const (
 	webhookRedeliveryMaxPages = 30
 )
 
-// prPatchActions are the pull request webhook actions that create a PR patch.
-var prPatchActions = []string{"opened", "synchronize", "reopened", "automatic_base_change_succeeded"}
-
 func init() {
 	registry.AddJobType(githubWebhookRedeliveryJobName, NewGitHubWebhookRedeliveryJob)
 }
@@ -114,7 +111,7 @@ func failedPRDeliveries(deliveries []*github.HookDelivery, deliveredBefore time.
 	for _, d := range deliveries {
 		if handled[d.GetGUID()] ||
 			d.GetEvent() != "pull_request" ||
-			!slices.Contains(prPatchActions, d.GetAction()) ||
+			!slices.Contains(thirdparty.GithubPRPatchActions, d.GetAction()) ||
 			d.GetDeliveredAt().After(deliveredBefore) {
 			continue
 		}
