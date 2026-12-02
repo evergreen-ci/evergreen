@@ -98,6 +98,7 @@ var (
 	retryFailedLogMoveEnabledKey            = bsonutil.MustHaveTag(ServiceFlags{}, "RetryFailedLogMoveEnabled")
 	projectTranslationCacheEnabledKey       = bsonutil.MustHaveTag(ServiceFlags{}, "ProjectTranslationCacheEnabled")
 	githubStatusResyncEnabledKey            = bsonutil.MustHaveTag(ServiceFlags{}, "GitHubStatusResyncEnabled")
+	githubRequiredStatusesOnlyEnabledKey    = bsonutil.MustHaveTag(ServiceFlags{}, "GitHubRequiredStatusesOnlyEnabled")
 	secondaryReadsDisabledKey               = bsonutil.MustHaveTag(ServiceFlags{}, "SecondaryReadsDisabled")
 	apiRateLimiterDisabledKey               = bsonutil.MustHaveTag(ServiceFlags{}, "APIRateLimiterDisabled")
 	graphqlComplexityLimiterDisabledKey     = bsonutil.MustHaveTag(ServiceFlags{}, "GraphQLComplexityLimiterDisabled")

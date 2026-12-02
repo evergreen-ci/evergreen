@@ -626,6 +626,10 @@
               { "name": "project_translation_cache_enabled", "enabled": false },
               { "name": "github_status_resync_enabled", "enabled": false },
               {
+                "name": "github_required_statuses_only_enabled",
+                "enabled": false
+              },
+              {
                 "name": "task_queue_auto_unschedule_disabled",
                 "enabled": false
               },
