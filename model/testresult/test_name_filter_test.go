@@ -30,7 +30,7 @@ func TestTestNameFilter(t *testing.T) {
 
 	t.Run("SizeShouldBeBounded", func(t *testing.T) {
 		assert.Len(t, NewTestNameFilter(t.Context(), 0).Bits, minTestNameFilterTests*testNameFilterBitsPerTest/8)
-		assert.Len(t, NewTestNameFilter(t.Context(), 1500).Bits, 1500*testNameFilterBitsPerTest/8)
+		assert.Len(t, NewTestNameFilter(t.Context(), 15000).Bits, 15000*testNameFilterBitsPerTest/8)
 		assert.Len(t, NewTestNameFilter(t.Context(), 10000000).Bits, maxTestNameFilterTests*testNameFilterBitsPerTest/8)
 	})
 }

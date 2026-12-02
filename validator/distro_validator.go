@@ -25,6 +25,7 @@ type distroValidator func(context.Context, *distro.Distro, *evergreen.Settings) 
 var distroSyntaxValidators = []distroValidator{
 	ensureHasNonZeroID,
 	ensureHasRequiredFields,
+	ensureValidLoginUser,
 	ensureValidSSHOptions,
 	ensureValidExpansions,
 	ensureStaticHostsAreNotSpawnable,
@@ -309,6 +310,17 @@ func ensureHasNoUnauthorizedCharacters(ctx context.Context, d *distro.Distro, s 
 	if strings.ContainsAny(d.Id, unauthorizedDistroCharacters) {
 		message := fmt.Sprintf("distro '%v' contains unauthorized characters (%v)", d.Id, unauthorizedDistroCharacters)
 		return ValidationErrors{{Error, message}}
+	}
+	return nil
+}
+
+// ensureValidLoginUser checks that the distro's login user is safe to place on
+// a command line. A blank user is reported by ensureHasRequiredFields.
+func ensureValidLoginUser(ctx context.Context, d *distro.Distro, s *evergreen.Settings) ValidationErrors {
+	if d.User != "" {
+		if err := distro.ValidateLoginUser(d.User); err != nil {
+			return ValidationErrors{{Error, fmt.Sprintf("distro '%v' %s", d.Id, err)}}
+		}
 	}
 	return nil
 }

@@ -674,18 +674,14 @@ func getSubscription[T any](subscriptions []event.Subscription, id string) (*T, 
 	return nil, nil
 }
 
+// validateModifiedIdentifier maps the shared identifier validation onto a bad
+// request error so both rename paths (settings page and REST route) fail the
+// same way.
 func validateModifiedIdentifier(ctx context.Context, pRef *model.ProjectRef) error {
-	conflictingRef, err := model.FindBranchProjectRef(ctx, pRef.Identifier)
-	if err != nil {
-		return errors.Wrapf(err, "checking for conflicting project ref")
-	}
-	if conflictingRef != nil && conflictingRef.Id != pRef.Id {
-		return errors.Errorf("identifier '%s' is already being used for another project", conflictingRef.Id)
-	}
-	if !projectIDRegexp.MatchString(pRef.Identifier) {
+	if err := pRef.ValidateIdentifier(ctx); err != nil {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
-			Message:    fmt.Sprintf("project identifier '%s' contains invalid characters", pRef.Identifier),
+			Message:    err.Error(),
 		}
 	}
 	return nil

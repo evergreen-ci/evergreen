@@ -57,6 +57,7 @@ const (
 	MergeQueueAttrInvalidatedByUpstream           = "evergreen.merge_queue.invalidated_by_upstream"
 	MergeQueueAttrDuplicateOfPatchID              = "evergreen.merge_queue.duplicate_of_patch_id"
 	MergeQueueEndTimeSourceGitHubWebhookDestroyed = "evergreen.merge_queue.github_webhook_destroyed"
+	MergeQueueEndTimeSourceQueueSync              = "evergreen.merge_queue.queue_sync"
 	MergeQueueEndTimeSourceGitHubPolling          = "evergreen.merge_queue.end_time_polling"
 	MergeQueueEndTimeSourceCollectiveFinish       = "evergreen.merge_queue.evergreen_collective_finish"
 )

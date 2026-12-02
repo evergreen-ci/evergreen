@@ -2979,6 +2979,15 @@ func TestFindOneProjectRefWithCommitQueueByOwnerRepoAndBranch(t *testing.T) {
 	assert.Nil(projectRef)
 }
 
+func TestValidateReservedProjectIDPrefix(t *testing.T) {
+	for _, prefix := range reservedProjectIDPrefixes {
+		require.Error(t, ValidateReservedProjectIDPrefix(prefix+"example"))
+		require.Error(t, ValidateReservedProjectIDPrefix(strings.ToUpper(prefix)+"example"))
+	}
+	require.NoError(t, ValidateReservedProjectIDPrefix("example"))
+	require.NoError(t, ValidateReservedProjectIDPrefix("debugexample"))
+}
+
 func TestValidateEnabledRepotracker(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -4549,4 +4558,20 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, status)
 	})
+}
+
+func TestValidateIdentifier(t *testing.T) {
+	for _, identifier := range []string{"../evil", "a/b", `a\b`, "new\nline", ".", "..", ""} {
+		ref := &ProjectRef{Id: "project", Identifier: identifier}
+		require.ErrorContains(t, ref.ValidateIdentifier(t.Context()), "invalid characters", "identifier %q should be rejected", identifier)
+	}
+
+	ref := &ProjectRef{Id: "project", Identifier: "project"}
+	assert.NoError(t, ref.ValidateIdentifier(t.Context()))
+
+	require.NoError(t, db.ClearCollections(ProjectRefCollection))
+	for _, identifier := range []string{"new_identifier", "legacy project (fork)"} {
+		ref = &ProjectRef{Id: "project", Identifier: identifier}
+		assert.NoError(t, ref.ValidateIdentifier(t.Context()), "identifier %q should be accepted", identifier)
+	}
 }

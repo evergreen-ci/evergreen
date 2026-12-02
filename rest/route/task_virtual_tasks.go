@@ -386,6 +386,7 @@ func (h *completeVirtualTasksHandler) setSignedArtifactFields(file *artifact.Fil
 
 	file.Bucket = a.Bucket
 	file.FileKey = a.FileKey
+	file.Region = a.Region
 	file.AWSKeyVarName = a.AWSKeyVarName
 	file.AWSSecretVarName = a.AWSSecretVarName
 	file.AWSRoleARN = a.AWSRoleARN

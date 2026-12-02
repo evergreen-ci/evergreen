@@ -11,7 +11,7 @@ import (
 func RequireProjectCreate(ctx context.Context, _ any, next graphql.Resolver) (any, error) {
 	// Allow if user is superuser.
 	user := mustHaveUser(ctx)
-	if userHasSuperuserProjectPermission(ctx, user) {
+	if user.HasSuperuserProjectPermission(ctx) {
 		return next(ctx)
 	}
 

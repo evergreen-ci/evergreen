@@ -755,7 +755,7 @@ func (h *attachFilesHandler) Parse(ctx context.Context, r *http.Request) error {
 	}
 	// Drop invalid links rather than rejecting the request so that a bad link
 	// doesn't fail the task or prevent its valid artifacts from being attached.
-	files, err := artifact.RemoveInvalidLinks(h.files)
+	files, err := artifact.RemoveInvalidFiles(h.files)
 	grip.Warning(ctx, message.WrapError(err, message.Fields{
 		"message":           "dropping invalid artifact links",
 		"task_id":           h.taskID,
@@ -1131,10 +1131,10 @@ func (h *attachTestResultsHandler) Run(ctx context.Context) gimlet.Responder {
 		}
 	}
 	if record.CreatedAt.IsZero() {
-		// The record may have been created at test selection time by the
-		// quarantined-tests snapshot, which does not know when results are
-		// created. Take the created timestamp from the attach request because
-		// it determines the partition key of the offline test results.
+		// The record may have been created at test selection time, which does
+		// not know when results are created. Take the created timestamp from
+		// the attach request because it determines the partition key of the
+		// offline test results.
 		record.CreatedAt = h.body.CreatedAt
 	}
 	err = task.AppendTestResultMetadata(ctx, t, h.env, h.body.FailedSample, h.body.Stats.FailedCount, h.body.Stats.TotalCount, record)

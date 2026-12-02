@@ -298,6 +298,83 @@ func TestProjectOrUserPatchesCombined(t *testing.T) {
 	assert.Equal(t, 5, count)
 }
 
+func TestProjectOrUserPatchesPermittedProjects(t *testing.T) {
+	assert.NoError(t, db.ClearCollections(Collection))
+
+	now := time.Now()
+	patches := []Patch{
+		{Id: bson.NewObjectId(), Project: "allowed", Author: "me", CreateTime: now},
+		{Id: bson.NewObjectId(), Project: "restricted", Author: "me", CreateTime: now},
+	}
+	for _, p := range patches {
+		assert.NoError(t, p.Insert(t.Context()))
+	}
+
+	for tName, tCase := range map[string]func(ctx context.Context, t *testing.T){
+		"NilPermittedProjectsAppliesNoFilter": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Author:     utility.ToStringPtr("me"),
+				CountLimit: 10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			assert.Len(t, found, 2)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 2, count)
+		},
+		"PopulatedPermittedProjectsFiltersToThoseProjects": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Author:            utility.ToStringPtr("me"),
+				PermittedProjects: []string{"allowed"},
+				CountLimit:        10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			require.Len(t, found, 1)
+			assert.Equal(t, "allowed", found[0].Project)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 1, count)
+		},
+		"EmptyPermittedProjectsMatchesNothing": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Author:            utility.ToStringPtr("me"),
+				PermittedProjects: []string{},
+				CountLimit:        10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			assert.Len(t, found, 0)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 0, count)
+		},
+		"ProjectAndPermittedProjectsAreANDed": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Project:           utility.ToStringPtr("restricted"),
+				PermittedProjects: []string{"allowed", "restricted"},
+				CountLimit:        10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			require.Len(t, found, 1)
+			assert.Equal(t, "restricted", found[0].Project)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 1, count)
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			tCase(t.Context(), t)
+		})
+	}
+}
+
 func TestProjectOrUserPatchesResults(t *testing.T) {
 	assert.NoError(t, db.ClearCollections(Collection))
 	assert.NoError(t, db.EnsureIndex(Collection, mongo.IndexModel{Keys: ProjectCreateTimeIndex}))
