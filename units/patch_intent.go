@@ -36,8 +36,6 @@ import (
 
 const (
 	patchIntentJobName         = "patch-intent-processor"
-	githubDependabotUserID     = 49699333
-	githubActionsUserID        = 41898282
 	BuildTasksAndVariantsError = "building tasks and variants"
 	maxPatchIntentJobTime      = 10 * time.Minute
 	githubIntentInfoPathPrefix = "/rest/v2/github/intent-processing-errors/"
@@ -1634,7 +1632,7 @@ func (j *patchIntentProcessor) isUserAuthorized(ctx context.Context, patchDoc *p
 	// only for same-repo PRs to ensure we never auto-authorize code originating from an external fork.
 	isSameRepoPR := strings.EqualFold(patchDoc.GithubPatchData.HeadOwner, patchDoc.GithubPatchData.BaseOwner) &&
 		strings.EqualFold(patchDoc.GithubPatchData.HeadRepo, patchDoc.GithubPatchData.BaseRepo)
-	if isSameRepoPR && (githubUserID == githubDependabotUserID || githubUserID == githubActionsUserID) {
+	if isSameRepoPR && (githubUserID == thirdparty.GitHubDependabotUserID || githubUserID == thirdparty.GitHubActionsUserID) {
 		grip.Info(ctx, message.Fields{
 			"job":       j.ID(),
 			"message":   fmt.Sprintf("authorizing patch from special user '%s'", githubUser),
@@ -1645,15 +1643,14 @@ func (j *patchIntentProcessor) isUserAuthorized(ctx context.Context, patchDoc *p
 		})
 		return true, nil
 	}
-	// Checking if the GitHub user is in the organization is more permissive than checking permission level
-	// for the owner/repo specified, however this is okay since for the purposes of this check its to run patches.
-	isMember, err := githubUserInOrganization(ctx, requiredOrganization, githubUser)
+	authorized, err := IsGitHubUserAuthorizedForCI(ctx, requiredOrganization, patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo, resolvedUser)
 	if err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
 			"job":          j.ID(),
-			"message":      "failed to authenticate GitHub PR",
+			"message":      "failed to authorize GitHub PR author",
 			"source":       "patch intents",
 			"creator":      githubUser,
+			"creator_id":   githubUserID,
 			"required_org": requiredOrganization,
 			"base_repo":    fmt.Sprintf("%s/%s", patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo),
 			"head_repo":    fmt.Sprintf("%s/%s", patchDoc.GithubPatchData.HeadOwner, patchDoc.GithubPatchData.HeadRepo),
@@ -1661,45 +1658,48 @@ func (j *patchIntentProcessor) isUserAuthorized(ctx context.Context, patchDoc *p
 		}))
 		return false, err
 	}
+	return authorized, nil
+}
+
+// IsGitHubUserAuthorizedForCI reports whether a GitHub user is trusted to run
+// CI against the repo: members of the required org, GitHub Apps installed on
+// the org with write access to pull requests, and users with write access to
+// the repo. Callers decide separately whether to trust GitHub-owned bots such
+// as Dependabot and GitHub Actions.
+func IsGitHubUserAuthorizedForCI(ctx context.Context, requiredOrganization, owner, repo string, user *github.User) (bool, error) {
+	if user.GetLogin() == "" {
+		return false, nil
+	}
+	// Checking if the GitHub user is in the organization is more permissive than checking permission level
+	// for the owner/repo specified, however this is okay since for the purposes of this check its to run patches.
+	isMember, err := githubUserInOrganization(ctx, requiredOrganization, user.GetLogin())
+	if err != nil {
+		return false, errors.Wrap(err, "checking org membership")
+	}
 	if isMember {
-		return isMember, nil
+		return true, nil
 	}
 
-	if resolvedUser.GetType() == "Bot" {
-		isAuthorizedForOrg, err := appAuthorizedForOrg(ctx, requiredOrganization, githubUserID)
+	if user.GetType() == "Bot" {
+		isAuthorizedForOrg, err := appAuthorizedForOrg(ctx, requiredOrganization, int(user.GetID()))
 		if err != nil {
-			grip.Error(ctx, message.WrapError(err, message.Fields{
-				"job":          j.ID(),
-				"message":      "failed to check if user is an authorized app",
-				"source":       "patch intents",
-				"creator":      githubUser,
-				"creator_id":   githubUserID,
-				"required_org": requiredOrganization,
-				"base_repo":    fmt.Sprintf("%s/%s", patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo),
-				"head_repo":    fmt.Sprintf("%s/%s", patchDoc.GithubPatchData.HeadOwner, patchDoc.GithubPatchData.HeadRepo),
-				"pr_number":    patchDoc.GithubPatchData.PRNumber,
-			}))
-			return false, err
+			return false, errors.Wrap(err, "checking if user is an authorized app")
 		}
 		if isAuthorizedForOrg {
 			return true, nil
 		}
 	}
 
-	// Verify external collaborators against the base repository.
-	hasWritePermission, err := githubUserHasWritePermission(ctx,
-		patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo, githubUser)
-	if err != nil {
-		grip.Error(ctx, message.WrapError(err, message.Fields{
-			"job":       j.ID(),
-			"message":   "failed to check if user has write permission for repo",
-			"source":    "patch intents",
-			"creator":   githubUser,
-			"base_repo": fmt.Sprintf("%s/%s", patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo),
-			"head_repo": fmt.Sprintf("%s/%s", patchDoc.GithubPatchData.HeadOwner, patchDoc.GithubPatchData.HeadRepo),
-			"pr_number": patchDoc.GithubPatchData.PRNumber,
-		}))
-	}
+	// Verify external collaborators against the base repository. A failed lookup
+	// is treated as unauthorized rather than an error so the PR waits for
+	// someone to approve it instead of showing an error.
+	hasWritePermission, err := githubUserHasWritePermission(ctx, owner, repo, user.GetLogin())
+	grip.Error(ctx, message.WrapError(err, message.Fields{
+		"message": "failed to check if user has write permission for repo",
+		"user":    user.GetLogin(),
+		"owner":   owner,
+		"repo":    repo,
+	}))
 	return hasWritePermission, nil
 }
 
