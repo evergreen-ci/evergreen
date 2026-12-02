@@ -3,6 +3,7 @@ mutation {
       modifiedTasks {
         id
         activated
+        displayStatus
       }
       taskErrors {
         taskId

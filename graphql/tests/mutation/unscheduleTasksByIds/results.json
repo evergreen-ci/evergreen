@@ -8,7 +8,8 @@
             "modifiedTasks": [
               {
                 "id": "scheduled_task",
-                "activated": false
+                "activated": false,
+                "displayStatus": "unscheduled"
               }
             ],
             "taskErrors": []
@@ -24,7 +25,8 @@
             "modifiedTasks": [
               {
                 "id": "scheduled_exec_task",
-                "activated": false
+                "activated": false,
+                "displayStatus": "unscheduled"
               }
             ],
             "taskErrors": []
@@ -53,7 +55,13 @@
       "result": {
         "data": {
           "unscheduleTasksByIds": {
-            "modifiedTasks": [],
+            "modifiedTasks": [
+              {
+                "id": "running_task",
+                "activated": true,
+                "displayStatus": "aborted"
+              }
+            ],
             "taskErrors": []
           }
         }
