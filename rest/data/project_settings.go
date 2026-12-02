@@ -327,10 +327,7 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 			return nil, errors.Wrap(err, "validating build baron config")
 		}
 		if err = mergedSection.ValidateExternalLinks(); err != nil {
-			return nil, gimlet.ErrorResponse{
-				StatusCode: http.StatusBadRequest,
-				Message:    err.Error(),
-			}
+			return nil, err
 		}
 
 		// If we are trying to enable the performance plugin but the project's id and identifier are
