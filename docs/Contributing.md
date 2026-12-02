@@ -37,4 +37,6 @@ The team triages new tickets once a week. If something is high impact or a prior
 
 - Follow [AGENTS.md](https://github.com/evergreen-ci/evergreen/blob/main/AGENTS.md). It has our Go conventions, the checks CI runs, and when to bump the agent or CLI version.
 - If you change user-facing behavior, update the [Evergreen docs](https://docs.devprod.prod.corp.mongodb.com/evergreen/Home/) in `docs/`.
+  <!-- Doc page can also be found at docs/Home.md -->
 - Never commit credentials or pass them in as [patch parameters](https://docs.devprod.prod.corp.mongodb.com/evergreen/Project-Configuration/Parameterized-Builds), since parameters are not private.
+  <!-- Doc page can also be found at docs/Project-Configuration/Parameterized-Builds.md -->
