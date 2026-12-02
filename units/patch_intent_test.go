@@ -3619,7 +3619,7 @@ func TestResolveCliPatchBaseRevision(t *testing.T) {
 		sha, err := resolveCliPatchBaseRevision(t.Context(), sandboxRef, "demo")
 		require.NoError(t, err)
 
-		commit, err := thirdparty.GetCommitEvent(t.Context(), sandboxRef.Owner, sandboxRef.Repo, "demo")
+		commit, err := thirdparty.GetCommitEvent(t.Context(), sandboxRef.Owner, sandboxRef.Repo, "demo", nil)
 		require.NoError(t, err)
 		assert.Equal(t, commit.GetSHA(), sha)
 	})

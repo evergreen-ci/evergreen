@@ -284,15 +284,13 @@ func extractPRNumberFromHeadRef(headRef string) string {
 }
 
 // GetPullRequest fetches the GitHub PR associated with this merge group using
-// the given GitHub app.
+// the given GitHub app. If ghAppAuth is nil, it uses Evergreen's app.
 func (g *GithubMergeGroup) GetPullRequest(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth) (*github.PullRequest, error) {
 	prNum, err := strconv.Atoi(extractPRNumberFromHeadRef(g.HeadBranch))
 	if err != nil {
 		return nil, errors.Wrapf(err, "parsing PR number from HeadBranch '%s'", g.HeadBranch)
 	}
-	return getGithubPullRequest(ctx, g.Org, g.Repo, prNum, func(ctx context.Context) (string, error) {
-		return ghAppAuth.CreateCachedInstallationToken(ctx, g.Org, g.Repo, defaultGitHubAPIRequestLifetime, nil, false)
-	})
+	return GetGithubPullRequest(ctx, g.Org, g.Repo, prNum, ghAppAuth)
 }
 
 // BuildGithubHeadPRURL constructs the GitHub PR URL for the HEAD PR from a merge queue head ref.
@@ -478,6 +476,15 @@ func getInstallationToken(ctx context.Context, owner, repo string, opts *github.
 	}
 
 	return githubapp.CreateGitHubAppAuth(settings).CreateCachedInstallationToken(ctx, owner, repo, defaultGitHubAPIRequestLifetime, opts, false)
+}
+
+// getInstallationTokenForApp creates an installation token for the given
+// GitHub app. If ghAppAuth is nil, it uses Evergreen's app.
+func getInstallationTokenForApp(ctx context.Context, owner, repo string, ghAppAuth *githubapp.GithubAppAuth) (string, error) {
+	if ghAppAuth == nil {
+		return getInstallationToken(ctx, owner, repo, nil)
+	}
+	return ghAppAuth.CreateCachedInstallationToken(ctx, owner, repo, defaultGitHubAPIRequestLifetime, nil, false)
 }
 
 // RevokeInstallationToken revokes an installation token. Take care to make sure
@@ -910,21 +917,9 @@ func getCommitComparison(ctx context.Context, owner, repo, baseRevision, current
 // the commit data doesn't change.
 var ghCommitCache = ttlcache.WithOtel(ttlcache.NewWeakInMemory[github.RepositoryCommit](), "github-get-commit-event")
 
-func GetCommitEvent(ctx context.Context, owner, repo, githash string) (*github.RepositoryCommit, error) {
-	return getCommitEvent(ctx, owner, repo, githash, func(ctx context.Context) (string, error) {
-		return getInstallationToken(ctx, owner, repo, nil)
-	})
-}
-
-// GetCommitEventWithAppAuth is the same as GetCommitEvent but uses the given
-// GitHub app instead of Evergreen's app.
-func GetCommitEventWithAppAuth(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth, owner, repo, githash string) (*github.RepositoryCommit, error) {
-	return getCommitEvent(ctx, owner, repo, githash, func(ctx context.Context) (string, error) {
-		return ghAppAuth.CreateCachedInstallationToken(ctx, owner, repo, defaultGitHubAPIRequestLifetime, nil, false)
-	})
-}
-
-func getCommitEvent(ctx context.Context, owner, repo, githash string, getToken func(context.Context) (string, error)) (*github.RepositoryCommit, error) {
+// GetCommitEvent fetches a commit from GitHub using the given GitHub app. If
+// ghAppAuth is nil, it uses Evergreen's app.
+func GetCommitEvent(ctx context.Context, owner, repo, githash string, ghAppAuth *githubapp.GithubAppAuth) (*github.RepositoryCommit, error) {
 	caller := "GetCommitEvent"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -941,7 +936,7 @@ func getCommitEvent(ctx context.Context, owner, repo, githash string, getToken f
 		return commit, nil
 	}
 
-	token, err := getToken(ctx)
+	token, err := getInstallationTokenForApp(ctx, owner, repo, ghAppAuth)
 	if err != nil {
 		return nil, errors.Wrap(err, "getting installation token")
 	}
@@ -1736,13 +1731,9 @@ func GetPullRequestMergeBase(ctx context.Context, pr *github.PullRequest) (strin
 	return GetGithubMergeBaseRevision(ctx, owner, repo, baseSHA, headSHA)
 }
 
-func GetGithubPullRequest(ctx context.Context, baseOwner, baseRepo string, prNumber int) (*github.PullRequest, error) {
-	return getGithubPullRequest(ctx, baseOwner, baseRepo, prNumber, func(ctx context.Context) (string, error) {
-		return getInstallationToken(ctx, baseOwner, baseRepo, nil)
-	})
-}
-
-func getGithubPullRequest(ctx context.Context, baseOwner, baseRepo string, prNumber int, getToken func(context.Context) (string, error)) (*github.PullRequest, error) {
+// GetGithubPullRequest fetches a PR from GitHub using the given GitHub app. If
+// ghAppAuth is nil, it uses Evergreen's app.
+func GetGithubPullRequest(ctx context.Context, baseOwner, baseRepo string, prNumber int, ghAppAuth *githubapp.GithubAppAuth) (*github.PullRequest, error) {
 	caller := "GetGithubPullRequest"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -1751,7 +1742,7 @@ func getGithubPullRequest(ctx context.Context, baseOwner, baseRepo string, prNum
 	))
 	defer span.End()
 
-	token, err := getToken(ctx)
+	token, err := getInstallationTokenForApp(ctx, baseOwner, baseRepo, ghAppAuth)
 	if err != nil {
 		return nil, errors.Wrap(err, "getting installation token")
 	}
@@ -2301,9 +2292,9 @@ type mergeQueueFrontEntryResponse struct {
 // GetMergeQueueFrontEntry returns the head ref and head commit SHA of the merge group at the
 // front of the GitHub merge queue (queue position 1) for the given branch. It returns ok=false if
 // the queue is currently empty. There is no REST API with a notion of queue position, so this
-// queries the GraphQL API's mergeQueue.entries field instead, which is position-ordered. It uses
-// the given GitHub app instead of Evergreen's app.
-func GetMergeQueueFrontEntry(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth, owner, repo, baseBranch string) (headRef, headSHA string, ok bool, err error) {
+// queries the GraphQL API's mergeQueue.entries field instead, which is position-ordered. If
+// ghAppAuth is nil, it uses Evergreen's app.
+func GetMergeQueueFrontEntry(ctx context.Context, owner, repo, baseBranch string, ghAppAuth *githubapp.GithubAppAuth) (headRef, headSHA string, ok bool, err error) {
 	caller := "GetMergeQueueFrontEntry"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubOwnerAttribute, owner),
@@ -2311,7 +2302,7 @@ func GetMergeQueueFrontEntry(ctx context.Context, ghAppAuth *githubapp.GithubApp
 	))
 	defer span.End()
 
-	token, err := ghAppAuth.CreateCachedInstallationToken(ctx, owner, repo, defaultGitHubAPIRequestLifetime, nil, false)
+	token, err := getInstallationTokenForApp(ctx, owner, repo, ghAppAuth)
 	if err != nil {
 		return "", "", false, errors.Wrap(err, "getting installation token")
 	}

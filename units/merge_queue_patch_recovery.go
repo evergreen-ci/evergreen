@@ -142,7 +142,7 @@ func isMergeIntentInFlight(ctx context.Context, q amboy.Queue, intent patch.Unpr
 // recoverProject creates a patch for the merge group at the front of the project's GitHub merge
 // queue (queue position 1) if it has neither an active patch nor a pending intent.
 func (j *mergeQueuePatchRecoveryJob) recoverProject(ctx context.Context, recoveryAppAuth *githubapp.GithubAppAuth, projectRef *model.ProjectRef, pending map[string]bool) error {
-	frontRef, frontSHA, ok, err := thirdparty.GetMergeQueueFrontEntry(ctx, recoveryAppAuth, projectRef.Owner, projectRef.Repo, projectRef.Branch)
+	frontRef, frontSHA, ok, err := thirdparty.GetMergeQueueFrontEntry(ctx, projectRef.Owner, projectRef.Repo, projectRef.Branch, recoveryAppAuth)
 	if err != nil {
 		return errors.Wrap(err, "getting merge queue front entry")
 	}
@@ -169,7 +169,7 @@ func (j *mergeQueuePatchRecoveryJob) recoverProject(ctx context.Context, recover
 // recoverMergeGroup creates a patch for a staged merge group that has no
 // Evergreen patch.
 func (j *mergeQueuePatchRecoveryJob) recoverMergeGroup(ctx context.Context, recoveryAppAuth *githubapp.GithubAppAuth, projectRef *model.ProjectRef, headRef, headSHA string) error {
-	headCommit, err := thirdparty.GetCommitEventWithAppAuth(ctx, recoveryAppAuth, projectRef.Owner, projectRef.Repo, headSHA)
+	headCommit, err := thirdparty.GetCommitEvent(ctx, projectRef.Owner, projectRef.Repo, headSHA, recoveryAppAuth)
 	if err != nil {
 		return errors.Wrap(err, "getting merge group head commit")
 	}

@@ -1073,7 +1073,7 @@ func resolveCliPatchBaseRevision(ctx context.Context, projectRef *model.ProjectR
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	commit, err := thirdparty.GetCommitEvent(ctx, projectRef.Owner, projectRef.Repo, revision)
+	commit, err := thirdparty.GetCommitEvent(ctx, projectRef.Owner, projectRef.Repo, revision, nil)
 	if err != nil {
 		catcher := grip.NewBasicCatcher()
 		catcher.Add(gitErr)
