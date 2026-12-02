@@ -354,24 +354,17 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 			// Reopening is an action by the sender, not a push by the PR author, so the sender
 			// must be authorized to trigger CI like a comment author. Opened and synchronize
 			// events are gated downstream on the PR author instead.
+			var sender *github.User
 			if action == githubActionReopened {
-				// Only check the sender, which may comment on the PR, if the repo and branch have PR testing.
-				projectRef, err := model.FindOneProjectRefByRepoAndBranchWithPRTesting(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.PullRequest.GetBase().GetRef(), patch.AutomatedCaller)
-				if err != nil {
-					return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "finding project ref for reopened PR"))
-				}
-				if projectRef == nil {
-					break
-				}
-				authorized, err := gh.authorizeGitHubUser(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.PullRequest.GetNumber(), event.GetSender())
-				if err != nil {
-					return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "commenting on PR about unauthorized sender"))
-				}
-				if !authorized {
-					break
+				sender = event.GetSender()
+				if sender == nil {
+					return gimlet.NewJSONErrorResponse(gimlet.ErrorResponse{
+						StatusCode: http.StatusBadRequest,
+						Message:    "reopened pull request event has no sender",
+					})
 				}
 			}
-			if err := gh.AddIntentForPR(ctx, event.PullRequest, event.PullRequest.GetUser().GetLogin(), patch.AutomatedCaller, "", nil, false); err != nil {
+			if err := gh.AddIntentForPR(ctx, event.PullRequest, event.PullRequest.GetUser().GetLogin(), patch.AutomatedCaller, "", sender, false); err != nil {
 				grip.Error(ctx, message.WrapError(err, message.Fields{
 					"source":    "GitHub hook",
 					"msg_id":    gh.msgID,

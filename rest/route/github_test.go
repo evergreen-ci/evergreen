@@ -830,32 +830,6 @@ func TestPREventSenderAuthorization(t *testing.T) {
 			assert.Zero(t, count)
 		})
 	}
-
-	t.Run("ReopenedWithoutPRTestingSkipsCheck", func(t *testing.T) {
-		require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection))
-		gh := &githubHookApi{
-			sc:        &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
-			settings:  &evergreen.Settings{GithubPRCreatorOrg: "mongodb", Ui: evergreen.UIConfig{StagingEnvironment: "test"}},
-			eventType: "pull_request",
-			event: &github.PullRequestEvent{
-				Action: utility.ToStringPtr(githubActionReopened),
-				Repo:   &github.Repository{Name: &repoName, Owner: &github.User{Login: &owner}},
-				Sender: &github.User{Login: &sender},
-				PullRequest: &github.PullRequest{
-					Number: &prNum,
-					User:   &github.User{Login: &prUser},
-					Base:   &github.PullRequestBranch{Ref: &branch, Repo: &github.Repository{FullName: &fullName, Name: &repoName}, User: &github.User{Login: &owner}},
-					Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &branch},
-				},
-			},
-			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
-				t.Error("should not check the sender for a repo without PR testing")
-				return false, nil
-			},
-		}
-		resp := gh.Run(t.Context())
-		assert.Equal(t, http.StatusOK, resp.Status())
-	})
 }
 
 func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
