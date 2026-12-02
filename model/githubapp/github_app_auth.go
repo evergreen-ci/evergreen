@@ -2,6 +2,7 @@ package githubapp
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -146,6 +147,7 @@ func (g *GithubAppAuth) CreateCachedInstallationToken(ctx context.Context, owner
 
 	installToken, err := g.createInstallationTokenForID(ctx, installationID, opts)
 	if err != nil {
+		forgetInstallationIDIfNotInstalled(ctx, g.AppID, owner, repo, err)
 		return "", errors.Wrap(err, "creating installation token")
 	}
 
@@ -171,6 +173,7 @@ func (g *GithubAppAuth) CreateInstallationToken(ctx context.Context, owner, repo
 
 	installToken, err := g.createInstallationTokenForID(ctx, installationID, opts)
 	if err != nil {
+		forgetInstallationIDIfNotInstalled(ctx, g.AppID, owner, repo, err)
 		return "", nil, errors.Wrapf(err, "creating installation token for '%s/%s'", owner, repo)
 	}
 
@@ -208,6 +211,9 @@ func (g *GithubAppAuth) createInstallationTokenForID(ctx context.Context, instal
 	}
 	if err != nil {
 		span.SetAttributes(attribute.String(githubAppErrorAttribute, err.Error()))
+		if resp != nil && resp.StatusCode == http.StatusNotFound {
+			return nil, errors.Wrapf(ErrGitHubAppNotInstalled, "installation id %d not found", installationID)
+		}
 		return nil, errors.Wrapf(err, "creating installation token for installation id: %d", installationID)
 	}
 	if token == nil {
