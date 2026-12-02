@@ -199,9 +199,11 @@ coverageHtmlOutput := $(foreach target,$(packages),$(buildDir)/output.$(target).
 curlRetryOpts := --retry 10 --retry-max-time 120
 
 # lint setup targets
-$(buildDir)/.lintSetup:$(buildDir)/golangci-lint
+# The stamp is named after the version so bumping golangciLintVersion reinstalls the binary.
+golangciLintStamp := $(buildDir)/.golangci-lint-$(subst ",,$(golangciLintVersion))
+$(buildDir)/.lintSetup:$(golangciLintStamp)
 	@touch $@
-$(buildDir)/golangci-lint:
+$(golangciLintStamp):
 	@curl $(curlRetryOpts) -o "$(buildDir)/install.sh" https://raw.githubusercontent.com/golangci/golangci-lint/$(golangciLintVersion)/install.sh
 	@echo "$(golangciLintInstallerChecksum) *$(buildDir)/install.sh" | shasum --check
 	@bash $(buildDir)/install.sh -b $(buildDir) $(golangciLintVersion) && touch $@
