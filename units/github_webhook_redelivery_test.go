@@ -15,8 +15,10 @@ import (
 )
 
 func TestFailedPRDeliveries(t *testing.T) {
-	cutoff := time.Now().Add(-webhookRedeliveryMinAge)
-	old := cutoff.Add(-time.Minute)
+	now := time.Now()
+	ago := func(minutes int) time.Time {
+		return now.Add(-time.Duration(minutes) * time.Minute)
+	}
 	delivery := func(id int64, guid, event, action string, statusCode int, redelivery bool, deliveredAt time.Time) *github.HookDelivery {
 		return &github.HookDelivery{
 			ID:          github.Ptr(id),
@@ -29,24 +31,76 @@ func TestFailedPRDeliveries(t *testing.T) {
 		}
 	}
 
-	deliveries := []*github.HookDelivery{
-		delivery(1, "failed", "pull_request", "synchronize", 502, false, old),
-		delivery(2, "timed_out", "pull_request", "opened", 0, false, old),
-		delivery(3, "bad_request", "pull_request", "reopened", 400, false, old),
-		delivery(4, "succeeded", "pull_request", "synchronize", 200, false, old),
-		delivery(5, "redirected", "pull_request", "synchronize", 302, false, old),
-		delivery(6, "redelivered", "pull_request", "synchronize", 500, false, old),
-		delivery(7, "redelivered", "pull_request", "synchronize", 500, true, cutoff),
-		delivery(8, "too_recent", "pull_request", "synchronize", 500, false, cutoff.Add(time.Minute)),
-		delivery(9, "closed", "pull_request", "closed", 500, false, old),
-		delivery(10, "comment", "issue_comment", "created", 500, false, old),
+	for tName, tCase := range map[string]struct {
+		deliveries  []*github.HookDelivery
+		expectedIDs []int64
+	}{
+		"FailedPatchActionsAreRedelivered": {
+			deliveries: []*github.HookDelivery{
+				delivery(1, "failed", "pull_request", "synchronize", 502, false, ago(6)),
+				delivery(2, "timed_out", "pull_request", "opened", 0, false, ago(6)),
+				delivery(3, "bad_request", "pull_request", "reopened", 400, false, ago(6)),
+			},
+			expectedIDs: []int64{1, 2, 3},
+		},
+		"SuccessfulDeliveriesAreNotRedelivered": {
+			deliveries: []*github.HookDelivery{
+				delivery(1, "succeeded", "pull_request", "synchronize", 200, false, ago(6)),
+				delivery(2, "redirected", "pull_request", "synchronize", 302, false, ago(6)),
+			},
+		},
+		"SuccessfulRedeliveryIsNotRedelivered": {
+			deliveries: []*github.HookDelivery{
+				delivery(2, "guid", "pull_request", "synchronize", 200, true, ago(30)),
+				delivery(1, "guid", "pull_request", "synchronize", 502, false, ago(40)),
+			},
+		},
+		"RecentFailureIsNotRedelivered": {
+			deliveries: []*github.HookDelivery{
+				delivery(1, "guid", "pull_request", "synchronize", 502, false, ago(4)),
+			},
+		},
+		"NonPatchActionsAreNotRedelivered": {
+			deliveries: []*github.HookDelivery{
+				delivery(1, "closed", "pull_request", "closed", 500, false, ago(6)),
+				delivery(2, "comment", "issue_comment", "created", 500, false, ago(6)),
+			},
+		},
+		"FailedRedeliveryPastBackoffIsRedeliveredAgain": {
+			deliveries: []*github.HookDelivery{
+				delivery(2, "guid", "pull_request", "synchronize", 502, true, ago(11)),
+				delivery(1, "guid", "pull_request", "synchronize", 502, false, ago(20)),
+			},
+			expectedIDs: []int64{2},
+		},
+		"FailedRedeliveryWithinBackoffIsNotRedelivered": {
+			deliveries: []*github.HookDelivery{
+				delivery(2, "guid", "pull_request", "synchronize", 502, true, ago(9)),
+				delivery(1, "guid", "pull_request", "synchronize", 502, false, ago(20)),
+			},
+		},
+		"MaxRedeliveriesIsNotRedelivered": {
+			deliveries: []*github.HookDelivery{
+				delivery(4, "guid", "pull_request", "synchronize", 502, true, ago(25)),
+				delivery(3, "guid", "pull_request", "synchronize", 502, true, ago(35)),
+				delivery(2, "guid", "pull_request", "synchronize", 502, true, ago(45)),
+				delivery(1, "guid", "pull_request", "synchronize", 502, false, ago(50)),
+			},
+		},
+		"RedeliveryWithoutOriginalIsNotRedelivered": {
+			deliveries: []*github.HookDelivery{
+				delivery(2, "guid", "pull_request", "synchronize", 502, true, ago(30)),
+			},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			var ids []int64
+			for _, d := range failedPRDeliveries(tCase.deliveries, now) {
+				ids = append(ids, d.GetID())
+			}
+			assert.Equal(t, tCase.expectedIDs, ids)
+		})
 	}
-
-	var ids []int64
-	for _, d := range failedPRDeliveries(deliveries, cutoff) {
-		ids = append(ids, d.GetID())
-	}
-	assert.Equal(t, []int64{1, 2, 3}, ids)
 }
 
 func newTestPR(number int, headSHA, baseRef, state string) *github.PullRequest {

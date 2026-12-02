@@ -26,11 +26,15 @@ const (
 	// webhookRedeliveryLookback bounds how far back failed deliveries are
 	// redelivered.
 	webhookRedeliveryLookback = time.Hour
-	// webhookRedeliveryMinAge is how long to wait before redelivering a failed
-	// delivery. GitHub gives up on a webhook after 10 seconds, but Evergreen
-	// keeps processing it for up to 5 minutes, so a delivery that timed out
-	// may still create its patch.
-	webhookRedeliveryMinAge = 5 * time.Minute
+	// webhookRedeliveryBackoff is how long to wait after a failed delivery
+	// before redelivering it. GitHub gives up on a webhook after 10 seconds,
+	// but Evergreen keeps processing it for up to 5 minutes, so a delivery
+	// that timed out may still create its patch. The wait doubles after each
+	// redelivery so retries spread across an outage.
+	webhookRedeliveryBackoff = 5 * time.Minute
+	// webhookRedeliveryMaxAttempts is how many times a failed delivery is
+	// redelivered before giving up.
+	webhookRedeliveryMaxAttempts = 3
 	// webhookRedeliveryMaxPages caps how many pages of deliveries are read per
 	// run to stay within the GitHub app's rate limit.
 	webhookRedeliveryMaxPages = 30
@@ -83,7 +87,7 @@ func (j *githubWebhookRedeliveryJob) Run(ctx context.Context) {
 	}
 
 	var failed []prDelivery
-	for _, d := range failedPRDeliveries(deliveries, now.Add(-webhookRedeliveryMinAge)) {
+	for _, d := range failedPRDeliveries(deliveries, now) {
 		pr, err := getDeliveryPR(ctx, appAuth, d.GetID())
 		if err != nil {
 			j.logRedeliveryError(ctx, err, d.GetID(), d.GetGUID())
@@ -116,29 +120,54 @@ type prDelivery struct {
 	pr     *github.PullRequest
 }
 
-// failedPRDeliveries returns the pull request deliveries that would have
-// created a patch but never succeeded, delivered before the given time.
-// Deliveries that were already redelivered are skipped so each one is only
-// redelivered once.
-func failedPRDeliveries(deliveries []*github.HookDelivery, deliveredBefore time.Time) []*github.HookDelivery {
-	handled := map[string]bool{}
+// failedPRDeliveries returns the newest attempt of each pull request delivery
+// that would have created a patch, never succeeded, and is due to be
+// redelivered again.
+func failedPRDeliveries(deliveries []*github.HookDelivery, now time.Time) []*github.HookDelivery {
+	var guids []string
+	attempts := map[string][]*github.HookDelivery{}
 	for _, d := range deliveries {
-		if d.GetRedelivery() || isSuccessfulDelivery(d) {
-			handled[d.GetGUID()] = true
-		}
-	}
-
-	var failed []*github.HookDelivery
-	for _, d := range deliveries {
-		if handled[d.GetGUID()] ||
-			d.GetEvent() != "pull_request" ||
-			!slices.Contains(thirdparty.GithubPRPatchActions, d.GetAction()) ||
-			d.GetDeliveredAt().After(deliveredBefore) {
+		if d.GetEvent() != "pull_request" || !slices.Contains(thirdparty.GithubPRPatchActions, d.GetAction()) {
 			continue
 		}
-		failed = append(failed, d)
+		if _, ok := attempts[d.GetGUID()]; !ok {
+			guids = append(guids, d.GetGUID())
+		}
+		attempts[d.GetGUID()] = append(attempts[d.GetGUID()], d)
 	}
-	return failed
+
+	var due []*github.HookDelivery
+	for _, guid := range guids {
+		if isRedeliveryDue(attempts[guid], now) {
+			due = append(due, attempts[guid][0])
+		}
+	}
+	return due
+}
+
+// isRedeliveryDue returns whether all of a delivery's attempts, newest first,
+// failed and enough time has passed since the newest one to redeliver it.
+func isRedeliveryDue(attempts []*github.HookDelivery, now time.Time) bool {
+	redeliveries := 0
+	hasOriginal := false
+	for _, d := range attempts {
+		if isSuccessfulDelivery(d) {
+			return false
+		}
+		if d.GetRedelivery() {
+			redeliveries++
+		} else {
+			hasOriginal = true
+		}
+	}
+	// The original delivery is the first attempt to fall out of the lookback.
+	// Without it, earlier redeliveries may be missing from the count too, so
+	// stop rather than retry past the max.
+	if !hasOriginal || redeliveries >= webhookRedeliveryMaxAttempts {
+		return false
+	}
+	backoff := webhookRedeliveryBackoff << redeliveries
+	return now.Sub(attempts[0].GetDeliveredAt().Time) >= backoff
 }
 
 // isSuccessfulDelivery returns whether Evergreen accepted the delivery, using
