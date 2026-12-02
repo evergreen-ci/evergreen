@@ -2,42 +2,42 @@
 type Mutation {
   # annotations
   bbCreateTicket(
-    taskId: String @deprecated(reason: "Use opts instead") # Permissions are checked in the resolver.
-    execution: Int @deprecated(reason: "Use opts instead")
+    taskId: String @deprecated(reason: "Use opts.taskId instead") # Permissions are checked in the resolver.
+    execution: Int @deprecated(reason: "Use opts.execution instead")
     opts: BbCreateTicketInput
   ): Boolean!
   addAnnotationIssue(
-    taskId: String @deprecated(reason: "Use opts instead") # Permissions are checked in the resolver.
-    execution: Int @deprecated(reason: "Use opts instead")
-    apiIssue: IssueLinkInput @deprecated(reason: "Use opts instead")
-    isIssue: Boolean @deprecated(reason: "Use opts instead")
+    taskId: String @deprecated(reason: "Use opts.taskId instead") # Permissions are checked in the resolver.
+    execution: Int @deprecated(reason: "Use opts.execution instead")
+    apiIssue: IssueLinkInput @deprecated(reason: "Use opts.issue instead")
+    isIssue: Boolean @deprecated(reason: "Use opts.isIssue instead")
     opts: AddAnnotationIssueInput
   ): Boolean!
   editAnnotationNote(
-    taskId: String @deprecated(reason: "Use opts instead") # Permissions are checked in the resolver.
-    execution: Int @deprecated(reason: "Use opts instead")
-    originalMessage: String @deprecated(reason: "Use opts instead")
-    newMessage: String @deprecated(reason: "Use opts instead")
+    taskId: String @deprecated(reason: "Use opts.taskId instead") # Permissions are checked in the resolver.
+    execution: Int @deprecated(reason: "Use opts.execution instead")
+    originalMessage: String @deprecated(reason: "Use opts.originalMessage instead")
+    newMessage: String @deprecated(reason: "Use opts.newMessage instead")
     opts: EditAnnotationNoteInput
   ): Boolean!
   moveAnnotationIssue(
-    taskId: String @deprecated(reason: "Use opts instead") # Permissions are checked in the resolver.
-    execution: Int @deprecated(reason: "Use opts instead")
-    apiIssue: IssueLinkInput @deprecated(reason: "Use opts instead")
-    isIssue: Boolean @deprecated(reason: "Use opts instead")
+    taskId: String @deprecated(reason: "Use opts.taskId instead") # Permissions are checked in the resolver.
+    execution: Int @deprecated(reason: "Use opts.execution instead")
+    apiIssue: IssueLinkInput @deprecated(reason: "Use opts.issueKey instead")
+    isIssue: Boolean @deprecated(reason: "Use opts.isIssue instead")
     opts: MoveAnnotationIssueInput
   ): Boolean!
   removeAnnotationIssue(
-    taskId: String @deprecated(reason: "Use opts instead") # Permissions are checked in the resolver.
-    execution: Int @deprecated(reason: "Use opts instead")
-    apiIssue: IssueLinkInput @deprecated(reason: "Use opts instead")
-    isIssue: Boolean @deprecated(reason: "Use opts instead")
+    taskId: String @deprecated(reason: "Use opts.taskId instead") # Permissions are checked in the resolver.
+    execution: Int @deprecated(reason: "Use opts.execution instead")
+    apiIssue: IssueLinkInput @deprecated(reason: "Use opts.issue instead")
+    isIssue: Boolean @deprecated(reason: "Use opts.isIssue instead")
     opts: RemoveAnnotationIssueInput
   ): Boolean!
   setAnnotationMetadataLinks(
-    taskId: String @deprecated(reason: "Use opts instead") # Permissions are checked in the resolver.
-    execution: Int @deprecated(reason: "Use opts instead")
-    metadataLinks: [MetadataLinkInput!] @deprecated(reason: "Use opts instead")
+    taskId: String @deprecated(reason: "Use opts.taskId instead") # Permissions are checked in the resolver.
+    execution: Int @deprecated(reason: "Use opts.execution instead")
+    metadataLinks: [MetadataLinkInput!] @deprecated(reason: "Use opts.metadataLinks instead")
     opts: SetAnnotationMetadataLinksInput
   ): Boolean!
 
