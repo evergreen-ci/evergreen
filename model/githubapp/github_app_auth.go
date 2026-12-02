@@ -61,6 +61,19 @@ func CreateGitHubAppAuth(settings *evergreen.Settings) *GithubAppAuth {
 	}
 }
 
+// CreateGitHubRecoveryAppAuth returns the app ID and private key for the GitHub
+// app used to recover from missed GitHub webhooks. It returns nil if the
+// recovery app isn't configured.
+func CreateGitHubRecoveryAppAuth(settings *evergreen.Settings) *GithubAppAuth {
+	if settings.GitHubRecoveryApp.AppID == 0 || settings.GitHubRecoveryApp.PrivateKey == "" {
+		return nil
+	}
+	return &GithubAppAuth{
+		AppID:      settings.GitHubRecoveryApp.AppID,
+		PrivateKey: []byte(settings.GitHubRecoveryApp.PrivateKey),
+	}
+}
+
 // IsGithubAppInstalledOnRepo returns true if the GitHub app is installed on given owner/repo.
 func (g *GithubAppAuth) IsGithubAppInstalledOnRepo(ctx context.Context, owner, repo string) (bool, error) {
 	if g == nil || g.AppID == 0 || len(g.PrivateKey) == 0 {

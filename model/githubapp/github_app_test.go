@@ -221,6 +221,24 @@ func TestCreateGitHubAppAuth(t *testing.T) {
 	assert.Equal(t, []byte("key"), authFields.PrivateKey)
 }
 
+func TestCreateGitHubRecoveryAppAuth(t *testing.T) {
+	t.Run("ConfiguredAppShouldReturnAuth", func(t *testing.T) {
+		settings := &evergreen.Settings{GitHubRecoveryApp: evergreen.GitHubRecoveryAppConfig{AppID: 1234, PrivateKey: "key"}}
+		authFields := CreateGitHubRecoveryAppAuth(settings)
+		require.NotNil(t, authFields)
+		assert.Equal(t, int64(1234), authFields.AppID)
+		assert.Equal(t, []byte("key"), authFields.PrivateKey)
+	})
+	t.Run("MissingAppIDShouldReturnNil", func(t *testing.T) {
+		settings := &evergreen.Settings{GitHubRecoveryApp: evergreen.GitHubRecoveryAppConfig{PrivateKey: "key"}}
+		assert.Nil(t, CreateGitHubRecoveryAppAuth(settings))
+	})
+	t.Run("MissingPrivateKeyShouldReturnNil", func(t *testing.T) {
+		settings := &evergreen.Settings{GitHubRecoveryApp: evergreen.GitHubRecoveryAppConfig{AppID: 1234}}
+		assert.Nil(t, CreateGitHubRecoveryAppAuth(settings))
+	})
+}
+
 func TestCreateCacheID(t *testing.T) {
 	testCases := map[string]struct {
 		installationID int64
