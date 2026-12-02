@@ -417,6 +417,10 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		return nil
 	}
 
+	if patchDoc.IsGithubPRPatch() {
+		j.setRequiredStatusContexts(ctx, patchDoc)
+	}
+
 	// set the patch number based on patch author
 	patchDoc.PatchNumber, err = j.user.IncPatchNumber(ctx)
 	if err != nil {
@@ -559,7 +563,23 @@ func (j *patchIntentProcessor) createGitHubSubscriptions(ctx context.Context, p 
 	patchSub := event.NewExpiringPatchOutcomeSubscription(j.PatchID.Hex(), ghSub)
 	catcher.Wrap(patchSub.Upsert(ctx), "inserting patch subscription for GitHub PR")
 	buildSub := event.NewExpiringBuildOutcomeSubscriptionByVersion(j.PatchID.Hex(), ghSub)
-	catcher.Wrap(buildSub.Upsert(ctx), "inserting build subscription for GitHub PR")
+	hasBuildStatuses := true
+	if requiredContexts := p.GithubPatchData.RequiredStatusContexts; len(requiredContexts) > 0 {
+		var variants []string
+		for _, statusContext := range requiredContexts {
+			if variant, ok := strings.CutPrefix(statusContext, thirdparty.GithubStatusDefaultContext+"/"); ok {
+				variants = append(variants, regexp.QuoteMeta(variant))
+			}
+		}
+		hasBuildStatuses = len(variants) > 0
+		buildSub.RegexSelectors = []event.Selector{{
+			Type: event.SelectorBuildVariant,
+			Data: fmt.Sprintf("^(%s)$", strings.Join(variants, "|")),
+		}}
+	}
+	if hasBuildStatuses {
+		catcher.Wrap(buildSub.Upsert(ctx), "inserting build subscription for GitHub PR")
+	}
 	if p.IsParent() {
 		// add a subscription on each child patch to report its status to github when it's done.
 		for _, childPatch := range p.Triggers.ChildPatches {
@@ -612,7 +632,7 @@ func (j *patchIntentProcessor) createGitHubMergeSubscription(ctx context.Context
 		Caller:    j.Name,
 	}
 
-	rules := j.getEvergreenRulesForStatuses(ctx, p.GithubMergeData.Org, p.GithubMergeData.Repo, p.GithubMergeData.BaseBranch)
+	rules, _ := j.getEvergreenRulesForStatuses(ctx, p.GithubMergeData.Org, p.GithubMergeData.Repo, p.GithubMergeData.BaseBranch)
 	for i, rule := range rules {
 		if i >= 10 {
 			break
@@ -1736,7 +1756,7 @@ func (j *patchIntentProcessor) sendGitHubErrorStatus(ctx context.Context, patchD
 		j.AddError(update.Error())
 	} else if j.IntentType == patch.GithubMergeIntentType {
 		// For merge queue items, we need to send error statuses for all required checks.
-		rules := j.getEvergreenRulesForStatuses(ctx, patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.BaseBranch)
+		rules, _ := j.getEvergreenRulesForStatuses(ctx, patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.BaseBranch)
 		for _, rule := range rules {
 			update := NewGithubStatusUpdateJobForProcessingError(
 				rule,
@@ -1782,6 +1802,9 @@ func (j *patchIntentProcessor) storeGitHubIntentInfo(ctx context.Context, proces
 // due to path filtering.
 func (j *patchIntentProcessor) sendGitHubSuccessMessageForIgnoredVariants(ctx context.Context, patchDoc *patch.Patch, ignoredVariants []string) {
 	for _, variant := range ignoredVariants {
+		if !patchDoc.GithubPatchData.ShouldSendVariantStatus(variant) {
+			continue
+		}
 		// Create a context that includes the variant name
 		variantContext := fmt.Sprintf("%s/%s", thirdparty.GithubStatusDefaultContext, variant)
 		var update amboy.Job
@@ -1814,7 +1837,7 @@ func (j *patchIntentProcessor) sendGitHubSuccessMessageForIgnoredVariants(ctx co
 // Evergreen rules configured for the given project.
 func (j *patchIntentProcessor) sendGitHubSuccessMessages(ctx context.Context, patchDoc *patch.Patch, projectRef *model.ProjectRef) {
 	owner, repo, branch := j.gitHubStatusRuleTarget(patchDoc, projectRef)
-	rules := j.getEvergreenRulesForStatuses(ctx, owner, repo, branch)
+	rules, _ := j.getEvergreenRulesForStatuses(ctx, owner, repo, branch)
 	for _, rule := range rules {
 		var update amboy.Job
 		if j.IntentType == patch.GithubIntentType {
@@ -1853,9 +1876,10 @@ func (j *patchIntentProcessor) gitHubStatusRuleTarget(patchDoc *patch.Patch, pro
 // getEvergreenRulesForStatuses returns the rules we want to send Evergreen statuses for.
 // If we don't find rules, we'll send the status default context. We log the error but don't
 // return it, because we might have permission to send statuses but not to get the rules.
-func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context, owner, repo, branch string) []string {
-	branchProtectionRules, err := thirdparty.GetEvergreenBranchProtectionRules(ctx, owner, repo, branch)
-	grip.Error(ctx, message.WrapError(err, message.Fields{
+// It also returns whether every lookup succeeded.
+func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context, owner, repo, branch string) ([]string, bool) {
+	branchProtectionRules, bpErr := thirdparty.GetEvergreenBranchProtectionRules(ctx, owner, repo, branch)
+	grip.Error(ctx, message.WrapError(bpErr, message.Fields{
 		"job":      j.ID(),
 		"job_type": j.Type,
 		"message":  "failed to get branch protection rules",
@@ -1865,8 +1889,8 @@ func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context,
 		"patch":    j.PatchID.Hex(),
 	}))
 
-	rulesetRules, err := thirdparty.GetEvergreenRulesetRules(ctx, owner, repo, branch)
-	grip.Error(ctx, message.WrapError(err, message.Fields{
+	rulesetRules, rulesetErr := thirdparty.GetEvergreenRulesetRules(ctx, owner, repo, branch)
+	grip.Error(ctx, message.WrapError(rulesetErr, message.Fields{
 		"job":      j.ID(),
 		"job_type": j.Type,
 		"message":  "failed to get ruleset rules",
@@ -1879,7 +1903,30 @@ func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context,
 	allRules := append([]string{thirdparty.GithubStatusDefaultContext}, branchProtectionRules...)
 	allRules = append(allRules, rulesetRules...)
 
-	return utility.UniqueStrings(allRules)
+	return utility.UniqueStrings(allRules), bpErr == nil && rulesetErr == nil
+}
+
+// setRequiredStatusContexts records the PR's required status contexts so that
+// only those variant statuses are sent. If the lookup fails, it records
+// nothing so that every variant status is still sent.
+func (j *patchIntentProcessor) setRequiredStatusContexts(ctx context.Context, patchDoc *patch.Patch) {
+	flags, err := evergreen.GetServiceFlags(ctx)
+	if err != nil {
+		grip.Error(ctx, message.WrapError(err, message.Fields{
+			"message": "failed to get service flags",
+			"job":     j.ID(),
+			"patch":   j.PatchID.Hex(),
+		}))
+		return
+	}
+	if !flags.GitHubRequiredStatusesOnlyEnabled {
+		return
+	}
+
+	rules, ok := j.getEvergreenRulesForStatuses(ctx, patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo, patchDoc.GithubPatchData.BaseBranch)
+	if ok {
+		patchDoc.GithubPatchData.RequiredStatusContexts = rules
+	}
 }
 
 // filterOutIgnoredVariants checks which variants should be ignored based on
