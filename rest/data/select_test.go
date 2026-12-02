@@ -575,7 +575,7 @@ func TestDecorateQuarantineStatus(t *testing.T) {
 		record := testresult.DbTaskTestResults{ID: info.ID(), Info: info}
 		filter := testresult.NewTestNameFilter(ctx, len(checkedTests))
 		filter.Add(checkedTests...)
-		require.NoError(t, task.NewTestResultService(env).AppendTestSelectionResults(ctx, record, task.TestSelectionResultsUpdate{CheckedTests: filter}))
+		require.NoError(t, task.NewTestResultService(env).AppendTestSelectionResults(ctx, record, task.TestSelectionResultsUpdate{CheckedTests: testresult.TestNameFilters{*filter}}))
 	}
 	recordLegacyTestResults := func(t *testing.T, info testresult.TestResultsInfo) {
 		_, err := env.CedarDB().Collection(testresult.Collection).InsertOne(ctx, testresult.DbTaskTestResults{ID: info.ID(), Info: info})
