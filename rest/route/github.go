@@ -1439,7 +1439,7 @@ func (gh *githubHookApi) handlePRLabeled(ctx context.Context, event *github.Pull
 		return errors.Wrap(err, "checking sender authorization")
 	}
 	if !authorized {
-		grip.Warning(ctx, message.Fields{
+		grip.Debug(ctx, message.Fields{
 			"source":    "GitHub hook",
 			"msg_id":    gh.msgID,
 			"message":   "GitHub user is not authorized to trigger CI, ignoring labeled event",
