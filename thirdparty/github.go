@@ -256,6 +256,9 @@ const (
 	GithubPRActionSynchronize    = "synchronize"
 	GithubPRActionReopened       = "reopened"
 	GithubPRActionAutoBaseChange = "automatic_base_change_succeeded"
+	GithubPRActionClosed         = "closed"
+	GithubPRActionLabeled        = "labeled"
+	GithubPRActionUnlabeled      = "unlabeled"
 )
 
 // GithubPRPatchActions are the pull request webhook actions that create a PR

@@ -34,10 +34,7 @@ import (
 )
 
 const (
-	githubActionClosed          = "closed"
 	githubActionCreated         = "created"
-	githubActionLabeled         = "labeled"
-	githubActionUnlabeled       = "unlabeled"
 	githubActionChecksRequested = "checks_requested"
 	githubActionRerequested     = "rerequested"
 	githubActionDestroyed       = "destroyed"
@@ -230,8 +227,16 @@ func githubWebhookLag(event any, receivedAt time.Time) (time.Duration, bool) {
 // are skipped because GitHub may not update the repo's pushed_at for them.
 func webhookSentAt(event any) time.Time {
 	if e, ok := event.(*github.PullRequestEvent); ok {
-		prActions := []string{githubActionClosed, githubActionLabeled, githubActionUnlabeled}
-		if slices.Contains(thirdparty.GithubPRPatchActions, e.GetAction()) || slices.Contains(prActions, e.GetAction()) {
+		prActions := []string{
+			thirdparty.GithubPRActionOpened,
+			thirdparty.GithubPRActionSynchronize,
+			thirdparty.GithubPRActionReopened,
+			thirdparty.GithubPRActionAutoBaseChange,
+			thirdparty.GithubPRActionClosed,
+			thirdparty.GithubPRActionLabeled,
+			thirdparty.GithubPRActionUnlabeled,
+		}
+		if slices.Contains(prActions, e.GetAction()) {
 			return e.GetPullRequest().GetUpdatedAt().Time
 		}
 	} else if e, ok := event.(*github.PushEvent); ok {
@@ -358,7 +363,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 				}))
 				return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "adding patch intent"))
 			}
-		} else if action == githubActionClosed {
+		} else if action == thirdparty.GithubPRActionClosed {
 			grip.Info(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,
@@ -382,7 +387,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 			}
 
 			return gimlet.NewJSONResponse(struct{}{})
-		} else if action == githubActionLabeled {
+		} else if action == thirdparty.GithubPRActionLabeled {
 			grip.Info(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,
@@ -406,7 +411,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 				}))
 				return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "handling labeled PR event"))
 			}
-		} else if action == githubActionUnlabeled {
+		} else if action == thirdparty.GithubPRActionUnlabeled {
 			grip.Debug(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,

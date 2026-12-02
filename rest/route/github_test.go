@@ -785,6 +785,11 @@ func TestGitHubWebhookLag(t *testing.T) {
 			expectOK:    true,
 			expectedLag: 30 * time.Second,
 		},
+		"PullRequestClosedUsesUpdatedAt": {
+			event:       prEvent(thirdparty.GithubPRActionClosed, sentAt),
+			expectOK:    true,
+			expectedLag: 30 * time.Second,
+		},
 		"PullRequestIgnoredActionHasNoLag": {
 			event: prEvent("edited", sentAt),
 		},
