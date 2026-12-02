@@ -1907,9 +1907,8 @@ buildvariants:
 		},
 	}
 	pRef := &ProjectRef{
-		Id:                  "projectId",
-		Identifier:          projectIdentifier,
-		VirtualTasksEnabled: utility.TruePtr(),
+		Id:         "projectId",
+		Identifier: projectIdentifier,
 	}
 	table := NewTaskIdConfigForRepotrackerVersion(t.Context(), proj, v, TVPairSet{}, "", "")
 
@@ -1985,9 +1984,8 @@ buildvariants:
 		},
 	}
 	pRef := &ProjectRef{
-		Id:                  "projectId",
-		Identifier:          projectIdentifier,
-		VirtualTasksEnabled: utility.TruePtr(),
+		Id:         "projectId",
+		Identifier: projectIdentifier,
 	}
 	table := NewTaskIdConfigForRepotrackerVersion(t.Context(), proj, v, TVPairSet{}, "", "")
 
