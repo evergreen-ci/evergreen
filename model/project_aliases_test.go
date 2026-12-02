@@ -9,6 +9,7 @@ import (
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/utility"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -981,4 +982,41 @@ func TestFindAliasInProjectRepoOrConfigUsesMostRecentEligibleConfig(t *testing.T
 	require.NoError(t, err)
 	require.Len(t, aliases, 1)
 	assert.Equal(t, "eligible-variant", aliases[0].Variant)
+}
+
+func TestGithubPRTriggerAliasesForLabels(t *testing.T) {
+	pRef := ProjectRef{
+		PatchTriggerAliases: []patch.PatchTriggerDefinition{
+			{Alias: "always"},
+			{Alias: "e2e", RequiredLabels: []string{"e2e", "full"}},
+		},
+		GithubPRTriggerAliases: []string{"always", "e2e", "undefined"},
+	}
+
+	t.Run("NoLabelsKeepsUngatedAndUndefinedAliases", func(t *testing.T) {
+		assert.Equal(t, []string{"always", "undefined"}, pRef.GithubPRTriggerAliasesForLabels(nil))
+	})
+	t.Run("AnyMatchingLabelIncludesGatedAlias", func(t *testing.T) {
+		assert.Equal(t, []string{"always", "e2e", "undefined"}, pRef.GithubPRTriggerAliasesForLabels([]string{"full"}))
+	})
+}
+
+func TestLabelGatedGithubPRTriggerAliases(t *testing.T) {
+	pRef := ProjectRef{
+		PatchTriggerAliases: []patch.PatchTriggerDefinition{
+			{Alias: "always"},
+			{Alias: "e2e", RequiredLabels: []string{"e2e"}},
+			{Alias: "not-a-github-trigger", RequiredLabels: []string{"e2e"}},
+		},
+		GithubPRTriggerAliases: []string{"always", "e2e", "undefined"},
+	}
+
+	t.Run("MatchingLabelReturnsOnlyGatedGithubTriggerAliases", func(t *testing.T) {
+		defs := pRef.LabelGatedGithubPRTriggerAliases([]string{"e2e"})
+		require.Len(t, defs, 1)
+		assert.Equal(t, "e2e", defs[0].Alias)
+	})
+	t.Run("NoMatchingLabelReturnsNothing", func(t *testing.T) {
+		assert.Empty(t, pRef.LabelGatedGithubPRTriggerAliases([]string{"other"}))
+	})
 }

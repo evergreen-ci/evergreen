@@ -164,7 +164,7 @@ func AttachHandler(app *gimlet.APIApp, opts HandlerOpts) {
 	app.AddRoute("/distros/{distro_id}/setup").Version(2).Patch().Wrap(requireUser, editDistroSettings, rateLimit).RouteHandler(makeChangeDistroSetup())
 	app.AddRoute("/distros/{distro_id}/copy/{new_distro_id}").Version(2).Put().Wrap(requireUser, editDistroSettings, rateLimit).RouteHandler(makeCopyDistro())
 
-	app.AddRoute("/hooks/github").Version(2).Post().Wrap(requireValidGithubPayload, rateLimit).RouteHandler(makeGithubHooksRoute(sc, opts.APIQueue, opts.GithubSecret, settings))
+	app.AddRoute("/hooks/github").Version(2).Post().Wrap(requireValidGithubPayload, rateLimit).RouteHandler(makeGithubHooksRoute(env, sc, opts.APIQueue, opts.GithubSecret, settings))
 	app.AddRoute("/hooks/aws").Version(2).Post().Wrap(requireValidSNSPayload, rateLimit).RouteHandler(makeEC2SNS(env, opts.APIQueue))
 	app.AddRoute("/github/intent-processing-errors/{error_id}").Version(2).Get().Wrap(requireUser, addGitHubIntentProcessingError, viewGitHubIntentProcessingError, rateLimit).RouteHandler(makeGitHubIntentProcessingError())
 

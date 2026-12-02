@@ -88,6 +88,7 @@ var (
 var skipCILabels = []string{"[skip ci]", "[skip-ci]"}
 
 type githubHookApi struct {
+	env    evergreen.Environment
 	queue  amboy.Queue
 	secret []byte
 
@@ -115,8 +116,9 @@ func defaultIsCommenterAuthorized(ctx context.Context, requiredOrg, owner, repo,
 	return thirdparty.GitHubUserHasWritePermission(ctx, owner, repo, commenter)
 }
 
-func makeGithubHooksRoute(sc data.Connector, queue amboy.Queue, secret []byte, settings *evergreen.Settings) gimlet.RouteHandler {
+func makeGithubHooksRoute(env evergreen.Environment, sc data.Connector, queue amboy.Queue, secret []byte, settings *evergreen.Settings) gimlet.RouteHandler {
 	return &githubHookApi{
+		env:                   env,
 		sc:                    sc,
 		settings:              settings,
 		queue:                 queue,
@@ -128,6 +130,7 @@ func makeGithubHooksRoute(sc data.Connector, queue amboy.Queue, secret []byte, s
 
 func (gh *githubHookApi) Factory() gimlet.RouteHandler {
 	return &githubHookApi{
+		env:                   gh.env,
 		queue:                 gh.queue,
 		secret:                gh.secret,
 		sc:                    gh.sc,
@@ -1340,10 +1343,9 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 	return errors.Wrap(data.AddPRPatchIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
 }
 
-// handlePRLabeled processes a GitHub PR "labeled" event by finding the existing
-// patch version for the PR's head SHA and injecting tasks from any aliases that
-// are now applicable due to the label. If no finalized patch exists for the SHA,
-// this is a no-op.
+// handlePRLabeled processes a GitHub PR "labeled" event by adding the tasks and
+// child patches that the PR's labels now apply to the finalized patch for the
+// PR's head SHA. If there's no finalized patch for the SHA, this is a no-op.
 func (gh *githubHookApi) handlePRLabeled(ctx context.Context, event *github.PullRequestEvent) error {
 	pr := event.GetPullRequest()
 	if pr == nil || pr.Base == nil || pr.Base.Repo == nil || pr.Head == nil {
@@ -1396,7 +1398,12 @@ func (gh *githubHookApi) handlePRLabeled(ctx context.Context, event *github.Pull
 		}
 	}
 
-	return model.AddLabelTriggeredTasksForPatch(ctx, gh.settings, existingPatch, v, projectRef, currentLabels)
+	catcher := grip.NewBasicCatcher()
+	catcher.Wrap(model.AddLabelTriggeredTasksForPatch(ctx, gh.settings, existingPatch, v, projectRef, currentLabels), "adding label-triggered tasks")
+	// Child patch creation can't safely be cut short if GitHub stops waiting on
+	// the response.
+	catcher.Wrap(units.AddLabelTriggeredChildPatches(context.WithoutCancel(ctx), gh.env, existingPatch, v, projectRef, currentLabels), "adding label-triggered child patches")
+	return catcher.Resolve()
 }
 
 // overrideOtherPRs aborts the given patches and comments on each patch's PR to inform the user that their patch

@@ -1105,7 +1105,7 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 	if p.IsParent() {
 		// finalize child patches or subscribe on parent outcome based on parentStatus
 		for _, childPatchId := range p.Triggers.ChildPatches {
-			err = finalizeOrSubscribeChildPatch(ctx, childPatchId, p, requester)
+			err = FinalizeOrSubscribeChildPatch(ctx, childPatchId, p, requester)
 			if err != nil {
 				return nil, errors.Wrap(err, "finalizing child patch")
 			}
@@ -1282,7 +1282,9 @@ func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, proj
 	return autoUpdateRevisions, nil
 }
 
-func finalizeOrSubscribeChildPatch(ctx context.Context, childPatchId string, parentPatch *patch.Patch, requester string) error {
+// FinalizeOrSubscribeChildPatch finalizes the child patch, or subscribes it to
+// the parent's outcome if it waits on a parent status.
+func FinalizeOrSubscribeChildPatch(ctx context.Context, childPatchId string, parentPatch *patch.Patch, requester string) error {
 	intent, err := patch.FindIntent(ctx, childPatchId, patch.TriggerIntentType)
 	if err != nil {
 		return errors.Wrap(err, "fetching child patch intent")
