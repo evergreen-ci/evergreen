@@ -464,7 +464,7 @@ func (opts cloneOpts) getCloneCommandWithFullCloneFallback(ref string, usesPRChe
 	cmds := []string{"module_clone_root=$(pwd)"}
 	cmds = append(cmds, clone...)
 	cmds = append(cmds,
-		fmt.Sprintf("if ! git rev-parse -q --verify '%s^{commit}' > /dev/null; then", ref),
+		fmt.Sprintf("if ! git rev-parse -q --verify %s > /dev/null; then", util.ShellQuote(ref+"^{commit}")),
 		`cd "$module_clone_root"`,
 		fmt.Sprintf("rm -rf %s", opts.dir),
 	)
@@ -516,7 +516,7 @@ func (c *gitFetchProject) buildModuleCloneCommand(conf *internal.TaskConfig, opt
 		}
 		gitCommands = append(gitCommands, fetchCheckoutResetCommands(fetchRef, branchName, checkout.HeadHash, fetchDepth)...)
 	} else {
-		gitCommands = append(gitCommands, fmt.Sprintf("git checkout '%s'", ref))
+		gitCommands = append(gitCommands, fmt.Sprintf("git checkout %s", util.ShellQuote(ref)))
 	}
 
 	return gitCommands, nil
@@ -1447,7 +1447,7 @@ func getPatchCommands(modulePatch patch.ModulePatch, moduleDir, patchPath string
 	if moduleDir != "" {
 		patchCommands = append(patchCommands, fmt.Sprintf("cd '%s'", moduleDir))
 	}
-	patchCommands = append(patchCommands, fmt.Sprintf("git reset --hard '%s'", modulePatch.Githash))
+	patchCommands = append(patchCommands, fmt.Sprintf("git reset --hard %s", util.ShellQuote(modulePatch.Githash)))
 
 	if modulePatch.PatchSet.Patch == "" {
 		return patchCommands

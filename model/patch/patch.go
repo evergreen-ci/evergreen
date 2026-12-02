@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -144,6 +146,35 @@ type ModulePatch struct {
 	ModuleName string   `bson:"name"`
 	Githash    string   `bson:"githash"`
 	PatchSet   PatchSet `bson:"patch_set"`
+}
+
+// githashRegexp matches the safe charset for stored module githashes: no shell
+// metacharacters, whitespace, or control characters, since the agent interpolates
+// them into quoted git commands. Git revision syntax like `~` and `^` is allowed
+// so older patches that stored it stay cloneable.
+var githashRegexp = regexp.MustCompile(`^[^\s'"\x60\x00-\x1f\x7f$;&|()<>\\]+$`)
+
+// ValidateGithash checks that a module patch githash is safe to store: it must
+// be empty or a valid git ref (a commit SHA, branch, or tag name) with no
+// shell metacharacters. An empty githash is allowed and means the module diff
+// has no explicit base commit.
+func ValidateGithash(githash string) error {
+	if githash == "" {
+		return nil
+	}
+
+	if !githashRegexp.MatchString(githash) ||
+		strings.Contains(githash, "..") ||
+		strings.Contains(githash, "@{") ||
+		strings.HasPrefix(githash, "-") ||
+		strings.HasPrefix(githash, ".") ||
+		strings.HasPrefix(githash, "/") ||
+		strings.HasSuffix(githash, ".lock") ||
+		strings.HasSuffix(githash, ".") ||
+		strings.HasSuffix(githash, "/") {
+		return errors.New("githash must be a valid git ref (commit SHA, branch, or tag name)")
+	}
+	return nil
 }
 
 // PatchSet stores information about the actual patch
@@ -663,6 +694,10 @@ func (p *Patch) SetPatchVisibility(ctx context.Context, hidden bool) error {
 
 // UpdateModulePatch adds or updates a module within a patch.
 func (p *Patch) UpdateModulePatch(ctx context.Context, modulePatch ModulePatch) error {
+	if err := ValidateGithash(modulePatch.Githash); err != nil {
+		return errors.Wrapf(err, "validating githash for module '%s'", modulePatch.ModuleName)
+	}
+
 	// update the in-memory patch
 	patchFound := false
 	for i, patch := range p.Patches {

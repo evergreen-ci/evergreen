@@ -171,6 +171,21 @@ func (s *ProjectPatchByIDSuite) TestRunInvalidIdentifierChange() {
 	s.Contains(err.Error(), "project ID is immutable")
 }
 
+func (s *ProjectPatchByIDSuite) TestRunRejectsPathCharactersInIdentifier() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "Test1"})
+
+	for _, identifier := range []string{"../evil", "a/b", `/a\b`, "/etc/passwd", ".", "..", ""} {
+		json := []byte(fmt.Sprintf(`{"identifier": %q}`, identifier))
+		req, _ := http.NewRequest(http.MethodPatch, "http://example.com/api/rest/v2/projects/dimoxinil", bytes.NewBuffer(json))
+		req = gimlet.SetURLVars(req, map[string]string{"project_id": "dimoxinil"})
+		s.Require().NoError(s.rm.Parse(ctx, req))
+		resp := s.rm.Run(ctx)
+		s.Equal(http.StatusBadRequest, resp.Status(), "identifier %q should be rejected", identifier)
+	}
+}
+
 func (s *ProjectPatchByIDSuite) TestRunInvalidNonExistingId() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

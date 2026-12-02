@@ -10,8 +10,10 @@ import (
 
 	"github.com/evergreen-ci/evergreen/apimodels"
 	"github.com/evergreen-ci/evergreen/db"
+	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/mock"
 	"github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
@@ -97,7 +99,8 @@ func TestPatchCreateRun(t *testing.T) {
 	env := &mock.Environment{}
 	require.NoError(t, env.Configure(ctx))
 
-	require.NoError(t, db.ClearCollections(model.ProjectRefCollection, user.Collection, model.VersionCollection))
+	require.NoError(t, db.ClearCollections(model.ProjectRefCollection, user.Collection, model.VersionCollection,
+		patch.Collection, patch.IntentCollection))
 
 	require.NoError(t, (&model.ProjectRef{
 		Id:         "enabled_project",
@@ -138,5 +141,20 @@ func TestPatchCreateRun(t *testing.T) {
 		handler.body = parseCreatePatchBody(t, `{"base_githash": "abc", "author": "someone_else"}`)
 		res := handler.Run(gimlet.AttachUser(ctx, usr))
 		assert.Equal(t, http.StatusForbidden, res.Status())
+	})
+
+	t.Run("BadModuleGithashCreatesNothing", func(t *testing.T) {
+		handler.projectID = "enabled_project"
+		handler.body = parseCreatePatchBody(t, `{"base_githash": "abc", "modules": [{"module_name": "m", "githash": "$(id)", "patch": "x"}]}`)
+		res := handler.Run(gimlet.AttachUser(ctx, usr))
+		assert.Equal(t, http.StatusBadRequest, res.Status())
+
+		// The githash check runs before the intent is inserted, so nothing is created.
+		patches, err := patch.Find(ctx, db.Query(nil))
+		require.NoError(t, err)
+		assert.Empty(t, patches)
+		intentCount, err := db.Count(ctx, patch.IntentCollection, mgobson.M{})
+		require.NoError(t, err)
+		assert.Zero(t, intentCount)
 	})
 }

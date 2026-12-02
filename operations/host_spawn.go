@@ -13,6 +13,7 @@ import (
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/apimodels"
+	"github.com/evergreen-ci/evergreen/model/distro"
 	"github.com/evergreen-ci/evergreen/model/host"
 	"github.com/evergreen-ci/evergreen/rest/client"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
@@ -742,16 +743,18 @@ Examples:
 			if user == "" || url == "" {
 				return errors.New("unable to ssh into host without user or DNS name")
 			}
-			args := []string{"ssh", "-tt", fmt.Sprintf("%s@%s", user, url)}
-			if key != "" {
-				args = append(args, "-i", key)
+			// The user comes from the distro settings and must be safe to pass
+			// to ssh as an argument.
+			if err := distro.ValidateLoginUser(user); err != nil {
+				return errors.Wrap(err, "validating distro login user")
 			}
-
 			// Append the arbitrary additional SSH args unless it's the special
 			// case where it's a single arg and it's the host ID.
+			var extraArgs []string
 			if c.NArg() > 1 || c.NArg() == 1 && c.Args().Get(0) != hostID {
-				args = append(args, c.Args()...)
+				extraArgs = []string(c.Args())
 			}
+			args := buildSSHArgs(user, url, key, extraArgs)
 
 			if dryRun {
 				fmt.Printf("Going to execute the following command:\n%s\n", strings.Join(args, " "))
@@ -761,6 +764,18 @@ Examples:
 			return jasper.NewCommand().Add(args).SetErrorWriter(os.Stderr).SetOutputWriter(os.Stdout).SetInput(os.Stdin).Run(ctx)
 		},
 	}
+}
+
+// buildSSHArgs constructs the ssh command to connect to the given host as the
+// given login user, which comes from the distro settings. Callers must reject
+// users that ssh could parse as an option (see distro.ValidateLoginUser).
+func buildSSHArgs(user, url, key string, extraArgs []string) []string {
+	args := []string{"ssh", "-tt"}
+	if key != "" {
+		args = append(args, "-i", key)
+	}
+	args = append(args, fmt.Sprintf("%s@%s", user, url))
+	return append(args, extraArgs...)
 }
 
 func hostAttach() cli.Command {
@@ -1767,6 +1782,12 @@ func getUserAndHostname(ctx context.Context, hostID, confPath string) (user, hos
 			catcher := grip.NewBasicCatcher()
 			user = utility.FromStringPtr(h.User)
 			catcher.ErrorfWhen(user == "", "could not find login user for host '%s'", hostID)
+			// The user comes from the distro settings and must be safe to pass
+			// to ssh wrappers like rsync, which on some platforms hand the
+			// user@host argument straight to ssh.
+			if user != "" {
+				catcher.Add(distro.ValidateLoginUser(user))
+			}
 			hostname = getHostname(h)
 			catcher.ErrorfWhen(hostname == "", "could not find hostname for host '%s'", hostID)
 			return user, hostname, catcher.Resolve()
@@ -1860,6 +1881,10 @@ func buildRsyncCommand(opts rsyncOpts) (*jasper.Command, error) {
 	}
 
 	args = append(args, opts.binaryParams...)
+
+	// Terminate option parsing before the positional args so the remote spec
+	// is never parsed as an option.
+	args = append(args, "--")
 
 	var remote string
 	if opts.user != "" && opts.host != "" {

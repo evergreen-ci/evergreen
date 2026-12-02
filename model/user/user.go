@@ -641,6 +641,17 @@ func (u *DBUser) HasProjectCreatePermission(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
+// HasSuperuserProjectPermission returns true if the user has project-create
+// permission on the superuser scope, which grants visibility into all projects.
+func (u *DBUser) HasSuperuserProjectPermission(ctx context.Context) bool {
+	return u.HasPermission(ctx, gimlet.PermissionOpts{
+		Resource:      evergreen.SuperUserPermissionsID,
+		ResourceType:  evergreen.SuperUserResourceType,
+		Permission:    evergreen.PermissionProjectCreate,
+		RequiredLevel: evergreen.ProjectCreate.Value,
+	})
+}
+
 // HasDistroCreatePermission returns true if the user has permission to create
 // distros. This can also operate as a check for whether the user is a distro
 // admin, since only distro admins can create new distros.
