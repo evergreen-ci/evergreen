@@ -29,7 +29,7 @@ type AbortInfo struct {
 type AddAnnotationIssueInput struct {
 	TaskID    string              `json:"taskId"`
 	Execution int                 `json:"execution"`
-	APIIssue  *model.APIIssueLink `json:"apiIssue"`
+	Issue     *model.APIIssueLink `json:"issue"`
 	IsIssue   bool                `json:"isIssue"`
 }
 

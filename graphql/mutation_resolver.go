@@ -65,14 +65,14 @@ func (r *mutationResolver) AddAnnotationIssue(ctx context.Context, taskID *strin
 		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
 			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
 		}
-		opts = &AddAnnotationIssueInput{TaskID: *taskID, Execution: *execution, APIIssue: apiIssue, IsIssue: *isIssue}
+		opts = &AddAnnotationIssueInput{TaskID: *taskID, Execution: *execution, Issue: apiIssue, IsIssue: *isIssue}
 	}
 	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	usr := mustHaveUser(ctx)
-	issue := restModel.APIIssueLinkToService(*opts.APIIssue)
+	issue := restModel.APIIssueLinkToService(*opts.Issue)
 	if err := util.CheckURL(issue.URL); err != nil {
 		return false, InputValidationError.Send(ctx, fmt.Sprintf("issue does not have valid URL: %s", err.Error()))
 	}

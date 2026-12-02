@@ -83213,7 +83213,7 @@ func (ec *executionContext) unmarshalInputAddAnnotationIssueInput(ctx context.Co
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"taskId", "execution", "apiIssue", "isIssue"}
+	fieldsInOrder := [...]string{"taskId", "execution", "issue", "isIssue"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -83234,13 +83234,13 @@ func (ec *executionContext) unmarshalInputAddAnnotationIssueInput(ctx context.Co
 				return it, err
 			}
 			it.Execution = data
-		case "apiIssue":
-			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("apiIssue"))
+		case "issue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("issue"))
 			data, err := ec.unmarshalNIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx, v)
 			if err != nil {
 				return it, err
 			}
-			it.APIIssue = data
+			it.Issue = data
 		case "isIssue":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("isIssue"))
 			data, err := ec.unmarshalNBoolean2bool(ctx, v)
