@@ -1769,26 +1769,8 @@ func TestMergeQueueStatsHandlerParse(t *testing.T) {
 			expectedStart: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 			expectedEnd:   time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC),
 		},
-		"MissingStartTimeDefaultsToOneDayBeforeEndTime": {
-			query:         "end_time=2026-12-02T00:00:00.000Z",
-			expectedStart: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
-			expectedEnd:   time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC),
-		},
-		"StartTimeAfterEndTimeShouldError": {
+		"InvalidRangeShouldError": {
 			query:        "start_time=2026-12-02T00:00:00.000Z&end_time=2026-12-01T00:00:00.000Z",
-			expectsError: true,
-		},
-		"StartTimeEqualToEndTimeShouldError": {
-			query:        "start_time=2026-12-01T00:00:00.000Z&end_time=2026-12-01T00:00:00.000Z",
-			expectsError: true,
-		},
-		"MaxRangeIsAllowed": {
-			query:         "start_time=2026-11-24T00:00:00.000Z&end_time=2026-12-01T00:00:00.000Z",
-			expectedStart: time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC),
-			expectedEnd:   time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
-		},
-		"RangeLongerThanMaxShouldError": {
-			query:        "start_time=2026-11-24T00:00:00.000Z&end_time=2026-12-01T00:00:00.001Z",
 			expectsError: true,
 		},
 		"InvalidTimeShouldError": {
@@ -1811,20 +1793,6 @@ func TestMergeQueueStatsHandlerParse(t *testing.T) {
 			assert.True(t, tCase.expectedEnd.Equal(h.endTime))
 		})
 	}
-
-	t.Run("NoQueryParamsDefaultsToLastDay", func(t *testing.T) {
-		r, err := http.NewRequest(http.MethodGet, "/projects/my-project/merge_queue_stats", nil)
-		require.NoError(t, err)
-
-		h := makeGetMergeQueueStats().(*mergeQueueStatsHandler)
-		before := time.Now()
-		require.NoError(t, h.Parse(t.Context(), r))
-		after := time.Now()
-
-		assert.False(t, h.endTime.Before(before))
-		assert.False(t, h.endTime.After(after))
-		assert.True(t, h.endTime.Add(-24*time.Hour).Equal(h.startTime))
-	})
 }
 
 func TestMergeQueueStatsHandlerRun(t *testing.T) {

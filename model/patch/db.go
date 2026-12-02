@@ -663,6 +663,33 @@ type MergeQueueStats struct {
 	InvalidatedByUpstream int `bson:"invalidated_by_upstream"`
 }
 
+// MaxMergeQueueStatsWindow caps the time range for merge queue stats so a
+// single request can't scan months of a project's patches.
+const MaxMergeQueueStatsWindow = 7 * 24 * time.Hour
+
+// ResolveMergeQueueStatsWindow returns the time range to get merge queue stats
+// for. If end is nil, it defaults to now, and if start is nil, it defaults to
+// 24 hours before end. It returns an error if start isn't before end or the
+// range is longer than MaxMergeQueueStatsWindow.
+func ResolveMergeQueueStatsWindow(start, end *time.Time) (time.Time, time.Time, error) {
+	resolvedEnd := time.Now()
+	if end != nil {
+		resolvedEnd = *end
+	}
+	resolvedStart := resolvedEnd.Add(-24 * time.Hour)
+	if start != nil {
+		resolvedStart = *start
+	}
+
+	if !resolvedStart.Before(resolvedEnd) {
+		return time.Time{}, time.Time{}, errors.New("start time must be before end time")
+	}
+	if resolvedEnd.Sub(resolvedStart) > MaxMergeQueueStatsWindow {
+		return time.Time{}, time.Time{}, errors.New("time range can't be longer than 7 days")
+	}
+	return resolvedStart, resolvedEnd, nil
+}
+
 // GetMergeQueueStats returns stats for the project's merge queue patches that
 // were created in [start, end) and either finished or were invalidated by
 // upstream.

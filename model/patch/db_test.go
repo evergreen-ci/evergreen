@@ -1064,6 +1064,58 @@ func TestFindDuplicateMergeQueuePatchID(t *testing.T) {
 	}
 }
 
+func TestResolveMergeQueueStatsWindow(t *testing.T) {
+	end := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+
+	t.Run("ExplicitRangeIsUsed", func(t *testing.T) {
+		start := end.Add(-12 * time.Hour)
+		resolvedStart, resolvedEnd, err := ResolveMergeQueueStatsWindow(&start, &end)
+		require.NoError(t, err)
+		assert.True(t, start.Equal(resolvedStart))
+		assert.True(t, end.Equal(resolvedEnd))
+	})
+
+	t.Run("MissingStartDefaultsToOneDayBeforeEnd", func(t *testing.T) {
+		resolvedStart, resolvedEnd, err := ResolveMergeQueueStatsWindow(nil, &end)
+		require.NoError(t, err)
+		assert.True(t, end.Add(-24*time.Hour).Equal(resolvedStart))
+		assert.True(t, end.Equal(resolvedEnd))
+	})
+
+	t.Run("MissingStartAndEndDefaultsToLastDay", func(t *testing.T) {
+		before := time.Now()
+		resolvedStart, resolvedEnd, err := ResolveMergeQueueStatsWindow(nil, nil)
+		after := time.Now()
+		require.NoError(t, err)
+		assert.False(t, resolvedEnd.Before(before))
+		assert.False(t, resolvedEnd.After(after))
+		assert.True(t, resolvedEnd.Add(-24*time.Hour).Equal(resolvedStart))
+	})
+
+	t.Run("MaxRangeIsAllowed", func(t *testing.T) {
+		start := end.Add(-MaxMergeQueueStatsWindow)
+		_, _, err := ResolveMergeQueueStatsWindow(&start, &end)
+		assert.NoError(t, err)
+	})
+
+	t.Run("StartAfterEndShouldError", func(t *testing.T) {
+		start := end.Add(time.Hour)
+		_, _, err := ResolveMergeQueueStatsWindow(&start, &end)
+		assert.Error(t, err)
+	})
+
+	t.Run("StartEqualToEndShouldError", func(t *testing.T) {
+		_, _, err := ResolveMergeQueueStatsWindow(&end, &end)
+		assert.Error(t, err)
+	})
+
+	t.Run("RangeLongerThanMaxShouldError", func(t *testing.T) {
+		start := end.Add(-MaxMergeQueueStatsWindow - time.Millisecond)
+		_, _, err := ResolveMergeQueueStatsWindow(&start, &end)
+		assert.Error(t, err)
+	})
+}
+
 func TestGetMergeQueueStats(t *testing.T) {
 	require.NoError(t, db.ClearCollections(Collection))
 	t.Cleanup(func() { require.NoError(t, db.ClearCollections(Collection)) })

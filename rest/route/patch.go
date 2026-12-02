@@ -449,10 +449,6 @@ func (p *patchesByProjectHandler) Run(ctx context.Context) gimlet.Responder {
 //
 // GET /rest/v2/projects/{project_id}/merge_queue_stats
 
-// maxMergeQueueStatsWindow caps the time range so a single request can't scan
-// months of a project's patches.
-const maxMergeQueueStatsWindow = 7 * 24 * time.Hour
-
 type mergeQueueStatsHandler struct {
 	startTime time.Time
 	endTime   time.Time
@@ -479,29 +475,25 @@ func (h *mergeQueueStatsHandler) Factory() gimlet.RouteHandler {
 
 func (h *mergeQueueStatsHandler) Parse(ctx context.Context, r *http.Request) error {
 	vals := r.URL.Query()
-	var err error
-
-	h.endTime = time.Now()
+	var start, end *time.Time
 	if endTime := vals.Get("end_time"); endTime != "" {
-		if h.endTime, err = model.ParseTime(endTime); err != nil {
+		t, err := model.ParseTime(endTime)
+		if err != nil {
 			return errors.Wrapf(err, "parsing end_time '%s'", endTime)
 		}
+		end = &t
 	}
-	h.startTime = h.endTime.Add(-24 * time.Hour)
 	if startTime := vals.Get("start_time"); startTime != "" {
-		if h.startTime, err = model.ParseTime(startTime); err != nil {
+		t, err := model.ParseTime(startTime)
+		if err != nil {
 			return errors.Wrapf(err, "parsing start_time '%s'", startTime)
 		}
+		start = &t
 	}
 
-	if !h.startTime.Before(h.endTime) {
-		return errors.New("start_time must be before end_time")
-	}
-	if h.endTime.Sub(h.startTime) > maxMergeQueueStatsWindow {
-		return errors.New("time range can't be longer than 7 days")
-	}
-
-	return nil
+	var err error
+	h.startTime, h.endTime, err = patch.ResolveMergeQueueStatsWindow(start, end)
+	return err
 }
 
 func (h *mergeQueueStatsHandler) Run(ctx context.Context) gimlet.Responder {
