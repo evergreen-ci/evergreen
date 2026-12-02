@@ -26,9 +26,8 @@ func init() {
 }
 
 type mergeQueueCompletionMetricsFallbackJob struct {
-	job.Base        `bson:"job_base" json:"job_base" yaml:"job_base"`
-	env             evergreen.Environment
-	recoveryAppAuth *githubapp.GithubAppAuth
+	job.Base `bson:"job_base" json:"job_base" yaml:"job_base"`
+	env      evergreen.Environment
 }
 
 // NewMergeQueueCompletionMetricsFallbackJob creates a job to emit completion metrics for merge queue patches that missed the GitHub destroyed webhook.
@@ -62,7 +61,6 @@ func (j *mergeQueueCompletionMetricsFallbackJob) Run(ctx context.Context) {
 	if recoveryAppAuth == nil {
 		return
 	}
-	j.recoveryAppAuth = recoveryAppAuth
 
 	projectRefs, err := model.FindProjectRefsWithMergeQueueEnabled(ctx)
 	if err != nil {
@@ -86,12 +84,17 @@ func (j *mergeQueueCompletionMetricsFallbackJob) Run(ctx context.Context) {
 			continue
 		}
 		for i := range patches {
-			j.emitCompletionMetricsForPatch(ctx, &patches[i])
+			j.emitCompletionMetricsForPatch(ctx, recoveryAppAuth, &patches[i])
 		}
 	}
 }
 
-func (j *mergeQueueCompletionMetricsFallbackJob) emitCompletionMetricsForPatch(ctx context.Context, p *patch.Patch) {
+func (j *mergeQueueCompletionMetricsFallbackJob) emitCompletionMetricsForPatch(ctx context.Context, recoveryAppAuth *githubapp.GithubAppAuth, p *patch.Patch) {
+	owner, repo := p.GithubMergeData.Org, p.GithubMergeData.Repo
+	if isRecoveryAppKnownNotInstalled(ctx, recoveryAppAuth, owner, repo) {
+		return
+	}
+
 	_, collectiveFinishTime, err := p.GetCollectiveTimes(ctx)
 	if err != nil {
 		grip.Debug(ctx, message.WrapError(err, message.Fields{
@@ -106,13 +109,9 @@ func (j *mergeQueueCompletionMetricsFallbackJob) emitCompletionMetricsForPatch(c
 		return
 	}
 
-	owner, repo := p.GithubMergeData.Org, p.GithubMergeData.Repo
-	if isRecoveryAppKnownNotInstalled(ctx, j.recoveryAppAuth, owner, repo) {
-		return
-	}
-	pr, err := p.GithubMergeData.GetPullRequest(ctx, j.recoveryAppAuth)
+	pr, err := p.GithubMergeData.GetPullRequest(ctx, recoveryAppAuth)
 	if err != nil {
-		if handleRecoveryAppNotInstalled(ctx, j.recoveryAppAuth, owner, repo, err) {
+		if handleRecoveryAppNotInstalled(ctx, recoveryAppAuth, owner, repo, err) {
 			return
 		}
 		grip.Debug(ctx, message.WrapError(err, message.Fields{

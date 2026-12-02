@@ -27,8 +27,8 @@ func TestMergeQueueCompletionMetricsFallbackJobSkipsPatchFinishedLessThan5MinAgo
 	}
 	require.NoError(t, db.Insert(t.Context(), patch.Collection, p))
 
-	j := &mergeQueueCompletionMetricsFallbackJob{recoveryAppAuth: &githubapp.GithubAppAuth{AppID: 1234, PrivateKey: []byte("key")}}
-	j.emitCompletionMetricsForPatch(t.Context(), &p)
+	j := &mergeQueueCompletionMetricsFallbackJob{}
+	j.emitCompletionMetricsForPatch(t.Context(), &githubapp.GithubAppAuth{AppID: 1234, PrivateKey: []byte("key")}, &p)
 
 	updated, err := patch.FindOneId(t.Context(), p.Id.Hex())
 	require.NoError(t, err)
@@ -49,8 +49,8 @@ func TestMergeQueueCompletionMetricsFallbackJobSkipsWhenGitHubPRFetchFails(t *te
 	}
 	require.NoError(t, db.Insert(t.Context(), patch.Collection, p))
 
-	j := &mergeQueueCompletionMetricsFallbackJob{recoveryAppAuth: &githubapp.GithubAppAuth{AppID: 1234, PrivateKey: []byte("key")}}
-	j.emitCompletionMetricsForPatch(t.Context(), &p)
+	j := &mergeQueueCompletionMetricsFallbackJob{}
+	j.emitCompletionMetricsForPatch(t.Context(), &githubapp.GithubAppAuth{AppID: 1234, PrivateKey: []byte("key")}, &p)
 
 	updated, err := patch.FindOneId(t.Context(), p.Id.Hex())
 	require.NoError(t, err)
@@ -72,8 +72,8 @@ func TestMergeQueueCompletionMetricsFallbackJobPreservesSuccessStatusOnGetPullRe
 	}
 	require.NoError(t, db.Insert(t.Context(), patch.Collection, p))
 
-	j := &mergeQueueCompletionMetricsFallbackJob{recoveryAppAuth: &githubapp.GithubAppAuth{AppID: 1234, PrivateKey: []byte("key")}}
-	j.emitCompletionMetricsForPatch(t.Context(), &p)
+	j := &mergeQueueCompletionMetricsFallbackJob{}
+	j.emitCompletionMetricsForPatch(t.Context(), &githubapp.GithubAppAuth{AppID: 1234, PrivateKey: []byte("key")}, &p)
 
 	updated, err := patch.FindOneId(t.Context(), p.Id.Hex())
 	require.NoError(t, err)

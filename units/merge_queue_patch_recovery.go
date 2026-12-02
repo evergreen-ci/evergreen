@@ -41,9 +41,8 @@ func init() {
 }
 
 type mergeQueuePatchRecoveryJob struct {
-	job.Base        `bson:"job_base" json:"job_base" yaml:"job_base"`
-	env             evergreen.Environment
-	recoveryAppAuth *githubapp.GithubAppAuth
+	job.Base `bson:"job_base" json:"job_base" yaml:"job_base"`
+	env      evergreen.Environment
 }
 
 // NewMergeQueuePatchRecoveryJob returns a job that checks every project with the
@@ -86,7 +85,6 @@ func (j *mergeQueuePatchRecoveryJob) Run(ctx context.Context) {
 	if recoveryAppAuth == nil {
 		return
 	}
-	j.recoveryAppAuth = recoveryAppAuth
 
 	projectRefs, err := model.FindProjectRefsWithMergeQueueEnabled(ctx)
 	if err != nil {
@@ -113,11 +111,11 @@ func (j *mergeQueuePatchRecoveryJob) Run(ctx context.Context) {
 
 	for i := range projectRefs {
 		projectRef := &projectRefs[i]
-		if isRecoveryAppKnownNotInstalled(ctx, j.recoveryAppAuth, projectRef.Owner, projectRef.Repo) {
+		if isRecoveryAppKnownNotInstalled(ctx, recoveryAppAuth, projectRef.Owner, projectRef.Repo) {
 			continue
 		}
-		if err := j.recoverProject(ctx, projectRef, pending); err != nil {
-			if handleRecoveryAppNotInstalled(ctx, j.recoveryAppAuth, projectRef.Owner, projectRef.Repo, err) {
+		if err := j.recoverProject(ctx, recoveryAppAuth, projectRef, pending); err != nil {
+			if handleRecoveryAppNotInstalled(ctx, recoveryAppAuth, projectRef.Owner, projectRef.Repo, err) {
 				continue
 			}
 			grip.Error(ctx, message.WrapError(err, message.Fields{
@@ -143,8 +141,8 @@ func isMergeIntentInFlight(ctx context.Context, q amboy.Queue, intent patch.Unpr
 
 // recoverProject creates a patch for the merge group at the front of the project's GitHub merge
 // queue (queue position 1) if it has neither an active patch nor a pending intent.
-func (j *mergeQueuePatchRecoveryJob) recoverProject(ctx context.Context, projectRef *model.ProjectRef, pending map[string]bool) error {
-	frontRef, frontSHA, ok, err := thirdparty.GetMergeQueueFrontEntry(ctx, j.recoveryAppAuth, projectRef.Owner, projectRef.Repo, projectRef.Branch)
+func (j *mergeQueuePatchRecoveryJob) recoverProject(ctx context.Context, recoveryAppAuth *githubapp.GithubAppAuth, projectRef *model.ProjectRef, pending map[string]bool) error {
+	frontRef, frontSHA, ok, err := thirdparty.GetMergeQueueFrontEntry(ctx, recoveryAppAuth, projectRef.Owner, projectRef.Repo, projectRef.Branch)
 	if err != nil {
 		return errors.Wrap(err, "getting merge queue front entry")
 	}
@@ -162,7 +160,7 @@ func (j *mergeQueuePatchRecoveryJob) recoverProject(ctx context.Context, project
 		return nil
 	}
 
-	if err := j.recoverMergeGroup(ctx, projectRef, frontRef, frontSHA); err != nil {
+	if err := j.recoverMergeGroup(ctx, recoveryAppAuth, projectRef, frontRef, frontSHA); err != nil {
 		return errors.Wrapf(err, "recovering merge group with head SHA '%s'", frontSHA)
 	}
 	return nil
@@ -170,8 +168,8 @@ func (j *mergeQueuePatchRecoveryJob) recoverProject(ctx context.Context, project
 
 // recoverMergeGroup creates a patch for a staged merge group that has no
 // Evergreen patch.
-func (j *mergeQueuePatchRecoveryJob) recoverMergeGroup(ctx context.Context, projectRef *model.ProjectRef, headRef, headSHA string) error {
-	headCommit, err := thirdparty.GetCommitEventWithAppAuth(ctx, j.recoveryAppAuth, projectRef.Owner, projectRef.Repo, headSHA)
+func (j *mergeQueuePatchRecoveryJob) recoverMergeGroup(ctx context.Context, recoveryAppAuth *githubapp.GithubAppAuth, projectRef *model.ProjectRef, headRef, headSHA string) error {
+	headCommit, err := thirdparty.GetCommitEventWithAppAuth(ctx, recoveryAppAuth, projectRef.Owner, projectRef.Repo, headSHA)
 	if err != nil {
 		return errors.Wrap(err, "getting merge group head commit")
 	}

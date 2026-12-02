@@ -5,7 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evergreen-ci/evergreen"
+	"github.com/evergreen-ci/evergreen/db"
+	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
+	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/amboy"
 	"github.com/mongodb/amboy/pool"
@@ -13,6 +17,32 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestMergeQueuePatchRecoveryJobWithoutRecoveryAppShouldNotPollGitHub(t *testing.T) {
+	ctx := t.Context()
+	original := evergreen.GitHubRecoveryAppConfig{}
+	require.NoError(t, original.Get(ctx))
+	require.NoError(t, (&evergreen.GitHubRecoveryAppConfig{}).Set(ctx))
+	t.Cleanup(func() {
+		assert.NoError(t, original.Set(context.Background()))
+		assert.NoError(t, db.ClearCollections(model.ProjectRefCollection))
+	})
+
+	pRef := model.ProjectRef{
+		Id:          "merge-queue-project",
+		Owner:       "owner",
+		Repo:        "repo",
+		Branch:      "main",
+		Enabled:     true,
+		CommitQueue: model.CommitQueueParams{Enabled: utility.TruePtr()},
+	}
+	require.NoError(t, pRef.Insert(ctx))
+
+	j, ok := NewMergeQueuePatchRecoveryJob().(*mergeQueuePatchRecoveryJob)
+	require.True(t, ok)
+	j.Run(ctx)
+	assert.NoError(t, j.Error())
+}
 
 func TestFirstParentSHA(t *testing.T) {
 	t.Run("ReturnsFirstParentSHA", func(t *testing.T) {
