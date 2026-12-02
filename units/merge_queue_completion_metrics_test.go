@@ -7,6 +7,7 @@ import (
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
+	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/google/go-github/v70/github"
 	"github.com/stretchr/testify/assert"
@@ -26,7 +27,7 @@ func TestMergeQueueCompletionMetricsFallbackJobSkipsPatchFinishedLessThan5MinAgo
 	}
 	require.NoError(t, db.Insert(t.Context(), patch.Collection, p))
 
-	j := &mergeQueueCompletionMetricsFallbackJob{}
+	j := &mergeQueueCompletionMetricsFallbackJob{recoveryAppAuth: &githubapp.GithubAppAuth{AppID: 1234, PrivateKey: []byte("key")}}
 	j.emitCompletionMetricsForPatch(t.Context(), &p)
 
 	updated, err := patch.FindOneId(t.Context(), p.Id.Hex())
@@ -48,7 +49,7 @@ func TestMergeQueueCompletionMetricsFallbackJobSkipsWhenGitHubPRFetchFails(t *te
 	}
 	require.NoError(t, db.Insert(t.Context(), patch.Collection, p))
 
-	j := &mergeQueueCompletionMetricsFallbackJob{}
+	j := &mergeQueueCompletionMetricsFallbackJob{recoveryAppAuth: &githubapp.GithubAppAuth{AppID: 1234, PrivateKey: []byte("key")}}
 	j.emitCompletionMetricsForPatch(t.Context(), &p)
 
 	updated, err := patch.FindOneId(t.Context(), p.Id.Hex())
@@ -71,7 +72,7 @@ func TestMergeQueueCompletionMetricsFallbackJobPreservesSuccessStatusOnGetPullRe
 	}
 	require.NoError(t, db.Insert(t.Context(), patch.Collection, p))
 
-	j := &mergeQueueCompletionMetricsFallbackJob{}
+	j := &mergeQueueCompletionMetricsFallbackJob{recoveryAppAuth: &githubapp.GithubAppAuth{AppID: 1234, PrivateKey: []byte("key")}}
 	j.emitCompletionMetricsForPatch(t.Context(), &p)
 
 	updated, err := patch.FindOneId(t.Context(), p.Id.Hex())

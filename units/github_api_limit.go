@@ -57,6 +57,7 @@ func (j *githubAPILimitJob) Run(ctx context.Context) {
 
 	j.logInternalAppRateLimit(ctx)
 	j.logProjectAppRateLimit(ctx)
+	j.logRecoveryAppRateLimit(ctx)
 }
 
 // logInternalAppRateLimit logs the GitHub rate limit info for the Evergreen
@@ -166,6 +167,53 @@ func (j *githubAPILimitJob) logProjectAppRateLimit(ctx context.Context) {
 			attribute.Float64(percentageAttr, rateLimitInfo.remainingPercentage),
 		))
 		span.End()
+	}
+}
+
+// logRecoveryAppRateLimit logs the GitHub rate limit info for the GitHub
+// recovery app. The rate limit is per installation, which is per org, so this
+// checks one merge queue repo for each org.
+func (j *githubAPILimitJob) logRecoveryAppRateLimit(ctx context.Context) {
+	recoveryAppAuth, err := getGitHubRecoveryAppAuth(ctx)
+	if err != nil {
+		j.AddError(err)
+		return
+	}
+	if recoveryAppAuth == nil {
+		return
+	}
+
+	pRefs, err := model.FindProjectRefsWithMergeQueueEnabled(ctx)
+	if err != nil {
+		j.AddError(errors.Wrap(err, "finding projects with merge queue enabled"))
+		return
+	}
+
+	checkedOwners := map[string]bool{}
+	for _, pRef := range pRefs {
+		if checkedOwners[pRef.Owner] || isRecoveryAppKnownNotInstalled(ctx, recoveryAppAuth, pRef.Owner, pRef.Repo) {
+			continue
+		}
+		limit, err := thirdparty.CheckGithubAPILimit(ctx, pRef.Owner, pRef.Repo, recoveryAppAuth)
+		if err != nil {
+			if handleRecoveryAppNotInstalled(ctx, recoveryAppAuth, pRef.Owner, pRef.Repo, err) {
+				continue
+			}
+			j.AddError(errors.Wrapf(err, "checking GitHub recovery app API rate limit for owner '%s'", pRef.Owner))
+		} else {
+			rateLimitInfo := getRateLimitInfo(limit)
+			grip.Info(ctx, message.Fields{
+				"message":           "GitHub recovery app API rate limit",
+				"app_id":            recoveryAppAuth.AppID,
+				"owner":             pRef.Owner,
+				"remaining":         rateLimitInfo.remaining,
+				"limit":             rateLimitInfo.limit,
+				"reset":             rateLimitInfo.resetAt,
+				"minutes_remaining": rateLimitInfo.minsRemainingToReset,
+				"percentage":        rateLimitInfo.remainingPercentage,
+			})
+		}
+		checkedOwners[pRef.Owner] = true
 	}
 }
 

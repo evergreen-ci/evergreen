@@ -7,6 +7,7 @@ import (
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
@@ -25,11 +26,13 @@ func init() {
 }
 
 type mergeQueueCompletionMetricsFallbackJob struct {
-	job.Base `bson:"job_base" json:"job_base" yaml:"job_base"`
-	env      evergreen.Environment
+	job.Base        `bson:"job_base" json:"job_base" yaml:"job_base"`
+	env             evergreen.Environment
+	recoveryAppAuth *githubapp.GithubAppAuth
 }
 
 // NewMergeQueueCompletionMetricsFallbackJob creates a job to emit completion metrics for merge queue patches that missed the GitHub destroyed webhook.
+// It only runs if the GitHub recovery app is configured, and skips patches whose repo doesn't have it installed.
 func NewMergeQueueCompletionMetricsFallbackJob() amboy.Job {
 	j := &mergeQueueCompletionMetricsFallbackJob{
 		Base: job.Base{
@@ -50,6 +53,16 @@ func (j *mergeQueueCompletionMetricsFallbackJob) Run(ctx context.Context) {
 	if j.env == nil {
 		j.env = evergreen.GetEnvironment()
 	}
+
+	recoveryAppAuth, err := getGitHubRecoveryAppAuth(ctx)
+	if err != nil {
+		j.AddError(err)
+		return
+	}
+	if recoveryAppAuth == nil {
+		return
+	}
+	j.recoveryAppAuth = recoveryAppAuth
 
 	projectRefs, err := model.FindProjectRefsWithMergeQueueEnabled(ctx)
 	if err != nil {
@@ -93,8 +106,15 @@ func (j *mergeQueueCompletionMetricsFallbackJob) emitCompletionMetricsForPatch(c
 		return
 	}
 
-	pr, err := p.GithubMergeData.GetPullRequest(ctx)
+	owner, repo := p.GithubMergeData.Org, p.GithubMergeData.Repo
+	if isRecoveryAppKnownNotInstalled(ctx, j.recoveryAppAuth, owner, repo) {
+		return
+	}
+	pr, err := p.GithubMergeData.GetPullRequest(ctx, j.recoveryAppAuth)
 	if err != nil {
+		if handleRecoveryAppNotInstalled(ctx, j.recoveryAppAuth, owner, repo, err) {
+			return
+		}
 		grip.Debug(ctx, message.WrapError(err, message.Fields{
 			"message":  "could not get GitHub pull request for merge queue patch",
 			"patch_id": p.Id.Hex(),
