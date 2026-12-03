@@ -82,8 +82,8 @@ func (s *GithubWebhookRouteSuite) SetupTest() {
 		MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{},
 	}
 
-	s.rm = makeGithubHooksRoute(s.env, s.sc, s.queue, []byte(s.conf.GithubWebhookSecret), s.env.Settings())
-	s.mockRm = makeGithubHooksRoute(s.env, s.mockSc, s.queue, []byte(s.conf.GithubWebhookSecret), s.env.Settings())
+	s.rm = makeGithubHooksRoute(s.sc, s.queue, []byte(s.conf.GithubWebhookSecret), s.env.Settings())
+	s.mockRm = makeGithubHooksRoute(s.mockSc, s.queue, []byte(s.conf.GithubWebhookSecret), s.env.Settings())
 
 	var err error
 	s.prBody, err = os.ReadFile(filepath.Join(testutil.GetDirectoryOfFile(), "testdata", "pull_request.json"))

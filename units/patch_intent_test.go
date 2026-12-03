@@ -3646,7 +3646,6 @@ func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatches() {
 	}))
 	s.Require().NoError((&user.DBUser{Id: evergreen.GithubPatchUser}).AddRole(s.ctx, "childProj_label_patcher"))
 	s.Require().NoError((&user.DBUser{Id: evergreen.ParentPatchUser}).Insert(s.ctx))
-	s.Require().NoError((&user.DBUser{Id: "no-child-permissions"}).Insert(s.ctx))
 
 	childVersion := model.Version{
 		Id:         "childProj-label-version",
@@ -3683,7 +3682,6 @@ tasks:
 		name              string
 		aliasStatus       string
 		childPatchAlias   string
-		author            string
 		parentStatus      string
 		aborted           bool
 		hasUnfinishedTask bool
@@ -3691,10 +3689,12 @@ tasks:
 		expectErr         bool
 		expectChild       bool
 		expectedWaitOn    string
+		expectFinalized   bool
 	}{
 		{name: "RunningParentSubscribesChildToParentOutcome", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionStarted, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: evergreen.VersionSucceeded},
-		{name: "FinishedParentWithMatchingStatusRunsChildImmediately", aliasStatus: model.AllStatuses, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}, expectChild: true},
+		{name: "FinishedParentWithMatchingStatusRunsChildImmediately", aliasStatus: model.AllStatuses, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: model.AllStatuses, expectFinalized: true},
 		{name: "FinishedParentWithNonMatchingStatusSkipsAlias", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}},
+		{name: "AbortedParentSkipsAlias", aliasStatus: model.AllStatuses, parentStatus: evergreen.VersionFailed, aborted: true, labels: []string{"e2e"}},
 		{name: "FinishedParentWithNewTasksWaitsOnParentOutcome", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionSucceeded, hasUnfinishedTask: true, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: evergreen.VersionSucceeded},
 		{name: "FailedChildPatchErrorsAndRemovesAliasAndChild", parentStatus: evergreen.VersionStarted, childPatchAlias: "nonexistent-alias", labels: []string{"e2e"}, expectErr: true},
 	} {
@@ -3710,7 +3710,7 @@ tasks:
 			p := &patch.Patch{
 				Id:              mgobson.NewObjectId(),
 				Project:         s.project,
-				Author:          cmp.Or(tc.author, evergreen.GithubPatchUser),
+				Author:          evergreen.GithubPatchUser,
 				Githash:         s.hash,
 				Status:          tc.parentStatus,
 				GithubPatchData: s.githubPatchData,
@@ -3724,7 +3724,7 @@ tasks:
 				s.Require().NoError((&task.Task{Id: "label-added-" + v.Id, Version: v.Id, Activated: true, Status: evergreen.TaskUndispatched}).Insert(s.ctx))
 			}
 
-			err := AddLabelTriggeredChildPatches(s.ctx, s.env, p, v, &projectRef, tc.labels)
+			err := addLabelTriggeredChildPatches(s.ctx, s.env, p, &projectRef, tc.labels)
 			if tc.expectErr {
 				s.Error(err)
 			} else {
@@ -3753,19 +3753,16 @@ tasks:
 			s.Require().NoError(err)
 			s.Require().Len(childSubs, 1)
 			s.Equal(event.GithubPullRequestSubscriberType, childSubs[0].Subscriber.Type)
-			if tc.expectedWaitOn == "" {
-				childPatch, err := patch.FindOneId(s.ctx, childID)
-				s.Require().NoError(err)
-				s.Require().NotNil(childPatch)
-				s.NotEmpty(childPatch.Version, "child patch should be finalized")
-			} else {
-				parentSubs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{p.Id.Hex()}})
-				s.Require().NoError(err)
-				s.Require().Len(parentSubs, 1)
-				s.Equal(event.RunChildPatchSubscriberType, parentSubs[0].Subscriber.Type)
-			}
+			parentSubs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{p.Id.Hex()}})
+			s.Require().NoError(err)
+			s.Require().Len(parentSubs, 1)
+			s.Equal(event.RunChildPatchSubscriberType, parentSubs[0].Subscriber.Type)
+			childPatch, err := patch.FindOneId(s.ctx, childID)
+			s.Require().NoError(err)
+			s.Require().NotNil(childPatch)
+			s.Equal(tc.expectFinalized, childPatch.Version != "")
 
-			s.Require().NoError(AddLabelTriggeredChildPatches(s.ctx, s.env, dbPatch, v, &projectRef, tc.labels))
+			s.Require().NoError(addLabelTriggeredChildPatches(s.ctx, s.env, dbPatch, &projectRef, tc.labels))
 			dbPatch, err = patch.FindOneId(s.ctx, p.Id.Hex())
 			s.Require().NoError(err)
 			s.Require().NotNil(dbPatch)

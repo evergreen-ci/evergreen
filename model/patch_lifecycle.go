@@ -1327,6 +1327,12 @@ func FinalizeOrSubscribeChildPatch(ctx context.Context, childPatchId string, par
 	return nil
 }
 
+// ParentPatchStatusMatches returns whether a finished parent patch's status
+// matches the status that a child patch waits on.
+func ParentPatchStatusMatches(waitOnStatus, parentStatus string) bool {
+	return evergreen.IsFinishedVersionStatus(parentStatus) && (waitOnStatus == AllStatuses || waitOnStatus == parentStatus)
+}
+
 func SubscribeOnParentOutcome(ctx context.Context, parentStatus string, childPatchId string, parentPatch *patch.Patch, requester string) error {
 	subscriber := event.NewRunChildPatchSubscriber(event.ChildPatchSubscriber{
 		ParentStatus: parentStatus,

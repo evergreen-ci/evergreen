@@ -889,7 +889,7 @@ func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *mode
 		}
 		definitions = append(definitions, alias)
 	}
-	return processTriggerDefinitions(ctx, p, env, definitions, submittedBy)
+	return processTriggerDefinitions(ctx, p, env, definitions, submittedBy, false)
 }
 
 // triggerAliasGroup identifies the trigger definitions that share a single
@@ -917,8 +917,9 @@ func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) map[tri
 
 // processTriggerDefinitions creates a child patch for each group of trigger
 // definitions that share a child project, parent status, parent module, and
-// downstream revision.
-func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergreen.Environment, definitions []patch.PatchTriggerDefinition, submittedBy string) error {
+// downstream revision. Child patches that wait on the parent's status are
+// created in the background unless processChildPatchesNow is set.
+func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergreen.Environment, definitions []patch.PatchTriggerDefinition, submittedBy string, processChildPatchesNow bool) error {
 	if len(definitions) == 0 {
 		return nil
 	}
@@ -1009,7 +1010,7 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 		}
 
 		job := NewPatchIntentProcessor(env, mgobson.ObjectIdHex(intent.ID()), intent)
-		if triggerIntent.ParentStatus == "" {
+		if triggerIntent.ParentStatus == "" || processChildPatchesNow {
 			// In order to be able to finalize a patch from the CLI,
 			// we need the child patch intents to exist when the parent patch is finalized.
 			job.Run(ctx)
@@ -1030,116 +1031,6 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 	}
 
 	return nil
-}
-
-// AddLabelTriggeredChildPatches starts child patches for the GitHub PR trigger
-// aliases that match the PR labels and haven't already run for the finalized patch.
-func AddLabelTriggeredChildPatches(ctx context.Context, env evergreen.Environment, p *patch.Patch, v *model.Version, projectRef *model.ProjectRef, prLabels []string) error {
-	defs := projectRef.LabelGatedGithubPRTriggerAliases(prLabels)
-	if len(defs) == 0 {
-		return nil
-	}
-
-	patchID := p.Id.Hex()
-	p, err := patch.FindOneId(ctx, patchID)
-	if err != nil {
-		return errors.Wrapf(err, "finding patch '%s'", patchID)
-	}
-	if p == nil {
-		return errors.Errorf("patch '%s' not found", patchID)
-	}
-	parentFinished, err := isParentPatchFinished(ctx, p)
-	if err != nil {
-		return err
-	}
-
-	var definitions []patch.PatchTriggerDefinition
-	for _, def := range defs {
-		if slices.Contains(p.Triggers.Aliases, def.Alias) {
-			continue
-		}
-		if parentFinished && def.Status != "" {
-			if v.Aborted || !parentStatusMatches(def.Status, p.Status) {
-				continue
-			}
-			def.Status = ""
-		}
-		claimed, err := p.AddTriggerAliasIfMissing(ctx, def.Alias)
-		if err != nil {
-			return errors.Wrapf(err, "adding trigger alias '%s' to patch '%s'", def.Alias, patchID)
-		}
-		if claimed {
-			definitions = append(definitions, def)
-		}
-	}
-
-	catcher := grip.NewBasicCatcher()
-	startedChild := false
-	for _, group := range groupTriggerDefinitions(definitions) {
-		err := startLabelTriggeredChildPatch(ctx, env, p, group)
-		catcher.Add(err)
-		startedChild = startedChild || err == nil
-	}
-	if parentFinished && startedChild {
-		catcher.Wrap(amboy.EnqueueUniqueJob(ctx, env.RemoteQueue(), NewGithubStatusRefreshJob(p)), "enqueueing GitHub status refresh job")
-	}
-	return catcher.Resolve()
-}
-
-// startLabelTriggeredChildPatch starts one child patch for the trigger definitions.
-func startLabelTriggeredChildPatch(ctx context.Context, env evergreen.Environment, p *patch.Patch, definitions []patch.PatchTriggerDefinition) error {
-	numExistingChildren := len(p.Triggers.ChildPatches)
-	err := processTriggerDefinitions(ctx, p, env, definitions, "")
-	childPatchIDs := slices.Clone(p.Triggers.ChildPatches[numExistingChildren:])
-	if err == nil {
-		err = scheduleLabelTriggeredChildPatches(ctx, p, childPatchIDs)
-	}
-	if err == nil {
-		return nil
-	}
-
-	aliases := make([]string, 0, len(definitions))
-	for _, def := range definitions {
-		aliases = append(aliases, def.Alias)
-	}
-	catcher := grip.NewBasicCatcher()
-	catcher.Wrapf(err, "starting child patch for trigger aliases %v", aliases)
-	catcher.Wrap(p.RemoveTriggerAliasesAndChildPatches(ctx, aliases, childPatchIDs), "removing trigger aliases and child patches from parent patch")
-	return catcher.Resolve()
-}
-
-func scheduleLabelTriggeredChildPatches(ctx context.Context, p *patch.Patch, childPatchIDs []string) error {
-	if err := createGitHubChildPatchSubscriptions(ctx, p, childPatchIDs); err != nil {
-		return errors.Wrap(err, "creating GitHub subscriptions for child patches")
-	}
-	for _, childPatchID := range childPatchIDs {
-		if err := model.FinalizeOrSubscribeChildPatch(ctx, childPatchID, p, p.GetRequester()); err != nil {
-			return errors.Wrapf(err, "finalizing child patch '%s'", childPatchID)
-		}
-	}
-	return nil
-}
-
-func isParentPatchFinished(ctx context.Context, p *patch.Patch) (bool, error) {
-	if !p.IsFinished() {
-		return false, nil
-	}
-	hasUnfinishedTasks, err := task.HasActivatedUnfinishedTasksForVersion(ctx, p.Version)
-	if err != nil {
-		return false, errors.Wrapf(err, "checking for unfinished tasks in version '%s'", p.Version)
-	}
-	return !hasUnfinishedTasks, nil
-}
-
-func parentStatusMatches(waitOnStatus, parentStatus string) bool {
-	switch waitOnStatus {
-	case model.AllStatuses:
-		return true
-	case evergreen.VersionSucceeded, evergreen.VersionFailed:
-		return waitOnStatus == parentStatus
-	default:
-		return false
-	}
 }
 
 func (j *patchIntentProcessor) buildCliPatchDoc(ctx context.Context, patchDoc *patch.Patch) error {
