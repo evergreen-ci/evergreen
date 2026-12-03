@@ -2,7 +2,7 @@
 
 We only accept pull requests from MongoDB employees. This page is our policy for PRs from employees outside the Evergreen team, which we call outside contributions. We only accept the kinds of PRs listed below. For anything else, [file a ticket](#filing-an-evergreen-ticket) instead of opening a PR. If a PR doesn't fit this policy, we'll close it and link it here.
 
-AI-assisted PRs are fine. We judge the change and its description, not the tool that wrote it.
+AI-assisted PRs are fine. We judge the change and its description, not the tool that wrote it. That being said, be mindful of agentic PR descriptions, which can be long and difficult to understand. Help us help you by tailoring your PR to describe the problem at hand, a rough summary of how you solved it, and any other relevant context.
 
 ## Which pull requests we accept
 
