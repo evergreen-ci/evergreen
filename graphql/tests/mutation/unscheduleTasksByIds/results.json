@@ -58,8 +58,37 @@
             "modifiedTasks": [
               {
                 "id": "running_task",
-                "activated": true,
+                "activated": false,
                 "displayStatus": "aborted"
+              }
+            ],
+            "taskErrors": []
+          }
+        }
+      }
+    },
+    {
+      "query_file": "display_task_partially_running_with_abort.graphql",
+      "result": {
+        "data": {
+          "unscheduleTasksByIds": {
+            "modifiedTasks": [
+              {
+                "id": "partially_running_display_task",
+                "activated": false,
+                "displayStatus": "aborted",
+                "executionTasksFull": [
+                  {
+                    "id": "running_exec_task",
+                    "activated": false,
+                    "displayStatus": "aborted"
+                  },
+                  {
+                    "id": "waiting_exec_task",
+                    "activated": false,
+                    "displayStatus": "unscheduled"
+                  }
+                ]
               }
             ],
             "taskErrors": []

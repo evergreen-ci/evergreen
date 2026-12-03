@@ -54,10 +54,10 @@ func resolveTasksByFilter(ctx context.Context, versionID string, f TaskFilterOpt
 
 // bulkTaskOperation is an operation that can be applied to a set of tasks.
 type bulkTaskOperation struct {
-	name           string
-	resolveTaskID  func(t task.Task) string
-	rejectReason   func(t task.Task) string
-	applyOperation func(ctx context.Context, tasks []task.Task) ([]*restModel.APITask, error)
+	name          string
+	resolveTaskID func(t task.Task) string
+	rejectReason  func(t task.Task) string
+	apply         func(ctx context.Context, tasks []task.Task) ([]*restModel.APITask, error)
 }
 
 // resolveTaskIDs returns the unique IDs of the tasks the operation acts on for the selected tasks.
@@ -108,7 +108,7 @@ func (op bulkTaskOperation) run(ctx context.Context, selectedTasks []task.Task) 
 		return result, nil
 	}
 
-	modified, err := op.applyOperation(ctx, eligible)
+	modified, err := op.apply(ctx, eligible)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("applying %s to tasks: %s", op.name, err.Error()))
 	}
@@ -134,7 +134,7 @@ func scheduleOperation(logURL string) bulkTaskOperation {
 			}
 			return ""
 		},
-		applyOperation: func(ctx context.Context, tasks []task.Task) ([]*restModel.APITask, error) {
+		apply: func(ctx context.Context, tasks []task.Task) ([]*restModel.APITask, error) {
 			return setTasksScheduled(ctx, logURL, true, tasks)
 		},
 	}
@@ -162,7 +162,7 @@ func unscheduleOperation(logURL string, abort bool) bulkTaskOperation {
 			}
 			return ""
 		},
-		applyOperation: func(ctx context.Context, tasks []task.Task) ([]*restModel.APITask, error) {
+		apply: func(ctx context.Context, tasks []task.Task) ([]*restModel.APITask, error) {
 			modified, err := setTasksScheduled(ctx, logURL, false, tasks)
 			if err != nil {
 				return nil, err

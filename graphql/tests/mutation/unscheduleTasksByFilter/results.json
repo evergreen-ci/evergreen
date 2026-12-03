@@ -58,14 +58,14 @@
           "unscheduleTasksByFilter": {
             "modifiedTasks": [
               {
+                "id": "abort_running_task",
+                "activated": false,
+                "displayStatus": "aborted"
+              },
+              {
                 "id": "abort_scheduled_task",
                 "activated": false,
                 "displayStatus": "unscheduled"
-              },
-              {
-                "id": "abort_running_task",
-                "activated": true,
-                "displayStatus": "aborted"
               }
             ],
             "taskErrors": []

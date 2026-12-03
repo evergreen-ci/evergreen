@@ -69,6 +69,49 @@
       "display_task_id": "scheduled_exec_display_task"
     },
     {
+      "_id": "partially_running_display_task",
+      "version": "parent_version",
+      "branch": "sandbox_project_id",
+      "build_id": "some_thang",
+      "distro": "distro",
+      "build_variant": "variant",
+      "display_name": "partially running display task",
+      "r": "patch_request",
+      "status": "started",
+      "display_status_cache": "started",
+      "activated": true,
+      "display_only": true,
+      "execution_tasks": ["running_exec_task", "waiting_exec_task"]
+    },
+    {
+      "_id": "running_exec_task",
+      "version": "parent_version",
+      "branch": "sandbox_project_id",
+      "build_id": "some_thang",
+      "distro": "distro",
+      "build_variant": "variant",
+      "display_name": "running exec task",
+      "r": "patch_request",
+      "status": "started",
+      "display_status_cache": "started",
+      "activated": true,
+      "display_task_id": "partially_running_display_task"
+    },
+    {
+      "_id": "waiting_exec_task",
+      "version": "parent_version",
+      "branch": "sandbox_project_id",
+      "build_id": "some_thang",
+      "distro": "distro",
+      "build_variant": "variant",
+      "display_name": "waiting exec task",
+      "r": "patch_request",
+      "status": "undispatched",
+      "display_status_cache": "will-run",
+      "activated": true,
+      "display_task_id": "partially_running_display_task"
+    },
+    {
       "_id": "no_permissions_task",
       "version": "no_permissions_version",
       "branch": "evergreen",
@@ -105,6 +148,9 @@
         { "id": "running_task", "s": "started", "a": true },
         { "id": "scheduled_exec_display_task", "s": "undispatched", "a": true },
         { "id": "scheduled_exec_task", "s": "undispatched", "a": true },
+        { "id": "partially_running_display_task", "s": "started", "a": true },
+        { "id": "running_exec_task", "s": "started", "a": true },
+        { "id": "waiting_exec_task", "s": "undispatched", "a": true },
         { "id": "no_permissions_task", "s": "undispatched", "a": true }
       ]
     }
