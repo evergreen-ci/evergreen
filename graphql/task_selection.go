@@ -121,19 +121,23 @@ func scheduleOperation(logURL string) bulkTaskOperation {
 	}
 }
 
-// scheduleSelectedTasks schedules the schedulable tasks among the selected tasks and reports the rest as task errors.
-func scheduleSelectedTasks(ctx context.Context, selectedTasks []task.Task) (*BulkTaskOperationResult, error) {
-	taskIDs := make([]string, 0, len(selectedTasks))
-	for _, t := range selectedTasks {
+// getTaskIDsToSchedule returns the unique IDs of the tasks to schedule.
+func getTaskIDsToSchedule(tasks []task.Task) []string {
+	taskIDs := make([]string, 0, len(tasks))
+	for _, t := range tasks {
 		id := t.Id
-		// Execution tasks can't be scheduled individually, use display task ID instead.
 		if displayTaskID := utility.FromStringPtr(t.DisplayTaskId); displayTaskID != "" {
 			id = displayTaskID
 		}
 		taskIDs = append(taskIDs, id)
 	}
+	return utility.UniqueStrings(taskIDs)
+}
+
+// scheduleSelectedTasks schedules the schedulable tasks among the selected tasks and reports the rest as task errors.
+func scheduleSelectedTasks(ctx context.Context, selectedTasks []task.Task) (*BulkTaskOperationResult, error) {
 	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
-	return runBulkTaskOperation(ctx, taskIDs, scheduleOperation(logURL))
+	return runBulkTaskOperation(ctx, getTaskIDsToSchedule(selectedTasks), scheduleOperation(logURL))
 }
 
 // unscheduleOperation unschedules scheduled tasks. If abort is true, it also aborts tasks that are in progress.

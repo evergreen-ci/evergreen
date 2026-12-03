@@ -132,6 +132,43 @@ func TestResolveTasks(t *testing.T) {
 	})
 }
 
+func TestGetTaskIDsToSchedule(t *testing.T) {
+	regular := task.Task{Id: "regular", DisplayTaskId: utility.ToStringPtr("")}
+	display := task.Task{Id: "display", DisplayOnly: true, DisplayTaskId: utility.ToStringPtr("")}
+	exec1 := task.Task{Id: "exec1", DisplayTaskId: utility.ToStringPtr("display")}
+	exec2 := task.Task{Id: "exec2", DisplayTaskId: utility.ToStringPtr("display")}
+
+	for testName, testCase := range map[string]struct {
+		tasks       []task.Task
+		expectedIDs []string
+	}{
+		"RegularAndDisplayTasksAreKept": {
+			tasks:       []task.Task{regular, display},
+			expectedIDs: []string{"regular", "display"},
+		},
+		"ExecutionTaskIsReplacedByItsDisplayTask": {
+			tasks:       []task.Task{exec1},
+			expectedIDs: []string{"display"},
+		},
+		"SiblingExecutionTasksCollapseToOneDisplayTask": {
+			tasks:       []task.Task{exec1, exec2},
+			expectedIDs: []string{"display"},
+		},
+		"DisplayTaskAlreadySelectedIsNotDuplicated": {
+			tasks:       []task.Task{display, exec1},
+			expectedIDs: []string{"display"},
+		},
+		"DuplicateTasksAreDeduplicated": {
+			tasks:       []task.Task{regular, regular},
+			expectedIDs: []string{"regular"},
+		},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			assert.ElementsMatch(t, testCase.expectedIDs, getTaskIDsToSchedule(testCase.tasks))
+		})
+	}
+}
+
 func TestScheduleRejectReason(t *testing.T) {
 	unscheduled := task.Task{Id: "unscheduled", Status: evergreen.TaskUndispatched, Activated: false}
 	scheduled := task.Task{Id: "scheduled", Status: evergreen.TaskUndispatched, Activated: true}
