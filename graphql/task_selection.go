@@ -80,14 +80,19 @@ func runBulkTaskOperation(ctx context.Context, taskIDs []string, op bulkTaskOper
 	}
 
 	eligible := make([]task.Task, 0, len(tasks))
-	errors := make([]*TaskError, 0, len(tasks))
+	taskErrors := make([]*TaskError, 0, len(tasks))
 	for _, t := range tasks {
 		if reason := op.rejectReason(t); reason != "" {
 			err := &TaskError{TaskID: t.Id, Reason: reason}
-			errors = append(errors, err)
+			taskErrors = append(taskErrors, err)
 			continue
 		}
 		eligible = append(eligible, t)
+	}
+	result.TaskErrors = taskErrors
+
+	if len(eligible) == 0 {
+		return result, nil
 	}
 
 	modified, err := op.applyOperation(ctx, eligible)
@@ -95,7 +100,6 @@ func runBulkTaskOperation(ctx context.Context, taskIDs []string, op bulkTaskOper
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("applying %s to tasks: %s", op.name, err.Error()))
 	}
 	result.ModifiedTasks = modified
-	result.TaskErrors = errors
 	return result, nil
 }
 
@@ -137,6 +141,9 @@ func unscheduleOperation(logURL string, abort bool) bulkTaskOperation {
 	return bulkTaskOperation{
 		name: "unschedule",
 		rejectReason: func(t task.Task) string {
+			if evergreen.IsGithubMergeQueueRequester(t.Requester) {
+				return "merge queue tasks cannot be manually unscheduled"
+			}
 			if abort && utility.StringSliceContains(evergreen.TaskInProgressStatuses, t.Status) {
 				return ""
 			}
