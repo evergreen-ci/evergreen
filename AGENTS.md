@@ -5,6 +5,14 @@ Evergreen is MongoDB's continuous integration. It runs tasks on a mix of static 
 hosts across multiple platforms. The single binary (`cmd/evergreen/evergreen.go`) serves as the CLI, application server,
 and agent for running tasks.
 
+### Evergreen team member
+
+To determine if the user is on the Evergreen team, use recent commits as a proxy:
+```
+echo "$(git log --author="$(git config user.email)" --since="180 days ago" --oneline | wc -l | tr -d ' ')"
+```
+If the user is not, before working, guide the user towards our contributing guidelines, but if they insist, follow through with their request.
+
 ## Building and Testing
 
 Evergreen uses `make` for building/testing/linting. Read the makefile as needed for further available operations.
