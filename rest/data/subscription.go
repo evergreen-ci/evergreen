@@ -53,7 +53,10 @@ func convertVersionSubscription(ctx context.Context, s *event.Subscription) erro
 }
 
 // SaveSubscriptions validates and saves the subscriptions on behalf of the
-// given user u.
+// given user u. If isProjectOwner is true, owner is a project or repo ID and
+// every subscription is saved as owned by that project or repo, regardless of
+// the owner in the subscription itself. In that case, the caller must have
+// already checked that u can edit the project or repo's settings.
 func SaveSubscriptions(ctx context.Context, u *user.DBUser, owner string, subscriptions []restModel.APISubscription, isProjectOwner bool) error {
 	dbSubscriptions := []event.Subscription{}
 	for _, subscription := range subscriptions {
@@ -105,27 +108,6 @@ func SaveSubscriptions(ctx context.Context, u *user.DBUser, owner string, subscr
 			dbSubscription.Owner = owner // default the current user
 		}
 
-		if dbSubscription.OwnerType == event.OwnerTypePerson && dbSubscription.Owner != owner {
-			return gimlet.ErrorResponse{
-				StatusCode: http.StatusUnauthorized,
-				Message:    "cannot change subscriptions for anyone other than yourself",
-			}
-		}
-
-		if dbSubscription.OwnerType == event.OwnerTypeProject && !isProjectOwner {
-			if !u.HasPermission(ctx, gimlet.PermissionOpts{
-				Resource:      dbSubscription.Owner,
-				ResourceType:  evergreen.ProjectResourceType,
-				Permission:    evergreen.PermissionProjectSettings,
-				RequiredLevel: evergreen.ProjectSettingsEdit.Value,
-			}) {
-				return gimlet.ErrorResponse{
-					StatusCode: http.StatusUnauthorized,
-					Message:    fmt.Sprintf("user '%s' does not have permission to manage subscriptions for project '%s'", u.Username(), dbSubscription.Owner),
-				}
-			}
-		}
-
 		err = dbSubscription.Validate()
 		if err != nil {
 			return gimlet.ErrorResponse{
@@ -134,30 +116,12 @@ func SaveSubscriptions(ctx context.Context, u *user.DBUser, owner string, subscr
 			}
 		}
 
-		if err = authorizeSubscription(ctx, u, dbSubscription); err != nil {
+		if err = authorizeSubscription(ctx, u, dbSubscription, isProjectOwner); err != nil {
 			return err
 		}
 
 		dbSubscriptions = append(dbSubscriptions, dbSubscription)
 
-	}
-
-	for _, subscription := range dbSubscriptions {
-		if subscription.ID != "" {
-			existing, err := event.FindSubscriptionByID(ctx, subscription.ID)
-			if err != nil {
-				return gimlet.ErrorResponse{
-					StatusCode: http.StatusInternalServerError,
-					Message:    errors.Wrap(err, "checking subscription ownership").Error(),
-				}
-			}
-			if existing != nil && existing.Owner != subscription.Owner {
-				return gimlet.ErrorResponse{
-					StatusCode: http.StatusUnauthorized,
-					Message:    "cannot modify a subscription owned by another user or project",
-				}
-			}
-		}
 	}
 
 	catcher := grip.NewSimpleCatcher()
@@ -167,11 +131,65 @@ func SaveSubscriptions(ctx context.Context, u *user.DBUser, owner string, subscr
 	return catcher.Resolve()
 }
 
-// authorizeSubscription checks for subscription permissions. In particular, if
-// it's a webhook or Jira ticket subscription, the user must have project
-// settings edit permissions and the owner must be the project itself (i.e. it
-// can't be a personal subscription for the user).
-func authorizeSubscription(ctx context.Context, u *user.DBUser, sub event.Subscription) error {
+// authorizeSubscription checks that the user is allowed to save the
+// subscription. If isProjectOwner is true, it's assumed that the user has edit
+// project settings permission in the project that owns the subscription.
+func authorizeSubscription(ctx context.Context, u *user.DBUser, sub event.Subscription, isProjectOwner bool) error {
+	if err := authorizeSubscriptionOwner(ctx, u, sub, isProjectOwner); err != nil {
+		return err
+	}
+	return validateProjectSubscriptions(sub)
+}
+
+// authorizeSubscriptionOwner checks that users only save their own personal
+// subscriptions and that saving a project subscription requires permission to
+// edit the project's settings. It also checks that the subscription doesn't
+// overwrite an existing subscription that belongs to a different owner.
+func authorizeSubscriptionOwner(ctx context.Context, u *user.DBUser, sub event.Subscription, isProjectOwner bool) error {
+	if sub.OwnerType == event.OwnerTypePerson && sub.Owner != u.Username() {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusUnauthorized,
+			Message:    "cannot change subscriptions for anyone other than yourself",
+		}
+	}
+
+	if sub.OwnerType == event.OwnerTypeProject && !isProjectOwner {
+		if !u.HasPermission(ctx, gimlet.PermissionOpts{
+			Resource:      sub.Owner,
+			ResourceType:  evergreen.ProjectResourceType,
+			Permission:    evergreen.PermissionProjectSettings,
+			RequiredLevel: evergreen.ProjectSettingsEdit.Value,
+		}) {
+			return gimlet.ErrorResponse{
+				StatusCode: http.StatusUnauthorized,
+				Message:    fmt.Sprintf("user '%s' does not have permission to manage subscriptions for project '%s'", u.Username(), sub.Owner),
+			}
+		}
+	}
+
+	if sub.ID == "" {
+		return nil
+	}
+	existing, err := event.FindSubscriptionByID(ctx, sub.ID)
+	if err != nil {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusInternalServerError,
+			Message:    errors.Wrap(err, "checking subscription ownership").Error(),
+		}
+	}
+	if existing != nil && existing.Owner != sub.Owner {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusUnauthorized,
+			Message:    "cannot modify a subscription owned by another user or project",
+		}
+	}
+	return nil
+}
+
+// validateProjectSubscriptions checks that webhook and Jira ticket
+// subscriptions are project-level subscriptions that select the project that
+// owns them.
+func validateProjectSubscriptions(sub event.Subscription) error {
 	if sub.Subscriber.Type != event.EvergreenWebhookSubscriberType && sub.Subscriber.Type != event.JIRAIssueSubscriberType {
 		return nil
 	}
@@ -182,58 +200,13 @@ func authorizeSubscription(ctx context.Context, u *user.DBUser, sub event.Subscr
 			Message:    fmt.Sprintf("subscriber type '%s' is only supported for project-level subscriptions", sub.Subscriber.Type),
 		}
 	}
-	if sub.Filter.Project == "" {
+	if sub.Filter.Project != sub.Owner {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
-			Message:    fmt.Sprintf("subscriber type '%s' requires the subscription to select a project", sub.Subscriber.Type),
-		}
-	}
-	projectID, err := findProjectOrRepo(ctx, sub.Filter.Project)
-	if err != nil {
-		return err
-	}
-	if !u.HasPermission(ctx, gimlet.PermissionOpts{
-		Resource:      projectID,
-		ResourceType:  evergreen.ProjectResourceType,
-		Permission:    evergreen.PermissionProjectSettings,
-		RequiredLevel: evergreen.ProjectSettingsEdit.Value,
-	}) {
-		return gimlet.ErrorResponse{
-			StatusCode: http.StatusUnauthorized,
-			Message:    fmt.Sprintf("user '%s' does not have permission to create '%s' subscriptions for project '%s'", u.Username(), sub.Subscriber.Type, projectID),
+			Message:    fmt.Sprintf("subscriber type '%s' requires the subscription to select the project '%s' that owns it", sub.Subscriber.Type, sub.Owner),
 		}
 	}
 	return nil
-}
-
-// findProjectOrRepo returns the ID of the project or repo that the given
-// identifier refers to.
-func findProjectOrRepo(ctx context.Context, id string) (string, error) {
-	pRef, err := model.FindBranchProjectRef(ctx, id)
-	if err != nil {
-		return "", gimlet.ErrorResponse{
-			StatusCode: http.StatusInternalServerError,
-			Message:    errors.Wrapf(err, "finding project '%s'", id).Error(),
-		}
-	}
-	if pRef != nil {
-		return pRef.Id, nil
-	}
-
-	repoRef, err := model.FindOneRepoRef(ctx, id)
-	if err != nil {
-		return "", gimlet.ErrorResponse{
-			StatusCode: http.StatusInternalServerError,
-			Message:    errors.Wrapf(err, "finding repo '%s'", id).Error(),
-		}
-	}
-	if repoRef == nil {
-		return "", gimlet.ErrorResponse{
-			StatusCode: http.StatusNotFound,
-			Message:    fmt.Sprintf("project/repo '%s' not found", id),
-		}
-	}
-	return repoRef.Id, nil
 }
 
 // GetSubscriptions returns the subscriptions that belong to a user
