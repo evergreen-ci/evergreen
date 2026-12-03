@@ -55,19 +55,32 @@ func resolveTasksByFilter(ctx context.Context, versionID string, f TaskFilterOpt
 // bulkTaskOperation is an operation that can be applied to a set of tasks.
 type bulkTaskOperation struct {
 	name           string
+	resolveTaskID  func(t task.Task) string
 	rejectReason   func(t task.Task) string
 	applyOperation func(ctx context.Context, tasks []task.Task) ([]*restModel.APITask, error)
 }
 
-// runBulkTaskOperation applies the operation to the tasks with the given IDs and reports the tasks it rejected as task
-// errors.
-func runBulkTaskOperation(ctx context.Context, taskIDs []string, op bulkTaskOperation) (*BulkTaskOperationResult, error) {
+// resolveTaskIDs returns the unique IDs of the tasks the operation acts on for the selected tasks.
+func (op bulkTaskOperation) resolveTaskIDs(selectedTasks []task.Task) []string {
+	taskIDs := make([]string, 0, len(selectedTasks))
+	for _, t := range selectedTasks {
+		id := t.Id
+		if op.resolveTaskID != nil {
+			id = op.resolveTaskID(t)
+		}
+		taskIDs = append(taskIDs, id)
+	}
+	return utility.UniqueStrings(taskIDs)
+}
+
+// run applies the operation to the selected tasks and reports the tasks it rejected as task errors.
+func (op bulkTaskOperation) run(ctx context.Context, selectedTasks []task.Task) (*BulkTaskOperationResult, error) {
 	result := &BulkTaskOperationResult{
 		ModifiedTasks: []*restModel.APITask{},
 		TaskErrors:    []*TaskError{},
 	}
 
-	taskIDs = utility.UniqueStrings(taskIDs)
+	taskIDs := op.resolveTaskIDs(selectedTasks)
 	if len(taskIDs) == 0 {
 		return result, nil
 	}
@@ -106,6 +119,12 @@ func runBulkTaskOperation(ctx context.Context, taskIDs []string, op bulkTaskOper
 func scheduleOperation(logURL string) bulkTaskOperation {
 	return bulkTaskOperation{
 		name: "schedule",
+		resolveTaskID: func(t task.Task) string {
+			if displayTaskID := utility.FromStringPtr(t.DisplayTaskId); displayTaskID != "" {
+				return displayTaskID
+			}
+			return t.Id
+		},
 		rejectReason: func(t task.Task) string {
 			if evergreen.IsGithubMergeQueueRequester(t.Requester) {
 				return "merge queue tasks cannot be manually scheduled"
@@ -121,23 +140,10 @@ func scheduleOperation(logURL string) bulkTaskOperation {
 	}
 }
 
-// getTaskIDsToSchedule returns the unique IDs of the tasks to schedule.
-func getTaskIDsToSchedule(tasks []task.Task) []string {
-	taskIDs := make([]string, 0, len(tasks))
-	for _, t := range tasks {
-		id := t.Id
-		if displayTaskID := utility.FromStringPtr(t.DisplayTaskId); displayTaskID != "" {
-			id = displayTaskID
-		}
-		taskIDs = append(taskIDs, id)
-	}
-	return utility.UniqueStrings(taskIDs)
-}
-
 // scheduleSelectedTasks schedules the schedulable tasks among the selected tasks and reports the rest as task errors.
 func scheduleSelectedTasks(ctx context.Context, selectedTasks []task.Task) (*BulkTaskOperationResult, error) {
 	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
-	return runBulkTaskOperation(ctx, getTaskIDsToSchedule(selectedTasks), scheduleOperation(logURL))
+	return scheduleOperation(logURL).run(ctx, selectedTasks)
 }
 
 // unscheduleOperation unschedules scheduled tasks. If abort is true, it also aborts tasks that are in progress.
@@ -187,10 +193,6 @@ func unscheduleOperation(logURL string, abort bool) bulkTaskOperation {
 // unscheduleSelectedTasks unschedules the scheduled tasks among the selected tasks and reports the rest as task
 // errors. If abort is true, the selected tasks that are in progress are aborted.
 func unscheduleSelectedTasks(ctx context.Context, selectedTasks []task.Task, abort bool) (*BulkTaskOperationResult, error) {
-	taskIDs := make([]string, 0, len(selectedTasks))
-	for _, t := range selectedTasks {
-		taskIDs = append(taskIDs, t.Id)
-	}
 	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
-	return runBulkTaskOperation(ctx, taskIDs, unscheduleOperation(logURL, abort))
+	return unscheduleOperation(logURL, abort).run(ctx, selectedTasks)
 }

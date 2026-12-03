@@ -132,7 +132,7 @@ func TestResolveTasks(t *testing.T) {
 	})
 }
 
-func TestGetTaskIDsToSchedule(t *testing.T) {
+func TestResolveTaskIDsForSchedule(t *testing.T) {
 	regular := task.Task{Id: "regular", DisplayTaskId: utility.ToStringPtr("")}
 	display := task.Task{Id: "display", DisplayOnly: true, DisplayTaskId: utility.ToStringPtr("")}
 	exec1 := task.Task{Id: "exec1", DisplayTaskId: utility.ToStringPtr("display")}
@@ -164,7 +164,7 @@ func TestGetTaskIDsToSchedule(t *testing.T) {
 		},
 	} {
 		t.Run(testName, func(t *testing.T) {
-			assert.ElementsMatch(t, testCase.expectedIDs, getTaskIDsToSchedule(testCase.tasks))
+			assert.ElementsMatch(t, testCase.expectedIDs, scheduleOperation("").resolveTaskIDs(testCase.tasks))
 		})
 	}
 }
