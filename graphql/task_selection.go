@@ -162,16 +162,16 @@ func unscheduleOperation(logURL string, abort bool) bulkTaskOperation {
 				return nil, err
 			}
 
-			var inProgressIDs []string
+			var toAbort []string
 			for _, t := range tasks {
 				if t.Status != evergreen.TaskUndispatched {
-					inProgressIDs = append(inProgressIDs, t.Id)
+					toAbort = append(toAbort, t.Id)
 				}
 			}
-			if len(inProgressIDs) == 0 {
+			if len(toAbort) == 0 {
 				return modified, nil
 			}
-			if err := abortTasksByIDs(ctx, inProgressIDs); err != nil {
+			if err := abortTasksByIDs(ctx, toAbort); err != nil {
 				return nil, err
 			}
 
