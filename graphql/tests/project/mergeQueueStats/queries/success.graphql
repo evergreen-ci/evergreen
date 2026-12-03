@@ -1,0 +1,12 @@
+{
+  project(projectIdentifier: "evergreen") {
+    mergeQueueStats(
+      startTime: "2026-12-01T00:00:00.000Z"
+      endTime: "2026-12-02T00:00:00.000Z"
+    ) {
+      succeeded
+      failed
+      invalidatedByUpstream
+    }
+  }
+}

@@ -757,9 +757,14 @@ func TestGetMergeQueueStats(t *testing.T) {
 			CreateTime: time.Now().Add(-time.Hour),
 		}))
 	}
+	window := func() (time.Time, time.Time) {
+		end := time.Now()
+		return end.Add(-24 * time.Hour), end
+	}
 
 	insertSucceededPatch()
-	first, err := getMergeQueueStats(t.Context(), "my-project", nil, nil)
+	start, end := window()
+	first, err := getMergeQueueStats(t.Context(), "my-project", start, end, true)
 	require.NoError(t, err)
 	assert.Equal(t, 1, first.Succeeded)
 	assert.False(t, first.ComputedAt.IsZero())
@@ -767,21 +772,23 @@ func TestGetMergeQueueStats(t *testing.T) {
 	insertSucceededPatch()
 
 	t.Run("DefaultWindowReturnsCachedStats", func(t *testing.T) {
-		stats, err := getMergeQueueStats(t.Context(), "my-project", nil, nil)
+		start, end := window()
+		stats, err := getMergeQueueStats(t.Context(), "my-project", start, end, true)
 		require.NoError(t, err)
 		assert.Equal(t, first, stats)
 	})
 
 	t.Run("ExplicitWindowSkipsCache", func(t *testing.T) {
-		start := time.Now().Add(-24 * time.Hour)
-		stats, err := getMergeQueueStats(t.Context(), "my-project", &start, nil)
+		start, end := window()
+		stats, err := getMergeQueueStats(t.Context(), "my-project", start, end, false)
 		require.NoError(t, err)
 		assert.Equal(t, 2, stats.Succeeded)
 	})
 
 	t.Run("DefaultWindowRecomputesAfterCacheExpires", func(t *testing.T) {
 		clearCache()
-		stats, err := getMergeQueueStats(t.Context(), "my-project", nil, nil)
+		start, end := window()
+		stats, err := getMergeQueueStats(t.Context(), "my-project", start, end, true)
 		require.NoError(t, err)
 		assert.Equal(t, 2, stats.Succeeded)
 		assert.True(t, stats.ComputedAt.After(first.ComputedAt))

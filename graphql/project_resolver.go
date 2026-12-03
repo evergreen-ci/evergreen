@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/parsley"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/utility"
 )
@@ -92,6 +94,20 @@ func (r *projectResolver) IsFavorite(ctx context.Context, obj *restModel.APIProj
 		return true, nil
 	}
 	return false, nil
+}
+
+// MergeQueueStats is the resolver for the mergeQueueStats field.
+func (r *projectResolver) MergeQueueStats(ctx context.Context, obj *restModel.APIProjectRef, startTime *time.Time, endTime *time.Time) (*MergeQueueStats, error) {
+	start, end, err := patch.ResolveMergeQueueStatsWindow(startTime, endTime)
+	if err != nil {
+		return nil, InputValidationError.Send(ctx, err.Error())
+	}
+	projectID := utility.FromStringPtr(obj.Id)
+	stats, err := getMergeQueueStats(ctx, projectID, start, end, startTime == nil && endTime == nil)
+	if err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting merge queue stats for project '%s': %s", projectID, err.Error()))
+	}
+	return &stats, nil
 }
 
 // ParsleyFilters is the resolver for the parsleyFilters field.

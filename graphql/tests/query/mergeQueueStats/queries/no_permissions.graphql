@@ -1,7 +1,0 @@
-query {
-  mergeQueueStats(projectIdentifier: "evergreen") {
-    succeeded
-    failed
-    invalidatedByUpstream
-  }
-}

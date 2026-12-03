@@ -4,10 +4,12 @@
       "query_file": "success.graphql",
       "result": {
         "data": {
-          "mergeQueueStats": {
-            "succeeded": 2,
-            "failed": 1,
-            "invalidatedByUpstream": 1
+          "project": {
+            "mergeQueueStats": {
+              "succeeded": 2,
+              "failed": 1,
+              "invalidatedByUpstream": 1
+            }
           }
         }
       }
@@ -19,7 +21,7 @@
         "errors": [
           {
             "message": "start time must be before end time",
-            "path": ["mergeQueueStats"],
+            "path": ["project", "mergeQueueStats"],
             "extensions": {
               "code": "INPUT_VALIDATION_ERROR"
             }
@@ -35,7 +37,7 @@
         "errors": [
           {
             "message": "user 'regular_user' does not have permission to 'view tasks' for the project 'evergreen'",
-            "path": ["mergeQueueStats", "projectIdentifier"],
+            "path": ["project", "projectIdentifier"],
             "extensions": {
               "code": "FORBIDDEN"
             }

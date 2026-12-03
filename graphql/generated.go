@@ -1339,6 +1339,7 @@ type ComplexityRoot struct {
 		Identifier                         func(childComplexity int) int
 		IsFavorite                         func(childComplexity int) int
 		ManualPRTestingEnabled             func(childComplexity int) int
+		MergeQueueStats                    func(childComplexity int, startTime *time.Time, endTime *time.Time) int
 		NotifyOnBuildFailure               func(childComplexity int) int
 		OldestAllowedMergeBase             func(childComplexity int) int
 		Owner                              func(childComplexity int) int
@@ -1533,7 +1534,6 @@ type ComplexityRoot struct {
 		InstanceTypes            func(childComplexity int) int
 		IsRepo                   func(childComplexity int, projectOrRepoID string) int
 		MainlineCommits          func(childComplexity int, options MainlineCommitsOptions, buildVariantOptions *BuildVariantOptions) int
-		MergeQueueStats          func(childComplexity int, projectIdentifier string, startTime *time.Time, endTime *time.Time) int
 		MyHosts                  func(childComplexity int) int
 		MyPublicKeys             func(childComplexity int) int
 		MyVolumes                func(childComplexity int) int
@@ -2717,6 +2717,8 @@ type ProjectResolver interface {
 
 	IsFavorite(ctx context.Context, obj *model.APIProjectRef) (bool, error)
 
+	MergeQueueStats(ctx context.Context, obj *model.APIProjectRef, startTime *time.Time, endTime *time.Time) (*MergeQueueStats, error)
+
 	ParsleyFilters(ctx context.Context, obj *model.APIProjectRef) ([]*parsley.Filter, error)
 	Patches(ctx context.Context, obj *model.APIProjectRef, patchesInput PatchesInput) (*Patches, error)
 }
@@ -2755,7 +2757,6 @@ type QueryResolver interface {
 	Hosts(ctx context.Context, hostID *string, distroID *string, currentTaskID *string, statuses []string, startedBy *string, sortBy *HostSortBy, sortDir *SortDirection, page *int, limit *int) (*HostsResponse, error)
 	TaskQueueDistros(ctx context.Context) ([]*TaskQueueDistro, error)
 	Patch(ctx context.Context, patchID string) (*patch.Patch, error)
-	MergeQueueStats(ctx context.Context, projectIdentifier string, startTime *time.Time, endTime *time.Time) (*MergeQueueStats, error)
 	GithubProjectConflicts(ctx context.Context, projectID string) (*model1.GithubProjectConflicts, error)
 	Project(ctx context.Context, projectIdentifier string) (*model.APIProjectRef, error)
 	Projects(ctx context.Context) ([]*GroupedProjects, error)
@@ -8309,6 +8310,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Project.ManualPRTestingEnabled(childComplexity), true
+	case "Project.mergeQueueStats":
+		if e.complexity.Project.MergeQueueStats == nil {
+			break
+		}
+
+		args, err := ec.field_Project_mergeQueueStats_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Project.MergeQueueStats(childComplexity, args["startTime"].(*time.Time), args["endTime"].(*time.Time)), true
 	case "Project.notifyOnBuildFailure":
 		if e.complexity.Project.NotifyOnBuildFailure == nil {
 			break
@@ -9259,17 +9271,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Query.MainlineCommits(childComplexity, args["options"].(MainlineCommitsOptions), args["buildVariantOptions"].(*BuildVariantOptions)), true
-	case "Query.mergeQueueStats":
-		if e.complexity.Query.MergeQueueStats == nil {
-			break
-		}
-
-		args, err := ec.field_Query_mergeQueueStats_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.complexity.Query.MergeQueueStats(childComplexity, args["projectIdentifier"].(string), args["startTime"].(*time.Time), args["endTime"].(*time.Time)), true
 	case "Query.myHosts":
 		if e.complexity.Query.MyHosts == nil {
 			break
@@ -16574,6 +16575,22 @@ func (ec *executionContext) field_Project_commits_args(ctx context.Context, rawA
 	return args, nil
 }
 
+func (ec *executionContext) field_Project_mergeQueueStats_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "startTime", ec.unmarshalOTime2ᚖtimeᚐTime)
+	if err != nil {
+		return nil, err
+	}
+	args["startTime"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "endTime", ec.unmarshalOTime2ᚖtimeᚐTime)
+	if err != nil {
+		return nil, err
+	}
+	args["endTime"] = arg1
+	return args, nil
+}
+
 func (ec *executionContext) field_Project_patches_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -16992,78 +17009,6 @@ func (ec *executionContext) field_Query_mainlineCommits_args(ctx context.Context
 	}
 	args["buildVariantOptions"] = arg1
 	return args, nil
-}
-
-func (ec *executionContext) field_Query_mergeQueueStats_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-
-	arg0, err := ec.field_Query_mergeQueueStats_argsProjectIdentifier(ctx, rawArgs)
-	if err != nil {
-		return nil, err
-	}
-	args["projectIdentifier"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "startTime", ec.unmarshalOTime2ᚖtimeᚐTime)
-	if err != nil {
-		return nil, err
-	}
-	args["startTime"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "endTime", ec.unmarshalOTime2ᚖtimeᚐTime)
-	if err != nil {
-		return nil, err
-	}
-	args["endTime"] = arg2
-	return args, nil
-}
-
-func (ec *executionContext) field_Query_mergeQueueStats_argsProjectIdentifier(
-	ctx context.Context,
-	rawArgs map[string]any,
-) (string, error) {
-	if _, ok := rawArgs["projectIdentifier"]; !ok {
-		var zeroVal string
-		return zeroVal, nil
-	}
-
-	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("projectIdentifier"))
-	directive0 := func(ctx context.Context) (any, error) {
-		tmp, ok := rawArgs["projectIdentifier"]
-		if !ok {
-			var zeroVal string
-			return zeroVal, nil
-		}
-		return ec.unmarshalNString2string(ctx, tmp)
-	}
-
-	directive1 := func(ctx context.Context) (any, error) {
-		permission, err := ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission(ctx, "TASKS")
-		if err != nil {
-			var zeroVal string
-			return zeroVal, err
-		}
-		access, err := ec.unmarshalNAccessLevel2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAccessLevel(ctx, "VIEW")
-		if err != nil {
-			var zeroVal string
-			return zeroVal, err
-		}
-		if ec.directives.RequireProjectAccess == nil {
-			var zeroVal string
-			return zeroVal, errors.New("directive requireProjectAccess is not implemented")
-		}
-		return ec.directives.RequireProjectAccess(ctx, rawArgs, directive0, permission, access)
-	}
-
-	tmp, err := directive1(ctx)
-	if err != nil {
-		var zeroVal string
-		return zeroVal, graphql.ErrorOnPath(ctx, err)
-	}
-	if data, ok := tmp.(string); ok {
-		return data, nil
-	} else {
-		var zeroVal string
-		return zeroVal, graphql.ErrorOnPath(ctx, fmt.Errorf(`unexpected type %T from directive, should be string`, tmp))
-	}
 }
 
 func (ec *executionContext) field_Query_patch_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
@@ -31050,6 +30995,8 @@ func (ec *executionContext) fieldContext_GroupedProjects_projects(_ context.Cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -38910,6 +38857,8 @@ func (ec *executionContext) fieldContext_Mutation_attachProjectToNewRepo(ctx con
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -39065,6 +39014,8 @@ func (ec *executionContext) fieldContext_Mutation_attachProjectToRepo(ctx contex
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -39220,6 +39171,8 @@ func (ec *executionContext) fieldContext_Mutation_createProject(ctx context.Cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -39375,6 +39328,8 @@ func (ec *executionContext) fieldContext_Mutation_copyProject(ctx context.Contex
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -39698,6 +39653,8 @@ func (ec *executionContext) fieldContext_Mutation_detachProjectFromRepo(ctx cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -42994,6 +42951,8 @@ func (ec *executionContext) fieldContext_Mutation_addFavoriteProject(ctx context
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -43266,6 +43225,8 @@ func (ec *executionContext) fieldContext_Mutation_removeFavoriteProject(ctx cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -46758,6 +46719,8 @@ func (ec *executionContext) fieldContext_Patch_projectMetadata(_ context.Context
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -49370,6 +49333,57 @@ func (ec *executionContext) fieldContext_Project_manualPrTestingEnabled(_ contex
 	return fc, nil
 }
 
+func (ec *executionContext) _Project_mergeQueueStats(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Project_mergeQueueStats,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Project().MergeQueueStats(ctx, obj, fc.Args["startTime"].(*time.Time), fc.Args["endTime"].(*time.Time))
+		},
+		nil,
+		ec.marshalNMergeQueueStats2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueStats,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Project_mergeQueueStats(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Project",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "computedAt":
+				return ec.fieldContext_MergeQueueStats_computedAt(ctx, field)
+			case "failed":
+				return ec.fieldContext_MergeQueueStats_failed(ctx, field)
+			case "invalidatedByUpstream":
+				return ec.fieldContext_MergeQueueStats_invalidatedByUpstream(ctx, field)
+			case "succeeded":
+				return ec.fieldContext_MergeQueueStats_succeeded(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type MergeQueueStats", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Project_mergeQueueStats_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Project_notifyOnBuildFailure(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -51395,6 +51409,8 @@ func (ec *executionContext) fieldContext_ProjectEventSettings_projectRef(_ conte
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -53040,6 +53056,8 @@ func (ec *executionContext) fieldContext_ProjectSettings_projectRef(_ context.Co
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -54665,57 +54683,6 @@ func (ec *executionContext) fieldContext_Query_patch(ctx context.Context, field 
 	return fc, nil
 }
 
-func (ec *executionContext) _Query_mergeQueueStats(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_mergeQueueStats,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Query().MergeQueueStats(ctx, fc.Args["projectIdentifier"].(string), fc.Args["startTime"].(*time.Time), fc.Args["endTime"].(*time.Time))
-		},
-		nil,
-		ec.marshalNMergeQueueStats2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueStats,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_mergeQueueStats(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "computedAt":
-				return ec.fieldContext_MergeQueueStats_computedAt(ctx, field)
-			case "failed":
-				return ec.fieldContext_MergeQueueStats_failed(ctx, field)
-			case "invalidatedByUpstream":
-				return ec.fieldContext_MergeQueueStats_invalidatedByUpstream(ctx, field)
-			case "succeeded":
-				return ec.fieldContext_MergeQueueStats_succeeded(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type MergeQueueStats", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_mergeQueueStats_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
 func (ec *executionContext) _Query_githubProjectConflicts(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -54846,6 +54813,8 @@ func (ec *executionContext) fieldContext_Query_project(ctx context.Context, fiel
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -68435,6 +68404,8 @@ func (ec *executionContext) fieldContext_Task_project(_ context.Context, field g
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -79415,6 +79386,8 @@ func (ec *executionContext) fieldContext_Version_projectMetadata(_ context.Conte
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -105083,6 +105056,42 @@ func (ec *executionContext) _Project(ctx context.Context, sel ast.SelectionSet, 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "manualPrTestingEnabled":
 			out.Values[i] = ec._Project_manualPrTestingEnabled(ctx, field, obj)
+		case "mergeQueueStats":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Project_mergeQueueStats(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "notifyOnBuildFailure":
 			out.Values[i] = ec._Project_notifyOnBuildFailure(ctx, field, obj)
 		case "oldestAllowedMergeBase":
@@ -106761,28 +106770,6 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_patch(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "mergeQueueStats":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_mergeQueueStats(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
