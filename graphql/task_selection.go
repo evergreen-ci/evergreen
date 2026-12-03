@@ -146,32 +146,29 @@ func unscheduleOperation(logURL string, abort bool) bulkTaskOperation {
 			return ""
 		},
 		applyOperation: func(ctx context.Context, tasks []task.Task) ([]*restModel.APITask, error) {
-			var scheduledIDs []task.Task
+			modified, err := setTasksScheduled(ctx, logURL, false, tasks)
+			if err != nil {
+				return nil, err
+			}
+
 			var inProgressIDs []string
 			for _, t := range tasks {
-				if t.Status == evergreen.TaskUndispatched {
-					scheduledIDs = append(scheduledIDs, t)
-				} else {
+				if t.Status != evergreen.TaskUndispatched {
 					inProgressIDs = append(inProgressIDs, t.Id)
 				}
 			}
+			if len(inProgressIDs) == 0 {
+				return modified, nil
+			}
+			if err := abortTasksByIDs(ctx, inProgressIDs); err != nil {
+				return nil, err
+			}
 
-			modified := []*restModel.APITask{}
-			if len(scheduledIDs) > 0 {
-				unscheduled, err := setTasksScheduled(ctx, logURL, false, scheduledIDs)
-				if err != nil {
-					return nil, err
-				}
-				modified = append(modified, unscheduled...)
+			taskIDs := make([]string, 0, len(tasks))
+			for _, t := range tasks {
+				taskIDs = append(taskIDs, t.Id)
 			}
-			if len(inProgressIDs) > 0 {
-				aborted, err := abortTasksByIDs(ctx, logURL, inProgressIDs)
-				if err != nil {
-					return nil, err
-				}
-				modified = append(modified, aborted...)
-			}
-			return modified, nil
+			return findAPITasksByIDs(ctx, logURL, taskIDs)
 		},
 	}
 }

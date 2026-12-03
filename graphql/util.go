@@ -167,12 +167,12 @@ func setTasksScheduled(ctx context.Context, url string, isActive bool, tasks []t
 	return findAPITasksByIDs(ctx, url, taskIDs)
 }
 
-func abortTasksByIDs(ctx context.Context, url string, taskIDs []string) ([]*restModel.APITask, error) {
+func abortTasksByIDs(ctx context.Context, taskIDs []string) error {
 	abortInfo := task.AbortInfo{User: mustHaveUser(ctx).Username()}
 	if err := task.AbortTasksByIDs(ctx, taskIDs, abortInfo); err != nil {
-		return nil, InternalServerError.Send(ctx, err.Error())
+		return InternalServerError.Send(ctx, err.Error())
 	}
-	return findAPITasksByIDs(ctx, url, taskIDs)
+	return nil
 }
 
 // findAPITasksByIDs returns the tasks with the given IDs as they currently are in the database.
