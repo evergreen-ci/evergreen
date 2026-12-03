@@ -317,18 +317,16 @@ type Manifest struct {
 	Revision          string            `json:"revision"`
 }
 
+type MergeQueueDailyStats struct {
+	ComputedAt time.Time             `json:"computedAt"`
+	Days       []*MergeQueueDayStats `json:"days"`
+}
+
 type MergeQueueDayStats struct {
 	EndTime               time.Time `json:"endTime"`
 	Failed                int       `json:"failed"`
 	InvalidatedByUpstream int       `json:"invalidatedByUpstream"`
 	StartTime             time.Time `json:"startTime"`
-	Succeeded             int       `json:"succeeded"`
-}
-
-type MergeQueueStats struct {
-	ComputedAt            time.Time `json:"computedAt"`
-	Failed                int       `json:"failed"`
-	InvalidatedByUpstream int       `json:"invalidatedByUpstream"`
 	Succeeded             int       `json:"succeeded"`
 }
 

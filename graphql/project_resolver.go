@@ -4,12 +4,10 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/parsley"
-	"github.com/evergreen-ci/evergreen/model/patch"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/utility"
 )
@@ -97,39 +95,11 @@ func (r *projectResolver) IsFavorite(ctx context.Context, obj *restModel.APIProj
 }
 
 // MergeQueueDailyStats is the resolver for the mergeQueueDailyStats field.
-func (r *projectResolver) MergeQueueDailyStats(ctx context.Context, obj *restModel.APIProjectRef, days int) ([]*MergeQueueDayStats, error) {
-	maxDays := int(patch.MaxMergeQueueStatsWindow / (24 * time.Hour))
-	if days < 1 || days > maxDays {
-		return nil, InputValidationError.Send(ctx, fmt.Sprintf("days must be between 1 and %d", maxDays))
-	}
+func (r *projectResolver) MergeQueueDailyStats(ctx context.Context, obj *restModel.APIProjectRef) (*MergeQueueDailyStats, error) {
 	projectID := utility.FromStringPtr(obj.Id)
-	dailyStats, err := patch.GetMergeQueueDailyStats(ctx, projectID, time.Now(), days)
+	stats, err := getMergeQueueDailyStats(ctx, projectID)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting daily merge queue stats for project '%s': %s", projectID, err.Error()))
-	}
-	res := make([]*MergeQueueDayStats, 0, len(dailyStats))
-	for _, day := range dailyStats {
-		res = append(res, &MergeQueueDayStats{
-			StartTime:             day.Start,
-			EndTime:               day.End,
-			Succeeded:             day.Succeeded,
-			Failed:                day.Failed,
-			InvalidatedByUpstream: day.InvalidatedByUpstream,
-		})
-	}
-	return res, nil
-}
-
-// MergeQueueStats is the resolver for the mergeQueueStats field.
-func (r *projectResolver) MergeQueueStats(ctx context.Context, obj *restModel.APIProjectRef, startTime *time.Time, endTime *time.Time) (*MergeQueueStats, error) {
-	start, end, err := patch.ResolveMergeQueueStatsWindow(startTime, endTime)
-	if err != nil {
-		return nil, InputValidationError.Send(ctx, err.Error())
-	}
-	projectID := utility.FromStringPtr(obj.Id)
-	stats, err := getMergeQueueStats(ctx, projectID, start, end, startTime == nil && endTime == nil)
-	if err != nil {
-		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting merge queue stats for project '%s': %s", projectID, err.Error()))
 	}
 	return &stats, nil
 }

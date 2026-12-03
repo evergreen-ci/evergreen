@@ -1,9 +1,0 @@
-{
-  project(projectIdentifier: "evergreen") {
-    mergeQueueStats {
-      succeeded
-      failed
-      invalidatedByUpstream
-    }
-  }
-}

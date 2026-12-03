@@ -1,0 +1,11 @@
+{
+  project(projectIdentifier: "evergreen") {
+    mergeQueueDailyStats {
+      days {
+        succeeded
+        failed
+        invalidatedByUpstream
+      }
+    }
+  }
+}

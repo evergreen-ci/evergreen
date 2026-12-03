@@ -739,7 +739,7 @@ func TestVerifyPublicKey(t *testing.T) {
 	})
 }
 
-func TestGetMergeQueueStats(t *testing.T) {
+func TestGetMergeQueueDailyStats(t *testing.T) {
 	require.NoError(t, db.ClearCollections(patch.Collection))
 	clearCache := func() { mergeQueueStatsCache.Delete(t.Context(), "my-project") }
 	clearCache()
@@ -757,40 +757,30 @@ func TestGetMergeQueueStats(t *testing.T) {
 			CreateTime: time.Now().Add(-time.Hour),
 		}))
 	}
-	window := func() (time.Time, time.Time) {
-		end := time.Now()
-		return end.Add(-24 * time.Hour), end
+	lastDaySucceeded := func(stats MergeQueueDailyStats) int {
+		require.Len(t, stats.Days, mergeQueueStatsDays)
+		return stats.Days[mergeQueueStatsDays-1].Succeeded
 	}
 
 	insertSucceededPatch()
-	start, end := window()
-	first, err := getMergeQueueStats(t.Context(), "my-project", start, end, true)
+	first, err := getMergeQueueDailyStats(t.Context(), "my-project")
 	require.NoError(t, err)
-	assert.Equal(t, 1, first.Succeeded)
+	assert.Equal(t, 1, lastDaySucceeded(first))
 	assert.False(t, first.ComputedAt.IsZero())
 
 	insertSucceededPatch()
 
-	t.Run("DefaultWindowReturnsCachedStats", func(t *testing.T) {
-		start, end := window()
-		stats, err := getMergeQueueStats(t.Context(), "my-project", start, end, true)
+	t.Run("ReturnsCachedStats", func(t *testing.T) {
+		stats, err := getMergeQueueDailyStats(t.Context(), "my-project")
 		require.NoError(t, err)
 		assert.Equal(t, first, stats)
 	})
 
-	t.Run("ExplicitWindowSkipsCache", func(t *testing.T) {
-		start, end := window()
-		stats, err := getMergeQueueStats(t.Context(), "my-project", start, end, false)
-		require.NoError(t, err)
-		assert.Equal(t, 2, stats.Succeeded)
-	})
-
-	t.Run("DefaultWindowRecomputesAfterCacheExpires", func(t *testing.T) {
+	t.Run("RecomputesAfterCacheExpires", func(t *testing.T) {
 		clearCache()
-		start, end := window()
-		stats, err := getMergeQueueStats(t.Context(), "my-project", start, end, true)
+		stats, err := getMergeQueueDailyStats(t.Context(), "my-project")
 		require.NoError(t, err)
-		assert.Equal(t, 2, stats.Succeeded)
+		assert.Equal(t, 2, lastDaySucceeded(stats))
 		assert.True(t, stats.ComputedAt.After(first.ComputedAt))
 	})
 }
