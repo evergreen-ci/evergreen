@@ -183,6 +183,13 @@ type Patches {
   patches: [Patch!]!
 }
 
+type MergeQueueDayStats {
+  day: Time!
+  failed: Int!
+  invalidatedByUpstream: Int!
+  succeeded: Int!
+}
+
 type MergeQueueStats {
   computedAt: Time!
   failed: Int!

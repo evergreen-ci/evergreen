@@ -1,0 +1,7 @@
+{
+  project(projectIdentifier: "evergreen") {
+    mergeQueueDailyStats(days: 2, timeZone: "America/New_York") {
+      succeeded
+    }
+  }
+}

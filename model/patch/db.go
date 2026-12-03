@@ -698,6 +698,80 @@ func ResolveMergeQueueStatsWindow(start, end *time.Time) (time.Time, time.Time, 
 func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.Time) (*MergeQueueStats, error) {
 	ctx = utility.ContextWithAppendedAttributes(ctx, []attribute.KeyValue{attribute.String(evergreen.AggregationNameOtelAttribute, "GetMergeQueueStats")})
 
+	group := mergeQueueStatsCounts()
+	group["_id"] = nil
+	pipeline := []bson.M{
+		{"$match": mergeQueueStatsMatch(projectID, start, end)},
+		{"$group": group},
+	}
+
+	var res []MergeQueueStats
+	if err := db.Aggregate(ctx, Collection, pipeline, &res); err != nil {
+		return nil, errors.Wrap(err, "aggregating merge queue patch stats")
+	}
+	if len(res) == 0 {
+		return &MergeQueueStats{}, nil
+	}
+	return &res[0], nil
+}
+
+// MergeQueueDayStats counts a project's merge queue patches by outcome for
+// the day starting at Day.
+type MergeQueueDayStats struct {
+	Day             time.Time `bson:"_id"`
+	MergeQueueStats `bson:",inline"`
+}
+
+// GetMergeQueueDailyStats returns the same stats as GetMergeQueueStats, split
+// into calendar days in loc. It returns one entry per day from the day
+// containing start through the day containing end, in order, including days
+// with no patches.
+func GetMergeQueueDailyStats(ctx context.Context, projectID string, start, end time.Time, loc *time.Location) ([]MergeQueueDayStats, error) {
+	ctx = utility.ContextWithAppendedAttributes(ctx, []attribute.KeyValue{attribute.String(evergreen.AggregationNameOtelAttribute, "GetMergeQueueDailyStats")})
+
+	group := mergeQueueStatsCounts()
+	group["_id"] = bson.M{"$dateTrunc": bson.M{
+		"date":     "$" + CreateTimeKey,
+		"unit":     "day",
+		"timezone": loc.String(),
+	}}
+	pipeline := []bson.M{
+		{"$match": mergeQueueStatsMatch(projectID, start, end)},
+		{"$group": group},
+	}
+
+	var res []MergeQueueDayStats
+	if err := db.Aggregate(ctx, Collection, pipeline, &res); err != nil {
+		return nil, errors.Wrap(err, "aggregating daily merge queue patch stats")
+	}
+	statsByDay := make(map[int64]MergeQueueStats, len(res))
+	for _, day := range res {
+		statsByDay[day.Day.Unix()] = day.MergeQueueStats
+	}
+
+	var days []MergeQueueDayStats
+	startInLoc := start.In(loc)
+	for day := time.Date(startInLoc.Year(), startInLoc.Month(), startInLoc.Day(), 0, 0, 0, 0, loc); day.Before(end); day = day.AddDate(0, 0, 1) {
+		days = append(days, MergeQueueDayStats{Day: day, MergeQueueStats: statsByDay[day.Unix()]})
+	}
+	return days, nil
+}
+
+func mergeQueueStatsMatch(projectID string, start, end time.Time) bson.M {
+	return bson.M{
+		ProjectKey:    projectID,
+		CreateTimeKey: bson.M{"$gte": start, "$lt": end},
+		AliasKey:      evergreen.CommitQueueAlias,
+		"$or": []bson.M{
+			{StatusKey: bson.M{"$in": []string{evergreen.VersionSucceeded, evergreen.VersionFailed}}},
+			{bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupInvalidatedByUpstreamKey): true},
+			{bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovalReasonKey): thirdparty.MergeQueueReasonMerged},
+		},
+	}
+}
+
+// mergeQueueStatsCounts returns the $group accumulators for MergeQueueStats.
+func mergeQueueStatsCounts() bson.M {
 	invalidatedByUpstreamKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupInvalidatedByUpstreamKey)
 	removalReasonKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovalReasonKey)
 	invalidatedByUpstream := bson.M{"$eq": []any{"$" + invalidatedByUpstreamKey, true}}
@@ -712,33 +786,11 @@ func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.T
 	countIf := func(cond any) bson.M {
 		return bson.M{"$sum": bson.M{"$cond": []any{cond, 1, 0}}}
 	}
-	pipeline := []bson.M{
-		{"$match": bson.M{
-			ProjectKey:    projectID,
-			CreateTimeKey: bson.M{"$gte": start, "$lt": end},
-			AliasKey:      evergreen.CommitQueueAlias,
-			"$or": []bson.M{
-				{StatusKey: bson.M{"$in": []string{evergreen.VersionSucceeded, evergreen.VersionFailed}}},
-				{invalidatedByUpstreamKey: true},
-				{removalReasonKey: thirdparty.MergeQueueReasonMerged},
-			},
-		}},
-		{"$group": bson.M{
-			"_id":                     nil,
-			"succeeded":               countIf(bson.M{"$or": []any{merged, bson.M{"$and": []any{hasStatus(evergreen.VersionSucceeded), notInvalidated}}}}),
-			"failed":                  countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionFailed), notInvalidated, notMerged}}),
-			"invalidated_by_upstream": countIf(bson.M{"$and": []any{invalidatedByUpstream, notMerged}}),
-		}},
+	return bson.M{
+		"succeeded":               countIf(bson.M{"$or": []any{merged, bson.M{"$and": []any{hasStatus(evergreen.VersionSucceeded), notInvalidated}}}}),
+		"failed":                  countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionFailed), notInvalidated, notMerged}}),
+		"invalidated_by_upstream": countIf(bson.M{"$and": []any{invalidatedByUpstream, notMerged}}),
 	}
-
-	var res []MergeQueueStats
-	if err := db.Aggregate(ctx, Collection, pipeline, &res); err != nil {
-		return nil, errors.Wrap(err, "aggregating merge queue patch stats")
-	}
-	if len(res) == 0 {
-		return &MergeQueueStats{}, nil
-	}
-	return &res[0], nil
 }
 
 // determineInvalidatedByUpstream determines if a merge queue patch was invalidated due to

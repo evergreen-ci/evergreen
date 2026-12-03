@@ -1008,6 +1008,13 @@ type ComplexityRoot struct {
 		Revision          func(childComplexity int) int
 	}
 
+	MergeQueueDayStats struct {
+		Day                   func(childComplexity int) int
+		Failed                func(childComplexity int) int
+		InvalidatedByUpstream func(childComplexity int) int
+		Succeeded             func(childComplexity int) int
+	}
+
 	MergeQueueStats struct {
 		ComputedAt            func(childComplexity int) int
 		Failed                func(childComplexity int) int
@@ -1339,6 +1346,7 @@ type ComplexityRoot struct {
 		Identifier                         func(childComplexity int) int
 		IsFavorite                         func(childComplexity int) int
 		ManualPRTestingEnabled             func(childComplexity int) int
+		MergeQueueDailyStats               func(childComplexity int, days int, timeZone string) int
 		MergeQueueStats                    func(childComplexity int, startTime *time.Time, endTime *time.Time) int
 		NotifyOnBuildFailure               func(childComplexity int) int
 		OldestAllowedMergeBase             func(childComplexity int) int
@@ -2717,6 +2725,7 @@ type ProjectResolver interface {
 
 	IsFavorite(ctx context.Context, obj *model.APIProjectRef) (bool, error)
 
+	MergeQueueDailyStats(ctx context.Context, obj *model.APIProjectRef, days int, timeZone string) ([]*MergeQueueDayStats, error)
 	MergeQueueStats(ctx context.Context, obj *model.APIProjectRef, startTime *time.Time, endTime *time.Time) (*MergeQueueStats, error)
 
 	ParsleyFilters(ctx context.Context, obj *model.APIProjectRef) ([]*parsley.Filter, error)
@@ -6477,6 +6486,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.Manifest.Revision(childComplexity), true
 
+	case "MergeQueueDayStats.day":
+		if e.complexity.MergeQueueDayStats.Day == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueDayStats.Day(childComplexity), true
+	case "MergeQueueDayStats.failed":
+		if e.complexity.MergeQueueDayStats.Failed == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueDayStats.Failed(childComplexity), true
+	case "MergeQueueDayStats.invalidatedByUpstream":
+		if e.complexity.MergeQueueDayStats.InvalidatedByUpstream == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueDayStats.InvalidatedByUpstream(childComplexity), true
+	case "MergeQueueDayStats.succeeded":
+		if e.complexity.MergeQueueDayStats.Succeeded == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueDayStats.Succeeded(childComplexity), true
+
 	case "MergeQueueStats.computedAt":
 		if e.complexity.MergeQueueStats.ComputedAt == nil {
 			break
@@ -8310,6 +8344,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Project.ManualPRTestingEnabled(childComplexity), true
+	case "Project.mergeQueueDailyStats":
+		if e.complexity.Project.MergeQueueDailyStats == nil {
+			break
+		}
+
+		args, err := ec.field_Project_mergeQueueDailyStats_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Project.MergeQueueDailyStats(childComplexity, args["days"].(int), args["timeZone"].(string)), true
 	case "Project.mergeQueueStats":
 		if e.complexity.Project.MergeQueueStats == nil {
 			break
@@ -16572,6 +16617,22 @@ func (ec *executionContext) field_Project_commits_args(ctx context.Context, rawA
 		return nil, err
 	}
 	args["options"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Project_mergeQueueDailyStats_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "days", ec.unmarshalNInt2int)
+	if err != nil {
+		return nil, err
+	}
+	args["days"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "timeZone", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["timeZone"] = arg1
 	return args, nil
 }
 
@@ -30995,6 +31056,8 @@ func (ec *executionContext) fieldContext_GroupedProjects_projects(_ context.Cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -37346,6 +37409,122 @@ func (ec *executionContext) fieldContext_Manifest_revision(_ context.Context, fi
 	return fc, nil
 }
 
+func (ec *executionContext) _MergeQueueDayStats_day(ctx context.Context, field graphql.CollectedField, obj *MergeQueueDayStats) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueDayStats_day,
+		func(ctx context.Context) (any, error) {
+			return obj.Day, nil
+		},
+		nil,
+		ec.marshalNTime2timeᚐTime,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueDayStats_day(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueDayStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MergeQueueDayStats_failed(ctx context.Context, field graphql.CollectedField, obj *MergeQueueDayStats) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueDayStats_failed,
+		func(ctx context.Context) (any, error) {
+			return obj.Failed, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueDayStats_failed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueDayStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MergeQueueDayStats_invalidatedByUpstream(ctx context.Context, field graphql.CollectedField, obj *MergeQueueDayStats) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueDayStats_invalidatedByUpstream,
+		func(ctx context.Context) (any, error) {
+			return obj.InvalidatedByUpstream, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueDayStats_invalidatedByUpstream(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueDayStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MergeQueueDayStats_succeeded(ctx context.Context, field graphql.CollectedField, obj *MergeQueueDayStats) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueDayStats_succeeded,
+		func(ctx context.Context) (any, error) {
+			return obj.Succeeded, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueDayStats_succeeded(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueDayStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _MergeQueueStats_computedAt(ctx context.Context, field graphql.CollectedField, obj *MergeQueueStats) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -38857,6 +39036,8 @@ func (ec *executionContext) fieldContext_Mutation_attachProjectToNewRepo(ctx con
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -39014,6 +39195,8 @@ func (ec *executionContext) fieldContext_Mutation_attachProjectToRepo(ctx contex
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -39171,6 +39354,8 @@ func (ec *executionContext) fieldContext_Mutation_createProject(ctx context.Cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -39328,6 +39513,8 @@ func (ec *executionContext) fieldContext_Mutation_copyProject(ctx context.Contex
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -39653,6 +39840,8 @@ func (ec *executionContext) fieldContext_Mutation_detachProjectFromRepo(ctx cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -42951,6 +43140,8 @@ func (ec *executionContext) fieldContext_Mutation_addFavoriteProject(ctx context
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -43225,6 +43416,8 @@ func (ec *executionContext) fieldContext_Mutation_removeFavoriteProject(ctx cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -46719,6 +46912,8 @@ func (ec *executionContext) fieldContext_Patch_projectMetadata(_ context.Context
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -49333,6 +49528,57 @@ func (ec *executionContext) fieldContext_Project_manualPrTestingEnabled(_ contex
 	return fc, nil
 }
 
+func (ec *executionContext) _Project_mergeQueueDailyStats(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Project_mergeQueueDailyStats,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Project().MergeQueueDailyStats(ctx, obj, fc.Args["days"].(int), fc.Args["timeZone"].(string))
+		},
+		nil,
+		ec.marshalNMergeQueueDayStats2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueDayStatsᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Project_mergeQueueDailyStats(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Project",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "day":
+				return ec.fieldContext_MergeQueueDayStats_day(ctx, field)
+			case "failed":
+				return ec.fieldContext_MergeQueueDayStats_failed(ctx, field)
+			case "invalidatedByUpstream":
+				return ec.fieldContext_MergeQueueDayStats_invalidatedByUpstream(ctx, field)
+			case "succeeded":
+				return ec.fieldContext_MergeQueueDayStats_succeeded(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type MergeQueueDayStats", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Project_mergeQueueDailyStats_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Project_mergeQueueStats(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -51409,6 +51655,8 @@ func (ec *executionContext) fieldContext_ProjectEventSettings_projectRef(_ conte
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -53056,6 +53304,8 @@ func (ec *executionContext) fieldContext_ProjectSettings_projectRef(_ context.Co
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -54813,6 +55063,8 @@ func (ec *executionContext) fieldContext_Query_project(ctx context.Context, fiel
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -68404,6 +68656,8 @@ func (ec *executionContext) fieldContext_Task_project(_ context.Context, field g
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -79386,6 +79640,8 @@ func (ec *executionContext) fieldContext_Version_projectMetadata(_ context.Conte
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueDailyStats":
+				return ec.fieldContext_Project_mergeQueueDailyStats(ctx, field)
 			case "mergeQueueStats":
 				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
@@ -102153,6 +102409,60 @@ func (ec *executionContext) _Manifest(ctx context.Context, sel ast.SelectionSet,
 	return out
 }
 
+var mergeQueueDayStatsImplementors = []string{"MergeQueueDayStats"}
+
+func (ec *executionContext) _MergeQueueDayStats(ctx context.Context, sel ast.SelectionSet, obj *MergeQueueDayStats) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, mergeQueueDayStatsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("MergeQueueDayStats")
+		case "day":
+			out.Values[i] = ec._MergeQueueDayStats_day(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "failed":
+			out.Values[i] = ec._MergeQueueDayStats_failed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "invalidatedByUpstream":
+			out.Values[i] = ec._MergeQueueDayStats_invalidatedByUpstream(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "succeeded":
+			out.Values[i] = ec._MergeQueueDayStats_succeeded(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var mergeQueueStatsImplementors = []string{"MergeQueueStats"}
 
 func (ec *executionContext) _MergeQueueStats(ctx context.Context, sel ast.SelectionSet, obj *MergeQueueStats) graphql.Marshaler {
@@ -105056,6 +105366,42 @@ func (ec *executionContext) _Project(ctx context.Context, sel ast.SelectionSet, 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "manualPrTestingEnabled":
 			out.Values[i] = ec._Project_manualPrTestingEnabled(ctx, field, obj)
+		case "mergeQueueDailyStats":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Project_mergeQueueDailyStats(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "mergeQueueStats":
 			field := field
 
@@ -119948,6 +120294,60 @@ func (ec *executionContext) marshalNMap2ᚕmapᚄ(ctx context.Context, sel ast.S
 	}
 
 	return ret
+}
+
+func (ec *executionContext) marshalNMergeQueueDayStats2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueDayStatsᚄ(ctx context.Context, sel ast.SelectionSet, v []*MergeQueueDayStats) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNMergeQueueDayStats2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueDayStats(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNMergeQueueDayStats2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueDayStats(ctx context.Context, sel ast.SelectionSet, v *MergeQueueDayStats) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._MergeQueueDayStats(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNMergeQueueStats2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueStats(ctx context.Context, sel ast.SelectionSet, v MergeQueueStats) graphql.Marshaler {
