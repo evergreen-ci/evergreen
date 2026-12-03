@@ -105,7 +105,7 @@ type sourceCache struct {
 	taskData client.TaskData
 	workDir  string
 	dir      string
-	// dirRoot is the directory dir is relative to: empty for the task's own source, the project directory for modules.
+	// dirRoot is the directory dir resolves against: empty for the task's own source, the project directory for modules.
 	dirRoot           string
 	owner, repo       string
 	branch            string
@@ -235,11 +235,12 @@ func newModuleSourceCache(ctx context.Context, comm client.Communicator, conf *i
 	return sc.withCredentials(ctx, comm, request, "getting module source cache credentials")
 }
 
+// projectDir resolves dir against its anchor the way the clone's shell does; an absolute dir must win, not be joined under the anchor.
 func (sc *sourceCache) projectDir() string {
 	if sc.dirRoot != "" {
-		return filepath.Join(sc.dirRoot, sc.dir)
+		return resolveWorkingDirectory(sc.dirRoot, sc.dir)
 	}
-	return filepath.Join(sc.workDir, sc.dir)
+	return resolveWorkingDirectory(sc.workDir, sc.dir)
 }
 
 func (sc *sourceCache) createBucket(ctx context.Context, comm client.Communicator, httpClient *http.Client, ifNotExists bool) (pail.Bucket, error) {
@@ -333,12 +334,12 @@ func (sc *sourceCache) restore(ctx context.Context, comm client.Communicator, lo
 	// The clone path starts by removing the project directory, so the restore
 	// path does too rather than extracting over whatever is there.
 	if err := os.RemoveAll(sc.projectDir()); err != nil {
-		return false, errors.Wrapf(err, "removing project directory '%s'", sc.dir)
+		return false, errors.Wrapf(err, "removing project directory '%s'", sc.projectDir())
 	}
 	// The archive holds no entry for the project directory itself, so recreate
 	// it with the mode the clone path leaves behind.
 	if err := os.MkdirAll(sc.projectDir(), 0755); err != nil {
-		return false, errors.Wrapf(err, "creating project directory '%s'", sc.dir)
+		return false, errors.Wrapf(err, "creating project directory '%s'", sc.projectDir())
 	}
 
 	start = time.Now()

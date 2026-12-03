@@ -671,7 +671,7 @@ func (c *gitFetchProject) runSourceCacheLifecycle(ctx context.Context, comm clie
 		logger.Task().Warningf(ctx, "Falling back to a GitHub clone%s: %s", clause, fallbackReason)
 		// A tree left behind by a failed restore breaks `git clone`, which expects an empty destination.
 		if forModule {
-			if err := c.runCommands(ctx, logger, conf, []string{fmt.Sprintf("rm -rf '%s'", scope.dir)}); err != nil {
+			if err := c.runCommands(ctx, logger, conf, []string{fmt.Sprintf("rm -rf %s", util.ShellQuote(scope.dir))}); err != nil {
 				sc.setSpanOutcome(ctx, sourceCacheFallback, err.Error())
 				return errors.Wrap(err, "removing failed module restore")
 			}
@@ -989,7 +989,7 @@ func (c *gitFetchProject) scriptInDir(dir string, cmds ...string) []string {
 	return append([]string{
 		"set -o xtrace",
 		"set -o errexit",
-		fmt.Sprintf("cd '%s'", dir),
+		fmt.Sprintf("cd %s", util.ShellQuote(dir)),
 	}, cmds...)
 }
 
