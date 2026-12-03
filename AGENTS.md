@@ -242,7 +242,3 @@ For opening PRs, follow the template in `.github/pull_request_template.md`:
     * Example: `DEVPROD-1234: Add user authentication`
 * Include the Jira ticket in the placeholder on the first line of the description.
 
-Evergreen only accepts PRs from MongoDB employees. If the author isn't on the Evergreen team, Evergreen only accepts
-the kinds of PRs listed in the outside contribution policy at https://docs.devprod.prod.corp.mongodb.com/evergreen/Contributing
-(source in `docs/Contributing.md`). Anything else should be a ticket instead of a PR.
-
