@@ -695,6 +695,8 @@ func ResolveMergeQueueStatsWindow(start, end *time.Time) (time.Time, time.Time, 
 // were created in [start, end) and either finished, were merged, or were
 // invalidated by upstream.
 func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.Time) (*MergeQueueStats, error) {
+	ctx = utility.ContextWithAppendedAttributes(ctx, []attribute.KeyValue{attribute.String(evergreen.AggregationNameOtelAttribute, "GetMergeQueueStats")})
+
 	invalidatedByUpstreamKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupInvalidatedByUpstreamKey)
 	removalReasonKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovalReasonKey)
 	invalidatedByUpstream := bson.M{"$eq": []any{"$" + invalidatedByUpstreamKey, true}}
