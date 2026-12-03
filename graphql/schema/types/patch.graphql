@@ -184,6 +184,7 @@ type Patches {
 }
 
 type MergeQueueStats {
+  computedAt: Time!
   failed: Int!
   invalidatedByUpstream: Int!
   succeeded: Int!

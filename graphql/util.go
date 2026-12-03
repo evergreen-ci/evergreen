@@ -36,11 +36,13 @@ import (
 	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
+	"github.com/evergreen-ci/utility/ttlcache"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sync/singleflight"
 )
 
 const defaultTaskQuarantinedTestsSampleLimit = 50
@@ -1861,4 +1863,58 @@ func getTasksByVersionOptions(ctx context.Context, v *model.Version, f TaskFilte
 		opts.BaseVersionID = baseVersion.Id
 	}
 	return opts, nil
+}
+
+const mergeQueueStatsCacheTTL = time.Minute
+
+var (
+	mergeQueueStatsCache = ttlcache.WithOtel(ttlcache.NewInMemory[MergeQueueStats](), "merge-queue-stats")
+	mergeQueueStatsGroup singleflight.Group
+)
+
+// getMergeQueueStats returns the project's merge queue stats and when they
+// were computed. The default window is the same for every viewer, so it's
+// cached briefly to avoid rerunning the aggregation on every page load. Each
+// app server has its own cache, so callers polling across servers should use
+// ComputedAt to ignore results older than ones they already have.
+func getMergeQueueStats(ctx context.Context, projectID string, startTime, endTime *time.Time) (MergeQueueStats, error) {
+	if startTime != nil || endTime != nil {
+		return computeMergeQueueStats(ctx, projectID, startTime, endTime)
+	}
+	if stats, ok := mergeQueueStatsCache.Get(ctx, projectID, 0); ok {
+		return stats, nil
+	}
+	res, err, _ := mergeQueueStatsGroup.Do(projectID, func() (any, error) {
+		// Concurrent callers share this result, so one caller canceling
+		// shouldn't fail the rest.
+		ctx := context.WithoutCancel(ctx)
+		stats, err := computeMergeQueueStats(ctx, projectID, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		mergeQueueStatsCache.Put(ctx, projectID, stats, stats.ComputedAt.Add(mergeQueueStatsCacheTTL))
+		return stats, nil
+	})
+	if err != nil {
+		return MergeQueueStats{}, err
+	}
+	return res.(MergeQueueStats), nil
+}
+
+func computeMergeQueueStats(ctx context.Context, projectID string, startTime, endTime *time.Time) (MergeQueueStats, error) {
+	start, end, err := patch.ResolveMergeQueueStatsWindow(startTime, endTime)
+	if err != nil {
+		return MergeQueueStats{}, err
+	}
+	computedAt := time.Now()
+	stats, err := patch.GetMergeQueueStats(ctx, projectID, start, end)
+	if err != nil {
+		return MergeQueueStats{}, err
+	}
+	return MergeQueueStats{
+		ComputedAt:            computedAt,
+		Succeeded:             stats.Succeeded,
+		Failed:                stats.Failed,
+		InvalidatedByUpstream: stats.InvalidatedByUpstream,
+	}, nil
 }

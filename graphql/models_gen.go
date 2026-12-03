@@ -317,6 +317,13 @@ type Manifest struct {
 	Revision          string            `json:"revision"`
 }
 
+type MergeQueueStats struct {
+	ComputedAt            time.Time `json:"computedAt"`
+	Failed                int       `json:"failed"`
+	InvalidatedByUpstream int       `json:"invalidatedByUpstream"`
+	Succeeded             int       `json:"succeeded"`
+}
+
 // MoveProjectInput is the input to the attachProjectToNewRepo mutation.
 // It contains information used to move a project to a a new owner and repo.
 type MoveProjectInput struct {

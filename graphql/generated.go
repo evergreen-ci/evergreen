@@ -1009,6 +1009,7 @@ type ComplexityRoot struct {
 	}
 
 	MergeQueueStats struct {
+		ComputedAt            func(childComplexity int) int
 		Failed                func(childComplexity int) int
 		InvalidatedByUpstream func(childComplexity int) int
 		Succeeded             func(childComplexity int) int
@@ -2754,7 +2755,7 @@ type QueryResolver interface {
 	Hosts(ctx context.Context, hostID *string, distroID *string, currentTaskID *string, statuses []string, startedBy *string, sortBy *HostSortBy, sortDir *SortDirection, page *int, limit *int) (*HostsResponse, error)
 	TaskQueueDistros(ctx context.Context) ([]*TaskQueueDistro, error)
 	Patch(ctx context.Context, patchID string) (*patch.Patch, error)
-	MergeQueueStats(ctx context.Context, projectIdentifier string, startTime *time.Time, endTime *time.Time) (*model.APIMergeQueueStats, error)
+	MergeQueueStats(ctx context.Context, projectIdentifier string, startTime *time.Time, endTime *time.Time) (*MergeQueueStats, error)
 	GithubProjectConflicts(ctx context.Context, projectID string) (*model1.GithubProjectConflicts, error)
 	Project(ctx context.Context, projectIdentifier string) (*model.APIProjectRef, error)
 	Projects(ctx context.Context) ([]*GroupedProjects, error)
@@ -6475,6 +6476,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.Manifest.Revision(childComplexity), true
 
+	case "MergeQueueStats.computedAt":
+		if e.complexity.MergeQueueStats.ComputedAt == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueStats.ComputedAt(childComplexity), true
 	case "MergeQueueStats.failed":
 		if e.complexity.MergeQueueStats.Failed == nil {
 			break
@@ -37392,7 +37399,36 @@ func (ec *executionContext) fieldContext_Manifest_revision(_ context.Context, fi
 	return fc, nil
 }
 
-func (ec *executionContext) _MergeQueueStats_failed(ctx context.Context, field graphql.CollectedField, obj *model.APIMergeQueueStats) (ret graphql.Marshaler) {
+func (ec *executionContext) _MergeQueueStats_computedAt(ctx context.Context, field graphql.CollectedField, obj *MergeQueueStats) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueStats_computedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.ComputedAt, nil
+		},
+		nil,
+		ec.marshalNTime2timeᚐTime,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueStats_computedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MergeQueueStats_failed(ctx context.Context, field graphql.CollectedField, obj *MergeQueueStats) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -37421,7 +37457,7 @@ func (ec *executionContext) fieldContext_MergeQueueStats_failed(_ context.Contex
 	return fc, nil
 }
 
-func (ec *executionContext) _MergeQueueStats_invalidatedByUpstream(ctx context.Context, field graphql.CollectedField, obj *model.APIMergeQueueStats) (ret graphql.Marshaler) {
+func (ec *executionContext) _MergeQueueStats_invalidatedByUpstream(ctx context.Context, field graphql.CollectedField, obj *MergeQueueStats) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -37450,7 +37486,7 @@ func (ec *executionContext) fieldContext_MergeQueueStats_invalidatedByUpstream(_
 	return fc, nil
 }
 
-func (ec *executionContext) _MergeQueueStats_succeeded(ctx context.Context, field graphql.CollectedField, obj *model.APIMergeQueueStats) (ret graphql.Marshaler) {
+func (ec *executionContext) _MergeQueueStats_succeeded(ctx context.Context, field graphql.CollectedField, obj *MergeQueueStats) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -54640,7 +54676,7 @@ func (ec *executionContext) _Query_mergeQueueStats(ctx context.Context, field gr
 			return ec.resolvers.Query().MergeQueueStats(ctx, fc.Args["projectIdentifier"].(string), fc.Args["startTime"].(*time.Time), fc.Args["endTime"].(*time.Time))
 		},
 		nil,
-		ec.marshalNMergeQueueStats2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMergeQueueStats,
+		ec.marshalNMergeQueueStats2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueStats,
 		true,
 		true,
 	)
@@ -54654,6 +54690,8 @@ func (ec *executionContext) fieldContext_Query_mergeQueueStats(ctx context.Conte
 		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			switch field.Name {
+			case "computedAt":
+				return ec.fieldContext_MergeQueueStats_computedAt(ctx, field)
 			case "failed":
 				return ec.fieldContext_MergeQueueStats_failed(ctx, field)
 			case "invalidatedByUpstream":
@@ -102144,7 +102182,7 @@ func (ec *executionContext) _Manifest(ctx context.Context, sel ast.SelectionSet,
 
 var mergeQueueStatsImplementors = []string{"MergeQueueStats"}
 
-func (ec *executionContext) _MergeQueueStats(ctx context.Context, sel ast.SelectionSet, obj *model.APIMergeQueueStats) graphql.Marshaler {
+func (ec *executionContext) _MergeQueueStats(ctx context.Context, sel ast.SelectionSet, obj *MergeQueueStats) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, mergeQueueStatsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -102153,6 +102191,11 @@ func (ec *executionContext) _MergeQueueStats(ctx context.Context, sel ast.Select
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("MergeQueueStats")
+		case "computedAt":
+			out.Values[i] = ec._MergeQueueStats_computedAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "failed":
 			out.Values[i] = ec._MergeQueueStats_failed(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -119920,11 +119963,11 @@ func (ec *executionContext) marshalNMap2ᚕmapᚄ(ctx context.Context, sel ast.S
 	return ret
 }
 
-func (ec *executionContext) marshalNMergeQueueStats2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMergeQueueStats(ctx context.Context, sel ast.SelectionSet, v model.APIMergeQueueStats) graphql.Marshaler {
+func (ec *executionContext) marshalNMergeQueueStats2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueStats(ctx context.Context, sel ast.SelectionSet, v MergeQueueStats) graphql.Marshaler {
 	return ec._MergeQueueStats(ctx, sel, &v)
 }
 
-func (ec *executionContext) marshalNMergeQueueStats2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMergeQueueStats(ctx context.Context, sel ast.SelectionSet, v *model.APIMergeQueueStats) graphql.Marshaler {
+func (ec *executionContext) marshalNMergeQueueStats2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueStats(ctx context.Context, sel ast.SelectionSet, v *MergeQueueStats) graphql.Marshaler {
 	if v == nil {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")

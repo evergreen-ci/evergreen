@@ -402,9 +402,8 @@ func (r *queryResolver) Patch(ctx context.Context, patchID string) (*patch.Patch
 }
 
 // MergeQueueStats is the resolver for the mergeQueueStats field.
-func (r *queryResolver) MergeQueueStats(ctx context.Context, projectIdentifier string, startTime *time.Time, endTime *time.Time) (*restModel.APIMergeQueueStats, error) {
-	start, end, err := patch.ResolveMergeQueueStatsWindow(startTime, endTime)
-	if err != nil {
+func (r *queryResolver) MergeQueueStats(ctx context.Context, projectIdentifier string, startTime *time.Time, endTime *time.Time) (*MergeQueueStats, error) {
+	if _, _, err := patch.ResolveMergeQueueStatsWindow(startTime, endTime); err != nil {
 		return nil, InputValidationError.Send(ctx, err.Error())
 	}
 	pRef, err := model.FindBranchProjectRef(ctx, projectIdentifier)
@@ -414,12 +413,11 @@ func (r *queryResolver) MergeQueueStats(ctx context.Context, projectIdentifier s
 	if pRef == nil {
 		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("project '%s' not found", projectIdentifier))
 	}
-	stats, err := patch.GetMergeQueueStats(ctx, pRef.Id, start, end)
+	stats, err := getMergeQueueStats(ctx, pRef.Id, startTime, endTime)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting merge queue stats for project '%s': %s", projectIdentifier, err.Error()))
 	}
-	apiStats := restModel.APIMergeQueueStats(*stats)
-	return &apiStats, nil
+	return &stats, nil
 }
 
 // GithubProjectConflicts is the resolver for the githubProjectConflicts field.

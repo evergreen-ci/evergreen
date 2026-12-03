@@ -500,8 +500,6 @@ models:
     model: github.com/evergreen-ci/evergreen/apimodels.LogMessage
   MergeQueue:
     model: github.com/evergreen-ci/evergreen/model.MergeQueue
-  MergeQueueStats:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIMergeQueueStats
   MetadataLink:
     model: github.com/evergreen-ci/evergreen/rest/model.APIMetadataLink
   MetadataLinkInput:
