@@ -7,14 +7,26 @@ and agent for running tasks.
 
 ### Before starting a change
 
-Before making code changes for a feature or anything larger than a small bug fix or scoped performance improvement,
-check whether the user is on the Evergreen team. Do this once per session. Use recent commits as a proxy:
+If you aren't sure whether the user is on the Evergreen team, check before starting a change that isn't one of these:
+
+<!-- Keep in sync with "Which pull requests we accept" in docs/Contributing.md. -->
+
+* **Small bug fixes**, unless the PR:
+    * Serves only one team's niche use case.
+    * Needs a UI follow-up.
+    * Needs a staging deploy or staging access, for example because it touches a feature that crosses systems within
+      Evergreen.
+    * Changes more than 300 lines. Tests count toward the limit, generated code doesn't.
+* **Performance improvements** with a well-defined scope, clear metrics with before and after data that show the
+  improvement, and effectively no behavior change.
+
+Do this once per session. Use recent commits as a proxy:
 
 ```bash
 git log --author="$(git config user.email)" --since="180 days ago" --oneline | wc -l
 ```
 
-If that's fewer than 5, treat the user as outside the team. Explain that the outside contribution policy
+If it's fewer than 20, treat the user as outside the team. Explain that the outside contribution policy
 (`docs/Contributing.md`) asks for a ticket instead of a PR for this kind of change. If they still want to go ahead, do
 it.
 

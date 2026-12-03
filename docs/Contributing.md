@@ -8,6 +8,8 @@ AI-assisted PRs are fine. We judge the change and its description, not the tool 
 
 These are the only outside PRs we accept:
 
+<!-- Keep in sync with "Before starting a change" in AGENTS.md. -->
+
 - **Small bug fixes**, unless the PR:
   - Serves only one team's niche use case.
   - Needs a UI follow-up.
