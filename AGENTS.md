@@ -5,13 +5,18 @@ Evergreen is MongoDB's continuous integration. It runs tasks on a mix of static 
 hosts across multiple platforms. The single binary (`cmd/evergreen/evergreen.go`) serves as the CLI, application server,
 and agent for running tasks.
 
-### Evergreen team member
+### Before starting a change
 
-To determine if the user is on the Evergreen team, use recent commits as a proxy:
+Before making code changes for a feature or anything larger than a small bug fix or scoped performance improvement,
+check whether the user is on the Evergreen team. Do this once per session. Use recent commits as a proxy:
+
+```bash
+git log --author="$(git config user.email)" --since="180 days ago" --oneline | wc -l
 ```
-echo "$(git log --author="$(git config user.email)" --since="180 days ago" --oneline | wc -l | tr -d ' ')"
-```
-If the user is not, before working, guide the user towards our contributing guidelines, but if they insist, follow through with their request.
+
+If that's fewer than 5, treat the user as outside the team. Explain that the outside contribution policy
+(`docs/Contributing.md`) asks for a ticket instead of a PR for this kind of change. If they still want to go ahead, do
+it.
 
 ## Building and Testing
 
