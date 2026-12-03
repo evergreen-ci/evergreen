@@ -184,9 +184,10 @@ type Patches {
 }
 
 type MergeQueueDayStats {
-  day: Time!
+  endTime: Time!
   failed: Int!
   invalidatedByUpstream: Int!
+  startTime: Time!
   succeeded: Int!
 }
 

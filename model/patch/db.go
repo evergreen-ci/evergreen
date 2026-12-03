@@ -716,45 +716,52 @@ func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.T
 }
 
 // MergeQueueDayStats counts a project's merge queue patches by outcome for
-// the day starting at Day.
+// the 24 hours starting at Start.
 type MergeQueueDayStats struct {
-	Day             time.Time `bson:"_id"`
-	MergeQueueStats `bson:",inline"`
+	Start time.Time
+	End   time.Time
+	MergeQueueStats
 }
 
-// GetMergeQueueDailyStats returns the same stats as GetMergeQueueStats, split
-// into calendar days in loc. It returns one entry per day from the day
-// containing start through the day containing end, in order, including days
+// GetMergeQueueDailyStats returns the same stats as GetMergeQueueStats for each
+// of the last days 24 hour periods before end, oldest first, including periods
 // with no patches.
-func GetMergeQueueDailyStats(ctx context.Context, projectID string, start, end time.Time, loc *time.Location) ([]MergeQueueDayStats, error) {
+func GetMergeQueueDailyStats(ctx context.Context, projectID string, end time.Time, days int) ([]MergeQueueDayStats, error) {
 	ctx = utility.ContextWithAppendedAttributes(ctx, []attribute.KeyValue{attribute.String(evergreen.AggregationNameOtelAttribute, "GetMergeQueueDailyStats")})
 
+	const day = 24 * time.Hour
+	start := end.Add(-time.Duration(days) * day)
 	group := mergeQueueStatsCounts()
-	group["_id"] = bson.M{"$dateTrunc": bson.M{
-		"date":     "$" + CreateTimeKey,
-		"unit":     "day",
-		"timezone": loc.String(),
-	}}
+	// Number each patch's 24 hour period by how many days before end it was
+	// created, so the most recent period is 0.
+	group["_id"] = bson.M{"$floor": bson.M{"$divide": []any{
+		bson.M{"$subtract": []any{end, "$" + CreateTimeKey}},
+		day.Milliseconds(),
+	}}}
 	pipeline := []bson.M{
 		{"$match": mergeQueueStatsMatch(projectID, start, end)},
 		{"$group": group},
 	}
 
-	var res []MergeQueueDayStats
+	var res []struct {
+		DaysAgo         int `bson:"_id"`
+		MergeQueueStats `bson:",inline"`
+	}
 	if err := db.Aggregate(ctx, Collection, pipeline, &res); err != nil {
 		return nil, errors.Wrap(err, "aggregating daily merge queue patch stats")
 	}
-	statsByDay := make(map[int64]MergeQueueStats, len(res))
-	for _, day := range res {
-		statsByDay[day.Day.Unix()] = day.MergeQueueStats
-	}
 
-	var days []MergeQueueDayStats
-	startInLoc := start.In(loc)
-	for day := time.Date(startInLoc.Year(), startInLoc.Month(), startInLoc.Day(), 0, 0, 0, 0, loc); day.Before(end); day = day.AddDate(0, 0, 1) {
-		days = append(days, MergeQueueDayStats{Day: day, MergeQueueStats: statsByDay[day.Unix()]})
+	dailyStats := make([]MergeQueueDayStats, days)
+	for i := range dailyStats {
+		dailyStats[i].Start = start.Add(time.Duration(i) * day)
+		dailyStats[i].End = dailyStats[i].Start.Add(day)
 	}
-	return days, nil
+	for _, r := range res {
+		if i := days - 1 - r.DaysAgo; i >= 0 && i < days {
+			dailyStats[i].MergeQueueStats = r.MergeQueueStats
+		}
+	}
+	return dailyStats, nil
 }
 
 func mergeQueueStatsMatch(projectID string, start, end time.Time) bson.M {

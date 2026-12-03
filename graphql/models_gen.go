@@ -318,9 +318,10 @@ type Manifest struct {
 }
 
 type MergeQueueDayStats struct {
-	Day                   time.Time `json:"day"`
+	EndTime               time.Time `json:"endTime"`
 	Failed                int       `json:"failed"`
 	InvalidatedByUpstream int       `json:"invalidatedByUpstream"`
+	StartTime             time.Time `json:"startTime"`
 	Succeeded             int       `json:"succeeded"`
 }
 

@@ -1174,11 +1174,8 @@ func TestGetMergeQueueDailyStats(t *testing.T) {
 	require.NoError(t, db.ClearCollections(Collection))
 	t.Cleanup(func() { require.NoError(t, db.ClearCollections(Collection)) })
 
-	loc, err := time.LoadLocation("America/New_York")
-	require.NoError(t, err)
-	at := func(day, hour, minute int) time.Time {
-		return time.Date(2026, 12, day, hour, minute, 0, 0, loc)
-	}
+	end := time.Now().Round(time.Millisecond)
+	const day = 24 * time.Hour
 	newMergeQueuePatch := func(status string, createTime time.Time, invalidated bool) Patch {
 		p := Patch{
 			Id:         bson.NewObjectId(),
@@ -1191,27 +1188,28 @@ func TestGetMergeQueueDailyStats(t *testing.T) {
 		return p
 	}
 	for _, p := range []Patch{
-		// 23:30 in New York is already the next day in UTC.
-		newMergeQueuePatch(evergreen.VersionSucceeded, at(1, 23, 30), false),
-		newMergeQueuePatch(evergreen.VersionFailed, at(2, 0, 30), false),
-		newMergeQueuePatch(evergreen.VersionFailed, at(3, 10, 0), true),
-		newMergeQueuePatch(evergreen.VersionFailed, at(3, 13, 0), false),
+		newMergeQueuePatch(evergreen.VersionSucceeded, end.Add(-time.Hour), false),
+		newMergeQueuePatch(evergreen.VersionSucceeded, end.Add(-day+time.Millisecond), false),
+		newMergeQueuePatch(evergreen.VersionFailed, end.Add(-day), false),
+		newMergeQueuePatch(evergreen.VersionFailed, end.Add(-3*day+time.Hour), true),
+		newMergeQueuePatch(evergreen.VersionFailed, end.Add(-3*day-time.Hour), false),
+		newMergeQueuePatch(evergreen.VersionSucceeded, end, false),
 	} {
 		require.NoError(t, db.Insert(t.Context(), Collection, p))
 	}
 
-	days, err := GetMergeQueueDailyStats(t.Context(), "my-project", at(1, 0, 0).AddDate(0, 0, -1), at(3, 12, 0), loc)
+	dailyStats, err := GetMergeQueueDailyStats(t.Context(), "my-project", end, 3)
 	require.NoError(t, err)
-	require.Len(t, days, 4)
+	require.Len(t, dailyStats, 3)
 
 	expected := []MergeQueueStats{
-		{},
-		{Succeeded: 1},
-		{Failed: 1},
 		{InvalidatedByUpstream: 1},
+		{Failed: 1},
+		{Succeeded: 2},
 	}
-	for i, day := range days {
-		assert.True(t, at(1, 0, 0).AddDate(0, 0, i-1).Equal(day.Day), "day %d should start at local midnight", i)
-		assert.Equal(t, expected[i], day.MergeQueueStats, "day %d", i)
+	for i, dayStats := range dailyStats {
+		assert.True(t, end.Add(time.Duration(i-3)*day).Equal(dayStats.Start), "period %d start", i)
+		assert.True(t, end.Add(time.Duration(i-2)*day).Equal(dayStats.End), "period %d end", i)
+		assert.Equal(t, expected[i], dayStats.MergeQueueStats, "period %d", i)
 	}
 }

@@ -1009,9 +1009,10 @@ type ComplexityRoot struct {
 	}
 
 	MergeQueueDayStats struct {
-		Day                   func(childComplexity int) int
+		EndTime               func(childComplexity int) int
 		Failed                func(childComplexity int) int
 		InvalidatedByUpstream func(childComplexity int) int
+		StartTime             func(childComplexity int) int
 		Succeeded             func(childComplexity int) int
 	}
 
@@ -1346,7 +1347,7 @@ type ComplexityRoot struct {
 		Identifier                         func(childComplexity int) int
 		IsFavorite                         func(childComplexity int) int
 		ManualPRTestingEnabled             func(childComplexity int) int
-		MergeQueueDailyStats               func(childComplexity int, days int, timeZone string) int
+		MergeQueueDailyStats               func(childComplexity int, days int) int
 		MergeQueueStats                    func(childComplexity int, startTime *time.Time, endTime *time.Time) int
 		NotifyOnBuildFailure               func(childComplexity int) int
 		OldestAllowedMergeBase             func(childComplexity int) int
@@ -2725,7 +2726,7 @@ type ProjectResolver interface {
 
 	IsFavorite(ctx context.Context, obj *model.APIProjectRef) (bool, error)
 
-	MergeQueueDailyStats(ctx context.Context, obj *model.APIProjectRef, days int, timeZone string) ([]*MergeQueueDayStats, error)
+	MergeQueueDailyStats(ctx context.Context, obj *model.APIProjectRef, days int) ([]*MergeQueueDayStats, error)
 	MergeQueueStats(ctx context.Context, obj *model.APIProjectRef, startTime *time.Time, endTime *time.Time) (*MergeQueueStats, error)
 
 	ParsleyFilters(ctx context.Context, obj *model.APIProjectRef) ([]*parsley.Filter, error)
@@ -6486,12 +6487,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.Manifest.Revision(childComplexity), true
 
-	case "MergeQueueDayStats.day":
-		if e.complexity.MergeQueueDayStats.Day == nil {
+	case "MergeQueueDayStats.endTime":
+		if e.complexity.MergeQueueDayStats.EndTime == nil {
 			break
 		}
 
-		return e.complexity.MergeQueueDayStats.Day(childComplexity), true
+		return e.complexity.MergeQueueDayStats.EndTime(childComplexity), true
 	case "MergeQueueDayStats.failed":
 		if e.complexity.MergeQueueDayStats.Failed == nil {
 			break
@@ -6504,6 +6505,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.MergeQueueDayStats.InvalidatedByUpstream(childComplexity), true
+	case "MergeQueueDayStats.startTime":
+		if e.complexity.MergeQueueDayStats.StartTime == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueDayStats.StartTime(childComplexity), true
 	case "MergeQueueDayStats.succeeded":
 		if e.complexity.MergeQueueDayStats.Succeeded == nil {
 			break
@@ -8354,7 +8361,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Project.MergeQueueDailyStats(childComplexity, args["days"].(int), args["timeZone"].(string)), true
+		return e.complexity.Project.MergeQueueDailyStats(childComplexity, args["days"].(int)), true
 	case "Project.mergeQueueStats":
 		if e.complexity.Project.MergeQueueStats == nil {
 			break
@@ -16628,11 +16635,6 @@ func (ec *executionContext) field_Project_mergeQueueDailyStats_args(ctx context.
 		return nil, err
 	}
 	args["days"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "timeZone", ec.unmarshalNString2string)
-	if err != nil {
-		return nil, err
-	}
-	args["timeZone"] = arg1
 	return args, nil
 }
 
@@ -37409,14 +37411,14 @@ func (ec *executionContext) fieldContext_Manifest_revision(_ context.Context, fi
 	return fc, nil
 }
 
-func (ec *executionContext) _MergeQueueDayStats_day(ctx context.Context, field graphql.CollectedField, obj *MergeQueueDayStats) (ret graphql.Marshaler) {
+func (ec *executionContext) _MergeQueueDayStats_endTime(ctx context.Context, field graphql.CollectedField, obj *MergeQueueDayStats) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
-		ec.fieldContext_MergeQueueDayStats_day,
+		ec.fieldContext_MergeQueueDayStats_endTime,
 		func(ctx context.Context) (any, error) {
-			return obj.Day, nil
+			return obj.EndTime, nil
 		},
 		nil,
 		ec.marshalNTime2timeᚐTime,
@@ -37425,7 +37427,7 @@ func (ec *executionContext) _MergeQueueDayStats_day(ctx context.Context, field g
 	)
 }
 
-func (ec *executionContext) fieldContext_MergeQueueDayStats_day(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_MergeQueueDayStats_endTime(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "MergeQueueDayStats",
 		Field:      field,
@@ -37491,6 +37493,35 @@ func (ec *executionContext) fieldContext_MergeQueueDayStats_invalidatedByUpstrea
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MergeQueueDayStats_startTime(ctx context.Context, field graphql.CollectedField, obj *MergeQueueDayStats) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueDayStats_startTime,
+		func(ctx context.Context) (any, error) {
+			return obj.StartTime, nil
+		},
+		nil,
+		ec.marshalNTime2timeᚐTime,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueDayStats_startTime(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueDayStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
 		},
 	}
 	return fc, nil
@@ -49536,7 +49567,7 @@ func (ec *executionContext) _Project_mergeQueueDailyStats(ctx context.Context, f
 		ec.fieldContext_Project_mergeQueueDailyStats,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Project().MergeQueueDailyStats(ctx, obj, fc.Args["days"].(int), fc.Args["timeZone"].(string))
+			return ec.resolvers.Project().MergeQueueDailyStats(ctx, obj, fc.Args["days"].(int))
 		},
 		nil,
 		ec.marshalNMergeQueueDayStats2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMergeQueueDayStatsᚄ,
@@ -49553,12 +49584,14 @@ func (ec *executionContext) fieldContext_Project_mergeQueueDailyStats(ctx contex
 		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			switch field.Name {
-			case "day":
-				return ec.fieldContext_MergeQueueDayStats_day(ctx, field)
+			case "endTime":
+				return ec.fieldContext_MergeQueueDayStats_endTime(ctx, field)
 			case "failed":
 				return ec.fieldContext_MergeQueueDayStats_failed(ctx, field)
 			case "invalidatedByUpstream":
 				return ec.fieldContext_MergeQueueDayStats_invalidatedByUpstream(ctx, field)
+			case "startTime":
+				return ec.fieldContext_MergeQueueDayStats_startTime(ctx, field)
 			case "succeeded":
 				return ec.fieldContext_MergeQueueDayStats_succeeded(ctx, field)
 			}
@@ -102420,8 +102453,8 @@ func (ec *executionContext) _MergeQueueDayStats(ctx context.Context, sel ast.Sel
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("MergeQueueDayStats")
-		case "day":
-			out.Values[i] = ec._MergeQueueDayStats_day(ctx, field, obj)
+		case "endTime":
+			out.Values[i] = ec._MergeQueueDayStats_endTime(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -102432,6 +102465,11 @@ func (ec *executionContext) _MergeQueueDayStats(ctx context.Context, sel ast.Sel
 			}
 		case "invalidatedByUpstream":
 			out.Values[i] = ec._MergeQueueDayStats_invalidatedByUpstream(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "startTime":
+			out.Values[i] = ec._MergeQueueDayStats_startTime(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}

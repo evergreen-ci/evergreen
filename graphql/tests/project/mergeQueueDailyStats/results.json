@@ -80,24 +80,6 @@
           }
         ]
       }
-    },
-    {
-      "query_file": "invalid_time_zone.graphql",
-      "result": {
-        "data": null,
-        "errors": [
-          {
-            "message": "invalid time zone 'Not/AZone'",
-            "path": [
-              "project",
-              "mergeQueueDailyStats"
-            ],
-            "extensions": {
-              "code": "INPUT_VALIDATION_ERROR"
-            }
-          }
-        ]
-      }
     }
   ]
 }

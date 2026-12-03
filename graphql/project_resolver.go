@@ -97,26 +97,21 @@ func (r *projectResolver) IsFavorite(ctx context.Context, obj *restModel.APIProj
 }
 
 // MergeQueueDailyStats is the resolver for the mergeQueueDailyStats field.
-func (r *projectResolver) MergeQueueDailyStats(ctx context.Context, obj *restModel.APIProjectRef, days int, timeZone string) ([]*MergeQueueDayStats, error) {
+func (r *projectResolver) MergeQueueDailyStats(ctx context.Context, obj *restModel.APIProjectRef, days int) ([]*MergeQueueDayStats, error) {
 	maxDays := int(patch.MaxMergeQueueStatsWindow / (24 * time.Hour))
 	if days < 1 || days > maxDays {
 		return nil, InputValidationError.Send(ctx, fmt.Sprintf("days must be between 1 and %d", maxDays))
 	}
-	loc, err := time.LoadLocation(timeZone)
-	if err != nil || timeZone == "" || timeZone == "Local" {
-		return nil, InputValidationError.Send(ctx, fmt.Sprintf("invalid time zone '%s'", timeZone))
-	}
 	projectID := utility.FromStringPtr(obj.Id)
-	now := time.Now().In(loc)
-	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1-days)
-	dailyStats, err := patch.GetMergeQueueDailyStats(ctx, projectID, start, now, loc)
+	dailyStats, err := patch.GetMergeQueueDailyStats(ctx, projectID, time.Now(), days)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting daily merge queue stats for project '%s': %s", projectID, err.Error()))
 	}
 	res := make([]*MergeQueueDayStats, 0, len(dailyStats))
 	for _, day := range dailyStats {
 		res = append(res, &MergeQueueDayStats{
-			Day:                   day.Day,
+			StartTime:             day.Start,
+			EndTime:               day.End,
 			Succeeded:             day.Succeeded,
 			Failed:                day.Failed,
 			InvalidatedByUpstream: day.InvalidatedByUpstream,
