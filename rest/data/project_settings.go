@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -327,21 +326,8 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 		if err = model.ValidateBbProject(ctx, projectId, mergedSection.BuildBaronSettings, &mergedSection.TaskAnnotationSettings.FileTicketWebhook); err != nil {
 			return nil, errors.Wrap(err, "validating build baron config")
 		}
-		for _, link := range mergedSection.ExternalLinks {
-			if link.DisplayName != "" && link.URLTemplate != "" {
-				// check length of link display name
-				if len(link.DisplayName) > 40 {
-					catcher.Add(errors.New(fmt.Sprintf("link display name, %s, must be 40 characters or less", link.DisplayName)))
-				}
-				// validate url template
-				formattedURL := strings.Replace(link.URLTemplate, "{version_id}", "version_id", -1)
-				if _, err := url.ParseRequestURI(formattedURL); err != nil {
-					catcher.Add(err)
-				}
-			}
-		}
-		if catcher.HasErrors() {
-			return nil, errors.Wrapf(catcher.Resolve(), "validating external links")
+		if err = mergedSection.ValidateExternalLinks(); err != nil {
+			return nil, err
 		}
 
 		// If we are trying to enable the performance plugin but the project's id and identifier are
