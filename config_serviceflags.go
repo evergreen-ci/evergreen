@@ -47,6 +47,9 @@ type ServiceFlags struct {
 	// GitHubStatusResyncEnabled lets Evergreen resend GitHub statuses that
 	// failed to send.
 	GitHubStatusResyncEnabled bool `bson:"github_status_resync_enabled" json:"github_status_resync_enabled"`
+	// GitHubRequiredStatusesOnlyEnabled makes new PR patches only send
+	// variant statuses that the repo's base branch requires.
+	GitHubRequiredStatusesOnlyEnabled bool `bson:"github_required_statuses_only_enabled" json:"github_required_statuses_only_enabled"`
 	// TaskQueueAutoUnscheduleDisabled stops the scheduler from unscheduling the patch tasks in a
 	// distro queue that has reached set threshold.
 	TaskQueueAutoUnscheduleDisabled bool `bson:"task_queue_auto_unschedule_disabled" json:"task_queue_auto_unschedule_disabled"`
@@ -76,7 +79,6 @@ type ServiceFlags struct {
 	GraphQLComplexityLimiterDisabled     bool `bson:"graphql_complexity_limiter_disabled" json:"graphql_complexity_limiter_disabled"`
 	GraphQLComplexityRateLimiterDisabled bool `bson:"graphql_complexity_rate_limiter_disabled" json:"graphql_complexity_rate_limiter_disabled"`
 
-	VirtualTasksDisabled       bool `bson:"virtual_tasks_disabled" json:"virtual_tasks_disabled"`
 	GitHubTokenReadOnlyEnabled bool `bson:"github_token_read_only_enabled" json:"github_token_read_only_enabled"`
 }
 
@@ -129,6 +131,7 @@ func (c *ServiceFlags) Set(ctx context.Context) error {
 			retryFailedLogMoveEnabledKey:            c.RetryFailedLogMoveEnabled,
 			projectTranslationCacheEnabledKey:       c.ProjectTranslationCacheEnabled,
 			githubStatusResyncEnabledKey:            c.GitHubStatusResyncEnabled,
+			githubRequiredStatusesOnlyEnabledKey:    c.GitHubRequiredStatusesOnlyEnabled,
 			secondaryReadsDisabledKey:               c.SecondaryReadsDisabled,
 			apiRateLimiterDisabledKey:               c.APIRateLimiterDisabled,
 			graphqlComplexityLimiterDisabledKey:     c.GraphQLComplexityLimiterDisabled,
@@ -137,7 +140,6 @@ func (c *ServiceFlags) Set(ctx context.Context) error {
 			sourceCacheAllProjectsEnabledKey:        c.SourceCacheAllProjectsEnabled,
 			liveArtifactCredentialsDisabledKey:      c.LiveArtifactCredentialsDisabled,
 			taskQueueAutoUnscheduleDisabledKey:      c.TaskQueueAutoUnscheduleDisabled,
-			virtualTasksDisabledKey:                 c.VirtualTasksDisabled,
 			githubTokenReadOnlyEnabledKey:           c.GitHubTokenReadOnlyEnabled,
 		}}), "updating config section '%s'", c.SectionId(),
 	)

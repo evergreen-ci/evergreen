@@ -128,13 +128,6 @@ Admins can optionally enable Stepback Push Triggers so that stepback on mainline
 steps back through both kinds of versions, which lets it find failures caused by a module commit. When it's on,
 versions created by task and build level triggers are still skipped.
 
-#### Virtual Tasks
-
-Project admins can enable virtual tasks to allow tasks in the project to be defined as
-[virtual tasks](Virtual-Tasks). A virtual task can have its results pushed by
-another task in the version instead of running on a host. If virtual tasks are
-disabled, any tasks defined as virtual are not created.
-
 #### Repotracker Settings
 
 By default, Evergreen creates mainline commits (also known as waterfall versions or

@@ -69,11 +69,16 @@ The parent span carries these attributes:
 | `evergreen.version.id`                                | The version ID                                             |
 | `evergreen.version.requester`                         | The version requester                                      |
 | `evergreen.build.id`                                  | The generator task build ID                                |
+| `evergreen.build.name`                                | The generator task build variant name                      |
 | `evergreen.task.id`                                   | The generator task ID                                      |
+| `evergreen.task.name`                                 | The generator task name                                    |
+| `evergreen.task.execution`                            | The generator task execution                               |
 | `evergreen.generate_tasks.tag_validation_prefix`      | The required tag prefix configured for the project         |
 | `evergreen.generate_tasks.tag_validation_num_failing` | The total number of generated tasks failing tag validation |
 
-Each child span carries these attributes:
+Each child span carries all of the parent span's attributes except for
+`evergreen.generate_tasks.tag_validation_prefix` and `evergreen.generate_tasks.tag_validation_num_failing`. The child
+span includes these attributes:
 
 | Attribute                                               | Description                                                                       |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -95,6 +100,14 @@ validation, run:
 WHERE name = generate_tasks_tag_validation_failure
 WHERE evergreen.project.identifier = <project identifier>
 WHERE evergreen.version.id = <version ID>
+```
+
+To chart tag validation failures per generator task across projects, run:
+
+```text
+VISUALIZE SUM(evergreen.generate_tasks.tag_validation_num_failing)
+WHERE name = generate_tasks_tag_validation_failures
+GROUP BY evergreen.project.identifier, evergreen.build.name, evergreen.task.name
 ```
 
 If there are many failing task names, consumers are recommended to collect lists

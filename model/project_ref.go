@@ -146,10 +146,6 @@ type ProjectRef struct {
 	// Test selection settings
 	TestSelection TestSelectionSettings `bson:"test_selection,omitempty" json:"test_selection,omitzero" yaml:"test_selection,omitempty"`
 
-	// VirtualTasksEnabled controls whether virtual task registration is enabled
-	// for the project.
-	VirtualTasksEnabled *bool `bson:"virtual_tasks_enabled,omitempty" json:"virtual_tasks_enabled,omitempty" yaml:"virtual_tasks_enabled,omitempty"`
-
 	// TaskOwnership contains default team ownership settings for tasks. This is related to Foliage Web Services (FWS).
 	TaskOwnership TaskOwnershipSettings `bson:"task_ownership,omitempty" json:"task_ownership,omitzero" yaml:"task_ownership,omitempty"`
 
@@ -429,6 +425,26 @@ type ExternalLink struct {
 	URLTemplate string   `bson:"url_template,omitempty" json:"url_template,omitempty" yaml:"url_template,omitempty"`
 }
 
+// FormatURL returns the link's URL with the version ID and revision placeholders substituted.
+func (l ExternalLink) FormatURL(versionID, revision string) string {
+	formatted := strings.ReplaceAll(l.URLTemplate, "{version_id}", versionID)
+	return strings.ReplaceAll(formatted, "{revision}", revision)
+}
+
+// ValidateExternalLinks returns an error if any of the project's external links has an overlong display name
+// or a URL template that isn't a valid http(s) URL.
+func (p *ProjectRef) ValidateExternalLinks() error {
+	catcher := grip.NewBasicCatcher()
+	for _, link := range p.ExternalLinks {
+		if link.DisplayName == "" || link.URLTemplate == "" {
+			continue
+		}
+		catcher.ErrorfWhen(len(link.DisplayName) > 40, "link display name, %s, must be 40 characters or less", link.DisplayName)
+		catcher.Wrapf(util.CheckURL(link.FormatURL("version", "revision")), "validating URL for external link '%s'", link.DisplayName)
+	}
+	return errors.Wrap(catcher.Resolve(), "validating external links")
+}
+
 type CommitQueueParams struct {
 	Enabled     *bool  `bson:"enabled" json:"enabled" yaml:"enabled"`
 	MergeMethod string `bson:"merge_method" json:"merge_method" yaml:"merge_method"`
@@ -582,7 +598,6 @@ var (
 	projectRefLastAutoRestartedTaskAtKey            = bsonutil.MustHaveTag(ProjectRef{}, "LastAutoRestartedTaskAt")
 	projectRefNumAutoRestartedTasksKey              = bsonutil.MustHaveTag(ProjectRef{}, "NumAutoRestartedTasks")
 	projectRefTestSelectionKey                      = bsonutil.MustHaveTag(ProjectRef{}, "TestSelection")
-	projectRefVirtualTasksEnabledKey                = bsonutil.MustHaveTag(ProjectRef{}, "VirtualTasksEnabled")
 	projectRefTaskOwnershipKey                      = bsonutil.MustHaveTag(ProjectRef{}, "TaskOwnership")
 
 	commitQueueEnabledKey       = bsonutil.MustHaveTag(CommitQueueParams{}, "Enabled")
@@ -695,10 +710,6 @@ func (c *WorkstationConfig) ShouldGitClone() bool {
 
 func (p *ProjectRef) AliasesNeeded() bool {
 	return p.IsGithubChecksEnabled() || p.IsGitTagVersionsEnabled() || p.IsGithubChecksEnabled() || p.IsPRTestingEnabled()
-}
-
-func (p *ProjectRef) IsVirtualTasksEnabled() bool {
-	return utility.FromBoolPtr(p.VirtualTasksEnabled)
 }
 
 func (p *ProjectRef) IsTestSelectionAllowed() bool {
@@ -2559,7 +2570,6 @@ func SaveProjectPageForSection(ctx context.Context, projectId string, p *Project
 			ProjectRefDisabledStatsCacheKey:      p.DisabledStatsCache,
 			projectRefDebugSpawnHostsDisabledKey: p.DebugSpawnHostsDisabled,
 			projectRefRunEveryMainlineCommitKey:  p.RunEveryMainlineCommit,
-			projectRefVirtualTasksEnabledKey:     p.VirtualTasksEnabled,
 		}
 		// Allow a user to modify owner and repo only if they are editing an unattached project
 		if !isRepo && !p.UseRepoSettings() && !defaultToRepo {

@@ -3,8 +3,9 @@ package units
 import (
 	"cmp"
 	"context"
-	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -56,7 +57,6 @@ type PatchIntentUnitsSuite struct {
 	user            string
 	hash            string
 	baseHash        string
-	diffURL         string
 	desc            string
 	project         string
 	variants        []string
@@ -223,7 +223,6 @@ func (s *PatchIntentUnitsSuite) SetupTest() {
 	s.user = evergreen.GithubPatchUser
 	s.hash = "8b9b7ee42ef46d40e391910e3afd00e187a9dae8"
 	s.baseHash = "7c38f3f63c05675329518c148d3a176e1da6ec2d"
-	s.diffURL = "https://github.com/evergreen-ci/evergreen/pull/5290.diff"
 	s.githubPatchData = thirdparty.GithubPatch{
 		PRNumber:   448,
 		BaseOwner:  "evergreen-ci",
@@ -430,18 +429,22 @@ func TestBuildGithubMergeDocOnRetryWithOwnPatchAlreadyInsertedDoesNotSkip(t *tes
 	assert.Equal(t, mergeGroupTestProjectID, patchDoc.Project)
 }
 
+// fetchDiffContent returns the vendored fixture diff, so the suite does not
+// depend on GitHub's diff endpoint, whose 503s broke CI.
+func (s *PatchIntentUnitsSuite) fetchDiffContent() string {
+	body, err := os.ReadFile(filepath.Join("testdata", "cli-patch.diff"))
+	s.Require().NoError(err)
+	return string(body)
+}
+
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Finalize:     true,
 		Alias:        "doesntexist",
@@ -461,11 +464,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
 }
 
 func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	// Resolving a branch or tag base needs GitHub App credentials, so use a
 	// full SHA as the base to keep the test hermetic.
@@ -473,7 +472,7 @@ func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 	})
 	s.NoError(err)
@@ -491,17 +490,13 @@ func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
 }
 
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Finalize:     true,
 		Alias:        "typo",
@@ -521,11 +516,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
 }
 
 func (s *PatchIntentUnitsSuite) TestCantFinishCommitQueuePatchWithNoTasksAndVariants() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	s.NoError(db.ClearCollections(model.ProjectAliasCollection))
 
@@ -538,7 +529,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinishCommitQueuePatchWithNoTasksAndVari
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Alias:        evergreen.CommitQueueAlias,
 	})
@@ -3219,6 +3210,65 @@ func TestCreateGitHubMergeSubscriptionTargetsMergeGroupForChildPatches(t *testin
 		assert.Equal(t, event.TriggerOutcome, sub.Trigger)
 	}
 	assert.ElementsMatch(t, childIDs, foundChildIDs)
+}
+
+func TestCreateGitHubSubscriptionsOnlyNotifiesForRequiredVariants(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		requiredContexts []string
+		notifiedVariants []string
+		ignoredVariants  []string
+	}{
+		"NoRequiredContextsShouldNotifyForEveryVariant": {
+			notifiedVariants: []string{"ubuntu", "windows"},
+		},
+		"RequiredVariantsShouldOnlyNotifyForThoseVariants": {
+			requiredContexts: []string{"evergreen", "evergreen/ubuntu", "evergreen/rhel.8"},
+			notifiedVariants: []string{"ubuntu", "rhel.8"},
+			ignoredVariants:  []string{"windows", "rhel88", "ubuntu-arm"},
+		},
+		"OnlyDefaultContextShouldNotNotifyForAnyVariant": {
+			requiredContexts: []string{"evergreen"},
+			ignoredVariants:  []string{"ubuntu", "windows"},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx := t.Context()
+			require.NoError(t, db.ClearCollections(event.SubscriptionsCollection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(event.SubscriptionsCollection))
+			})
+
+			patchID := mgobson.NewObjectId()
+			p := &patch.Patch{
+				Id: patchID,
+				GithubPatchData: thirdparty.GithubPatch{
+					BaseOwner:              "owner",
+					BaseRepo:               "repo",
+					PRNumber:               1,
+					HeadHash:               "head-hash",
+					RequiredStatusContexts: tCase.requiredContexts,
+				},
+			}
+			j := &patchIntentProcessor{PatchID: patchID}
+			require.NoError(t, j.createGitHubSubscriptions(ctx, p))
+
+			buildSubsForVariant := func(variant string) []event.Subscription {
+				subs, err := event.FindSubscriptionsByAttributes(ctx, event.ResourceTypeBuild, event.Attributes{
+					Object:       []string{event.ObjectBuild},
+					InVersion:    []string{patchID.Hex()},
+					BuildVariant: []string{variant},
+				})
+				require.NoError(t, err)
+				return subs
+			}
+			for _, variant := range tCase.notifiedVariants {
+				assert.Len(t, buildSubsForVariant(variant), 1, variant)
+			}
+			for _, variant := range tCase.ignoredVariants {
+				assert.Empty(t, buildSubsForVariant(variant), variant)
+			}
+		})
+	}
 }
 
 func TestIsUserAuthorized(t *testing.T) {
