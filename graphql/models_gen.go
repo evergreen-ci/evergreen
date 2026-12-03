@@ -351,8 +351,9 @@ type PatchTime struct {
 // Patches is the return value of the patches field for the User and Project types.
 // It contains an array Patches for either an individual user or a project.
 type Patches struct {
-	FilteredPatchCount int            `json:"filteredPatchCount"`
-	Patches            []*patch.Patch `json:"patches"`
+	FilteredPatchCount int                               `json:"filteredPatchCount"`
+	Patches            []*patch.Patch                    `json:"patches"`
+	options            patch.ProjectOrUserPatchesOptions `json:"-"`
 }
 
 // PatchesInput is the input value to the patches field for the User and Project types.

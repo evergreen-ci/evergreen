@@ -165,6 +165,10 @@ type ProjectOrUserPatchesOptions struct {
 	Project        *string
 	Requesters     []string
 	Statuses       []string
+
+	// ViewableProjects limits user patches to these projects. Nil disables the filter,
+	// and an empty slice excludes all patches.
+	ViewableProjects []string
 }
 
 // Based off of the implementation for Patch.GetRequester.
@@ -222,6 +226,8 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 	}
 	if opts.Project != nil {
 		match[ProjectKey] = utility.FromStringPtr(opts.Project)
+	} else if opts.ViewableProjects != nil {
+		match[ProjectKey] = bson.M{"$in": opts.ViewableProjects}
 	}
 
 	// Validate requesters and check if we're only filtering for merge queue patches.

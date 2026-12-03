@@ -331,6 +331,17 @@ func TestProjectOrUserPatchesResults(t *testing.T) {
 		assert.Len(t, patches, 10)
 	})
 
+	t.Run("EmptyViewableProjectsReturnsNoPatches", func(t *testing.T) {
+		opts := ProjectOrUserPatchesOptions{ViewableProjects: []string{}}
+		patches, err := ProjectOrUserPatchesPage(t.Context(), opts)
+		require.NoError(t, err)
+		assert.Empty(t, patches)
+
+		count, err := ProjectOrUserPatchesCount(t.Context(), opts)
+		require.NoError(t, err)
+		assert.Zero(t, count)
+	})
+
 	t.Run("Pagination", func(t *testing.T) {
 		opts := ProjectOrUserPatchesOptions{
 			Project: utility.ToStringPtr("evergreen"),

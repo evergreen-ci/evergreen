@@ -1423,13 +1423,7 @@ func setSingleTaskPriority(ctx context.Context, url string, taskID string, prior
 	return apiTask, err
 }
 
-// buildOptionsFromParentArgs builds patch query options from the parent resolver's args
-func buildOptionsFromParentArgs(ctx context.Context, fc *graphql.FieldContext) (patch.ProjectOrUserPatchesOptions, error) {
-	patchesInput, ok := fc.Parent.Args["patchesInput"].(PatchesInput)
-	if !ok {
-		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "failed to get patchesInput from parent args")
-	}
-
+func patchQueryOptions(patchesInput PatchesInput) patch.ProjectOrUserPatchesOptions {
 	opts := patch.ProjectOrUserPatchesOptions{
 		PatchName:     patchesInput.PatchName,
 		Statuses:      patchesInput.Statuses,
@@ -1440,23 +1434,11 @@ func buildOptionsFromParentArgs(ctx context.Context, fc *graphql.FieldContext) (
 		CountLimit:    utility.FromIntPtr(patchesInput.CountLimit),
 	}
 
-	// Handle merge queue filter
 	if utility.FromBoolPtr(patchesInput.OnlyMergeQueue) {
 		opts.Requesters = []string{evergreen.GithubMergeRequester}
 	}
 
-	// Get the parent object to determine if this is a project or user query.
-	// The parent.Parent should be a Project or User resolver.
-	if fc.Parent.Parent != nil {
-		switch grandparent := fc.Parent.Parent.Result.(type) {
-		case *restModel.APIProjectRef:
-			opts.Project = grandparent.Id
-		case *user.DBUser:
-			opts.Author = utility.ToStringPtr(grandparent.Id)
-		}
-	}
-
-	return opts, nil
+	return opts
 }
 
 // apiParsleyFiltersToService converts a list of APIParsleyFilters into the
