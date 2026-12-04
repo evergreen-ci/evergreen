@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/anser/bsonutil"
+	adb "github.com/mongodb/anser/db"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
@@ -219,6 +221,9 @@ type PatchTriggerDefinition struct {
 	ParentAsModule string `bson:"parent_as_module,omitempty" json:"parent_as_module,omitempty"`
 	// The revision to base the downstream patch off of
 	DownstreamRevision string `bson:"downstream_revision,omitempty" json:"downstream_revision,omitempty"`
+	// RequiredLabels limits a GitHub PR trigger alias to PRs that have at
+	// least one of these labels.
+	RequiredLabels []string `bson:"required_labels,omitempty" json:"required_labels,omitempty"`
 }
 
 type TaskSpecifier struct {
@@ -645,6 +650,43 @@ func (p *Patch) SetTriggerAliases(ctx context.Context) error {
 			"$addToSet": bson.M{triggersKey: bson.M{"$each": p.Triggers.Aliases}},
 		},
 	)
+}
+
+// AddTriggerAliasIfMissing atomically adds the trigger alias to the patch and
+// returns false if the patch already has it.
+func (p *Patch) AddTriggerAliasIfMissing(ctx context.Context, alias string) (bool, error) {
+	triggersKey := bsonutil.GetDottedKeyName(TriggersKey, TriggerInfoAliasesKey)
+	err := UpdateOne(
+		ctx,
+		bson.M{
+			IdKey:       p.Id,
+			triggersKey: bson.M{"$ne": alias},
+		},
+		bson.M{"$push": bson.M{triggersKey: alias}},
+	)
+	if adb.ResultsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	p.Triggers.Aliases = append(p.Triggers.Aliases, alias)
+	return true, nil
+}
+
+// RemoveTriggerAliasesAndChildPatches removes the given trigger aliases and
+// child patch IDs from the patch.
+func (p *Patch) RemoveTriggerAliasesAndChildPatches(ctx context.Context, aliases, childPatchIDs []string) error {
+	pull := bson.M{bsonutil.GetDottedKeyName(TriggersKey, TriggerInfoAliasesKey): bson.M{"$in": aliases}}
+	if len(childPatchIDs) > 0 {
+		pull[bsonutil.GetDottedKeyName(TriggersKey, TriggerInfoChildPatchesKey)] = bson.M{"$in": childPatchIDs}
+	}
+	if err := UpdateOne(ctx, bson.M{IdKey: p.Id}, bson.M{"$pull": pull}); err != nil {
+		return err
+	}
+	p.Triggers.Aliases = slices.DeleteFunc(p.Triggers.Aliases, func(a string) bool { return slices.Contains(aliases, a) })
+	p.Triggers.ChildPatches = slices.DeleteFunc(p.Triggers.ChildPatches, func(id string) bool { return slices.Contains(childPatchIDs, id) })
+	return nil
 }
 
 // SetChildPatches appends the IDs of downstream patches to the db

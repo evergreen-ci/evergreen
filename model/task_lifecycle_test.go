@@ -7446,3 +7446,204 @@ tasks:
 		})
 	}
 }
+
+func TestRemoveMergeGroupFromQueue(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now()
+	collections := []string{patch.Collection, VersionCollection, build.Collection, task.Collection, event.EventCollection, ProjectRefCollection}
+
+	newMergeQueuePatch := func(versionID, headSHA string) patch.Patch {
+		p := patch.Patch{
+			Id:      mgobson.NewObjectId(),
+			Project: "project",
+			Alias:   evergreen.CommitQueueAlias,
+			Status:  evergreen.VersionCreated,
+			GithubMergeData: thirdparty.GithubMergeGroup{
+				Org:     "evergreen-ci",
+				Repo:    "evergreen",
+				HeadSHA: headSHA,
+			},
+		}
+		if versionID != "" {
+			p.Version = versionID
+		}
+		return p
+	}
+	findPatch := func(t *testing.T, id mgobson.ObjectId) *patch.Patch {
+		p, err := patch.FindOneId(ctx, id.Hex())
+		require.NoError(t, err)
+		require.NotNil(t, p)
+		return p
+	}
+
+	t.Run("CancelsAndMarksPatchWithRunningTask", func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(collections...))
+		t.Cleanup(func() { require.NoError(t, db.ClearCollections(collections...)) })
+
+		versionID := mgobson.NewObjectId().Hex()
+		p := newMergeQueuePatch(versionID, "running-sha")
+		require.NoError(t, db.Insert(ctx, patch.Collection, p))
+		// EmitMergeQueueCompletionMetrics looks up the project ref by ID.
+		require.NoError(t, (&ProjectRef{Id: "project", Identifier: "project"}).Insert(ctx))
+
+		v := &Version{
+			Id:        versionID,
+			Requester: evergreen.GithubMergeRequester,
+			Status:    evergreen.VersionCreated,
+			Activated: utility.TruePtr(),
+		}
+		require.NoError(t, v.Insert(ctx))
+		b := &build.Build{
+			Id:           "build",
+			BuildVariant: "buildvariant",
+			Version:      versionID,
+			Status:       evergreen.BuildStarted,
+			Activated:    true,
+		}
+		require.NoError(t, b.Insert(ctx))
+		runningTask := task.Task{
+			Id:        "running-task",
+			Version:   versionID,
+			BuildId:   b.Id,
+			Project:   "project",
+			Requester: evergreen.GithubMergeRequester,
+			Status:    evergreen.TaskStarted,
+			Activated: true,
+		}
+		require.NoError(t, runningTask.Insert(ctx))
+
+		updated, err := RemoveMergeGroupFromQueue(ctx, MergeGroupRemovalOptions{
+			Org:           "evergreen-ci",
+			Repo:          "evergreen",
+			HeadSHA:       "running-sha",
+			HeadRef:       "refs/heads/gh-readonly-queue/main/pr-515-9cd8a2532bcddf58369aa82eb66ba88e2323c056",
+			Reason:        thirdparty.MergeQueueReasonRecovered,
+			EndTimeSource: patch.MergeQueueEndTimeSourceQueueSync,
+		})
+		require.NoError(t, err)
+		require.Len(t, updated, 1)
+		assert.Equal(t, p.Id, updated[0].Id)
+
+		dbTask, err := task.FindOneId(ctx, "running-task")
+		require.NoError(t, err)
+		require.NotNil(t, dbTask)
+		assert.True(t, dbTask.Aborted)
+
+		dbPatch := findPatch(t, p.Id)
+		assert.False(t, utility.IsZeroTime(dbPatch.GithubMergeData.RemovedFromQueueAt))
+		assert.Equal(t, thirdparty.MergeQueueReasonRecovered, dbPatch.GithubMergeData.RemovalReason)
+	})
+
+	t.Run("MarksUnfinalizedPatchWithoutDeletingIt", func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(collections...))
+		t.Cleanup(func() { require.NoError(t, db.ClearCollections(collections...)) })
+
+		p := newMergeQueuePatch("", "unfinalized-sha")
+		require.NoError(t, db.Insert(ctx, patch.Collection, p))
+		require.NoError(t, (&ProjectRef{Id: "project", Identifier: "project"}).Insert(ctx))
+
+		updated, err := RemoveMergeGroupFromQueue(ctx, MergeGroupRemovalOptions{
+			Org:           "evergreen-ci",
+			Repo:          "evergreen",
+			HeadSHA:       "unfinalized-sha",
+			Reason:        thirdparty.MergeQueueReasonRecovered,
+			EndTimeSource: patch.MergeQueueEndTimeSourceQueueSync,
+		})
+		require.NoError(t, err)
+		require.Len(t, updated, 1)
+		assert.Equal(t, p.Id, updated[0].Id)
+
+		dbPatch := findPatch(t, p.Id)
+		assert.Empty(t, dbPatch.Version)
+		assert.False(t, utility.IsZeroTime(dbPatch.GithubMergeData.RemovedFromQueueAt))
+		assert.Equal(t, thirdparty.MergeQueueReasonRecovered, dbPatch.GithubMergeData.RemovalReason)
+	})
+
+	t.Run("EmptyHeadSHAShouldError", func(t *testing.T) {
+		updated, err := RemoveMergeGroupFromQueue(ctx, MergeGroupRemovalOptions{
+			Org:    "evergreen-ci",
+			Repo:   "evergreen",
+			Reason: thirdparty.MergeQueueReasonRecovered,
+		})
+		assert.Error(t, err)
+		assert.Empty(t, updated)
+	})
+
+	t.Run("EmptyReasonShouldError", func(t *testing.T) {
+		updated, err := RemoveMergeGroupFromQueue(ctx, MergeGroupRemovalOptions{
+			Org:     "evergreen-ci",
+			Repo:    "evergreen",
+			HeadSHA: "some-sha",
+		})
+		assert.Error(t, err)
+		assert.Empty(t, updated)
+	})
+
+	t.Run("FailedCancelLeavesPatchesUnmarked", func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(collections...))
+		t.Cleanup(func() { require.NoError(t, db.ClearCollections(collections...)) })
+
+		// CancelPatch's SetVersionActivation errors when the build's version
+		// document is missing, so no patch gets marked as removed.
+		versionID := mgobson.NewObjectId().Hex()
+		p := newMergeQueuePatch(versionID, "cancel-fails-sha")
+		require.NoError(t, db.Insert(ctx, patch.Collection, p))
+		b := &build.Build{
+			Id:           "build",
+			BuildVariant: "buildvariant",
+			Version:      versionID,
+			Status:       evergreen.BuildStarted,
+			Activated:    true,
+		}
+		require.NoError(t, b.Insert(ctx))
+		undispatchedTask := task.Task{
+			Id:        "undispatched-task",
+			Version:   versionID,
+			BuildId:   b.Id,
+			Project:   "project",
+			Requester: evergreen.GithubMergeRequester,
+			Status:    evergreen.TaskUndispatched,
+			Activated: true,
+		}
+		require.NoError(t, undispatchedTask.Insert(ctx))
+
+		updated, err := RemoveMergeGroupFromQueue(ctx, MergeGroupRemovalOptions{
+			Org:           "evergreen-ci",
+			Repo:          "evergreen",
+			HeadSHA:       "cancel-fails-sha",
+			Reason:        thirdparty.MergeQueueReasonRecovered,
+			EndTimeSource: patch.MergeQueueEndTimeSourceQueueSync,
+		})
+		require.Error(t, err)
+		assert.Empty(t, updated)
+
+		dbPatch := findPatch(t, p.Id)
+		assert.True(t, utility.IsZeroTime(dbPatch.GithubMergeData.RemovedFromQueueAt))
+		assert.Empty(t, dbPatch.GithubMergeData.RemovalReason)
+	})
+
+	t.Run("AlreadyRemovedPatchIsNotReturned", func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(collections...))
+		t.Cleanup(func() { require.NoError(t, db.ClearCollections(collections...)) })
+
+		removedAt := now.Add(-time.Hour).Round(time.Millisecond)
+		p := newMergeQueuePatch("", "already-removed-sha")
+		p.GithubMergeData.RemovedFromQueueAt = removedAt
+		p.GithubMergeData.RemovalReason = thirdparty.MergeQueueReasonMerged
+		require.NoError(t, db.Insert(ctx, patch.Collection, p))
+
+		updated, err := RemoveMergeGroupFromQueue(ctx, MergeGroupRemovalOptions{
+			Org:           "evergreen-ci",
+			Repo:          "evergreen",
+			HeadSHA:       "already-removed-sha",
+			Reason:        thirdparty.MergeQueueReasonRecovered,
+			EndTimeSource: patch.MergeQueueEndTimeSourceQueueSync,
+		})
+		require.NoError(t, err)
+		assert.Empty(t, updated)
+
+		dbPatch := findPatch(t, p.Id)
+		assert.True(t, dbPatch.GithubMergeData.RemovedFromQueueAt.Equal(removedAt))
+		assert.Equal(t, thirdparty.MergeQueueReasonMerged, dbPatch.GithubMergeData.RemovalReason)
+	})
+}

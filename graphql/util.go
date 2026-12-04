@@ -164,15 +164,28 @@ func setTasksScheduled(ctx context.Context, url string, isActive bool, tasks []t
 	for _, t := range tasks {
 		taskIDs = append(taskIDs, t.Id)
 	}
-	updatedTasks, err := findAllTasksByIds(ctx, taskIDs...)
+	return findAPITasksByIDs(ctx, url, taskIDs)
+}
+
+func abortTasksByIDs(ctx context.Context, taskIDs []string) error {
+	abortInfo := task.AbortInfo{User: mustHaveUser(ctx).Username()}
+	if err := task.AbortTasksByIDs(ctx, taskIDs, abortInfo); err != nil {
+		return InternalServerError.Send(ctx, err.Error())
+	}
+	return nil
+}
+
+// findAPITasksByIDs returns the tasks with the given IDs as they currently are in the database.
+func findAPITasksByIDs(ctx context.Context, logURL string, taskIDs []string) ([]*restModel.APITask, error) {
+	tasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
 		return nil, err
 	}
 	apiTasks := []*restModel.APITask{}
-	for _, t := range updatedTasks {
+	for _, t := range tasks {
 		apiTask := restModel.APITask{}
 		err = apiTask.BuildFromService(ctx, &t, &restModel.APITaskArgs{
-			LogURL: url,
+			LogURL: logURL,
 		})
 		if err != nil {
 			return nil, InternalServerError.Send(ctx, err.Error())
@@ -1754,6 +1767,7 @@ func buildQuarantineMutationResponse(ctx context.Context, t *task.Task, testName
 	}
 	tr := taskResults.Results[0]
 	tr.IsManuallyQuarantined = isManuallyQuarantined
+	tr.CanQuarantine = true
 	apiTest := &restModel.APITest{}
 	settings := evergreen.GetEnvironment().Settings()
 	apiTestArgs := &restModel.APITestArgs{

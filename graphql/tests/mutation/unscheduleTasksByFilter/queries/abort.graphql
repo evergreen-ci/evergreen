@@ -1,0 +1,13 @@
+mutation {
+    unscheduleTasksByFilter(filter: {}, versionId: "abort_version", abort: true) {
+      modifiedTasks {
+        id
+        activated
+        displayStatus
+      }
+      taskErrors {
+        taskId
+        reason
+      }
+    }
+}

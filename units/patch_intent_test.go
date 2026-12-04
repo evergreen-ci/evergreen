@@ -1,9 +1,12 @@
 package units
 
 import (
+	"cmp"
 	"context"
-	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -54,7 +57,6 @@ type PatchIntentUnitsSuite struct {
 	user            string
 	hash            string
 	baseHash        string
-	diffURL         string
 	desc            string
 	project         string
 	variants        []string
@@ -221,7 +223,6 @@ func (s *PatchIntentUnitsSuite) SetupTest() {
 	s.user = evergreen.GithubPatchUser
 	s.hash = "8b9b7ee42ef46d40e391910e3afd00e187a9dae8"
 	s.baseHash = "7c38f3f63c05675329518c148d3a176e1da6ec2d"
-	s.diffURL = "https://github.com/evergreen-ci/evergreen/pull/5290.diff"
 	s.githubPatchData = thirdparty.GithubPatch{
 		PRNumber:   448,
 		BaseOwner:  "evergreen-ci",
@@ -428,18 +429,22 @@ func TestBuildGithubMergeDocOnRetryWithOwnPatchAlreadyInsertedDoesNotSkip(t *tes
 	assert.Equal(t, mergeGroupTestProjectID, patchDoc.Project)
 }
 
+// fetchDiffContent returns the vendored fixture diff, so the suite does not
+// depend on GitHub's diff endpoint, whose 503s broke CI.
+func (s *PatchIntentUnitsSuite) fetchDiffContent() string {
+	body, err := os.ReadFile(filepath.Join("testdata", "cli-patch.diff"))
+	s.Require().NoError(err)
+	return string(body)
+}
+
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Finalize:     true,
 		Alias:        "doesntexist",
@@ -459,11 +464,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
 }
 
 func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	// Resolving a branch or tag base needs GitHub App credentials, so use a
 	// full SHA as the base to keep the test hermetic.
@@ -471,7 +472,7 @@ func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 	})
 	s.NoError(err)
@@ -489,17 +490,13 @@ func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
 }
 
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Finalize:     true,
 		Alias:        "typo",
@@ -519,11 +516,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
 }
 
 func (s *PatchIntentUnitsSuite) TestCantFinishCommitQueuePatchWithNoTasksAndVariants() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	s.NoError(db.ClearCollections(model.ProjectAliasCollection))
 
@@ -536,7 +529,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinishCommitQueuePatchWithNoTasksAndVari
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Alias:        evergreen.CommitQueueAlias,
 	})
@@ -3219,6 +3212,65 @@ func TestCreateGitHubMergeSubscriptionTargetsMergeGroupForChildPatches(t *testin
 	assert.ElementsMatch(t, childIDs, foundChildIDs)
 }
 
+func TestCreateGitHubSubscriptionsOnlyNotifiesForRequiredVariants(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		requiredContexts []string
+		notifiedVariants []string
+		ignoredVariants  []string
+	}{
+		"NoRequiredContextsShouldNotifyForEveryVariant": {
+			notifiedVariants: []string{"ubuntu", "windows"},
+		},
+		"RequiredVariantsShouldOnlyNotifyForThoseVariants": {
+			requiredContexts: []string{"evergreen", "evergreen/ubuntu", "evergreen/rhel.8"},
+			notifiedVariants: []string{"ubuntu", "rhel.8"},
+			ignoredVariants:  []string{"windows", "rhel88", "ubuntu-arm"},
+		},
+		"OnlyDefaultContextShouldNotNotifyForAnyVariant": {
+			requiredContexts: []string{"evergreen"},
+			ignoredVariants:  []string{"ubuntu", "windows"},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx := t.Context()
+			require.NoError(t, db.ClearCollections(event.SubscriptionsCollection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(event.SubscriptionsCollection))
+			})
+
+			patchID := mgobson.NewObjectId()
+			p := &patch.Patch{
+				Id: patchID,
+				GithubPatchData: thirdparty.GithubPatch{
+					BaseOwner:              "owner",
+					BaseRepo:               "repo",
+					PRNumber:               1,
+					HeadHash:               "head-hash",
+					RequiredStatusContexts: tCase.requiredContexts,
+				},
+			}
+			j := &patchIntentProcessor{PatchID: patchID}
+			require.NoError(t, j.createGitHubSubscriptions(ctx, p))
+
+			buildSubsForVariant := func(variant string) []event.Subscription {
+				subs, err := event.FindSubscriptionsByAttributes(ctx, event.ResourceTypeBuild, event.Attributes{
+					Object:       []string{event.ObjectBuild},
+					InVersion:    []string{patchID.Hex()},
+					BuildVariant: []string{variant},
+				})
+				require.NoError(t, err)
+				return subs
+			}
+			for _, variant := range tCase.notifiedVariants {
+				assert.Len(t, buildSubsForVariant(variant), 1, variant)
+			}
+			for _, variant := range tCase.ignoredVariants {
+				assert.Empty(t, buildSubsForVariant(variant), variant)
+			}
+		})
+	}
+}
+
 func TestIsUserAuthorized(t *testing.T) {
 	t.Run("ForkPRExternalCollaboratorPermissionChecksBaseRepository", func(t *testing.T) {
 		originalGitHubUserInOrganization := githubUserInOrganization
@@ -3627,4 +3679,145 @@ func TestResolveCliPatchBaseRevision(t *testing.T) {
 		_, err := resolveCliPatchBaseRevision(t.Context(), projectRef, "nonexistent-ref")
 		assert.Error(t, err)
 	})
+}
+
+func (s *PatchIntentUnitsSuite) TestAddLabelTriggeredChildPatches() {
+	s.Require().NoError(db.ClearCollections(evergreen.ScopeCollection, evergreen.RoleCollection))
+	roleManager := s.env.RoleManager()
+	s.Require().NoError(roleManager.AddScope(s.ctx, gimlet.Scope{
+		ID:        "childProjLabelScope",
+		Type:      evergreen.ProjectResourceType,
+		Resources: []string{"childProj"},
+	}))
+	s.Require().NoError(roleManager.UpdateRole(s.ctx, gimlet.Role{
+		ID:          "childProj_label_patcher",
+		Scope:       "childProjLabelScope",
+		Permissions: gimlet.Permissions{evergreen.PermissionPatches: evergreen.PatchSubmit.Value},
+	}))
+	s.Require().NoError((&user.DBUser{Id: evergreen.GithubPatchUser}).AddRole(s.ctx, "childProj_label_patcher"))
+	s.Require().NoError((&user.DBUser{Id: evergreen.ParentPatchUser}).Insert(s.ctx))
+
+	childVersion := model.Version{
+		Id:         "childProj-label-version",
+		Identifier: "childProj",
+		Requester:  evergreen.RepotrackerVersionRequester,
+	}
+	s.Require().NoError(childVersion.Insert(s.ctx))
+	childParserProject := &model.ParserProject{}
+	s.Require().NoError(util.UnmarshalYAMLWithFallback([]byte(`
+buildvariants:
+- name: my-build-variant
+  display_name: my-build-variant
+  run_on:
+    - some-distro
+  tasks:
+    - my-task
+tasks:
+- name: my-task`), childParserProject))
+	childParserProject.Id = childVersion.Id
+	s.Require().NoError(childParserProject.Insert(s.ctx))
+	s.Require().NoError((&model.ProjectAlias{
+		ProjectID: "childProj",
+		Alias:     "childProj-patch-alias",
+		Task:      "my-task",
+		Variant:   "my-build-variant",
+	}).Upsert(s.ctx))
+
+	baseProjectRef, err := model.FindBranchProjectRef(s.ctx, s.project)
+	s.Require().NoError(err)
+	s.Require().NotNil(baseProjectRef)
+	baseProjectRef.GithubPRTriggerAliases = []string{"patch-alias", "e2e-alias"}
+
+	for _, tc := range []struct {
+		name              string
+		aliasStatus       string
+		childPatchAlias   string
+		parentStatus      string
+		aborted           bool
+		hasUnfinishedTask bool
+		labels            []string
+		expectErr         bool
+		expectChild       bool
+		expectedWaitOn    string
+		expectFinalized   bool
+	}{
+		{name: "RunningParentSubscribesChildToParentOutcome", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionStarted, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: evergreen.VersionSucceeded},
+		{name: "FinishedParentWithMatchingStatusRunsChildImmediately", aliasStatus: model.AllStatuses, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: model.AllStatuses, expectFinalized: true},
+		{name: "FinishedParentWithNonMatchingStatusSkipsAlias", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}},
+		{name: "AbortedParentSkipsAlias", aliasStatus: model.AllStatuses, parentStatus: evergreen.VersionFailed, aborted: true, labels: []string{"e2e"}},
+		{name: "AbortedParentSkipsAliasWithoutWaitOnStatus", parentStatus: evergreen.VersionFailed, aborted: true, labels: []string{"e2e"}},
+		{name: "FinishedParentWithNewTasksWaitsOnParentOutcome", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionSucceeded, hasUnfinishedTask: true, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: evergreen.VersionSucceeded},
+		{name: "FailedChildPatchErrorsAndRemovesAliasAndChild", parentStatus: evergreen.VersionStarted, childPatchAlias: "nonexistent-alias", labels: []string{"e2e"}, expectErr: true},
+	} {
+		s.Run(tc.name, func() {
+			projectRef := *baseProjectRef
+			projectRef.PatchTriggerAliases = append(slices.Clone(baseProjectRef.PatchTriggerAliases), patch.PatchTriggerDefinition{
+				Alias:          "e2e-alias",
+				ChildProject:   "childProj",
+				Status:         tc.aliasStatus,
+				RequiredLabels: []string{"e2e"},
+				TaskSpecifiers: []patch.TaskSpecifier{{PatchAlias: cmp.Or(tc.childPatchAlias, "childProj-patch-alias")}},
+			})
+			p := &patch.Patch{
+				Id:              mgobson.NewObjectId(),
+				Project:         s.project,
+				Author:          evergreen.GithubPatchUser,
+				Githash:         s.hash,
+				Status:          tc.parentStatus,
+				GithubPatchData: s.githubPatchData,
+				Triggers:        patch.TriggerInfo{Aliases: []string{"patch-alias"}},
+			}
+			p.Version = p.Id.Hex()
+			s.Require().NoError(p.Insert(s.ctx))
+			v := &model.Version{Id: p.Version, Status: tc.parentStatus, Aborted: tc.aborted}
+			s.Require().NoError(v.Insert(s.ctx))
+			if tc.hasUnfinishedTask {
+				s.Require().NoError((&task.Task{Id: "label-added-" + v.Id, Version: v.Id, Activated: true, Status: evergreen.TaskUndispatched}).Insert(s.ctx))
+			}
+
+			err := addLabelTriggeredChildPatches(s.ctx, s.env, p, &projectRef, tc.labels)
+			if tc.expectErr {
+				s.Error(err)
+			} else {
+				s.NoError(err)
+			}
+
+			dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
+			s.Require().NoError(err)
+			s.Require().NotNil(dbPatch)
+			if !tc.expectChild {
+				s.Equal([]string{"patch-alias"}, dbPatch.Triggers.Aliases, "alias should run if the PR is labeled again")
+				s.Empty(dbPatch.Triggers.ChildPatches)
+				return
+			}
+
+			s.ElementsMatch([]string{"patch-alias", "e2e-alias"}, dbPatch.Triggers.Aliases)
+			s.Require().Len(dbPatch.Triggers.ChildPatches, 1)
+			childID := dbPatch.Triggers.ChildPatches[0]
+			intent, err := patch.FindIntent(s.ctx, childID, patch.TriggerIntentType)
+			s.Require().NoError(err)
+			triggerIntent, ok := intent.(*patch.TriggerIntent)
+			s.Require().True(ok)
+			s.Equal(tc.expectedWaitOn, triggerIntent.ParentStatus)
+
+			childSubs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{childID}})
+			s.Require().NoError(err)
+			s.Require().Len(childSubs, 1)
+			s.Equal(event.GithubPullRequestSubscriberType, childSubs[0].Subscriber.Type)
+			parentSubs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{p.Id.Hex()}})
+			s.Require().NoError(err)
+			s.Require().Len(parentSubs, 1)
+			s.Equal(event.RunChildPatchSubscriberType, parentSubs[0].Subscriber.Type)
+			childPatch, err := patch.FindOneId(s.ctx, childID)
+			s.Require().NoError(err)
+			s.Require().NotNil(childPatch)
+			s.Equal(tc.expectFinalized, childPatch.Version != "")
+
+			s.Require().NoError(addLabelTriggeredChildPatches(s.ctx, s.env, dbPatch, &projectRef, tc.labels))
+			dbPatch, err = patch.FindOneId(s.ctx, p.Id.Hex())
+			s.Require().NoError(err)
+			s.Require().NotNil(dbPatch)
+			s.Len(dbPatch.Triggers.ChildPatches, 1, "labeling the PR again should not start another child patch")
+		})
+	}
 }

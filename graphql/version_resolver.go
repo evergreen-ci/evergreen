@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/99designs/gqlgen/graphql"
@@ -163,12 +162,8 @@ func (r *versionResolver) ExternalLinksForMetadata(ctx context.Context, obj *mod
 
 	for _, link := range pRef.ExternalLinks {
 		if slices.Contains(link.Requesters, obj.Requester) {
-			// Replace {version_id} with the actual version ID.
-			formattedURL := strings.Replace(link.URLTemplate, "{version_id}", obj.Id, -1)
-			// Replace {revision} with the actual revision.
-			formattedURL = strings.Replace(formattedURL, "{revision}", obj.Revision, -1)
 			externalLinks = append(externalLinks, &ExternalLinkForMetadata{
-				URL:         formattedURL,
+				URL:         link.FormatURL(obj.Id, obj.Revision),
 				DisplayName: link.DisplayName,
 			})
 		}

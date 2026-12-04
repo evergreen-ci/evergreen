@@ -86,6 +86,7 @@ var (
 	githubMergeGroupHeadSHAKey               = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "HeadSHA")
 	githubMergeGroupRemovedFromQueueAtKey    = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "RemovedFromQueueAt")
 	githubMergeGroupRemovalReasonKey         = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "RemovalReason")
+	githubMergeGroupMissingFromQueueAtKey    = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "MissingFromQueueAt")
 	GithubMergeGroupGitRefNotFoundKey        = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "GitRefNotFound")
 	githubMergeGroupInvalidatedByUpstreamKey = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "InvalidatedByUpstream")
 )
@@ -729,6 +730,35 @@ func groupPatchesAndBuildUpdates(ctx context.Context, patches []Patch, reason st
 	return patchesInvalidatedByUpstream, updateForUpstream, patchesOwnFailure, updateForOwnFailure
 }
 
+// FindMergeQueuePatchesInQueueByHeadSHA returns the merge group's patches that have not been
+// marked as removed from the GitHub merge queue.
+func FindMergeQueuePatchesInQueueByHeadSHA(ctx context.Context, org, repo, headSHA string) ([]Patch, error) {
+	query := bson.M{
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupOrgKey):     org,
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRepoKey):    repo,
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupHeadSHAKey): headSHA,
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovedFromQueueAtKey): bson.M{
+			"$exists": false,
+		},
+	}
+	return Find(ctx, db.Query(query))
+}
+
+// SetMergeQueuePatchesMissingFromQueueAt records when the patches' merge groups were first found
+// missing from GitHub's merge queue. A zero missingAt clears it.
+func SetMergeQueuePatchesMissingFromQueueAt(ctx context.Context, patchIDs []mgobson.ObjectId, missingAt time.Time) error {
+	if len(patchIDs) == 0 {
+		return nil
+	}
+	missingAtKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupMissingFromQueueAtKey)
+	update := bson.M{"$set": bson.M{missingAtKey: missingAt}}
+	if utility.IsZeroTime(missingAt) {
+		update = bson.M{"$unset": bson.M{missingAtKey: 1}}
+	}
+	_, err := UpdateAll(ctx, bson.M{IdKey: bson.M{"$in": patchIDs}}, update)
+	return err
+}
+
 // MarkMergeQueuePatchesRemovedFromQueue updates patches matching the given HeadSHA to mark them
 // as removed from the GitHub merge queue. Returns the patches that were updated.
 func MarkMergeQueuePatchesRemovedFromQueue(ctx context.Context, org, repo, headSHA, reason string) ([]Patch, error) {
@@ -739,16 +769,7 @@ func MarkMergeQueuePatchesRemovedFromQueue(ctx context.Context, org, repo, headS
 		return nil, errors.New("reason cannot be empty")
 	}
 
-	query := bson.M{
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupOrgKey):     org,
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRepoKey):    repo,
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupHeadSHAKey): headSHA,
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovedFromQueueAtKey): bson.M{
-			"$exists": false,
-		},
-	}
-
-	patches, err := Find(ctx, db.Query(query))
+	patches, err := FindMergeQueuePatchesInQueueByHeadSHA(ctx, org, repo, headSHA)
 	if err != nil {
 		return nil, errors.Wrap(err, "finding patches")
 	}

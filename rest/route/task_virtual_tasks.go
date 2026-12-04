@@ -23,27 +23,16 @@ import (
 	"github.com/pkg/errors"
 )
 
-// resolveVirtualTaskRunner validates that virtual tasks are enabled and resolves
-// the runner task and its project, checking that the caller is authorized to
-// push-complete virtual tasks for it. A non-nil responder means that there's an
-// error and the request should fail.
+// resolveVirtualTaskRunner resolves the runner task and its project, checking
+// that the caller is authorized to push-complete virtual tasks for it. A
+// non-nil responder means that there's an error and the request should fail.
 func resolveVirtualTaskRunner(ctx context.Context, taskID string) (*task.Task, gimlet.Responder) {
-	flags, err := evergreen.GetServiceFlags(ctx)
-	if err != nil {
-		return nil, gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "getting service flags"))
-	}
-	if flags.VirtualTasksDisabled {
-		return nil, gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
-			StatusCode: http.StatusServiceUnavailable,
-			Message:    "virtual tasks are disabled",
-		})
-	}
-
 	// For task auth, the authenticated task is the runner. For user auth
 	// (service users), the URL task ID identifies the runner on whose behalf
 	// the user is pushing results.
 	runner := GetTask(ctx)
 	if runner == nil {
+		var err error
 		runner, err = task.FindOneId(ctx, taskID)
 		if err != nil {
 			return nil, gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding task '%s'", taskID))
@@ -64,12 +53,6 @@ func resolveVirtualTaskRunner(ctx context.Context, taskID string) (*task.Task, g
 		return nil, gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
 			StatusCode: http.StatusNotFound,
 			Message:    fmt.Sprintf("project '%s' not found", runner.Project),
-		})
-	}
-	if !pRef.IsVirtualTasksEnabled() {
-		return nil, gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
-			StatusCode: http.StatusForbidden,
-			Message:    fmt.Sprintf("virtual tasks are not enabled for project '%s'", pRef.Identifier),
 		})
 	}
 
@@ -386,6 +369,7 @@ func (h *completeVirtualTasksHandler) setSignedArtifactFields(file *artifact.Fil
 
 	file.Bucket = a.Bucket
 	file.FileKey = a.FileKey
+	file.Region = a.Region
 	file.AWSKeyVarName = a.AWSKeyVarName
 	file.AWSSecretVarName = a.AWSSecretVarName
 	file.AWSRoleARN = a.AWSRoleARN
