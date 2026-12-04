@@ -654,6 +654,93 @@ func FindFinalizedMergeQueuePatchesMissingCompletionMetrics(ctx context.Context,
 	return Find(ctx, db.Query(query))
 }
 
+// MergeQueueStats counts a project's merge queue patches by outcome.
+type MergeQueueStats struct {
+	// Succeeded counts patches GitHub merged, whatever their status. Succeeded
+	// and Failed don't count patches that were invalidated because an item
+	// ahead of them in the queue failed. Those are counted in
+	// InvalidatedByUpstream whether or not they finished.
+	Succeeded             int `bson:"succeeded"`
+	Failed                int `bson:"failed"`
+	InvalidatedByUpstream int `bson:"invalidated_by_upstream"`
+}
+
+// MaxMergeQueueStatsWindow caps the time range for merge queue stats so a
+// single request can't scan months of a project's patches.
+const MaxMergeQueueStatsWindow = 7 * 24 * time.Hour
+
+// ResolveMergeQueueStatsWindow returns the time range to get merge queue stats
+// for. If end is nil, it defaults to now, and if start is nil, it defaults to
+// 24 hours before end. It returns an error if start isn't before end or the
+// range is longer than MaxMergeQueueStatsWindow.
+func ResolveMergeQueueStatsWindow(start, end *time.Time) (time.Time, time.Time, error) {
+	resolvedEnd := time.Now()
+	if end != nil {
+		resolvedEnd = *end
+	}
+	resolvedStart := resolvedEnd.Add(-24 * time.Hour)
+	if start != nil {
+		resolvedStart = *start
+	}
+
+	if !resolvedStart.Before(resolvedEnd) {
+		return time.Time{}, time.Time{}, errors.New("start time must be before end time")
+	}
+	if resolvedEnd.Sub(resolvedStart) > MaxMergeQueueStatsWindow {
+		return time.Time{}, time.Time{}, errors.New("time range can't be longer than 7 days")
+	}
+	return resolvedStart, resolvedEnd, nil
+}
+
+// GetMergeQueueStats returns stats for the project's merge queue patches that
+// were created in [start, end) and either finished, were merged, or were
+// invalidated by upstream.
+func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.Time) (*MergeQueueStats, error) {
+	ctx = utility.ContextWithAppendedAttributes(ctx, []attribute.KeyValue{attribute.String(evergreen.AggregationNameOtelAttribute, "GetMergeQueueStats")})
+
+	invalidatedByUpstreamKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupInvalidatedByUpstreamKey)
+	removalReasonKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovalReasonKey)
+	invalidatedByUpstream := bson.M{"$eq": []any{"$" + invalidatedByUpstreamKey, true}}
+	notInvalidated := bson.M{"$not": []any{invalidatedByUpstream}}
+	// Evergreen aborts a merged patch's remaining tasks, so a merged patch can
+	// finish as failed or never finish.
+	merged := bson.M{"$eq": []any{"$" + removalReasonKey, thirdparty.MergeQueueReasonMerged}}
+	notMerged := bson.M{"$not": []any{merged}}
+	hasStatus := func(status string) bson.M {
+		return bson.M{"$eq": []any{"$" + StatusKey, status}}
+	}
+	countIf := func(cond any) bson.M {
+		return bson.M{"$sum": bson.M{"$cond": []any{cond, 1, 0}}}
+	}
+	pipeline := []bson.M{
+		{"$match": bson.M{
+			ProjectKey:    projectID,
+			CreateTimeKey: bson.M{"$gte": start, "$lt": end},
+			AliasKey:      evergreen.CommitQueueAlias,
+			"$or": []bson.M{
+				{StatusKey: bson.M{"$in": []string{evergreen.VersionSucceeded, evergreen.VersionFailed}}},
+				{invalidatedByUpstreamKey: true},
+				{removalReasonKey: thirdparty.MergeQueueReasonMerged},
+			},
+		}},
+		{"$group": bson.M{
+			"_id":                     nil,
+			"succeeded":               countIf(bson.M{"$or": []any{merged, bson.M{"$and": []any{hasStatus(evergreen.VersionSucceeded), notInvalidated}}}}),
+			"failed":                  countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionFailed), notInvalidated, notMerged}}),
+			"invalidated_by_upstream": countIf(bson.M{"$and": []any{invalidatedByUpstream, notMerged}}),
+		}},
+	}
+
+	var res []MergeQueueStats
+	if err := db.Aggregate(ctx, Collection, pipeline, &res); err != nil {
+		return nil, errors.Wrap(err, "aggregating merge queue patch stats")
+	}
+	if len(res) == 0 {
+		return &MergeQueueStats{}, nil
+	}
+	return &res[0], nil
+}
+
 // determineInvalidatedByUpstream determines if a merge queue patch was invalidated due to
 // upstream failure rather than its own failure.
 func determineInvalidatedByUpstream(ctx context.Context, p *Patch, reason string, removalTime time.Time) bool {

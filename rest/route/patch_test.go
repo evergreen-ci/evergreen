@@ -1756,3 +1756,74 @@ tasks:
 	}
 	assert.Equal(t, 2, numTGTasksScheduled, "should have scheduled all task group tasks, except not the disabled one")
 }
+
+func TestMergeQueueStatsHandlerParse(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		query         string
+		expectedStart time.Time
+		expectedEnd   time.Time
+		expectsError  bool
+	}{
+		"ExplicitRangeIsUsed": {
+			query:         "start_time=2026-12-01T00:00:00.000Z&end_time=2026-12-02T12:00:00.000Z",
+			expectedStart: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+			expectedEnd:   time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC),
+		},
+		"InvalidRangeShouldError": {
+			query:        "start_time=2026-12-02T00:00:00.000Z&end_time=2026-12-01T00:00:00.000Z",
+			expectsError: true,
+		},
+		"InvalidTimeShouldError": {
+			query:        "start_time=yesterday",
+			expectsError: true,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			r, err := http.NewRequest(http.MethodGet, "/projects/my-project/merge_queue_stats?"+tCase.query, nil)
+			require.NoError(t, err)
+
+			h := makeGetMergeQueueStats().(*mergeQueueStatsHandler)
+			err = h.Parse(t.Context(), r)
+			if tCase.expectsError {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, tCase.expectedStart.Equal(h.startTime))
+			assert.True(t, tCase.expectedEnd.Equal(h.endTime))
+		})
+	}
+}
+
+func TestMergeQueueStatsHandlerRun(t *testing.T) {
+	require.NoError(t, db.ClearCollections(patch.Collection))
+	t.Cleanup(func() { require.NoError(t, db.ClearCollections(patch.Collection)) })
+
+	end := time.Now()
+	require.NoError(t, db.Insert(t.Context(), patch.Collection, patch.Patch{
+		Id:         mgobson.NewObjectId(),
+		Project:    "my-project",
+		Alias:      evergreen.CommitQueueAlias,
+		Status:     evergreen.VersionSucceeded,
+		CreateTime: end.Add(-time.Hour),
+	}))
+
+	t.Run("ReturnsStatsForProject", func(t *testing.T) {
+		ctx := context.WithValue(t.Context(), RequestContext, &serviceModel.Context{
+			ProjectRef: &serviceModel.ProjectRef{Id: "my-project"},
+		})
+		h := &mergeQueueStatsHandler{startTime: end.Add(-24 * time.Hour), endTime: end}
+		resp := h.Run(ctx)
+		require.Equal(t, http.StatusOK, resp.Status())
+
+		stats, ok := resp.Data().(restModel.APIMergeQueueStats)
+		require.True(t, ok)
+		assert.Equal(t, restModel.APIMergeQueueStats{Succeeded: 1}, stats)
+	})
+
+	t.Run("MissingProjectReturnsNotFound", func(t *testing.T) {
+		ctx := context.WithValue(t.Context(), RequestContext, &serviceModel.Context{})
+		h := &mergeQueueStatsHandler{startTime: end.Add(-24 * time.Hour), endTime: end}
+		assert.Equal(t, http.StatusNotFound, h.Run(ctx).Status())
+	})
+}

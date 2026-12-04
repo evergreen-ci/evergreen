@@ -1028,12 +1028,12 @@ type ComplexityRoot struct {
 
 	Mutation struct {
 		AbortTask                     func(childComplexity int, taskID string) int
-		AddAnnotationIssue            func(childComplexity int, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) int
+		AddAnnotationIssue            func(childComplexity int, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *AddAnnotationIssueInput) int
 		AddFavoriteProject            func(childComplexity int, opts AddFavoriteProjectInput) int
 		AttachProjectToNewRepo        func(childComplexity int, project MoveProjectInput) int
 		AttachProjectToRepo           func(childComplexity int, projectID string) int
 		AttachVolumeToHost            func(childComplexity int, volumeAndHost VolumeHost) int
-		BbCreateTicket                func(childComplexity int, taskID string, execution *int) int
+		BbCreateTicket                func(childComplexity int, taskID *string, execution *int, opts *BbCreateTicketInput) int
 		ClearMySubscriptions          func(childComplexity int) int
 		CopyDistro                    func(childComplexity int, opts model.CopyDistroOpts) int
 		CopyProject                   func(childComplexity int, project model.CopyProjectOpts) int
@@ -1048,18 +1048,18 @@ type ComplexityRoot struct {
 		DeleteSubscriptions           func(childComplexity int, subscriptionIds []string) int
 		DetachProjectFromRepo         func(childComplexity int, projectID string) int
 		DetachVolumeFromHost          func(childComplexity int, volumeID string) int
-		EditAnnotationNote            func(childComplexity int, taskID string, execution int, originalMessage string, newMessage string) int
+		EditAnnotationNote            func(childComplexity int, taskID *string, execution *int, originalMessage *string, newMessage *string, opts *EditAnnotationNoteInput) int
 		EditSpawnHost                 func(childComplexity int, spawnHost *EditSpawnHostInput) int
 		ForceRepotrackerRun           func(childComplexity int, projectID string) int
 		MigrateVolume                 func(childComplexity int, volumeID string, spawnHostInput *SpawnHostInput) int
-		MoveAnnotationIssue           func(childComplexity int, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) int
+		MoveAnnotationIssue           func(childComplexity int, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *MoveAnnotationIssueInput) int
 		OverrideTaskDependencies      func(childComplexity int, taskID string) int
 		PromoteVarsToRepo             func(childComplexity int, opts PromoteVarsToRepoInput) int
 		QuarantineTask                func(childComplexity int, opts QuarantineTaskInput) int
 		QuarantineTest                func(childComplexity int, opts QuarantineTestInput) int
 		QuarantineVariant             func(childComplexity int, opts QuarantineVariantInput) int
 		RefreshGitHubStatuses         func(childComplexity int, opts RefreshGitHubStatusesInput) int
-		RemoveAnnotationIssue         func(childComplexity int, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) int
+		RemoveAnnotationIssue         func(childComplexity int, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *RemoveAnnotationIssueInput) int
 		RemoveFavoriteProject         func(childComplexity int, opts RemoveFavoriteProjectInput) int
 		RemovePublicKey               func(childComplexity int, keyName string) int
 		RemoveVolume                  func(childComplexity int, volumeID string) int
@@ -1078,7 +1078,7 @@ type ComplexityRoot struct {
 		ScheduleTasksByFilter         func(childComplexity int, versionID string, filter TaskFilterOptions) int
 		ScheduleTasksByIds            func(childComplexity int, taskIds []string) int
 		ScheduleUndispatchedBaseTasks func(childComplexity int, versionID string) int
-		SetAnnotationMetadataLinks    func(childComplexity int, taskID string, execution int, metadataLinks []*model.APIMetadataLink) int
+		SetAnnotationMetadataLinks    func(childComplexity int, taskID *string, execution *int, metadataLinks []*model.APIMetadataLink, opts *SetAnnotationMetadataLinksInput) int
 		SetLastRevision               func(childComplexity int, opts SetLastRevisionInput) int
 		SetPatchVisibility            func(childComplexity int, patchIds []string, hidden bool) int
 		SetServiceFlags               func(childComplexity int, updatedFlags []*ServiceFlagInput) int
@@ -2598,12 +2598,12 @@ type JiraNotificationsConfigResolver interface {
 	CustomFields(ctx context.Context, obj *model.APIJIRANotificationsConfig) ([]*JiraNotificationsProjectEntry, error)
 }
 type MutationResolver interface {
-	BbCreateTicket(ctx context.Context, taskID string, execution *int) (bool, error)
-	AddAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) (bool, error)
-	EditAnnotationNote(ctx context.Context, taskID string, execution int, originalMessage string, newMessage string) (bool, error)
-	MoveAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) (bool, error)
-	RemoveAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) (bool, error)
-	SetAnnotationMetadataLinks(ctx context.Context, taskID string, execution int, metadataLinks []*model.APIMetadataLink) (bool, error)
+	BbCreateTicket(ctx context.Context, taskID *string, execution *int, opts *BbCreateTicketInput) (bool, error)
+	AddAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *AddAnnotationIssueInput) (bool, error)
+	EditAnnotationNote(ctx context.Context, taskID *string, execution *int, originalMessage *string, newMessage *string, opts *EditAnnotationNoteInput) (bool, error)
+	MoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *MoveAnnotationIssueInput) (bool, error)
+	RemoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *RemoveAnnotationIssueInput) (bool, error)
+	SetAnnotationMetadataLinks(ctx context.Context, taskID *string, execution *int, metadataLinks []*model.APIMetadataLink, opts *SetAnnotationMetadataLinksInput) (bool, error)
 	SaveAdminSettings(ctx context.Context, adminSettings model.APIAdminSettings) (*model.APIAdminSettings, error)
 	SetServiceFlags(ctx context.Context, updatedFlags []*ServiceFlagInput) ([]*ServiceFlag, error)
 	RestartAdminTasks(ctx context.Context, opts model1.RestartOptions) (*RestartAdminTasksPayload, error)
@@ -6545,7 +6545,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.AddAnnotationIssue(childComplexity, args["taskId"].(string), args["execution"].(int), args["apiIssue"].(model.APIIssueLink), args["isIssue"].(bool)), true
+		return e.complexity.Mutation.AddAnnotationIssue(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["apiIssue"].(*model.APIIssueLink), args["isIssue"].(*bool), args["opts"].(*AddAnnotationIssueInput)), true
 	case "Mutation.addFavoriteProject":
 		if e.complexity.Mutation.AddFavoriteProject == nil {
 			break
@@ -6600,7 +6600,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.BbCreateTicket(childComplexity, args["taskId"].(string), args["execution"].(*int)), true
+		return e.complexity.Mutation.BbCreateTicket(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["opts"].(*BbCreateTicketInput)), true
 	case "Mutation.clearMySubscriptions":
 		if e.complexity.Mutation.ClearMySubscriptions == nil {
 			break
@@ -6760,7 +6760,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.EditAnnotationNote(childComplexity, args["taskId"].(string), args["execution"].(int), args["originalMessage"].(string), args["newMessage"].(string)), true
+		return e.complexity.Mutation.EditAnnotationNote(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["originalMessage"].(*string), args["newMessage"].(*string), args["opts"].(*EditAnnotationNoteInput)), true
 	case "Mutation.editSpawnHost":
 		if e.complexity.Mutation.EditSpawnHost == nil {
 			break
@@ -6804,7 +6804,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.MoveAnnotationIssue(childComplexity, args["taskId"].(string), args["execution"].(int), args["apiIssue"].(model.APIIssueLink), args["isIssue"].(bool)), true
+		return e.complexity.Mutation.MoveAnnotationIssue(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["apiIssue"].(*model.APIIssueLink), args["isIssue"].(*bool), args["opts"].(*MoveAnnotationIssueInput)), true
 	case "Mutation.overrideTaskDependencies":
 		if e.complexity.Mutation.OverrideTaskDependencies == nil {
 			break
@@ -6881,7 +6881,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.RemoveAnnotationIssue(childComplexity, args["taskId"].(string), args["execution"].(int), args["apiIssue"].(model.APIIssueLink), args["isIssue"].(bool)), true
+		return e.complexity.Mutation.RemoveAnnotationIssue(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["apiIssue"].(*model.APIIssueLink), args["isIssue"].(*bool), args["opts"].(*RemoveAnnotationIssueInput)), true
 	case "Mutation.removeFavoriteProject":
 		if e.complexity.Mutation.RemoveFavoriteProject == nil {
 			break
@@ -7090,7 +7090,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.SetAnnotationMetadataLinks(childComplexity, args["taskId"].(string), args["execution"].(int), args["metadataLinks"].([]*model.APIMetadataLink)), true
+		return e.complexity.Mutation.SetAnnotationMetadataLinks(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["metadataLinks"].([]*model.APIMetadataLink), args["opts"].(*SetAnnotationMetadataLinksInput)), true
 	case "Mutation.setLastRevision":
 		if e.complexity.Mutation.SetLastRevision == nil {
 			break
@@ -13616,6 +13616,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputAWSAccountRoleMappingInput,
 		ec.unmarshalInputAWSConfigInput,
 		ec.unmarshalInputAWSVPCConfigInput,
+		ec.unmarshalInputAddAnnotationIssueInput,
 		ec.unmarshalInputAddFavoriteProjectInput,
 		ec.unmarshalInputAdminEventsInput,
 		ec.unmarshalInputAdminSettingsInput,
@@ -13625,6 +13626,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputAmboyRetryConfigInput,
 		ec.unmarshalInputAuthConfigInput,
 		ec.unmarshalInputAuthUserInput,
+		ec.unmarshalInputBbCreateTicketInput,
 		ec.unmarshalInputBetaFeaturesInput,
 		ec.unmarshalInputBootstrapSettingsInput,
 		ec.unmarshalInputBucketConfigInput,
@@ -13657,6 +13659,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputDistroPermissionsOptions,
 		ec.unmarshalInputDockerConfigInput,
 		ec.unmarshalInputEBSCostConfigInput,
+		ec.unmarshalInputEditAnnotationNoteInput,
 		ec.unmarshalInputEditSpawnHostInput,
 		ec.unmarshalInputEnvVarInput,
 		ec.unmarshalInputExpansionInput,
@@ -13690,6 +13693,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputLoggerConfigInput,
 		ec.unmarshalInputMainlineCommitsOptions,
 		ec.unmarshalInputMetadataLinkInput,
+		ec.unmarshalInputMoveAnnotationIssueInput,
 		ec.unmarshalInputMoveProjectInput,
 		ec.unmarshalInputMultiAuthConfigInput,
 		ec.unmarshalInputNaiveAuthConfigInput,
@@ -13730,6 +13734,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputRateLimitConfigInput,
 		ec.unmarshalInputRefreshGitHubStatusesInput,
 		ec.unmarshalInputReleaseModeConfigInput,
+		ec.unmarshalInputRemoveAnnotationIssueInput,
 		ec.unmarshalInputRemoveFavoriteProjectInput,
 		ec.unmarshalInputRepoPermissionsOptions,
 		ec.unmarshalInputRepoRefInput,
@@ -13752,6 +13757,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputSchedulerConfigInput,
 		ec.unmarshalInputSelectorInput,
 		ec.unmarshalInputServiceFlagInput,
+		ec.unmarshalInputSetAnnotationMetadataLinksInput,
 		ec.unmarshalInputSetLastRevisionInput,
 		ec.unmarshalInputSingleTaskDistroConfigInput,
 		ec.unmarshalInputSlackConfigInput,
@@ -14159,26 +14165,31 @@ func (ec *executionContext) field_Mutation_abortTask_argsTaskID(
 func (ec *executionContext) field_Mutation_addAnnotationIssue_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["taskId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalNInt2int)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
 	args["execution"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalNIssueLinkInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalOIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
 	if err != nil {
 		return nil, err
 	}
 	args["apiIssue"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalNBoolean2bool)
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalOBoolean2ᚖbool)
 	if err != nil {
 		return nil, err
 	}
 	args["isIssue"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalOAddAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAddAnnotationIssueInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg4
 	return args, nil
 }
 
@@ -14292,7 +14303,7 @@ func (ec *executionContext) field_Mutation_attachVolumeToHost_args(ctx context.C
 func (ec *executionContext) field_Mutation_bbCreateTicket_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
@@ -14302,6 +14313,11 @@ func (ec *executionContext) field_Mutation_bbCreateTicket_args(ctx context.Conte
 		return nil, err
 	}
 	args["execution"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalOBbCreateTicketInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBbCreateTicketInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg2
 	return args, nil
 }
 
@@ -14727,26 +14743,31 @@ func (ec *executionContext) field_Mutation_detachVolumeFromHost_argsVolumeID(
 func (ec *executionContext) field_Mutation_editAnnotationNote_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["taskId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalNInt2int)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
 	args["execution"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "originalMessage", ec.unmarshalNString2string)
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "originalMessage", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["originalMessage"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "newMessage", ec.unmarshalNString2string)
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "newMessage", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["newMessage"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalOEditAnnotationNoteInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐEditAnnotationNoteInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg4
 	return args, nil
 }
 
@@ -14883,26 +14904,31 @@ func (ec *executionContext) field_Mutation_migrateVolume_argsVolumeID(
 func (ec *executionContext) field_Mutation_moveAnnotationIssue_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["taskId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalNInt2int)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
 	args["execution"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalNIssueLinkInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalOIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
 	if err != nil {
 		return nil, err
 	}
 	args["apiIssue"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalNBoolean2bool)
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalOBoolean2ᚖbool)
 	if err != nil {
 		return nil, err
 	}
 	args["isIssue"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalOMoveAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMoveAnnotationIssueInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg4
 	return args, nil
 }
 
@@ -15026,26 +15052,31 @@ func (ec *executionContext) field_Mutation_refreshGitHubStatuses_args(ctx contex
 func (ec *executionContext) field_Mutation_removeAnnotationIssue_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["taskId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalNInt2int)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
 	args["execution"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalNIssueLinkInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalOIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
 	if err != nil {
 		return nil, err
 	}
 	args["apiIssue"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalNBoolean2bool)
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalOBoolean2ᚖbool)
 	if err != nil {
 		return nil, err
 	}
 	args["isIssue"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalORemoveAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐRemoveAnnotationIssueInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg4
 	return args, nil
 }
 
@@ -15784,21 +15815,26 @@ func (ec *executionContext) field_Mutation_scheduleUndispatchedBaseTasks_argsVer
 func (ec *executionContext) field_Mutation_setAnnotationMetadataLinks_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["taskId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalNInt2int)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
 	args["execution"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "metadataLinks", ec.unmarshalNMetadataLinkInput2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMetadataLinkᚄ)
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "metadataLinks", ec.unmarshalOMetadataLinkInput2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMetadataLinkᚄ)
 	if err != nil {
 		return nil, err
 	}
 	args["metadataLinks"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalOSetAnnotationMetadataLinksInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐSetAnnotationMetadataLinksInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg3
 	return args, nil
 }
 
@@ -37571,7 +37607,7 @@ func (ec *executionContext) _Mutation_bbCreateTicket(ctx context.Context, field 
 		ec.fieldContext_Mutation_bbCreateTicket,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().BbCreateTicket(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(*int))
+			return ec.resolvers.Mutation().BbCreateTicket(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["opts"].(*BbCreateTicketInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -37612,7 +37648,7 @@ func (ec *executionContext) _Mutation_addAnnotationIssue(ctx context.Context, fi
 		ec.fieldContext_Mutation_addAnnotationIssue,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().AddAnnotationIssue(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(int), fc.Args["apiIssue"].(model.APIIssueLink), fc.Args["isIssue"].(bool))
+			return ec.resolvers.Mutation().AddAnnotationIssue(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["apiIssue"].(*model.APIIssueLink), fc.Args["isIssue"].(*bool), fc.Args["opts"].(*AddAnnotationIssueInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -37653,7 +37689,7 @@ func (ec *executionContext) _Mutation_editAnnotationNote(ctx context.Context, fi
 		ec.fieldContext_Mutation_editAnnotationNote,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().EditAnnotationNote(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(int), fc.Args["originalMessage"].(string), fc.Args["newMessage"].(string))
+			return ec.resolvers.Mutation().EditAnnotationNote(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["originalMessage"].(*string), fc.Args["newMessage"].(*string), fc.Args["opts"].(*EditAnnotationNoteInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -37694,7 +37730,7 @@ func (ec *executionContext) _Mutation_moveAnnotationIssue(ctx context.Context, f
 		ec.fieldContext_Mutation_moveAnnotationIssue,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().MoveAnnotationIssue(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(int), fc.Args["apiIssue"].(model.APIIssueLink), fc.Args["isIssue"].(bool))
+			return ec.resolvers.Mutation().MoveAnnotationIssue(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["apiIssue"].(*model.APIIssueLink), fc.Args["isIssue"].(*bool), fc.Args["opts"].(*MoveAnnotationIssueInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -37735,7 +37771,7 @@ func (ec *executionContext) _Mutation_removeAnnotationIssue(ctx context.Context,
 		ec.fieldContext_Mutation_removeAnnotationIssue,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().RemoveAnnotationIssue(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(int), fc.Args["apiIssue"].(model.APIIssueLink), fc.Args["isIssue"].(bool))
+			return ec.resolvers.Mutation().RemoveAnnotationIssue(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["apiIssue"].(*model.APIIssueLink), fc.Args["isIssue"].(*bool), fc.Args["opts"].(*RemoveAnnotationIssueInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -37776,7 +37812,7 @@ func (ec *executionContext) _Mutation_setAnnotationMetadataLinks(ctx context.Con
 		ec.fieldContext_Mutation_setAnnotationMetadataLinks,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().SetAnnotationMetadataLinks(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(int), fc.Args["metadataLinks"].([]*model.APIMetadataLink))
+			return ec.resolvers.Mutation().SetAnnotationMetadataLinks(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["metadataLinks"].([]*model.APIMetadataLink), fc.Args["opts"].(*SetAnnotationMetadataLinksInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -83412,6 +83448,54 @@ func (ec *executionContext) unmarshalInputAWSVPCConfigInput(ctx context.Context,
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputAddAnnotationIssueInput(ctx context.Context, obj any) (AddAnnotationIssueInput, error) {
+	var it AddAnnotationIssueInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution", "issue", "isIssue"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		case "issue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("issue"))
+			data, err := ec.unmarshalNIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Issue = data
+		case "isIssue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("isIssue"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IsIssue = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputAddFavoriteProjectInput(ctx context.Context, obj any) (AddFavoriteProjectInput, error) {
 	var it AddFavoriteProjectInput
 	asMap := map[string]any{}
@@ -84470,6 +84554,40 @@ func (ec *executionContext) unmarshalInputAuthUserInput(ctx context.Context, obj
 				return it, err
 			}
 			it.Email = data
+		}
+	}
+
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputBbCreateTicketInput(ctx context.Context, obj any) (BbCreateTicketInput, error) {
+	var it BbCreateTicketInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
 		}
 	}
 
@@ -86275,6 +86393,54 @@ func (ec *executionContext) unmarshalInputEBSCostConfigInput(ctx context.Context
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputEditAnnotationNoteInput(ctx context.Context, obj any) (EditAnnotationNoteInput, error) {
+	var it EditAnnotationNoteInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution", "originalMessage", "newMessage"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		case "originalMessage":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("originalMessage"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.OriginalMessage = data
+		case "newMessage":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("newMessage"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.NewMessage = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputEditSpawnHostInput(ctx context.Context, obj any) (EditSpawnHostInput, error) {
 	var it EditSpawnHostInput
 	asMap := map[string]any{}
@@ -88009,6 +88175,54 @@ func (ec *executionContext) unmarshalInputMetadataLinkInput(ctx context.Context,
 				return it, err
 			}
 			it.URL = data
+		}
+	}
+
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputMoveAnnotationIssueInput(ctx context.Context, obj any) (MoveAnnotationIssueInput, error) {
+	var it MoveAnnotationIssueInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution", "issueKey", "isIssue"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		case "issueKey":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("issueKey"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IssueKey = data
+		case "isIssue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("isIssue"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IsIssue = data
 		}
 	}
 
@@ -90634,6 +90848,54 @@ func (ec *executionContext) unmarshalInputReleaseModeConfigInput(ctx context.Con
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputRemoveAnnotationIssueInput(ctx context.Context, obj any) (RemoveAnnotationIssueInput, error) {
+	var it RemoveAnnotationIssueInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution", "issue", "isIssue"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		case "issue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("issue"))
+			data, err := ec.unmarshalNIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Issue = data
+		case "isIssue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("isIssue"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IsIssue = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputRemoveFavoriteProjectInput(ctx context.Context, obj any) (RemoveFavoriteProjectInput, error) {
 	var it RemoveFavoriteProjectInput
 	asMap := map[string]any{}
@@ -92062,6 +92324,47 @@ func (ec *executionContext) unmarshalInputServiceFlagInput(ctx context.Context, 
 				return it, err
 			}
 			it.Enabled = data
+		}
+	}
+
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputSetAnnotationMetadataLinksInput(ctx context.Context, obj any) (SetAnnotationMetadataLinksInput, error) {
+	var it SetAnnotationMetadataLinksInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution", "metadataLinks"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		case "metadataLinks":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("metadataLinks"))
+			data, err := ec.unmarshalNMetadataLinkInput2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMetadataLinkᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.MetadataLinks = data
 		}
 	}
 
@@ -119242,9 +119545,9 @@ func (ec *executionContext) marshalNIssueLink2githubᚗcomᚋevergreenᚑciᚋev
 	return ec._IssueLink(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNIssueLinkInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx context.Context, v any) (model.APIIssueLink, error) {
+func (ec *executionContext) unmarshalNIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx context.Context, v any) (*model.APIIssueLink, error) {
 	res, err := ec.unmarshalInputIssueLinkInput(ctx, v)
-	return res, graphql.ErrorOnPath(ctx, err)
+	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalNJiraNotificationsProjectEntry2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐJiraNotificationsProjectEntryᚄ(ctx context.Context, sel ast.SelectionSet, v []*JiraNotificationsProjectEntry) graphql.Marshaler {
@@ -123131,6 +123434,14 @@ func (ec *executionContext) marshalOAbortInfo2ᚖgithubᚗcomᚋevergreenᚑci�
 	return ec._AbortInfo(ctx, sel, v)
 }
 
+func (ec *executionContext) unmarshalOAddAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAddAnnotationIssueInput(ctx context.Context, v any) (*AddAnnotationIssueInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputAddAnnotationIssueInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalOAdminSettings2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIAdminSettings(ctx context.Context, sel ast.SelectionSet, v *model.APIAdminSettings) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
@@ -123229,6 +123540,14 @@ func (ec *executionContext) marshalOBannerTheme2ᚖgithubᚗcomᚋevergreenᚑci
 	_ = ctx
 	res := graphql.MarshalString(string(*v))
 	return res
+}
+
+func (ec *executionContext) unmarshalOBbCreateTicketInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBbCreateTicketInput(ctx context.Context, v any) (*BbCreateTicketInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputBbCreateTicketInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalOBetaFeatures2githubᚗcomᚋevergreenᚑciᚋevergreenᚐBetaFeatures(ctx context.Context, sel ast.SelectionSet, v evergreen.BetaFeatures) graphql.Marshaler {
@@ -123669,6 +123988,14 @@ func (ec *executionContext) unmarshalOEBSCostConfigInput2ᚖgithubᚗcomᚋeverg
 		return nil, nil
 	}
 	res, err := ec.unmarshalInputEBSCostConfigInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalOEditAnnotationNoteInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐEditAnnotationNoteInput(ctx context.Context, v any) (*EditAnnotationNoteInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputEditAnnotationNoteInput(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
@@ -124701,6 +125028,14 @@ func (ec *executionContext) marshalOIssueLink2ᚕgithubᚗcomᚋevergreenᚑci�
 	return ret
 }
 
+func (ec *executionContext) unmarshalOIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx context.Context, v any) (*model.APIIssueLink, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputIssueLinkInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalOJiraConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIJiraConfig(ctx context.Context, sel ast.SelectionSet, v *model.APIJiraConfig) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
@@ -124869,6 +125204,24 @@ func (ec *executionContext) marshalOMetadataLink2ᚕgithubᚗcomᚋevergreenᚑc
 	return ret
 }
 
+func (ec *executionContext) unmarshalOMetadataLinkInput2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMetadataLinkᚄ(ctx context.Context, v any) ([]*model.APIMetadataLink, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]*model.APIMetadataLink, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNMetadataLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMetadataLink(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
 func (ec *executionContext) unmarshalOMongoDBEnvironment2ᚖstring(ctx context.Context, v any) (*string, error) {
 	if v == nil {
 		return nil, nil
@@ -124914,6 +125267,14 @@ var (
 		evergreen.MongoDBEnvironmentSandbox: "SANDBOX",
 	}
 )
+
+func (ec *executionContext) unmarshalOMoveAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMoveAnnotationIssueInput(ctx context.Context, v any) (*MoveAnnotationIssueInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputMoveAnnotationIssueInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
 
 func (ec *executionContext) marshalOMultiAuthConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMultiAuthConfig(ctx context.Context, sel ast.SelectionSet, v *model.APIMultiAuthConfig) graphql.Marshaler {
 	if v == nil {
@@ -125725,6 +126086,14 @@ func (ec *executionContext) unmarshalOReleaseModeConfigInput2ᚖgithubᚗcomᚋe
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) unmarshalORemoveAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐRemoveAnnotationIssueInput(ctx context.Context, v any) (*RemoveAnnotationIssueInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputRemoveAnnotationIssueInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalORepoRef2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIProjectRef(ctx context.Context, sel ast.SelectionSet, v model.APIProjectRef) graphql.Marshaler {
 	return ec._RepoRef(ctx, sel, &v)
 }
@@ -125998,6 +126367,14 @@ func (ec *executionContext) marshalOServiceFlag2ᚕᚖgithubᚗcomᚋevergreen�
 	}
 
 	return ret
+}
+
+func (ec *executionContext) unmarshalOSetAnnotationMetadataLinksInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐSetAnnotationMetadataLinksInput(ctx context.Context, v any) (*SetAnnotationMetadataLinksInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputSetAnnotationMetadataLinksInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalOSingleTaskDistroConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPISingleTaskDistroConfig(ctx context.Context, sel ast.SelectionSet, v *model.APISingleTaskDistroConfig) graphql.Marshaler {

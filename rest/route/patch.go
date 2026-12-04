@@ -447,6 +447,74 @@ func (p *patchesByProjectHandler) Run(ctx context.Context) gimlet.Responder {
 
 ////////////////////////////////////////////////////////////////////////
 //
+// GET /rest/v2/projects/{project_id}/merge_queue_stats
+
+type mergeQueueStatsHandler struct {
+	startTime time.Time
+	endTime   time.Time
+}
+
+func makeGetMergeQueueStats() gimlet.RouteHandler {
+	return &mergeQueueStatsHandler{}
+}
+
+// Factory creates an instance of the handler.
+//
+//	@Summary		Get merge queue patch stats
+//	@Description	Returns the number of merge queue patches for a project that succeeded, failed, or were invalidated because an item ahead of them in the queue failed. Merged patches count as succeeded even if Evergreen aborted their remaining tasks. Invalidated patches are counted whether or not they finished, and aren't included in succeeded or failed. Only patches created between start_time and end_time are counted, and the range can't be longer than 7 days.
+//	@Tags			patches
+//	@Router			/projects/{project_id}/merge_queue_stats [get]
+//	@Security		Api-User || Api-Key
+//	@Param			project_id	path		string	true	"the project ID or identifier"
+//	@Param			start_time	query		string	false	"Only count patches created at or after this time, in the API date format (see Dates). Defaults to 24 hours before end_time."
+//	@Param			end_time	query		string	false	"Only count patches created before this time, in the API date format (see Dates). Defaults to now."
+//	@Success		200			{object}	model.APIMergeQueueStats
+func (h *mergeQueueStatsHandler) Factory() gimlet.RouteHandler {
+	return &mergeQueueStatsHandler{}
+}
+
+func (h *mergeQueueStatsHandler) Parse(ctx context.Context, r *http.Request) error {
+	vals := r.URL.Query()
+	var start, end *time.Time
+	if endTime := vals.Get("end_time"); endTime != "" {
+		t, err := model.ParseTime(endTime)
+		if err != nil {
+			return errors.Wrapf(err, "parsing end_time '%s'", endTime)
+		}
+		end = &t
+	}
+	if startTime := vals.Get("start_time"); startTime != "" {
+		t, err := model.ParseTime(startTime)
+		if err != nil {
+			return errors.Wrapf(err, "parsing start_time '%s'", startTime)
+		}
+		start = &t
+	}
+
+	var err error
+	h.startTime, h.endTime, err = patch.ResolveMergeQueueStatsWindow(start, end)
+	return err
+}
+
+func (h *mergeQueueStatsHandler) Run(ctx context.Context) gimlet.Responder {
+	pRef := MustHaveProjectContext(ctx).ProjectRef
+	if pRef == nil {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+			StatusCode: http.StatusNotFound,
+			Message:    "project not found",
+		})
+	}
+
+	stats, err := patch.GetMergeQueueStats(ctx, pRef.Id, h.startTime, h.endTime)
+	if err != nil {
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting merge queue stats for project '%s'", pRef.Id))
+	}
+
+	return gimlet.NewJSONResponse(model.APIMergeQueueStats(*stats))
+}
+
+////////////////////////////////////////////////////////////////////////
+//
 // Handler for aborting patches by id
 //
 //    /patches/{patch_id}/abort
