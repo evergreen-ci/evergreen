@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/99designs/gqlgen/graphql"
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/graphql/loaders"
 	"github.com/evergreen-ci/evergreen/model"
@@ -304,13 +303,7 @@ func (r *patchResolver) Version(ctx context.Context, obj *patch.Patch) (*model.V
 
 // FilteredPatchCount is the resolver for the filteredPatchCount field.
 func (r *patchesResolver) FilteredPatchCount(ctx context.Context, obj *Patches) (int, error) {
-	fc := graphql.GetFieldContext(ctx)
-	opts, err := buildOptionsFromParentArgs(ctx, fc)
-	if err != nil {
-		return 0, err
-	}
-
-	count, err := patch.ProjectOrUserPatchesCount(ctx, opts)
+	count, err := patch.ProjectOrUserPatchesCount(ctx, obj.options)
 	if err != nil {
 		return 0, InternalServerError.Send(ctx, fmt.Sprintf("fetching patch count: %s", err.Error()))
 	}
@@ -319,13 +312,7 @@ func (r *patchesResolver) FilteredPatchCount(ctx context.Context, obj *Patches) 
 
 // Patches is the resolver for the patches field.
 func (r *patchesResolver) Patches(ctx context.Context, obj *Patches) ([]*patch.Patch, error) {
-	fc := graphql.GetFieldContext(ctx)
-	opts, err := buildOptionsFromParentArgs(ctx, fc)
-	if err != nil {
-		return nil, err
-	}
-
-	patches, err := patch.ProjectOrUserPatchesPage(ctx, opts)
+	patches, err := patch.ProjectOrUserPatchesPage(ctx, obj.options)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching patches: %s", err.Error()))
 	}

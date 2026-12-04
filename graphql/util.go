@@ -1435,13 +1435,7 @@ func setSingleTaskPriority(ctx context.Context, url string, taskID string, prior
 	return apiTask, err
 }
 
-// buildOptionsFromParentArgs builds patch query options from the parent resolver's args
-func buildOptionsFromParentArgs(ctx context.Context, fc *graphql.FieldContext) (patch.ProjectOrUserPatchesOptions, error) {
-	patchesInput, ok := fc.Parent.Args["patchesInput"].(PatchesInput)
-	if !ok {
-		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "failed to get patchesInput from parent args")
-	}
-
+func patchQueryOptions(patchesInput PatchesInput) patch.ProjectOrUserPatchesOptions {
 	opts := patch.ProjectOrUserPatchesOptions{
 		PatchName:     patchesInput.PatchName,
 		Statuses:      patchesInput.Statuses,
@@ -1452,37 +1446,11 @@ func buildOptionsFromParentArgs(ctx context.Context, fc *graphql.FieldContext) (
 		CountLimit:    utility.FromIntPtr(patchesInput.CountLimit),
 	}
 
-	// Handle merge queue filter
 	if utility.FromBoolPtr(patchesInput.OnlyMergeQueue) {
 		opts.Requesters = []string{evergreen.GithubMergeRequester}
 	}
 
-	// Get the parent object to determine if this is a project or user query.
-	// The parent.Parent should be a Project or User resolver.
-	if fc.Parent.Parent == nil {
-		// Fail closed: proceeding without either parent would return
-		// unfiltered patches.
-		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "patches field queried without a project or user parent")
-	}
-	switch grandparent := fc.Parent.Parent.Result.(type) {
-	case *restModel.APIProjectRef:
-		opts.Project = grandparent.Id
-	case *user.DBUser:
-		opts.Author = utility.ToStringPtr(grandparent.Id)
-		// User patches are not gated by @requireProjectAccess like project
-		// queries, so restrict them to the caller's permitted projects.
-		permittedProjects, err := data.PermittedProjectsForUserPatches(ctx, mustHaveUser(ctx), grandparent.Id)
-		if err != nil {
-			return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, fmt.Sprintf("resolving caller's permitted projects: %s", err.Error()))
-		}
-		opts.PermittedProjects = permittedProjects
-	default:
-		// Fail closed: only project and user parents are supported, and
-		// proceeding without either would return unfiltered patches.
-		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "patches field queried without a project or user parent")
-	}
-
-	return opts, nil
+	return opts
 }
 
 // apiParsleyFiltersToService converts a list of APIParsleyFilters into the
