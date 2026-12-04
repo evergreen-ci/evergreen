@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -469,6 +470,67 @@ func TestPresignFileDuration(t *testing.T) {
 			parsed, err := url.Parse(presignedURL)
 			require.NoError(t, err)
 			assert.Equal(t, testCase.expectedSeconds, parsed.Query().Get("X-Amz-Expires"))
+		})
+	}
+}
+
+func TestPresignFileRegion(t *testing.T) {
+	resolver := func(context.Context, File) (*Credentials, error) {
+		return &Credentials{AWSKey: "AKIAFAKEKEY", AWSSecret: "fake-secret"}, nil
+	}
+
+	for name, testCase := range map[string]struct {
+		region         string
+		expectedRegion string
+	}{
+		"UnsetUsesUSEast1": {
+			expectedRegion: "us-east-1",
+		},
+		"ConfiguredRegionIsUsed": {
+			region:         "us-east-2",
+			expectedRegion: "us-east-2",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			presignedURL, err := PresignFile(t.Context(), File{
+				Name:       "Binaries",
+				Bucket:     "bucket",
+				Region:     testCase.region,
+				FileKey:    "key",
+				Visibility: Signed,
+			}, resolver)
+			require.NoError(t, err)
+
+			parsed, err := url.Parse(presignedURL)
+			require.NoError(t, err)
+			assert.Contains(t, parsed.Query().Get("X-Amz-Credential"), "/"+testCase.expectedRegion+"/s3/")
+			assert.Equal(t, "bucket.s3."+testCase.expectedRegion+".amazonaws.com", parsed.Host)
+		})
+	}
+}
+
+func TestValidateRegion(t *testing.T) {
+	for name, region := range map[string]string{
+		"USEast1IsValid":      "us-east-1",
+		"APSoutheast2IsValid": "ap-southeast-2",
+		"GovCloudIsValid":     "us-gov-west-1",
+		"SovereignIsValid":    "eusc-de-east-1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.NoError(t, validateRegion(region))
+		})
+	}
+	for name, region := range map[string]string{
+		"EmptyErrors":       "",
+		"HostErrors":        "s3.example.com",
+		"PathErrors":        "us-east-2/../evil",
+		"UppercaseErrors":   "US-EAST-2",
+		"MissingNumErrors":  "us-east",
+		"TrailingDotErrors": "us-east-2.",
+		"TooLongErrors":     "us-" + strings.Repeat("a", 40) + "-1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Error(t, validateRegion(region))
 		})
 	}
 }

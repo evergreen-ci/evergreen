@@ -298,6 +298,83 @@ func TestProjectOrUserPatchesCombined(t *testing.T) {
 	assert.Equal(t, 5, count)
 }
 
+func TestProjectOrUserPatchesPermittedProjects(t *testing.T) {
+	assert.NoError(t, db.ClearCollections(Collection))
+
+	now := time.Now()
+	patches := []Patch{
+		{Id: bson.NewObjectId(), Project: "allowed", Author: "me", CreateTime: now},
+		{Id: bson.NewObjectId(), Project: "restricted", Author: "me", CreateTime: now},
+	}
+	for _, p := range patches {
+		assert.NoError(t, p.Insert(t.Context()))
+	}
+
+	for tName, tCase := range map[string]func(ctx context.Context, t *testing.T){
+		"NilPermittedProjectsAppliesNoFilter": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Author:     utility.ToStringPtr("me"),
+				CountLimit: 10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			assert.Len(t, found, 2)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 2, count)
+		},
+		"PopulatedPermittedProjectsFiltersToThoseProjects": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Author:            utility.ToStringPtr("me"),
+				PermittedProjects: []string{"allowed"},
+				CountLimit:        10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			require.Len(t, found, 1)
+			assert.Equal(t, "allowed", found[0].Project)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 1, count)
+		},
+		"EmptyPermittedProjectsMatchesNothing": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Author:            utility.ToStringPtr("me"),
+				PermittedProjects: []string{},
+				CountLimit:        10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			assert.Len(t, found, 0)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 0, count)
+		},
+		"ProjectAndPermittedProjectsAreANDed": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Project:           utility.ToStringPtr("restricted"),
+				PermittedProjects: []string{"allowed", "restricted"},
+				CountLimit:        10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			require.Len(t, found, 1)
+			assert.Equal(t, "restricted", found[0].Project)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 1, count)
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			tCase(t.Context(), t)
+		})
+	}
+}
+
 func TestProjectOrUserPatchesResults(t *testing.T) {
 	assert.NoError(t, db.ClearCollections(Collection))
 	assert.NoError(t, db.EnsureIndex(Collection, mongo.IndexModel{Keys: ProjectCreateTimeIndex}))
@@ -985,4 +1062,110 @@ func TestFindDuplicateMergeQueuePatchID(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResolveMergeQueueStatsWindow(t *testing.T) {
+	end := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+
+	t.Run("ExplicitRangeIsUsed", func(t *testing.T) {
+		start := end.Add(-12 * time.Hour)
+		resolvedStart, resolvedEnd, err := ResolveMergeQueueStatsWindow(&start, &end)
+		require.NoError(t, err)
+		assert.True(t, start.Equal(resolvedStart))
+		assert.True(t, end.Equal(resolvedEnd))
+	})
+
+	t.Run("MissingStartDefaultsToOneDayBeforeEnd", func(t *testing.T) {
+		resolvedStart, resolvedEnd, err := ResolveMergeQueueStatsWindow(nil, &end)
+		require.NoError(t, err)
+		assert.True(t, end.Add(-24*time.Hour).Equal(resolvedStart))
+		assert.True(t, end.Equal(resolvedEnd))
+	})
+
+	t.Run("MissingStartAndEndDefaultsToLastDay", func(t *testing.T) {
+		before := time.Now()
+		resolvedStart, resolvedEnd, err := ResolveMergeQueueStatsWindow(nil, nil)
+		after := time.Now()
+		require.NoError(t, err)
+		assert.False(t, resolvedEnd.Before(before))
+		assert.False(t, resolvedEnd.After(after))
+		assert.True(t, resolvedEnd.Add(-24*time.Hour).Equal(resolvedStart))
+	})
+
+	t.Run("MaxRangeIsAllowed", func(t *testing.T) {
+		start := end.Add(-MaxMergeQueueStatsWindow)
+		_, _, err := ResolveMergeQueueStatsWindow(&start, &end)
+		assert.NoError(t, err)
+	})
+
+	t.Run("StartAfterEndShouldError", func(t *testing.T) {
+		start := end.Add(time.Hour)
+		_, _, err := ResolveMergeQueueStatsWindow(&start, &end)
+		assert.Error(t, err)
+	})
+
+	t.Run("StartEqualToEndShouldError", func(t *testing.T) {
+		_, _, err := ResolveMergeQueueStatsWindow(&end, &end)
+		assert.Error(t, err)
+	})
+
+	t.Run("RangeLongerThanMaxShouldError", func(t *testing.T) {
+		start := end.Add(-MaxMergeQueueStatsWindow - time.Millisecond)
+		_, _, err := ResolveMergeQueueStatsWindow(&start, &end)
+		assert.Error(t, err)
+	})
+}
+
+func TestGetMergeQueueStats(t *testing.T) {
+	require.NoError(t, db.ClearCollections(Collection))
+	t.Cleanup(func() { require.NoError(t, db.ClearCollections(Collection)) })
+
+	end := time.Now().Round(time.Millisecond)
+	start := end.Add(-24 * time.Hour)
+	newMergeQueuePatch := func(status string, modify func(p *Patch)) Patch {
+		p := Patch{
+			Id:         bson.NewObjectId(),
+			Project:    "my-project",
+			Alias:      evergreen.CommitQueueAlias,
+			Status:     status,
+			CreateTime: end.Add(-time.Hour),
+		}
+		if modify != nil {
+			modify(&p)
+		}
+		return p
+	}
+	invalidatedByUpstream := func(p *Patch) { p.GithubMergeData.InvalidatedByUpstream = true }
+	merged := func(p *Patch) { p.GithubMergeData.RemovalReason = thirdparty.MergeQueueReasonMerged }
+
+	for _, p := range []Patch{
+		newMergeQueuePatch(evergreen.VersionSucceeded, nil),
+		newMergeQueuePatch(evergreen.VersionFailed, merged),
+		newMergeQueuePatch(evergreen.VersionStarted, merged),
+		newMergeQueuePatch(evergreen.VersionSucceeded, invalidatedByUpstream),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = start }),
+		newMergeQueuePatch(evergreen.VersionFailed, invalidatedByUpstream),
+		newMergeQueuePatch(evergreen.VersionCreated, invalidatedByUpstream),
+		newMergeQueuePatch(evergreen.VersionStarted, nil),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.Project = "other-project" }),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.Alias = evergreen.GithubPRAlias }),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = start.Add(-time.Minute) }),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = end }),
+	} {
+		require.NoError(t, db.Insert(t.Context(), Collection, p))
+	}
+
+	t.Run("CountsMergeQueuePatchesInWindow", func(t *testing.T) {
+		stats, err := GetMergeQueueStats(t.Context(), "my-project", start, end)
+		require.NoError(t, err)
+		require.NotNil(t, stats)
+		assert.Equal(t, MergeQueueStats{Succeeded: 3, Failed: 1, InvalidatedByUpstream: 3}, *stats)
+	})
+
+	t.Run("NoPatchesReturnsZeroCounts", func(t *testing.T) {
+		stats, err := GetMergeQueueStats(t.Context(), "nonexistent", start, end)
+		require.NoError(t, err)
+		require.NotNil(t, stats)
+		assert.Zero(t, *stats)
+	})
 }

@@ -1,0 +1,10 @@
+{
+  user(userId: "privileged_user") {
+    patches(patchesInput: { includeHidden: true }) {
+      patches {
+        id
+      }
+      filteredPatchCount
+    }
+  }
+}

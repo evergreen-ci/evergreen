@@ -3106,7 +3106,7 @@ func TestSaveGeneratedVirtualTasksWithMaxTasksPerVersion(t *testing.T) {
 		require.NoError(t, evergreen.UpdateConfig(t.Context(), &evergreen.Settings{
 			TaskLimits: evergreen.TaskLimitsConfig{MaxTasksPerVersion: maxTasksPerVersion},
 		}))
-		ref := ProjectRef{Id: "proj", VirtualTasksEnabled: utility.TruePtr()}
+		ref := ProjectRef{Id: "proj"}
 		require.NoError(t, ref.Insert(t.Context()))
 		env := &mock.Environment{}
 		require.NoError(t, env.Configure(t.Context()))

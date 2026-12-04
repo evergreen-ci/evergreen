@@ -185,6 +185,32 @@ type GithubPatch struct {
 	// the patchId to copy the definitions for for the next patch the pr creates
 	RepeatPatchIdNextPatch string   `bson:"repeat_patch_id_next_patch"`
 	Labels                 []string `bson:"labels,omitempty"`
+	// RequiredStatusContexts are the Evergreen status contexts the base branch
+	// requires, always including the default context. It's empty if they
+	// weren't looked up, in which case every variant status is sent.
+	RequiredStatusContexts []string `bson:"required_status_contexts,omitempty"`
+}
+
+// RequiredVariants returns the build variants whose statuses the base branch
+// requires, and whether the required statuses were recorded at all.
+func (p GithubPatch) RequiredVariants() ([]string, bool) {
+	if len(p.RequiredStatusContexts) == 0 {
+		return nil, false
+	}
+	var variants []string
+	for _, statusContext := range p.RequiredStatusContexts {
+		if variant, ok := strings.CutPrefix(statusContext, GithubStatusDefaultContext+"/"); ok {
+			variants = append(variants, variant)
+		}
+	}
+	return variants, true
+}
+
+// ShouldSendVariantStatus returns whether a status should be sent to the PR
+// for the given build variant.
+func (p GithubPatch) ShouldSendVariantStatus(variant string) bool {
+	variants, recorded := p.RequiredVariants()
+	return !recorded || slices.Contains(variants, variant)
 }
 
 // GithubMergeGroup stores patch data for patches created from GitHub merge groups
@@ -213,19 +239,25 @@ type GithubMergeGroup struct {
 	// when the PR entered the merge queue.
 	HeadCommitDate time.Time `bson:"head_commit_date,omitempty"`
 
-	// RemovedFromQueueAt is set when GitHub sends a "destroyed" MergeGroupEvent,
+	// RemovedFromQueueAt is set when GitHub sends a "destroyed" MergeGroupEvent
+	// or Evergreen finds the merge group missing from GitHub's merge queue,
 	// indicating the patch is no longer in the merge queue. This is independent
 	// of the patch's test status - a patch may still be running tests but has
 	// already been removed from the queue.
 	RemovedFromQueueAt time.Time `bson:"removed_from_queue_at,omitempty"`
 	// RemovalReason indicates why the patch was removed from the queue.
 	// Possible values: "merged" (successfully merged), "invalidated" (tests failed),
-	// or "dequeued" (manually removed by user).
+	// "dequeued" (manually removed by user), or "recovered" (Evergreen found the
+	// merge group missing from GitHub's merge queue without a removal webhook).
 	RemovalReason string `bson:"removal_reason,omitempty"`
+	// MissingFromQueueAt is when Evergreen first found the merge group missing
+	// from GitHub's merge queue. It's cleared if the merge group shows up again,
+	// and the patch is only marked as removed once a later check still finds it missing.
+	MissingFromQueueAt time.Time `bson:"missing_from_queue_at,omitempty"`
 
 	// GitRefNotFound indicates that a git operation failed because the merge queue
 	// ref was deleted. This can happen for any removal reason (invalidated, dequeued,
-	// or merged) when GitHub deletes the ref before tasks complete.
+	// merged, or recovered) when GitHub deletes the ref before tasks complete.
 	GitRefNotFound bool `bson:"git_ref_not_found,omitempty"`
 
 	// InvalidatedByUpstream indicates this patch was removed from the queue because
@@ -243,12 +275,31 @@ const (
 	// GitHub merge queue removal reasons
 	MergeQueueReasonInvalidated = "invalidated" // Status checks failed
 	MergeQueueReasonMerged      = "merged"      // Successfully merged
+	// MergeQueueReasonRecovered marks a patch that Evergreen itself removed from the
+	// merge queue because polling GitHub showed its merge group is no longer queued
+	// and no removal webhook was ever received.
+	MergeQueueReasonRecovered = "recovered"
 
 	// Merge queue status values for metrics
 	MergeQueueStatusSuccess = "success" // Successfully completed/merged
 	MergeQueueStatusFailed  = "failed"  // Failed status checks
 	MergeQueueStatusRemoved = "removed" // Other removal reasons
 )
+
+// GitHub pull request webhook actions.
+const (
+	GithubPRActionOpened         = "opened"
+	GithubPRActionSynchronize    = "synchronize"
+	GithubPRActionReopened       = "reopened"
+	GithubPRActionAutoBaseChange = "automatic_base_change_succeeded"
+	GithubPRActionClosed         = "closed"
+	GithubPRActionLabeled        = "labeled"
+	GithubPRActionUnlabeled      = "unlabeled"
+)
+
+// GithubPRPatchActions are the pull request webhook actions that create a PR
+// patch.
+var GithubPRPatchActions = []string{GithubPRActionOpened, GithubPRActionSynchronize, GithubPRActionReopened, GithubPRActionAutoBaseChange}
 
 // GetMergeQueueStatusFromReason maps a GitHub merge queue removal reason to a status value for metrics.
 func GetMergeQueueStatusFromReason(reason string) string {
@@ -1970,6 +2021,9 @@ func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string) (
 		defer resp.Body.Close()
 		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
 	}
+	if errors.Is(err, github.ErrBranchNotProtected) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, errors.Wrap(err, "can't get branch protection rules")
 	}
@@ -1989,11 +2043,7 @@ func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string) (
 // strings. This may return duplicate rules.
 func GetEvergreenRulesetRules(ctx context.Context, owner, repo, branch string) ([]string, error) {
 	rules, err := GetRulesetRules(ctx, owner, repo, branch)
-	if err != nil {
-		return nil, err
-	}
-
-	return getRulesWithEvergreenPrefix(rules), nil
+	return getRulesWithEvergreenPrefix(rules), err
 }
 
 // GetRulesetRules returns all active rules from rulesets that apply to a branch
@@ -2025,13 +2075,8 @@ func GetRulesetRules(ctx context.Context, owner, repo, branch string) ([]string,
 		return nil, errors.Wrap(err, "getting rules for branch")
 	}
 
-	requiredStatusChecks := rules.RequiredStatusChecks
-	if requiredStatusChecks == nil {
-		return nil, nil
-	}
-
 	checks := []string{}
-	for _, statusCheck := range requiredStatusChecks {
+	for _, statusCheck := range rules.RequiredStatusChecks {
 		if statusCheck == nil {
 			continue
 		}
@@ -2041,6 +2086,11 @@ func GetRulesetRules(ctx context.Context, owner, repo, branch string) ([]string,
 			}
 			checks = append(checks, check.Context)
 		}
+	}
+	// The endpoint is paginated, so rules past the first page are missing.
+	// The partial checks are still returned for callers that can use them.
+	if resp.NextPage != 0 {
+		return checks, errors.New("rules for branch span more than one page")
 	}
 	return checks, nil
 }
@@ -2256,9 +2306,14 @@ func GetCheckRun(ctx context.Context, owner, repo string, checkRunID int64) (*gi
 	return checkRun, nil
 }
 
-type mergeQueueFrontEntryResponse struct {
+// mergeQueueEntriesPageSize is how many merge queue entries to fetch per GraphQL page.
+const mergeQueueEntriesPageSize = 100
+
+// mergeQueueEntriesResponse is one page of merge queue entries from the GraphQL API.
+type mergeQueueEntriesResponse struct {
 	Repository struct {
-		MergeQueue struct {
+		// MergeQueue is null when the branch has no merge queue.
+		MergeQueue *struct {
 			Entries struct {
 				Nodes []struct {
 					BaseCommit struct {
@@ -2271,17 +2326,27 @@ type mergeQueueFrontEntryResponse struct {
 						Number int `json:"number"`
 					} `json:"pullRequest"`
 				} `json:"nodes"`
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
 			} `json:"entries"`
 		} `json:"mergeQueue"`
 	} `json:"repository"`
 }
 
-// GetMergeQueueFrontEntry returns the head ref and head commit SHA of the merge group at the
-// front of the GitHub merge queue (queue position 1) for the given branch. It returns ok=false if
-// the queue is currently empty. There is no REST API with a notion of queue position, so this
+// MergeQueueEntry is one merge group in a GitHub merge queue.
+type MergeQueueEntry struct {
+	HeadRef string
+	HeadSHA string
+}
+
+// GetMergeQueueEntries returns the merge groups currently in the GitHub merge queue for the given
+// branch, in position order, so the first entry is the front of the queue. It returns ok=false if
+// the branch has no merge queue. There is no REST API with a notion of queue position, so this
 // queries the GraphQL API's mergeQueue.entries field instead, which is position-ordered.
-func GetMergeQueueFrontEntry(ctx context.Context, owner, repo, baseBranch string) (headRef, headSHA string, ok bool, err error) {
-	caller := "GetMergeQueueFrontEntry"
+func GetMergeQueueEntries(ctx context.Context, owner, repo, baseBranch string) (entries []MergeQueueEntry, ok bool, err error) {
+	caller := "GetMergeQueueEntries"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubOwnerAttribute, owner),
 		attribute.String(githubRepoAttribute, repo),
@@ -2290,35 +2355,55 @@ func GetMergeQueueFrontEntry(ctx context.Context, owner, repo, baseBranch string
 
 	token, err := getInstallationToken(ctx, owner, repo, nil)
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "getting installation token")
+		return nil, false, errors.Wrap(err, "getting installation token")
 	}
 
 	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
 	defer githubClient.Close()
 
-	query := `query($owner: String!, $repo: String!, $branch: String!) {
+	query := `query($owner: String!, $repo: String!, $branch: String!, $first: Int!, $after: String) {
 		repository(owner: $owner, name: $repo) {
 			mergeQueue(branch: $branch) {
-				entries(first: 1) {
+				entries(first: $first, after: $after) {
 					nodes { baseCommit { oid } headCommit { oid } pullRequest { number } }
+					pageInfo { hasNextPage endCursor }
 				}
 			}
 		}
 	}`
-	var parsed mergeQueueFrontEntryResponse
-	if err := postGitHubGraphQL(ctx, githubClient.Client.Client(), query, map[string]any{"owner": owner, "repo": repo, "branch": baseBranch}, &parsed); err != nil {
-		return "", "", false, err
-	}
 
-	nodes := parsed.Repository.MergeQueue.Entries.Nodes
-	if len(nodes) == 0 {
-		return "", "", false, nil
+	var after any
+	for {
+		variables := map[string]any{
+			"owner":  owner,
+			"repo":   repo,
+			"branch": baseBranch,
+			"first":  mergeQueueEntriesPageSize,
+			"after":  after,
+		}
+		var parsed mergeQueueEntriesResponse
+		if err := postGitHubGraphQL(ctx, githubClient.Client.Client(), query, variables, &parsed); err != nil {
+			return nil, false, err
+		}
+		if parsed.Repository.MergeQueue == nil {
+			return nil, false, nil
+		}
+		page := parsed.Repository.MergeQueue.Entries
+		for _, node := range page.Nodes {
+			if node.HeadCommit.Oid == "" {
+				continue
+			}
+			entries = append(entries, MergeQueueEntry{
+				// Merge group refs naming scheme.
+				HeadRef: fmt.Sprintf("refs/heads/gh-readonly-queue/%s/pr-%d-%s", baseBranch, node.PullRequest.Number, node.BaseCommit.Oid),
+				HeadSHA: node.HeadCommit.Oid,
+			})
+		}
+		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" {
+			return entries, true, nil
+		}
+		after = page.PageInfo.EndCursor
 	}
-
-	node := nodes[0]
-	// Merge group refs naming scheme.
-	headRef = fmt.Sprintf("refs/heads/gh-readonly-queue/%s/pr-%d-%s", baseBranch, node.PullRequest.Number, node.BaseCommit.Oid)
-	return headRef, node.HeadCommit.Oid, true, nil
 }
 
 // postGitHubGraphQL sends a query to GitHub's GraphQL API and decodes returned data.

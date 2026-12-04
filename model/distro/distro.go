@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -653,6 +654,20 @@ func ValidateContainerPoolDistros(ctx context.Context, s *evergreen.Settings) er
 		}
 	}
 	return errors.WithStack(catcher.Resolve())
+}
+
+// validLoginUserPattern matches login users that are safe to pass on a command
+// line: anything else can be parsed as an option (a leading '-') or as a
+// destination separator (':' and '@') by ssh, scp, and rsync.
+var validLoginUserPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+
+// ValidateLoginUser checks that the distro's login user is safe to place in
+// the argv of ssh, scp, and rsync commands.
+func ValidateLoginUser(user string) error {
+	if !validLoginUserPattern.MatchString(user) {
+		return errors.Errorf("login user '%s' is invalid: it must match '%s'", user, validLoginUserPattern)
+	}
+	return nil
 }
 
 // ValidateArch checks that the architecture is one of the supported
