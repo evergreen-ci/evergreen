@@ -1388,63 +1388,22 @@ func prHeadNeedsPatch(ctx context.Context, pr *github.PullRequest) (bool, error)
 	return latestPatch == nil || latestPatch.GithubPatchData.HeadHash != headSHA, nil
 }
 
-// handlePRLabeled processes a GitHub PR "labeled" event by finding the existing
-// patch version for the PR's head SHA and injecting tasks from any aliases that
-// are now applicable due to the label. If no finalized patch exists for the SHA,
-// this is a no-op.
+// handlePRLabeled enqueues a job to add the tasks and child patches that the
+// PR's labels apply to the PR's existing patch.
 func (gh *githubHookApi) handlePRLabeled(ctx context.Context, event *github.PullRequestEvent) error {
 	pr := event.GetPullRequest()
 	if pr == nil || pr.Base == nil || pr.Base.Repo == nil || pr.Head == nil {
 		return errors.New("incomplete pull request event")
 	}
 
-	owner := pr.Base.Repo.Owner.GetLogin()
-	repo := pr.Base.Repo.GetName()
-	prNumber := pr.GetNumber()
-	headSHA := pr.Head.GetSHA()
-	baseBranch := pr.Base.GetRef()
-
-	projectRef, err := model.FindOneProjectRefByRepoAndBranchWithPRTesting(ctx, owner, repo, baseBranch, patch.AutomatedCaller)
-	if err != nil {
-		return errors.Wrap(err, "finding project ref")
-	}
-	if projectRef == nil {
-		return nil
-	}
-
-	existingPatch, err := patch.FindFinalizedGithubPRPatchForHeadSHA(ctx, owner, repo, prNumber, headSHA)
-	if err != nil {
-		return errors.Wrap(err, "finding existing patch for head SHA")
-	}
-	if existingPatch == nil {
-		grip.Debug(ctx, message.Fields{
-			"source":    "GitHub hook",
-			"msg_id":    gh.msgID,
-			"message":   "no finalized patch for head SHA, skipping labeled event",
-			"owner":     owner,
-			"repo":      repo,
-			"pr_number": prNumber,
-			"head_sha":  headSHA,
-		})
-		return nil
-	}
-
-	v, err := model.VersionFindOneId(ctx, existingPatch.Version)
-	if err != nil {
-		return errors.Wrapf(err, "finding version '%s'", existingPatch.Version)
-	}
-	if v == nil {
-		return errors.Errorf("version '%s' not found", existingPatch.Version)
-	}
-
-	currentLabels := make([]string, 0, len(pr.Labels))
+	labels := make([]string, 0, len(pr.Labels))
 	for _, l := range pr.Labels {
 		if l.GetName() != "" {
-			currentLabels = append(currentLabels, l.GetName())
+			labels = append(labels, l.GetName())
 		}
 	}
-
-	return model.AddLabelTriggeredTasksForPatch(ctx, gh.settings, existingPatch, v, projectRef, currentLabels)
+	job := units.NewGithubPRLabeledJob(gh.msgID, pr.Base.Repo.Owner.GetLogin(), pr.Base.Repo.GetName(), pr.Base.GetRef(), pr.GetNumber(), pr.Head.GetSHA(), labels)
+	return errors.Wrap(amboy.EnqueueUniqueJob(ctx, gh.queue, job), "enqueueing GitHub PR labeled job")
 }
 
 // overrideOtherPRs aborts the given patches and comments on each patch's PR to inform the user that their patch

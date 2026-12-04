@@ -706,24 +706,22 @@ func isValidRegexOrTag(curItem string, curTags, aliasTags []string, aliasRegex *
 // always passes. An alias with required labels passes if the PR has
 // at least one of the required labels (OR semantics, case-sensitive).
 func filterAliasesByLabels(aliases []ProjectAlias, prLabels []string) []ProjectAlias {
-	prLabelSet := make(map[string]struct{}, len(prLabels))
-	for _, l := range prLabels {
-		prLabelSet[l] = struct{}{}
-	}
 	filtered := make([]ProjectAlias, 0, len(aliases))
 	for _, a := range aliases {
-		if len(a.RequiredLabels) == 0 {
+		if requiredLabelsSatisfied(a.RequiredLabels, prLabels) {
 			filtered = append(filtered, a)
-			continue
-		}
-		for _, rl := range a.RequiredLabels {
-			if _, ok := prLabelSet[rl]; ok {
-				filtered = append(filtered, a)
-				break
-			}
 		}
 	}
 	return filtered
+}
+
+func requiredLabelsSatisfied(requiredLabels, prLabels []string) bool {
+	if len(requiredLabels) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(requiredLabels, func(l string) bool {
+		return slices.Contains(prLabels, l)
+	})
 }
 
 func ValidateProjectAliases(aliases []ProjectAlias, aliasType string) []string {

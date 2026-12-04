@@ -352,6 +352,19 @@ label-triggered tasks still respect `paths` on their build variants. If a varian
 patterns don't match the PR's changed files, it will not run even if the label condition is
 satisfied.
 
+##### GitHub Trigger Aliases
+
+A [patch trigger alias](#patch-trigger-aliases) can also set required labels. As a GitHub
+Trigger Alias, it then only starts its child patch for PRs with at least one of those labels,
+following the same label rules as `github_pr_aliases` above. Required labels are ignored when
+the alias is used from the CLI or the patch configure page.
+
+If the label is added after the parent patch finished, a child patch that waits on a parent
+status starts right away if the status matches, and isn't created otherwise.
+
+To have one label add a build and start a child patch that depends on it, put the label on a
+`github_pr_aliases` entry and on a trigger alias that waits on the parent's status.
+
 #### Limiting when PR patches will run
 
 You can optionally specify the oldest commit SHA that is allowed to be a merge base
@@ -533,6 +546,9 @@ Options:
 - **Patch alias, variant and task regexes**: Run a subset of tasks in the
   downstream project by specifying an alias or by specifying task and
   variant regexes.
+- **Required labels**: As a GitHub Trigger Alias, only start the child
+  patch for PRs with one of these labels. See
+  [GitHub Trigger Aliases](#github-trigger-aliases).
 
 Once the Patch alias is created, you can use it when creating a patch
 build, either by appending `--trigger-alias my_alias` to the evergreen

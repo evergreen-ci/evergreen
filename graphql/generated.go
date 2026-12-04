@@ -1249,6 +1249,7 @@ type ComplexityRoot struct {
 		ChildProjectIdentifier func(childComplexity int) int
 		DownstreamRevision     func(childComplexity int) int
 		ParentAsModule         func(childComplexity int) int
+		RequiredLabels         func(childComplexity int) int
 		Status                 func(childComplexity int) int
 		TaskSpecifiers         func(childComplexity int) int
 		VariantsTasks          func(childComplexity int) int
@@ -7875,6 +7876,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PatchTriggerAlias.ParentAsModule(childComplexity), true
+	case "PatchTriggerAlias.requiredLabels":
+		if e.complexity.PatchTriggerAlias.RequiredLabels == nil {
+			break
+		}
+
+		return e.complexity.PatchTriggerAlias.RequiredLabels(childComplexity), true
 	case "PatchTriggerAlias.status":
 		if e.complexity.PatchTriggerAlias.Status == nil {
 			break
@@ -46392,6 +46399,8 @@ func (ec *executionContext) fieldContext_Patch_patchTriggerAliases(_ context.Con
 				return ec.fieldContext_PatchTriggerAlias_status(ctx, field)
 			case "downstreamRevision":
 				return ec.fieldContext_PatchTriggerAlias_downstreamRevision(ctx, field)
+			case "requiredLabels":
+				return ec.fieldContext_PatchTriggerAlias_requiredLabels(ctx, field)
 			case "taskSpecifiers":
 				return ec.fieldContext_PatchTriggerAlias_taskSpecifiers(ctx, field)
 			case "variantsTasks":
@@ -47132,6 +47141,35 @@ func (ec *executionContext) _PatchTriggerAlias_downstreamRevision(ctx context.Co
 }
 
 func (ec *executionContext) fieldContext_PatchTriggerAlias_downstreamRevision(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PatchTriggerAlias",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PatchTriggerAlias_requiredLabels(ctx context.Context, field graphql.CollectedField, obj *model.APIPatchTriggerDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PatchTriggerAlias_requiredLabels,
+		func(ctx context.Context) (any, error) {
+			return obj.RequiredLabels, nil
+		},
+		nil,
+		ec.marshalOString2ᚕᚖstringᚄ,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_PatchTriggerAlias_requiredLabels(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "PatchTriggerAlias",
 		Field:      field,
@@ -49337,6 +49375,8 @@ func (ec *executionContext) fieldContext_Project_patchTriggerAliases(_ context.C
 				return ec.fieldContext_PatchTriggerAlias_status(ctx, field)
 			case "downstreamRevision":
 				return ec.fieldContext_PatchTriggerAlias_downstreamRevision(ctx, field)
+			case "requiredLabels":
+				return ec.fieldContext_PatchTriggerAlias_requiredLabels(ctx, field)
 			case "taskSpecifiers":
 				return ec.fieldContext_PatchTriggerAlias_taskSpecifiers(ctx, field)
 			case "variantsTasks":
@@ -57872,6 +57912,8 @@ func (ec *executionContext) fieldContext_RepoRef_patchTriggerAliases(_ context.C
 				return ec.fieldContext_PatchTriggerAlias_status(ctx, field)
 			case "downstreamRevision":
 				return ec.fieldContext_PatchTriggerAlias_downstreamRevision(ctx, field)
+			case "requiredLabels":
+				return ec.fieldContext_PatchTriggerAlias_requiredLabels(ctx, field)
 			case "taskSpecifiers":
 				return ec.fieldContext_PatchTriggerAlias_taskSpecifiers(ctx, field)
 			case "variantsTasks":
@@ -88856,7 +88898,7 @@ func (ec *executionContext) unmarshalInputPatchTriggerAliasInput(ctx context.Con
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"alias", "childProjectIdentifier", "parentAsModule", "status", "downstreamRevision", "taskSpecifiers"}
+	fieldsInOrder := [...]string{"alias", "childProjectIdentifier", "parentAsModule", "status", "downstreamRevision", "requiredLabels", "taskSpecifiers"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -88898,6 +88940,13 @@ func (ec *executionContext) unmarshalInputPatchTriggerAliasInput(ctx context.Con
 				return it, err
 			}
 			it.DownstreamRevision = data
+		case "requiredLabels":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("requiredLabels"))
+			data, err := ec.unmarshalOString2ᚕᚖstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RequiredLabels = data
 		case "taskSpecifiers":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskSpecifiers"))
 			data, err := ec.unmarshalNTaskSpecifierInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskSpecifierᚄ(ctx, v)
@@ -103904,6 +103953,8 @@ func (ec *executionContext) _PatchTriggerAlias(ctx context.Context, sel ast.Sele
 			out.Values[i] = ec._PatchTriggerAlias_status(ctx, field, obj)
 		case "downstreamRevision":
 			out.Values[i] = ec._PatchTriggerAlias_downstreamRevision(ctx, field, obj)
+		case "requiredLabels":
+			out.Values[i] = ec._PatchTriggerAlias_requiredLabels(ctx, field, obj)
 		case "taskSpecifiers":
 			out.Values[i] = ec._PatchTriggerAlias_taskSpecifiers(ctx, field, obj)
 		case "variantsTasks":

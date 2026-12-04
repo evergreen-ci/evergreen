@@ -1503,6 +1503,20 @@ func CountActivatedTasksForVersion(ctx context.Context, versionId string) (int, 
 	}))
 }
 
+// HasActivatedUnfinishedTasksForVersion returns whether the version has
+// activated tasks that haven't finished.
+func HasActivatedUnfinishedTasksForVersion(ctx context.Context, versionID string) (bool, error) {
+	t, err := FindOne(ctx, db.Query(bson.M{
+		VersionKey:   versionID,
+		ActivatedKey: true,
+		StatusKey:    bson.M{"$nin": evergreen.TaskCompletedStatuses},
+	}).WithFields(IdKey))
+	if err != nil {
+		return false, err
+	}
+	return t != nil, nil
+}
+
 // HasActivatedDependentTasks returns true if there are active tasks waiting on the given task.
 func HasActivatedDependentTasks(ctx context.Context, taskId string) (bool, error) {
 	numDependentTasks, err := Count(ctx, db.Query(bson.M{

@@ -133,6 +133,7 @@ input PatchTriggerAliasInput {
   parentAsModule: String
   status: String
   downstreamRevision: String
+  requiredLabels: [String!]
   taskSpecifiers: [TaskSpecifierInput!]!
 }
 
