@@ -1029,6 +1029,11 @@ func (p *Patch) SetIsReconfigured(ctx context.Context, isReconfigured bool) erro
 
 func (p *Patch) GetRequester() string {
 	if p.IsGithubPRPatch() {
+		// A third-party merge queue tests queued changes on a PR that it
+		// opens, so the patch is a PR patch whose tasks are merge queue tasks.
+		if p.GithubPatchData.IsMergeQueueTestPR() {
+			return evergreen.GithubMergeRequester
+		}
 		return evergreen.GithubPRRequester
 	}
 	if p.IsMergeQueuePatch() {

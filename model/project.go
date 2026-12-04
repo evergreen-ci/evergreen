@@ -1264,21 +1264,19 @@ func PopulateExpansions(ctx context.Context, t *task.Task, h *host.Host, knownHo
 		expansions.Put("revision_order_id", fmt.Sprintf("%s_%d", v.Author, v.RevisionOrderNumber))
 		expansions.Put("alias", p.Alias)
 
-		if v.Requester == evergreen.GithubPRRequester {
+		isMergeQueueTestPR := p.GithubPatchData.IsMergeQueueTestPR()
+		if v.Requester == evergreen.GithubPRRequester || isMergeQueueTestPR {
 			expansions.Put("github_pr_head_branch", p.GithubPatchData.HeadBranch)
 			expansions.Put("github_pr_base_branch", p.GithubPatchData.BaseBranch)
 			expansions.Put("github_pr_number", fmt.Sprintf("%d", p.GithubPatchData.PRNumber))
 			expansions.Put("github_author", p.GithubPatchData.Author)
 			expansions.Put("github_commit", p.GithubPatchData.HeadHash)
-			if p.GithubPatchData.IsMergeQueueTestPR() {
-				// A third-party merge queue tests queued changes on a PR, so
-				// its tasks are merge queue tasks to the project.
-				expansions.Put("requester", string(evergreen.GithubMergeUserRequester))
-				expansions.Put("is_commit_queue", "true")
-				expansions.Put("is_merge_queue", "true")
-				// this looks like "trunk-merge/pr-515/0d4f0f6a-6c1c-4b0b-9a59-8f4b2f3b1c2d"
-				expansions.Put("github_head_branch", p.GithubPatchData.HeadBranch)
-			}
+		}
+		if isMergeQueueTestPR {
+			expansions.Put("is_commit_queue", "true")
+			expansions.Put("is_merge_queue", "true")
+			// this looks like "trunk-merge/pr-515/0d4f0f6a-6c1c-4b0b-9a59-8f4b2f3b1c2d"
+			expansions.Put("github_head_branch", p.GithubPatchData.HeadBranch)
 		}
 		if p.IsMergeQueuePatch() {
 			expansions.Put("is_commit_queue", "true")

@@ -981,6 +981,17 @@ func TestPRFetchMode(t *testing.T) {
 			HeadSHA: sha,
 		},
 	}))
+	mergeQueueTestPR := &internal.TaskConfig{
+		Task: task.Task{Requester: evergreen.GithubMergeRequester},
+		GithubPatchData: thirdparty.GithubPatch{
+			PRNumber:   43,
+			Author:     "trunk-io[bot]",
+			HeadBranch: "trunk-merge/pr-42/0d4f0f6a",
+			HeadHash:   sha,
+		},
+	}
+	assert.Equal(t, sha, prCheckoutCommit(mergeQueueTestPR))
+	assert.Equal(t, prFetchModeSHA, prFetchMode(mergeQueueTestPR))
 	assert.Equal(t, prFetchModeSHA, prFetchMode(&internal.TaskConfig{
 		Task:                   task.Task{Requester: evergreen.PatchVersionRequester, ParentPatchID: "parent-patch-id"},
 		GitHubParentPRCheckout: &patch.GitHubParentPRCheckout{PRNumber: 9001, HeadHash: sha, ForSource: true},
