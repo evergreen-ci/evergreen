@@ -12,6 +12,7 @@ import (
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/anser/bsonutil"
+	adb "github.com/mongodb/anser/db"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -294,6 +295,20 @@ func FindUnprocessedGithubIntents(ctx context.Context) ([]*githubIntent, error) 
 		return []*githubIntent{}, err
 	}
 	return intents, nil
+}
+
+// FindGithubIntent returns the GitHub PR intent with the given ID, or nil if
+// it doesn't exist.
+func FindGithubIntent(ctx context.Context, id string) (*githubIntent, error) {
+	intent := &githubIntent{}
+	err := db.FindOneQ(ctx, IntentCollection, db.Query(bson.M{documentIDKey: id, intentTypeKey: GithubIntentType}), intent)
+	if adb.ResultsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return intent, nil
 }
 
 func (g *githubIntent) NewPatch() *Patch {

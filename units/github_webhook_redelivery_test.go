@@ -8,13 +8,16 @@ import (
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
+	"github.com/evergreen-ci/evergreen/mock"
 	"github.com/evergreen-ci/evergreen/model/patch"
+	"github.com/evergreen-ci/evergreen/testutil"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/amboy/pool"
 	"github.com/mongodb/amboy/queue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
 )
 
 func TestFailedPRDeliveries(t *testing.T) {
@@ -166,28 +169,78 @@ func TestIsPatchForDelivery(t *testing.T) {
 }
 
 func TestRedeliverIfUntested(t *testing.T) {
-	require.NoError(t, db.ClearCollections(patch.Collection))
-	t.Cleanup(func() {
-		assert.NoError(t, db.ClearCollections(patch.Collection))
-	})
-
+	const guid = "delivery_guid"
 	pr := newTestPR(1, "sha", "main", "open")
 	pr.UpdatedAt = &github.Timestamp{Time: time.Now().Add(-time.Minute)}
-	p := patch.Patch{
-		Id:         mgobson.NewObjectId(),
-		CreateTime: time.Now(),
-		GithubPatchData: thirdparty.GithubPatch{
-			BaseOwner: "evergreen-ci",
-			BaseRepo:  "evergreen",
-			PRNumber:  1,
-			HeadHash:  "sha",
-		},
-	}
-	require.NoError(t, p.Insert(t.Context()))
+	d := &github.HookDelivery{ID: github.Ptr(int64(1)), GUID: github.Ptr(guid)}
 
-	j := &githubWebhookRedeliveryJob{}
-	// If this doesn't skip, it checks the PR on GitHub, which fails in tests.
-	assert.NoError(t, j.redeliverIfUntested(t.Context(), nil, &github.HookDelivery{ID: github.Ptr(int64(1))}, pr))
+	insertIntent := func(t *testing.T, createdAt time.Time, processed bool) {
+		intent, err := patch.NewGithubIntent(t.Context(), guid, "", patch.AutomatedCaller, "", "", testutil.NewGithubPR(1, "evergreen-ci/evergreen", "base_hash", "octocat/evergreen", "sha", "octocat", "title"))
+		require.NoError(t, err)
+		require.NoError(t, intent.Insert(t.Context()))
+		require.NoError(t, db.UpdateId(t.Context(), patch.IntentCollection, guid, bson.M{"$set": bson.M{"created_at": createdAt}}))
+		if processed {
+			require.NoError(t, intent.SetProcessed(t.Context()))
+		}
+	}
+	makeJob := func(t *testing.T) *githubWebhookRedeliveryJob {
+		q := queue.NewLocalLimitedSize(1, 10)
+		// Use a no-op runner so queued jobs stay pending.
+		runner := pool.NewNoop()
+		require.NoError(t, runner.SetQueue(q))
+		require.NoError(t, q.SetRunner(runner))
+		require.NoError(t, q.Start(t.Context()))
+		return &githubWebhookRedeliveryJob{env: &mock.Environment{Remote: q}}
+	}
+	oldIntentTime := time.Now().Add(-2 * pendingIntentMaxAge)
+
+	// If these don't skip, they check the PR on GitHub, which fails in tests.
+	for tName, tCase := range map[string]func(t *testing.T, j *githubWebhookRedeliveryJob){
+		"PatchForDeliverySkips": func(t *testing.T, j *githubWebhookRedeliveryJob) {
+			p := patch.Patch{
+				Id:         mgobson.NewObjectId(),
+				CreateTime: time.Now(),
+				GithubPatchData: thirdparty.GithubPatch{
+					BaseOwner: "evergreen-ci",
+					BaseRepo:  "evergreen",
+					PRNumber:  1,
+					HeadHash:  "sha",
+				},
+			}
+			require.NoError(t, p.Insert(t.Context()))
+			assert.NoError(t, j.redeliverIfUntested(t.Context(), nil, d, pr))
+		},
+		"ProcessedIntentSkips": func(t *testing.T, j *githubWebhookRedeliveryJob) {
+			insertIntent(t, oldIntentTime, true)
+			assert.NoError(t, j.redeliverIfUntested(t.Context(), nil, d, pr))
+		},
+		"RecentUnprocessedIntentSkips": func(t *testing.T, j *githubWebhookRedeliveryJob) {
+			insertIntent(t, time.Now(), false)
+			assert.NoError(t, j.redeliverIfUntested(t.Context(), nil, d, pr))
+		},
+		"OldUnprocessedIntentWithPendingJobSkips": func(t *testing.T, j *githubWebhookRedeliveryJob) {
+			insertIntent(t, oldIntentTime, false)
+			processor := makePatchIntentProcessor()
+			processor.SetID(patchIntentProcessorJobID(patch.GithubIntentType, guid))
+			require.NoError(t, j.env.RemoteQueue().Put(t.Context(), processor))
+			assert.NoError(t, j.redeliverIfUntested(t.Context(), nil, d, pr))
+		},
+		"StaleIntentDoesNotSkip": func(t *testing.T, j *githubWebhookRedeliveryJob) {
+			insertIntent(t, oldIntentTime, false)
+			assert.ErrorContains(t, j.redeliverIfUntested(t.Context(), nil, d, pr), "getting PR")
+		},
+		"NoPatchOrIntentDoesNotSkip": func(t *testing.T, j *githubWebhookRedeliveryJob) {
+			assert.ErrorContains(t, j.redeliverIfUntested(t.Context(), nil, d, pr), "getting PR")
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(patch.Collection, patch.IntentCollection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(patch.Collection, patch.IntentCollection))
+			})
+			tCase(t, makeJob(t))
+		})
+	}
 }
 
 func TestPopulateGitHubWebhookRedeliveryJobs(t *testing.T) {

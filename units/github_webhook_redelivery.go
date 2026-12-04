@@ -209,8 +209,8 @@ func isPRUnchanged(deliveryPR, currentPR *github.PullRequest) bool {
 
 // isPatchForDelivery returns whether the PR patch tests the delivery's commit
 // and was created after the delivery's event, such as by an earlier attempt
-// that timed out. A patch from before the event doesn't count, since closing
-// a PR aborts its patch and reopening it on the same commit needs a new one.
+// that timed out. Patches created before the event are ignored because
+// reopening a closed PR on the same commit needs a new patch.
 func isPatchForDelivery(p *patch.Patch, deliveryPR *github.PullRequest) bool {
 	return p != nil &&
 		p.GithubPatchData.HeadHash == deliveryPR.GetHead().GetSHA() &&
@@ -230,12 +230,26 @@ func (j *githubWebhookRedeliveryJob) redeliverIfUntested(ctx context.Context, ap
 	if isPatchForDelivery(latest, pr) {
 		return nil
 	}
+	// A redelivery reuses the delivery's GUID as its intent ID, so it can't
+	// save a new intent while one from an earlier attempt still exists.
+	intent, err := patch.FindGithubIntent(ctx, d.GetGUID())
+	if err != nil {
+		return errors.Wrap(err, "finding intent from earlier delivery attempt")
+	}
+	if intent != nil && (intent.Processed || isIntentInFlight(ctx, j.env.RemoteQueue(), patch.GithubIntentType, intent.ID(), intent.CreatedAt, time.Now())) {
+		return nil
+	}
 	current, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, pr.GetNumber())
 	if err != nil {
 		return errors.Wrap(err, "getting PR")
 	}
 	if !isPRUnchanged(pr, current) {
 		return nil
+	}
+	if intent != nil {
+		if err := patch.RemoveIntent(ctx, intent.ID()); err != nil {
+			return errors.Wrap(err, "removing stale intent from earlier delivery attempt")
+		}
 	}
 
 	if err := appAuth.RedeliverHookDelivery(ctx, d.GetID()); err != nil {
