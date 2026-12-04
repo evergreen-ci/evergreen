@@ -65,6 +65,7 @@ func (j *cronsRemoteFiveMinuteJob) Run(ctx context.Context) {
 		PopulateMergeQueueCompletionMetricsFallbackJobs(),
 		PopulateLargeParserProjectTaskStatsJob(),
 		PopulateGitHubStatusResyncJobs(),
+		PopulateGitHubWebhookRedeliveryJobs(),
 	}
 
 	queue := j.env.RemoteQueue()

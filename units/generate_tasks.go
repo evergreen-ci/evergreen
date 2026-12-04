@@ -114,8 +114,10 @@ func generateTasksSpanAttributes(t *task.Task) []attribute.KeyValue {
 	return []attribute.KeyValue{
 		attribute.String(evergreen.TaskIDOtelAttribute, t.Id),
 		attribute.Int(evergreen.TaskExecutionOtelAttribute, t.Execution),
+		attribute.String(evergreen.TaskNameOtelAttribute, t.DisplayName),
 		attribute.String(evergreen.VersionIDOtelAttribute, t.Version),
 		attribute.String(evergreen.BuildIDOtelAttribute, t.BuildId),
+		attribute.String(evergreen.BuildNameOtelAttribute, t.BuildVariant),
 		attribute.String(evergreen.ProjectIDOtelAttribute, t.Project),
 		attribute.String(evergreen.VersionRequesterOtelAttribute, t.Requester),
 		attribute.Bool(hasGeneratedTasksOtelAttribute, t.GeneratedTasks),

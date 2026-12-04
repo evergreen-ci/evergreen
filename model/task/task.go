@@ -565,7 +565,7 @@ func (t *Task) SatisfiesDependency(depTask *Task) bool {
 }
 
 func (t *Task) IsPatchRequest() bool {
-	return utility.StringSliceContains(evergreen.PatchRequesters, t.Requester)
+	return slices.Contains(evergreen.PatchRequesters, t.Requester)
 }
 
 // IsUnfinishedSystemUnresponsive returns true only if this is an unfinished system unresponsive task (i.e. not on max execution)
@@ -3026,6 +3026,19 @@ func AbortVersionTasks(ctx context.Context, versionId string, reason AbortInfo) 
 	return errors.Wrapf(abortTasksByQuery(ctx, q, reason), "aborting tasks for version '%s'", versionId)
 }
 
+// AbortTasksByIDs sets the abort flag on the tasks with the given IDs, and on the execution tasks of any display
+// tasks among them, that are in an abortable status.
+func AbortTasksByIDs(ctx context.Context, taskIDs []string, reason AbortInfo) error {
+	q := bson.M{
+		"$or": []bson.M{
+			{IdKey: bson.M{"$in": taskIDs}},
+			{DisplayTaskIdKey: bson.M{"$in": taskIDs}},
+		},
+		StatusKey: bson.M{"$in": evergreen.TaskInProgressStatuses},
+	}
+	return errors.Wrap(abortTasksByQuery(ctx, q, reason), "aborting tasks by IDs")
+}
+
 func abortTasksByQuery(ctx context.Context, q bson.M, reason AbortInfo) error {
 	ids, err := findAllTaskIDs(ctx, db.Query(q))
 	if err != nil {
@@ -3077,7 +3090,7 @@ func (t *Task) Insert(ctx context.Context) error {
 // into the old_tasks collection. If this is a display task, its execution tasks
 // are also archived.
 func (t *Task) Archive(ctx context.Context) error {
-	if !utility.StringSliceContains(evergreen.TaskCompletedStatuses, t.Status) {
+	if !slices.Contains(evergreen.TaskCompletedStatuses, t.Status) {
 		return nil
 	}
 	if t.CanReset {
@@ -3135,7 +3148,7 @@ func ArchiveMany(ctx context.Context, tasks []Task) error {
 	archivedTasks := []any{}          // Contains all archived tasks (task, display, and execution). Created by Task.makeArchivedTask()
 
 	for _, t := range tasks {
-		if !utility.StringSliceContains(evergreen.TaskCompletedStatuses, t.Status) {
+		if !slices.Contains(evergreen.TaskCompletedStatuses, t.Status) {
 			continue
 		}
 		if t.CanReset {
@@ -3170,7 +3183,7 @@ func ArchiveMany(ctx context.Context, tasks []Task) error {
 				}
 			}
 			for _, et := range execTasks {
-				if !utility.StringSliceContains(evergreen.TaskCompletedStatuses, et.Status) {
+				if !slices.Contains(evergreen.TaskCompletedStatuses, et.Status) {
 					grip.Debug(ctx, message.Fields{
 						"message":   "execution task is in incomplete state, skipping archiving",
 						"task_id":   et.Id,
@@ -3354,7 +3367,7 @@ func (t *Task) GetTestResultsTasks(ctx context.Context) ([]Task, error) {
 		} else {
 			query := ByIds(t.ExecutionTasks)
 			query["$or"] = hasResults
-			execTasksWithResults, err = FindWithFields(ctx, query, ExecutionKey, ResultsServiceKey, HasTestResultsKey, TaskOutputInfoKey)
+			execTasksWithResults, err = FindWithFields(ctx, query, ExecutionKey, ResultsServiceKey, HasTestResultsKey, TaskOutputInfoKey, TestSelectionEnabledKey)
 		}
 		if err != nil {
 			return nil, errors.Wrap(err, "getting execution tasks for display task")
@@ -4032,7 +4045,7 @@ func (t *Task) IsUnscheduled() bool {
 // IsInProgress returns true if the task has been dispatched and is about to
 // run, or is already running.
 func (t *Task) IsInProgress() bool {
-	return utility.StringSliceContains(evergreen.TaskInProgressStatuses, t.Status)
+	return slices.Contains(evergreen.TaskInProgressStatuses, t.Status)
 }
 
 func (t *Task) ToTaskNode() TaskNode {

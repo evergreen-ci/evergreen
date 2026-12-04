@@ -133,6 +133,7 @@ input PatchTriggerAliasInput {
   parentAsModule: String
   status: String
   downstreamRevision: String
+  requiredLabels: [String!]
   taskSpecifiers: [TaskSpecifierInput!]!
 }
 
@@ -299,7 +300,6 @@ type Project {
   taskAnnotationSettings: TaskAnnotationSettings!
   taskOwnership: TaskOwnershipSettings
   testSelection: TestSelectionSettings
-  virtualTasksEnabled: Boolean
   triggers: [TriggerAlias!]
   versionControlEnabled: Boolean
   workstationConfig: WorkstationConfig!

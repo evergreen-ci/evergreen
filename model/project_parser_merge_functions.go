@@ -249,8 +249,7 @@ func (pp *ParserProject) mergeMatrix(toMerge *ParserProject) error {
 
 // mergeProjectConfigFields merges the version-controlled project configuration
 // across multiple project YAML files. Alias lists are appended in file order
-// and trigger alias names are de-duplicated. Settings structs keep the first definition
-// encountered.
+// and trigger alias names are de-duplicated.
 func (pp *ParserProject) mergeProjectConfigFields(toMerge *ParserProject) {
 	if toMerge.projectConfigFields == nil {
 		return
@@ -274,25 +273,6 @@ func (pp *ParserProject) mergeProjectConfigFields(toMerge *ParserProject) {
 	}
 	if len(other.GithubMQTriggerAliases) > 0 {
 		pcf.GithubMQTriggerAliases = utility.UniqueStrings(append(pcf.GithubMQTriggerAliases, other.GithubMQTriggerAliases...))
-	}
-
-	var redefined []string
-	if other.BuildBaronSettings != nil {
-		if pcf.BuildBaronSettings != nil {
-			redefined = append(redefined, "build_baron_settings")
-		} else {
-			pcf.BuildBaronSettings = other.BuildBaronSettings
-		}
-	}
-	if other.WorkstationConfig != nil {
-		if pcf.WorkstationConfig != nil {
-			redefined = append(redefined, "workstation_config")
-		} else {
-			pcf.WorkstationConfig = other.WorkstationConfig
-		}
-	}
-	if len(redefined) > 0 {
-		pp.redefinedProjectConfigSettings = utility.UniqueStrings(append(pp.redefinedProjectConfigSettings, redefined...))
 	}
 }
 

@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestConfigModelHasMatchingFieldNames(t *testing.T) {
 
 	exclude := []string{"Id", "CredentialsNew", "Database", "KeysNew", "ExpansionsNew", "PluginsNew"}
 	for k, v := range matched {
-		if !utility.StringSliceContains(exclude, k) {
+		if !slices.Contains(exclude, k) {
 			assert.False(v, "config field '%s' is missing from APIAdminSettings", k)
 		}
 	}

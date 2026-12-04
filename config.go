@@ -35,11 +35,11 @@ var (
 
 	// ClientVersion is the commandline version string used to control updating
 	// the CLI. The format is the calendar date (YYYY-MM-DD).
-	ClientVersion = "2026-11-20"
+	ClientVersion = "2026-12-02"
 
 	// Agent version to control agent rollover. The format is the calendar date
 	// (YYYY-MM-DD).
-	AgentVersion = "2026-11-30"
+	AgentVersion = "2026-12-04a"
 )
 
 const (
@@ -454,7 +454,7 @@ func readAdminSecrets(ctx context.Context, paramMgr *parameterstore.ParameterMan
 			// Recursively check nested structs, pointers, slices, and maps.
 			readAdminSecrets(ctx, paramMgr, fieldValue, field.Type, currentPath, paramCache, catcher)
 		}
-	case reflect.Ptr:
+	case reflect.Pointer:
 		// Dereference pointer if not nil.
 		if !value.IsNil() {
 			readAdminSecrets(ctx, paramMgr, value.Elem(), typ.Elem(), path, paramCache, catcher)
@@ -515,7 +515,7 @@ func collectSecretPaths(value reflect.Value, typ reflect.Type, path string) []st
 			nestedPaths := collectSecretPaths(fieldValue, field.Type, currentPath)
 			secretPaths = append(secretPaths, nestedPaths...)
 		}
-	case reflect.Ptr:
+	case reflect.Pointer:
 		// Dereference pointer if not nil.
 		if !value.IsNil() {
 			nestedPaths := collectSecretPaths(value.Elem(), typ.Elem(), path)
@@ -986,7 +986,7 @@ func StoreAdminSecrets(ctx context.Context, paramMgr *parameterstore.ParameterMa
 			// Recursively check nested structs, pointers, slices, and maps.
 			StoreAdminSecrets(ctx, paramMgr, fieldValue, field.Type, currentPath, catcher)
 		}
-	case reflect.Ptr:
+	case reflect.Pointer:
 		// Dereference pointer if not nil.
 		if !value.IsNil() {
 			StoreAdminSecrets(ctx, paramMgr, value.Elem(), typ.Elem(), path, catcher)

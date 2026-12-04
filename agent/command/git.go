@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -463,7 +464,7 @@ func (opts cloneOpts) getCloneCommandWithFullCloneFallback(ref string, usesPRChe
 	cmds := []string{"module_clone_root=$(pwd)"}
 	cmds = append(cmds, clone...)
 	cmds = append(cmds,
-		fmt.Sprintf("if ! git rev-parse -q --verify '%s^{commit}' > /dev/null; then", ref),
+		fmt.Sprintf("if ! git rev-parse -q --verify %s > /dev/null; then", util.ShellQuote(ref+"^{commit}")),
 		`cd "$module_clone_root"`,
 		fmt.Sprintf("rm -rf %s", opts.dir),
 	)
@@ -515,7 +516,7 @@ func (c *gitFetchProject) buildModuleCloneCommand(conf *internal.TaskConfig, opt
 		}
 		gitCommands = append(gitCommands, fetchCheckoutResetCommands(fetchRef, branchName, checkout.HeadHash, fetchDepth)...)
 	} else {
-		gitCommands = append(gitCommands, fmt.Sprintf("git checkout '%s'", ref))
+		gitCommands = append(gitCommands, fmt.Sprintf("git checkout %s", util.ShellQuote(ref)))
 	}
 
 	return gitCommands, nil
@@ -623,6 +624,29 @@ func (c *gitFetchProject) fetchOrRestoreSource(ctx context.Context, comm client.
 		return errors.New(mergeQueueRefGoneMessage)
 	}
 
+	return c.runSourceCacheLifecycle(ctx, comm, logger, conf, sc, opts, nil)
+}
+
+// cacheScope carries what distinguishes a module clone's cache lifecycle from the project's.
+type cacheScope struct {
+	subject string
+	dir     string
+	// clone fills the directory from GitHub and returns the token it ended up using.
+	clone func() (string, error)
+}
+
+// runSourceCacheLifecycle restores the cached source when the bucket has it and otherwise clones
+// it and saves the clone for future tasks; a nil scope means the project clone.
+func (c *gitFetchProject) runSourceCacheLifecycle(ctx context.Context, comm client.Communicator, logger client.LoggerProducer, conf *internal.TaskConfig, sc *sourceCache, opts cloneOpts, scope *cacheScope) error {
+	forModule := scope != nil
+	subject, clause, scriptDir := "source", "", c.Directory
+	if forModule {
+		subject = scope.subject
+		clause = " for " + subject
+		scriptDir = scope.dir
+	}
+
+	// Any cache failure falls back to the clone, so the cache can only save time, never change what is tested.
 	fallbackReason := ""
 	for _, restoreKey := range sc.restoreKeys {
 		logger.Task().Infof(ctx, "Looking up source cache '%s/%s'.", sc.cfg.Name, restoreKey.Key)
@@ -634,53 +658,57 @@ func (c *gitFetchProject) fetchOrRestoreSource(ctx context.Context, comm client.
 		if !restored {
 			continue
 		}
-		// The app server marks on the restore key whether the PR must be checked
-		// out over the restored tree, so the agent does not re-derive that.
-		runPRCheckout := restoreKey.PRCheckout
-		// buildPostRestoreCommand verifies HEAD against the revision, so a restored
-		// tree at the wrong commit fails here and falls back to a clone below.
-		if err := c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, opts, restoreKey.Revision, runPRCheckout)); err != nil {
-			fallbackReason = errors.Wrap(err, "preparing restored source tree").Error()
+		if reason := c.prepareRestoredSource(ctx, logger, conf, opts, restoreKey, scope); reason != "" {
+			fallbackReason = reason
 			break
 		}
-		// Probe before the tag refresh so the fetch's own topology is what is measured.
-		// Without the PR checkout no head fetch ran, so probing would report a false island.
-		if runPRCheckout {
-			c.recordPRFetchIsland(ctx, logger, conf, restoreKey.Revision)
-		}
-		// A tag-triggered build cannot describe itself without the tag, so only it falls back to a clone.
-		if err := c.refreshTagsOnRestoredSource(ctx, logger, conf, restoreKey); err != nil {
-			fallbackReason = err.Error()
-			break
-		}
-		logger.Task().Infof(ctx, "Restored source from the cache for revision '%s'.", restoreKey.Revision)
+		logger.Task().Infof(ctx, "Restored %s from the cache for revision '%s'.", subject, restoreKey.Revision)
 		trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheRestoredRevisionAttribute, restoreKey.Revision))
 		sc.setSpanOutcome(ctx, sourceCacheHit, "")
 		return nil
 	}
 	if fallbackReason != "" {
-		logger.Task().Warningf(ctx, "Falling back to a GitHub clone: %s", fallbackReason)
+		logger.Task().Warningf(ctx, "Falling back to a GitHub clone%s: %s", clause, fallbackReason)
+		// A tree left behind by a failed restore breaks `git clone`, which expects an empty destination.
+		if forModule {
+			if err := c.runCommands(ctx, logger, conf, []string{fmt.Sprintf("rm -rf %s", util.ShellQuote(scope.dir))}); err != nil {
+				sc.setSpanOutcome(ctx, sourceCacheFallback, err.Error())
+				return errors.Wrap(err, "removing failed module restore")
+			}
+		}
 	}
 
-	token, err := c.cloneSource(ctx, comm, logger, conf, opts)
-	if err != nil {
-		return err
+	if forModule {
+		// Timed around just the clone, so a miss's duration does not count the claim and upload.
+		start := time.Now()
+		token, err := scope.clone()
+		setSourceCacheSpanDuration(ctx, sourceCacheCloneDurationAttribute, time.Since(start))
+		if err != nil {
+			sc.setSpanOutcome(ctx, sourceCacheFallback, err.Error())
+			return err
+		}
+		// The clone may have refreshed the token; the post-save script puts this URL back into .git.
+		opts.token = token
+	} else {
+		token, err := c.cloneSource(ctx, comm, logger, conf, opts)
+		if err != nil {
+			return err
+		}
+		c.recordPRFetchIsland(ctx, logger, conf, conf.Task.Revision)
+		opts.token = token
 	}
-	c.recordPRFetchIsland(ctx, logger, conf, conf.Task.Revision)
-	// The clone may have refreshed the token, and the post-save script puts this
-	// URL back into .git for the rest of the task to use.
-	opts.token = token
 
 	outcome := sourceCacheMissProduced
 	// A save only benefits future tasks, so a task without enough exec time
 	// budget left keeps its clone and skips the save rather than risking the
 	// timeout that would fail the whole task.
 	if budget, known := sourceCacheSaveBudget(conf); known && budget < sourceCacheSaveMinHeadroom {
-		logger.Task().Warningf(ctx, "Skipping the source cache save: %s of exec time budget left.", budget)
+		logger.Task().Warningf(ctx, "Skipping the source cache save%s: %s of exec time budget left.", clause, budget)
 		sc.setSpanOutcome(ctx, sourceCacheSaveSkipped, "not enough exec time budget remaining")
 		return nil
 	}
-	produced, err := c.saveSourceCache(ctx, comm, logger, conf, sc, opts)
+	produced, err := saveSourceCache(ctx, comm, logger, conf, sc,
+		c.buildPreSaveCommand(scriptDir, opts), c.buildPostSaveCommand(scriptDir, opts), c.runCommands)
 	if errors.Is(err, errSourceCacheClaimDenied) {
 		sc.setSpanOutcome(ctx, sourceCacheMissLostRace, sourceCacheClaimDeniedReason)
 		return nil
@@ -688,7 +716,7 @@ func (c *gitFetchProject) fetchOrRestoreSource(ctx context.Context, comm client.
 	if errors.Is(err, errSourceCacheSaveTimeout) {
 		outcome = sourceCacheSaveTimedOut
 	} else if err != nil {
-		logger.Task().Warningf(ctx, "Saving source to the cache: %s", err)
+		logger.Task().Warningf(ctx, "Saving %s to the cache: %s", subject, err)
 		if fallbackReason == "" {
 			fallbackReason = err.Error()
 		}
@@ -700,6 +728,37 @@ func (c *gitFetchProject) fetchOrRestoreSource(ctx context.Context, comm client.
 	}
 	sc.setSpanOutcome(ctx, outcome, fallbackReason)
 	return nil
+}
+
+// prepareRestoredSource verifies a restored tree and finishes preparing it for the
+// task, returning a fallback reason when the tree is unusable.
+func (c *gitFetchProject) prepareRestoredSource(ctx context.Context, logger client.LoggerProducer, conf *internal.TaskConfig, opts cloneOpts, restoreKey apimodels.SourceCacheRestoreKey, scope *cacheScope) string {
+	// The revision is interpolated into the post-restore script, so only a git commit SHA may reach it.
+	if !gitRevisionRegexp.MatchString(restoreKey.Revision) {
+		return "restored revision is not a commit SHA"
+	}
+	scriptDir := c.Directory
+	if scope != nil {
+		scriptDir = scope.dir
+	}
+	// A restored tree at the wrong commit fails the HEAD check and falls back
+	// to a clone below; the app server marks PR checkout on the restore key.
+	if err := c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(conf, scriptDir, opts, restoreKey.Revision, restoreKey.PRCheckout)); err != nil {
+		return errors.Wrap(err, "preparing restored source tree").Error()
+	}
+	if scope != nil {
+		return ""
+	}
+	// Probe before the tag refresh so the fetch's own topology is what is measured.
+	// Without the PR checkout no head fetch ran, so probing would report a false island.
+	if restoreKey.PRCheckout {
+		c.recordPRFetchIsland(ctx, logger, conf, restoreKey.Revision)
+	}
+	// A tag-triggered build cannot describe itself without the tag, so only it falls back to a clone.
+	if err := c.refreshTagsOnRestoredSource(ctx, logger, conf, restoreKey); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // cloneSource clones the project from GitHub, returning the token the clone
@@ -730,9 +789,12 @@ func sourceCacheSaveBudget(conf *internal.TaskConfig) (time.Duration, bool) {
 	return time.Until(conf.Task.StartTime.Add(timeout)) - sourceCacheSavePostSaveAllowance, true
 }
 
+// scriptRunner runs one of the source cache's shell scripts, in the task working directory or a module's project directory.
+type scriptRunner func(ctx context.Context, logger client.LoggerProducer, conf *internal.TaskConfig, cmds []string) error
+
 // saveSourceCache scrubs the cloned tree of anything task-specific, uploads it,
 // and puts the task's own authenticated origin URL back for the rest of the run.
-func (c *gitFetchProject) saveSourceCache(ctx context.Context, comm client.Communicator, logger client.LoggerProducer, conf *internal.TaskConfig, sc *sourceCache, opts cloneOpts) (bool, error) {
+func saveSourceCache(ctx context.Context, comm client.Communicator, logger client.LoggerProducer, conf *internal.TaskConfig, sc *sourceCache, preSaveCmds, postSaveCmds []string, run scriptRunner) (bool, error) {
 	// When the app server cannot answer the claim, save anyway; the create-only upload still prevents two producers from writing.
 	claimStart := time.Now()
 	claim, claimErr := comm.ClaimSourceCacheSave(ctx, conf.TaskData(), sc.claimRequest)
@@ -745,7 +807,7 @@ func (c *gitFetchProject) saveSourceCache(ctx context.Context, comm client.Commu
 		return false, errSourceCacheClaimDenied
 	}
 
-	if err := c.runCommands(ctx, logger, conf, c.buildPreSaveCommand(opts)); err != nil {
+	if err := run(ctx, logger, conf, preSaveCmds); err != nil {
 		return false, errors.Wrap(err, "scrubbing source tree before saving")
 	}
 	budget, known := sourceCacheSaveBudget(conf)
@@ -760,21 +822,21 @@ func (c *gitFetchProject) saveSourceCache(ctx context.Context, comm client.Commu
 		// it. The post-save command still runs to restore the origin URL the
 		// rest of the task needs, even though the save was abandoned.
 		logger.Task().Warningf(ctx, "Aborting the source cache save after %s: %s", budget, saveErr)
-		if postErr := c.runCommands(ctx, logger, conf, c.buildPostSaveCommand(opts)); postErr != nil {
+		if postErr := run(ctx, logger, conf, postSaveCmds); postErr != nil {
 			return produced, errors.Wrap(postErr, "restoring origin URL after saving")
 		}
 		return produced, errSourceCacheSaveTimeout
 	}
 	catcher := grip.NewBasicCatcher()
 	catcher.Add(saveErr)
-	catcher.Wrap(c.runCommands(ctx, logger, conf, c.buildPostSaveCommand(opts)), "restoring origin URL after saving")
+	catcher.Wrap(run(ctx, logger, conf, postSaveCmds), "restoring origin URL after saving")
 	return produced, catcher.Resolve()
 }
 
 // buildPostRestoreCommand returns the script run over a restored tree. It verifies
 // HEAD, restores this task's credentials, and optionally checks out a PR.
-func (c *gitFetchProject) buildPostRestoreCommand(conf *internal.TaskConfig, opts cloneOpts, revision string, runPRCheckout bool) []string {
-	cmds := c.scriptInProjectDir(fmt.Sprintf(`test "$(git rev-parse HEAD)" = "%s"`, revision))
+func (c *gitFetchProject) buildPostRestoreCommand(conf *internal.TaskConfig, dir string, opts cloneOpts, revision string, runPRCheckout bool) []string {
+	cmds := c.scriptInDir(dir, fmt.Sprintf(`test "$(git rev-parse HEAD)" = "%s"`, revision))
 	cmds = append(cmds, setOriginURLCommands(opts)...)
 	// The archive was scrubbed of the producer's credentials, so a restored
 	// tree needs this task's own put into the submodule remotes.
@@ -880,9 +942,9 @@ func (c *gitFetchProject) buildRefreshTagsCommand(revision string, failOnNoMatch
 // buildPreSaveCommand returns the script run before archiving the cloned tree.
 // Hooks in a restored .git execute on checkout, and origin holds the producer's
 // own credential, so both are scrubbed.
-func (c *gitFetchProject) buildPreSaveCommand(opts cloneOpts) []string {
+func (c *gitFetchProject) buildPreSaveCommand(dir string, opts cloneOpts) []string {
 	tokenless := cloneOpts{owner: opts.owner, repo: opts.repo}
-	cmds := append(c.scriptInProjectDir("rm -rf .git/hooks"), setOriginURLCommands(tokenless)...)
+	cmds := append(c.scriptInDir(dir, "rm -rf .git/hooks"), setOriginURLCommands(tokenless)...)
 	return append(cmds, scrubGitConfigCredentialsCommand)
 }
 
@@ -916,19 +978,25 @@ func restoreGitConfigCredentialsCommands(token string) []string {
 // buildPostSaveCommand puts the task's own credentials back after the scrubbed
 // tree has been archived, for origin and for any submodule remotes the scrub
 // stripped.
-func (c *gitFetchProject) buildPostSaveCommand(opts cloneOpts) []string {
-	cmds := append(c.scriptInProjectDir(), setOriginURLCommands(opts)...)
+func (c *gitFetchProject) buildPostSaveCommand(dir string, opts cloneOpts) []string {
+	cmds := append(c.scriptInDir(dir), setOriginURLCommands(opts)...)
 	return append(cmds, restoreGitConfigCredentialsCommands(opts.token)...)
+}
+
+// scriptInDir starts a git script inside dir, with cmds appended after the
+// shell options every one of these scripts sets.
+func (c *gitFetchProject) scriptInDir(dir string, cmds ...string) []string {
+	return append([]string{
+		"set -o xtrace",
+		"set -o errexit",
+		fmt.Sprintf("cd %s", util.ShellQuote(dir)),
+	}, cmds...)
 }
 
 // scriptInProjectDir starts a git script in the project directory, with cmds
 // appended after the shell options every one of these scripts sets.
 func (c *gitFetchProject) scriptInProjectDir(cmds ...string) []string {
-	return append([]string{
-		"set -o xtrace",
-		"set -o errexit",
-		fmt.Sprintf("cd %s", c.Directory),
-	}, cmds...)
+	return c.scriptInDir(c.Directory, cmds...)
 }
 
 // setOriginURLCommands points origin at the given URL with xtrace off, since the
@@ -1191,7 +1259,7 @@ func (c *gitFetchProject) fetchModuleSource(ctx context.Context,
 
 	attempt := 0
 	token := appToken
-	return c.retryFetch(ctx, logger, comm, conf, false, opts, func(opts cloneOpts) error {
+	cloneAttempt := func(opts cloneOpts) error {
 		attempt++
 		if attempt == gitFetchProjectRetries {
 			refreshed, err := refreshCloneToken(ctx, comm, conf, owner, tokenRepo)
@@ -1250,6 +1318,36 @@ func (c *gitFetchProject) fetchModuleSource(ctx context.Context,
 		}
 
 		return err
+	}
+
+	ctx, span := getTracer().Start(ctx, "module_source_cache", trace.WithAttributes(
+		attribute.String(cloneModuleAttribute, module.Name),
+		attribute.String(cloneOwnerAttribute, opts.owner),
+		attribute.String(cloneRepoAttribute, opts.repo),
+		attribute.String(cloneBranchAttribute, opts.branch),
+	))
+	defer span.End()
+
+	sc, skipReason := newModuleSourceCache(ctx, comm, conf, c, module, modulePatch, opts, revision, runtime.GOOS)
+	if sc == nil {
+		logger.Task().Infof(ctx, "Not using the module source cache for '%s': %s.", module.Name, skipReason)
+		setSourceCacheSpanSkipped(ctx, skipReason)
+		start := time.Now()
+		defer func() { setSourceCacheSpanDuration(ctx, sourceCacheCloneDurationAttribute, time.Since(start)) }()
+		return c.retryFetch(ctx, logger, comm, conf, false, opts, cloneAttempt)
+	}
+
+	return c.runSourceCacheLifecycle(ctx, comm, logger, conf, sc, opts, &cacheScope{
+		subject: fmt.Sprintf("module '%s'", module.Name),
+		// Module scripts cd themselves, so they need the absolute directory.
+		dir: sc.projectDir(),
+		clone: func() (string, error) {
+			if err := c.retryFetch(ctx, logger, comm, conf, false, opts, cloneAttempt); err != nil {
+				return "", err
+			}
+			// cloneAttempt may have refreshed the token mid-retry.
+			return token, nil
+		},
 	})
 }
 
@@ -1446,7 +1544,7 @@ func getPatchCommands(modulePatch patch.ModulePatch, moduleDir, patchPath string
 	if moduleDir != "" {
 		patchCommands = append(patchCommands, fmt.Sprintf("cd '%s'", moduleDir))
 	}
-	patchCommands = append(patchCommands, fmt.Sprintf("git reset --hard '%s'", modulePatch.Githash))
+	patchCommands = append(patchCommands, fmt.Sprintf("git reset --hard %s", util.ShellQuote(modulePatch.Githash)))
 
 	if modulePatch.PatchSet.Patch == "" {
 		return patchCommands
@@ -1482,7 +1580,7 @@ func (c *gitFetchProject) applyPatch(ctx context.Context, logger client.LoggerPr
 			}
 
 			// skip the module if this build variant does not use it
-			if !utility.StringSliceContains(conf.BuildVariant.Modules, module.Name) {
+			if !slices.Contains(conf.BuildVariant.Modules, module.Name) {
 				logger.Execution().Infof(ctx,
 					"Skipping patch for module '%s': the current build variant does not use it.",
 					module.Name)

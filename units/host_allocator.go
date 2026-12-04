@@ -3,6 +3,7 @@ package units
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -325,7 +326,7 @@ func (j *hostAllocatorJob) Run(ctx context.Context) {
 	// rough value that should correspond to situations where a queue will be empty very soon
 	const lowRatioThresh = float32(.25)
 	terminationOn := distro.HostAllocatorSettings.HostsOverallocatedRule == evergreen.HostsOverallocatedTerminate
-	terminatableDistro := utility.StringSliceContains(evergreen.ProviderSpawnable, distro.Provider)
+	terminatableDistro := slices.Contains(evergreen.ProviderSpawnable, distro.Provider)
 	if terminationOn && terminatableDistro && hostQueueRatio < lowRatioThresh && len(upHosts) > 0 {
 		distroIsByHour := cloud.UsesHourlyBilling(&upHosts[0].Distro)
 		if !distroIsByHour {

@@ -8,13 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model"
 	dbModel "github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
+	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/gimlet"
 	"github.com/google/go-github/v70/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -472,7 +475,7 @@ func (s *PatchConnectorFetchByUserSuite) SetupSuite() {
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchTooMany() {
-	patches, err := FindPatchesByUser(s.T().Context(), "user2", s.time.Add(time.Second*10), 3)
+	patches, err := FindPatchesByUser(s.T().Context(), "user2", s.time.Add(time.Second*10), 3, nil)
 	s.NoError(err)
 	s.NotNil(patches)
 	s.Len(patches, 2)
@@ -482,7 +485,7 @@ func (s *PatchConnectorFetchByUserSuite) TestFetchTooMany() {
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchExactNumber() {
-	patches, err := FindPatchesByUser(s.T().Context(), "user2", s.time.Add(time.Second*10), 1)
+	patches, err := FindPatchesByUser(s.T().Context(), "user2", s.time.Add(time.Second*10), 1, nil)
 	s.NoError(err)
 	if s.NotNil(patches) && s.Len(patches, 1) {
 		s.Equal("user2", *patches[0].Author)
@@ -490,7 +493,7 @@ func (s *PatchConnectorFetchByUserSuite) TestFetchExactNumber() {
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchTooFew() {
-	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(time.Second*10), 1)
+	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(time.Second*10), 1, nil)
 	s.NoError(err)
 	s.NotNil(patches)
 	s.Len(patches, 1)
@@ -498,13 +501,13 @@ func (s *PatchConnectorFetchByUserSuite) TestFetchTooFew() {
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchNonexistentFail() {
-	patches, err := FindPatchesByUser(s.T().Context(), "zzz", s.time, 1)
+	patches, err := FindPatchesByUser(s.T().Context(), "zzz", s.time, 1, nil)
 	s.NoError(err)
 	s.Empty(patches)
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchKeyWithinBound() {
-	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(time.Second*6), 1)
+	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(time.Second*6), 1, nil)
 	s.NoError(err)
 	s.NotNil(patches)
 	s.Len(patches, 1)
@@ -512,7 +515,7 @@ func (s *PatchConnectorFetchByUserSuite) TestFetchKeyWithinBound() {
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchKeyOutOfBound() {
-	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(-time.Hour), 1)
+	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(-time.Hour), 1, nil)
 	s.NoError(err)
 	s.Empty(patches)
 }
@@ -583,4 +586,67 @@ func TestUpdatePatchModule(t *testing.T) {
 	content, err := io.ReadAll(gridFile)
 	require.NoError(t, err)
 	assert.Equal(t, validDiff, string(content))
+}
+
+func TestPermittedProjectsForUserPatches(t *testing.T) {
+	require.NoError(t, db.ClearCollections(evergreen.RoleCollection, evergreen.ScopeCollection))
+	roleManager := evergreen.GetEnvironment().RoleManager()
+	require.NoError(t, roleManager.AddScope(t.Context(), gimlet.Scope{
+		ID:        "project_scope",
+		Type:      evergreen.ProjectResourceType,
+		Resources: []string{"project_id"},
+	}))
+	require.NoError(t, roleManager.UpdateRole(t.Context(), gimlet.Role{
+		ID:    "view_project",
+		Scope: "project_scope",
+		Permissions: gimlet.Permissions{
+			evergreen.PermissionTasks: evergreen.TasksView.Value,
+		},
+	}))
+	require.NoError(t, roleManager.AddScope(t.Context(), gimlet.Scope{
+		ID:        "superuser_scope",
+		Type:      evergreen.SuperUserResourceType,
+		Resources: []string{evergreen.SuperUserPermissionsID},
+	}))
+	require.NoError(t, roleManager.UpdateRole(t.Context(), gimlet.Role{
+		ID:    "superuser_role",
+		Scope: "superuser_scope",
+		Permissions: gimlet.Permissions{
+			evergreen.PermissionProjectCreate: evergreen.ProjectCreate.Value,
+		},
+	}))
+
+	for tName, tCase := range map[string]struct {
+		callerRoles []string
+		authorID    string
+		expected    []string
+	}{
+		"CallerListingOwnPatchesIsUnrestricted": {
+			callerRoles: []string{},
+			authorID:    "caller",
+			expected:    nil,
+		},
+		"SuperUserIsUnrestricted": {
+			callerRoles: []string{"superuser_role"},
+			authorID:    "other",
+			expected:    nil,
+		},
+		"CallerWithProjectRoleGetsViewableProjects": {
+			callerRoles: []string{"view_project"},
+			authorID:    "other",
+			expected:    []string{"project_id"},
+		},
+		"CallerWithNoRolesGetsEmptyNonNil": {
+			callerRoles: []string{},
+			authorID:    "other",
+			expected:    []string{},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			caller := &user.DBUser{Id: "caller", SystemRoles: tCase.callerRoles}
+			permitted, err := PermittedProjectsForUserPatches(t.Context(), caller, tCase.authorID)
+			require.NoError(t, err)
+			assert.Equal(t, tCase.expected, permitted)
+		})
+	}
 }

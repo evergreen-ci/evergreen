@@ -333,7 +333,7 @@ from larger, more powerful machines.
 
 ### Version Controlled Project Settings
 
-Project configurations can version control some select project settings (e.g. aliases, plugins) directly within the yaml
+Project configurations can version control some select project settings (e.g. aliases) directly within the yaml
 rather than on the project page UI, for better accessibility and maintainability. Read more
 [here](Project-and-Distro-Settings#version-control).
 
@@ -352,9 +352,7 @@ file.
 
 [Version-controlled project settings configurations](Project-and-Distro-Settings#version-control) may be defined
 in included files as well as the main config file. Alias lists (e.g. `patch_aliases`, `github_pr_aliases`) are
-combined across all files in include order, with the main config file's entries first. Settings structs
-(`build_baron_settings`, `workstation_config`) may only be defined in one file;
-defining them in multiple files is a validation error.
+combined across all files in include order, with the main config file's entries first.
 
 ```yaml
 include:
@@ -1124,7 +1122,9 @@ Every task has some expansions available by default:
   because GitHub combines changes from multiple PRs in the queue.
 - `${github_pr_head_branch}` is the Github PR head branch name
 - `${github_pr_base_branch}` is the Github PR base branch name
-- `${is_commit_queue}` is the string "true" if this is a merge
+- `${is_commit_queue}` is the legacy name for `${is_merge_queue}`. Use
+  `${is_merge_queue}` instead.
+- `${is_merge_queue}` is the string "true" if this is a merge
   queue task
 - `${is_patch}` is "true" if the running task is in a patch build and
   undefined if it is not.

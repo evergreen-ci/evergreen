@@ -132,7 +132,7 @@ func TestResolveTasks(t *testing.T) {
 	})
 }
 
-func TestGetTaskIDsToSchedule(t *testing.T) {
+func TestResolveTaskIDsForSchedule(t *testing.T) {
 	regular := task.Task{Id: "regular", DisplayTaskId: utility.ToStringPtr("")}
 	display := task.Task{Id: "display", DisplayOnly: true, DisplayTaskId: utility.ToStringPtr("")}
 	exec1 := task.Task{Id: "exec1", DisplayTaskId: utility.ToStringPtr("display")}
@@ -164,12 +164,12 @@ func TestGetTaskIDsToSchedule(t *testing.T) {
 		},
 	} {
 		t.Run(testName, func(t *testing.T) {
-			assert.ElementsMatch(t, testCase.expectedIDs, getTaskIDsToSchedule(testCase.tasks))
+			assert.ElementsMatch(t, testCase.expectedIDs, scheduleOperation("").resolveTaskIDs(testCase.tasks))
 		})
 	}
 }
 
-func TestGetSchedulableTasks(t *testing.T) {
+func TestScheduleRejectReason(t *testing.T) {
 	unscheduled := task.Task{Id: "unscheduled", Status: evergreen.TaskUndispatched, Activated: false}
 	scheduled := task.Task{Id: "scheduled", Status: evergreen.TaskUndispatched, Activated: true}
 	running := task.Task{Id: "running", Status: evergreen.TaskStarted, Activated: true}
@@ -210,14 +210,67 @@ func TestGetSchedulableTasks(t *testing.T) {
 		},
 	} {
 		t.Run(testName, func(t *testing.T) {
-			schedulable, taskErrors := getSchedulableTasks(testCase.tasks)
 			ids := []string{}
-			for _, s := range schedulable {
-				ids = append(ids, s.Id)
-			}
 			errorIDs := []string{}
-			for _, e := range taskErrors {
-				errorIDs = append(errorIDs, e.TaskID)
+			for _, tsk := range testCase.tasks {
+				if scheduleOperation("").rejectReason(tsk) == "" {
+					ids = append(ids, tsk.Id)
+				} else {
+					errorIDs = append(errorIDs, tsk.Id)
+				}
+			}
+			assert.ElementsMatch(t, testCase.expectedIDs, ids)
+			assert.ElementsMatch(t, testCase.expectedErrorIDs, errorIDs)
+		})
+	}
+}
+
+func TestUnscheduleRejectReason(t *testing.T) {
+	scheduled := task.Task{Id: "scheduled", Status: evergreen.TaskUndispatched, Activated: true}
+	unscheduled := task.Task{Id: "unscheduled", Status: evergreen.TaskUndispatched, Activated: false}
+	running := task.Task{Id: "running", Status: evergreen.TaskStarted, Activated: true}
+	finished := task.Task{Id: "finished", Status: evergreen.TaskFailed, Activated: true}
+	scheduledExecution := task.Task{Id: "scheduledExecution", Status: evergreen.TaskUndispatched, Activated: true, DisplayTaskId: utility.ToStringPtr("display")}
+
+	for testName, testCase := range map[string]struct {
+		tasks            []task.Task
+		abort            bool
+		expectedIDs      []string
+		expectedErrorIDs []string
+	}{
+		"RunningTaskIsNotAnErrorWhenAborting": {
+			tasks:            []task.Task{scheduled, running, finished},
+			abort:            true,
+			expectedIDs:      []string{"scheduled", "running"},
+			expectedErrorIDs: []string{"finished"},
+		},
+		"ScheduledTaskIsUnschedulable": {
+			tasks:       []task.Task{scheduled},
+			expectedIDs: []string{"scheduled"},
+		},
+		"ScheduledExecutionTaskIsUnschedulable": {
+			tasks:       []task.Task{scheduledExecution},
+			expectedIDs: []string{"scheduledExecution"},
+		},
+		"UnscheduledRunningAndFinishedTasksAreNotUnschedulable": {
+			tasks:            []task.Task{unscheduled, running, finished},
+			expectedErrorIDs: []string{"unscheduled", "running", "finished"},
+		},
+		"MixedTasksAreSplitByUnschedulability": {
+			tasks:            []task.Task{scheduled, unscheduled, running, scheduledExecution},
+			expectedIDs:      []string{"scheduled", "scheduledExecution"},
+			expectedErrorIDs: []string{"unscheduled", "running"},
+		},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			ids := []string{}
+			errorIDs := []string{}
+			for _, tsk := range testCase.tasks {
+				if unscheduleOperation("", testCase.abort).rejectReason(tsk) == "" {
+					ids = append(ids, tsk.Id)
+				} else {
+					errorIDs = append(errorIDs, tsk.Id)
+				}
 			}
 			assert.ElementsMatch(t, testCase.expectedIDs, ids)
 			assert.ElementsMatch(t, testCase.expectedErrorIDs, errorIDs)

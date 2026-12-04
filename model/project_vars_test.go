@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/evergreen-ci/evergreen"
+	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/gimlet"
@@ -1054,6 +1056,7 @@ func TestShouldGetAdminOnlyVars(t *testing.T) {
 	type testCase struct {
 		requester          string
 		usrId              string
+		patchAuthor        string
 		shouldGetAdminVars bool
 	}
 
@@ -1083,6 +1086,7 @@ func TestShouldGetAdminOnlyVars(t *testing.T) {
 		"patchVersionShouldFail": {
 			requester:          evergreen.PatchVersionRequester,
 			usrId:              usrId,
+			patchAuthor:        usrId,
 			shouldGetAdminVars: false,
 		},
 		"githubPRShouldFail": {
@@ -1095,15 +1099,38 @@ func TestShouldGetAdminOnlyVars(t *testing.T) {
 			usrId:              usrId,
 			shouldGetAdminVars: false,
 		},
-		"githubPRWithAdminShouldSucceed": {
+		"githubPRActivatedByAdminShouldFail": {
 			requester:          evergreen.GithubPRRequester,
 			usrId:              adminUsrId,
-			shouldGetAdminVars: true,
+			shouldGetAdminVars: false,
 		},
-		"patchVersionWithAdminShouldSucceed": {
+		"mergeRequestActivatedByAdminShouldFail": {
+			requester:          evergreen.GithubMergeRequester,
+			usrId:              adminUsrId,
+			shouldGetAdminVars: false,
+		},
+		"patchVersionAuthoredAndActivatedByAdminShouldSucceed": {
 			requester:          evergreen.PatchVersionRequester,
 			usrId:              adminUsrId,
+			patchAuthor:        adminUsrId,
 			shouldGetAdminVars: true,
+		},
+		"patchVersionAuthoredByNonAdminActivatedByAdminShouldFail": {
+			requester:          evergreen.PatchVersionRequester,
+			usrId:              adminUsrId,
+			patchAuthor:        usrId,
+			shouldGetAdminVars: false,
+		},
+		"patchVersionAuthoredByAdminActivatedByNonAdminShouldFail": {
+			requester:          evergreen.PatchVersionRequester,
+			usrId:              usrId,
+			patchAuthor:        adminUsrId,
+			shouldGetAdminVars: false,
+		},
+		"patchVersionWithoutPatchDocShouldFail": {
+			requester:          evergreen.PatchVersionRequester,
+			usrId:              adminUsrId,
+			shouldGetAdminVars: false,
 		},
 		"debugRequesterShouldFail": {
 			requester:          evergreen.DebugRequester,
@@ -1113,7 +1140,7 @@ func TestShouldGetAdminOnlyVars(t *testing.T) {
 	}
 
 	for name, testCase := range testCases {
-		assert.NoError(t, db.ClearCollections(user.Collection, evergreen.ScopeCollection, evergreen.RoleCollection))
+		assert.NoError(t, db.ClearCollections(user.Collection, patch.Collection, evergreen.ScopeCollection, evergreen.RoleCollection))
 
 		usr := user.DBUser{
 			Id: usrId,
@@ -1143,11 +1170,20 @@ func TestShouldGetAdminOnlyVars(t *testing.T) {
 		tsk := &task.Task{
 			Id:      "t1",
 			Project: "myProject",
+			Version: "v1",
 		}
 
 		t.Run(name, func(t *testing.T) {
 			tsk.Requester = testCase.requester
 			tsk.ActivatedBy = testCase.usrId
+			if testCase.patchAuthor != "" {
+				p := patch.Patch{
+					Id:      mgobson.NewObjectId(),
+					Version: tsk.Version,
+					Author:  testCase.patchAuthor,
+				}
+				require.NoError(t, p.Insert(t.Context()))
+			}
 
 			assert.Equal(t, testCase.shouldGetAdminVars, shouldGetAdminOnlyVars(t.Context(), tsk))
 		})

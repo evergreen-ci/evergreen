@@ -5,6 +5,9 @@ It stores values for statuses, tasks, and variants which are used to filter for 
 """
 input BuildVariantOptions {
   includeBaseTasks: Boolean
+  """
+  Ignored by the mainlineCommits query, which always includes never-activated tasks.
+  """
   includeNeverActivatedTasks: Boolean
   statuses: [String!]
   tasks: [String!]

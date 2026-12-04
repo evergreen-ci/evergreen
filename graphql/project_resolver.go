@@ -3,6 +3,7 @@ package graphql
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
@@ -87,7 +88,7 @@ func (r *projectResolver) Commits(ctx context.Context, obj *restModel.APIProject
 // IsFavorite is the resolver for the isFavorite field.
 func (r *projectResolver) IsFavorite(ctx context.Context, obj *restModel.APIProjectRef) (bool, error) {
 	usr := mustHaveUser(ctx)
-	if utility.StringSliceContains(usr.FavoriteProjects, utility.FromStringPtr(obj.Identifier)) {
+	if slices.Contains(usr.FavoriteProjects, utility.FromStringPtr(obj.Identifier)) {
 		return true, nil
 	}
 	return false, nil
@@ -107,7 +108,7 @@ func (r *projectResolver) Patches(ctx context.Context, obj *restModel.APIProject
 // IsFavorite is the resolver for the isFavorite field.
 func (r *projectLiteResolver) IsFavorite(ctx context.Context, obj *model.ProjectRef) (bool, error) {
 	usr := mustHaveUser(ctx)
-	if utility.StringSliceContains(usr.FavoriteProjects, obj.Identifier) {
+	if slices.Contains(usr.FavoriteProjects, obj.Identifier) {
 		return true, nil
 	}
 	return false, nil
