@@ -45,6 +45,8 @@ const (
 	githubActionChecksRequested = "checks_requested"
 	githubActionRerequested     = "rerequested"
 	githubActionDestroyed       = "destroyed"
+	// githubActionAutoMergeEnabled is sent when "Merge when ready" is pressed before a PR can merge.
+	githubActionAutoMergeEnabled = "auto_merge_enabled"
 
 	// pull request comments
 	retryComment            = "evergreen retry"
@@ -63,6 +65,9 @@ const (
 
 	// githubWebhookTimeout is the maximum timeout for processing a GitHub webhook.
 	githubWebhookTimeout = 5 * time.Minute
+
+	// prPatchIntentGracePeriod is how long to wait for a PR patch intent to become a patch before treating it as failed.
+	prPatchIntentGracePeriod = 10 * time.Minute
 
 	// graphiteTimeout is the maximum timeout for communicating with Graphite.
 	graphiteTimeout = 10 * time.Second
@@ -298,8 +303,27 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 		}
 
 		action := utility.FromStringPtr(event.Action)
-		if action == githubActionOpened || action == githubActionSynchronize ||
-			action == githubActionReopened || action == githubActionAutoBaseChange {
+		needsPatch := action == githubActionOpened || action == githubActionSynchronize ||
+			action == githubActionReopened || action == githubActionAutoBaseChange
+		if action == githubActionAutoMergeEnabled {
+			// A PR cannot merge until its latest commit is tested, so recover one whose patch webhook was lost.
+			var err error
+			needsPatch, err = prHeadNeedsPatch(ctx, event.GetPullRequest())
+			if err != nil {
+				grip.Error(ctx, message.WrapError(err, message.Fields{
+					"source":    "GitHub hook",
+					"msg_id":    gh.msgID,
+					"event":     gh.eventType,
+					"action":    action,
+					"repo":      event.GetPullRequest().GetBase().GetRepo().GetFullName(),
+					"pr_number": event.GetPullRequest().GetNumber(),
+					"hash":      event.GetPullRequest().GetHead().GetSHA(),
+					"message":   "can't check if PR head needs a patch",
+				}))
+				return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "checking if PR head needs a patch"))
+			}
+		}
+		if needsPatch {
 			grip.Info(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,
@@ -1340,63 +1364,46 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 	return errors.Wrap(data.AddPRPatchIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
 }
 
-// handlePRLabeled processes a GitHub PR "labeled" event by finding the existing
-// patch version for the PR's head SHA and injecting tasks from any aliases that
-// are now applicable due to the label. If no finalized patch exists for the SHA,
-// this is a no-op.
+// prHeadNeedsPatch returns whether the PR's head commit has no patch and none on the way.
+// A patch is on the way while an intent for the head commit is recent enough to still be processing.
+func prHeadNeedsPatch(ctx context.Context, pr *github.PullRequest) (bool, error) {
+	if pr == nil || pr.Base == nil || pr.Base.Repo == nil || pr.Head == nil {
+		return false, errors.New("incomplete pull request event")
+	}
+	baseRepo := pr.Base.Repo
+	headSHA := pr.Head.GetSHA()
+
+	hasIntent, err := patch.HasGithubIntentForHead(ctx, baseRepo.GetFullName(), pr.GetNumber(), headSHA, time.Now().Add(-prPatchIntentGracePeriod))
+	if err != nil {
+		return false, errors.Wrap(err, "checking for a recent patch intent")
+	}
+	if hasIntent {
+		return false, nil
+	}
+
+	latestPatch, err := patch.FindLatestGithubPRPatch(ctx, baseRepo.GetOwner().GetLogin(), baseRepo.GetName(), pr.GetNumber())
+	if err != nil {
+		return false, errors.Wrap(err, "finding latest PR patch")
+	}
+	return latestPatch == nil || latestPatch.GithubPatchData.HeadHash != headSHA, nil
+}
+
+// handlePRLabeled enqueues a job to add the tasks and child patches that the
+// PR's labels apply to the PR's existing patch.
 func (gh *githubHookApi) handlePRLabeled(ctx context.Context, event *github.PullRequestEvent) error {
 	pr := event.GetPullRequest()
 	if pr == nil || pr.Base == nil || pr.Base.Repo == nil || pr.Head == nil {
 		return errors.New("incomplete pull request event")
 	}
 
-	owner := pr.Base.Repo.Owner.GetLogin()
-	repo := pr.Base.Repo.GetName()
-	prNumber := pr.GetNumber()
-	headSHA := pr.Head.GetSHA()
-	baseBranch := pr.Base.GetRef()
-
-	projectRef, err := model.FindOneProjectRefByRepoAndBranchWithPRTesting(ctx, owner, repo, baseBranch, patch.AutomatedCaller)
-	if err != nil {
-		return errors.Wrap(err, "finding project ref")
-	}
-	if projectRef == nil {
-		return nil
-	}
-
-	existingPatch, err := patch.FindFinalizedGithubPRPatchForHeadSHA(ctx, owner, repo, prNumber, headSHA)
-	if err != nil {
-		return errors.Wrap(err, "finding existing patch for head SHA")
-	}
-	if existingPatch == nil {
-		grip.Debug(ctx, message.Fields{
-			"source":    "GitHub hook",
-			"msg_id":    gh.msgID,
-			"message":   "no finalized patch for head SHA, skipping labeled event",
-			"owner":     owner,
-			"repo":      repo,
-			"pr_number": prNumber,
-			"head_sha":  headSHA,
-		})
-		return nil
-	}
-
-	v, err := model.VersionFindOneId(ctx, existingPatch.Version)
-	if err != nil {
-		return errors.Wrapf(err, "finding version '%s'", existingPatch.Version)
-	}
-	if v == nil {
-		return errors.Errorf("version '%s' not found", existingPatch.Version)
-	}
-
-	currentLabels := make([]string, 0, len(pr.Labels))
+	labels := make([]string, 0, len(pr.Labels))
 	for _, l := range pr.Labels {
 		if l.GetName() != "" {
-			currentLabels = append(currentLabels, l.GetName())
+			labels = append(labels, l.GetName())
 		}
 	}
-
-	return model.AddLabelTriggeredTasksForPatch(ctx, gh.settings, existingPatch, v, projectRef, currentLabels)
+	job := units.NewGithubPRLabeledJob(gh.msgID, pr.Base.Repo.Owner.GetLogin(), pr.Base.Repo.GetName(), pr.Base.GetRef(), pr.GetNumber(), pr.Head.GetSHA(), labels)
+	return errors.Wrap(amboy.EnqueueUniqueJob(ctx, gh.queue, job), "enqueueing GitHub PR labeled job")
 }
 
 // overrideOtherPRs aborts the given patches and comments on each patch's PR to inform the user that their patch

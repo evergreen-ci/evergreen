@@ -425,6 +425,26 @@ type ExternalLink struct {
 	URLTemplate string   `bson:"url_template,omitempty" json:"url_template,omitempty" yaml:"url_template,omitempty"`
 }
 
+// FormatURL returns the link's URL with the version ID and revision placeholders substituted.
+func (l ExternalLink) FormatURL(versionID, revision string) string {
+	formatted := strings.ReplaceAll(l.URLTemplate, "{version_id}", versionID)
+	return strings.ReplaceAll(formatted, "{revision}", revision)
+}
+
+// ValidateExternalLinks returns an error if any of the project's external links has an overlong display name
+// or a URL template that isn't a valid http(s) URL.
+func (p *ProjectRef) ValidateExternalLinks() error {
+	catcher := grip.NewBasicCatcher()
+	for _, link := range p.ExternalLinks {
+		if link.DisplayName == "" || link.URLTemplate == "" {
+			continue
+		}
+		catcher.ErrorfWhen(len(link.DisplayName) > 40, "link display name, %s, must be 40 characters or less", link.DisplayName)
+		catcher.Wrapf(util.CheckURL(link.FormatURL("version", "revision")), "validating URL for external link '%s'", link.DisplayName)
+	}
+	return errors.Wrap(catcher.Resolve(), "validating external links")
+}
+
 type CommitQueueParams struct {
 	Enabled     *bool  `bson:"enabled" json:"enabled" yaml:"enabled"`
 	MergeMethod string `bson:"merge_method" json:"merge_method" yaml:"merge_method"`
@@ -850,6 +870,35 @@ func (p *ProjectRef) GetPatchTriggerAlias(aliasName string) (patch.PatchTriggerD
 	}
 
 	return patch.PatchTriggerDefinition{}, false
+}
+
+// GithubPRTriggerAliasesForLabels returns the GitHub PR trigger aliases that
+// apply to a PR with the given labels. Undefined aliases are kept so that
+// callers report them as errors.
+func (p *ProjectRef) GithubPRTriggerAliasesForLabels(prLabels []string) []string {
+	var aliases []string
+	for _, aliasName := range p.GithubPRTriggerAliases {
+		def, found := p.GetPatchTriggerAlias(aliasName)
+		if found && !requiredLabelsSatisfied(def.RequiredLabels, prLabels) {
+			continue
+		}
+		aliases = append(aliases, aliasName)
+	}
+	return aliases
+}
+
+// LabelGatedGithubPRTriggerAliases returns the GitHub PR trigger aliases that
+// have required labels and match the given PR labels.
+func (p *ProjectRef) LabelGatedGithubPRTriggerAliases(prLabels []string) []patch.PatchTriggerDefinition {
+	var defs []patch.PatchTriggerDefinition
+	for _, aliasName := range p.GithubPRTriggerAliases {
+		def, found := p.GetPatchTriggerAlias(aliasName)
+		if !found || len(def.RequiredLabels) == 0 || !requiredLabelsSatisfied(def.RequiredLabels, prLabels) {
+			continue
+		}
+		defs = append(defs, def)
+	}
+	return defs
 }
 
 // MergeWithProjectConfig looks up the project config with the given project ref id and modifies
@@ -3652,6 +3701,16 @@ func ValidateTriggerDefinition(ctx context.Context, definition patch.PatchTrigge
 	if !slices.Contains(validTriggerStatuses, definition.Status) {
 		return definition, errors.Errorf("invalid status: %s", definition.Status)
 	}
+
+	var requiredLabels []string
+	for _, label := range definition.RequiredLabels {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			return definition, errors.New("required labels cannot be blank")
+		}
+		requiredLabels = append(requiredLabels, label)
+	}
+	definition.RequiredLabels = requiredLabels
 
 	// ChildProject should be saved using its ID, in case the user used the project's Identifier
 	definition.ChildProject = childProjectId

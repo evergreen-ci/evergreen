@@ -2,6 +2,7 @@ package route
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/evergreen-ci/evergreen/apimodels"
 	"github.com/evergreen-ci/evergreen/db"
 	"github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/manifest"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/gimlet"
@@ -132,6 +134,33 @@ func TestSourceCacheClaimRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSourceCacheModuleClaimKeysOnTheModuleSaveKey(t *testing.T) {
+	require.NoError(t, db.ClearCollections(evergreen.SourceCacheClaimsCollection, task.Collection, model.ProjectRefCollection, patch.Collection, manifest.Collection))
+	flags := evergreen.ServiceFlags{SourceCacheAllProjectsEnabled: true}
+	require.NoError(t, flags.Set(t.Context()))
+	t.Cleanup(func() {
+		require.NoError(t, (&evergreen.ServiceFlags{}).Set(context.Background()))
+	})
+	insertSourceCacheTask(t, evergreen.RepotrackerVersionRequester, sourceCacheMainlineVersionID, sourceCacheRevision, "some-org", "some-repo")
+	insertModuleManifest(t, sourceCacheMainlineVersionID, "module1", "module-org", "module-repo", sourceCacheModuleSHA)
+
+	handler, ok := makeSourceCacheClaim(sourceCacheTestSettings()).(*sourceCacheClaim)
+	require.True(t, ok)
+	body := fmt.Sprintf(`{"module": "module1", "revision": %q, "clone_depth": 50}`, sourceCacheModuleSHA)
+	require.NoError(t, handler.Parse(t.Context(), newSourceCacheClaimRequest(t, sourceCacheTaskID, body)))
+	resp := handler.Run(t.Context())
+	require.Equal(t, http.StatusOK, resp.Status(), resp.Data())
+	claim, ok := resp.Data().(apimodels.SourceCacheClaimResponse)
+	require.True(t, ok)
+	require.True(t, claim.Claimed)
+
+	claimKey := evergreen.SourceCacheClaimID(sourceCacheTestSettings().Buckets.SourceCacheBucket.Name,
+		evergreen.SourceCacheObjectKey(sourceCacheProjectID, "module-org", "module-repo", evergreen.SourceCacheBaseNamespace, "", sourceCacheModuleSHA, 50, false))
+	stored := findStoredClaim(t, claimKey)
+	require.NotNil(t, stored)
+	assert.Equal(t, sourceCacheTaskID, stored.Owner)
 }
 
 func TestSourceCacheClaimResolveConflicts(t *testing.T) {

@@ -1091,6 +1091,8 @@ type ComplexityRoot struct {
 		UnquarantineTest              func(childComplexity int, opts UnquarantineTestInput) int
 		UnquarantineVariant           func(childComplexity int, opts UnquarantineVariantInput) int
 		UnscheduleTask                func(childComplexity int, taskID string) int
+		UnscheduleTasksByFilter       func(childComplexity int, versionID string, filter TaskFilterOptions, abort bool) int
+		UnscheduleTasksByIds          func(childComplexity int, taskIds []string, abort bool) int
 		UnscheduleVersionTasks        func(childComplexity int, versionID string, abort bool) int
 		UpdateBetaFeatures            func(childComplexity int, opts UpdateBetaFeaturesInput) int
 		UpdateHostStatus              func(childComplexity int, hostIds []string, status string, notes *string) int
@@ -1247,6 +1249,7 @@ type ComplexityRoot struct {
 		ChildProjectIdentifier func(childComplexity int) int
 		DownstreamRevision     func(childComplexity int) int
 		ParentAsModule         func(childComplexity int) int
+		RequiredLabels         func(childComplexity int) int
 		Status                 func(childComplexity int) int
 		TaskSpecifiers         func(childComplexity int) int
 		VariantsTasks          func(childComplexity int) int
@@ -2665,6 +2668,8 @@ type MutationResolver interface {
 	ScheduleTasksByIds(ctx context.Context, taskIds []string) (*BulkTaskOperationResult, error)
 	ScheduleTasksByFilter(ctx context.Context, versionID string, filter TaskFilterOptions) (*BulkTaskOperationResult, error)
 	SetVersionPriority(ctx context.Context, versionID string, priority int) (*string, error)
+	UnscheduleTasksByIds(ctx context.Context, taskIds []string, abort bool) (*BulkTaskOperationResult, error)
+	UnscheduleTasksByFilter(ctx context.Context, versionID string, filter TaskFilterOptions, abort bool) (*BulkTaskOperationResult, error)
 	UnscheduleVersionTasks(ctx context.Context, versionID string, abort bool) (*string, error)
 }
 type PatchResolver interface {
@@ -7218,6 +7223,28 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Mutation.UnscheduleTask(childComplexity, args["taskId"].(string)), true
+	case "Mutation.unscheduleTasksByFilter":
+		if e.complexity.Mutation.UnscheduleTasksByFilter == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_unscheduleTasksByFilter_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.UnscheduleTasksByFilter(childComplexity, args["versionId"].(string), args["filter"].(TaskFilterOptions), args["abort"].(bool)), true
+	case "Mutation.unscheduleTasksByIds":
+		if e.complexity.Mutation.UnscheduleTasksByIds == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_unscheduleTasksByIds_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.UnscheduleTasksByIds(childComplexity, args["taskIds"].([]string), args["abort"].(bool)), true
 	case "Mutation.unscheduleVersionTasks":
 		if e.complexity.Mutation.UnscheduleVersionTasks == nil {
 			break
@@ -7849,6 +7876,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PatchTriggerAlias.ParentAsModule(childComplexity), true
+	case "PatchTriggerAlias.requiredLabels":
+		if e.complexity.PatchTriggerAlias.RequiredLabels == nil {
+			break
+		}
+
+		return e.complexity.PatchTriggerAlias.RequiredLabels(childComplexity), true
 	case "PatchTriggerAlias.status":
 		if e.complexity.PatchTriggerAlias.Status == nil {
 			break
@@ -16110,6 +16143,148 @@ func (ec *executionContext) field_Mutation_unscheduleTask_argsTaskID(
 	} else {
 		var zeroVal string
 		return zeroVal, graphql.ErrorOnPath(ctx, fmt.Errorf(`unexpected type %T from directive, should be string`, tmp))
+	}
+}
+
+func (ec *executionContext) field_Mutation_unscheduleTasksByFilter_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+
+	arg0, err := ec.field_Mutation_unscheduleTasksByFilter_argsVersionID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["versionId"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "filter", ec.unmarshalNTaskFilterOptions2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐTaskFilterOptions)
+	if err != nil {
+		return nil, err
+	}
+	args["filter"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "abort", ec.unmarshalNBoolean2bool)
+	if err != nil {
+		return nil, err
+	}
+	args["abort"] = arg2
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_unscheduleTasksByFilter_argsVersionID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	if _, ok := rawArgs["versionId"]; !ok {
+		var zeroVal string
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("versionId"))
+	directive0 := func(ctx context.Context) (any, error) {
+		tmp, ok := rawArgs["versionId"]
+		if !ok {
+			var zeroVal string
+			return zeroVal, nil
+		}
+		return ec.unmarshalNString2string(ctx, tmp)
+	}
+
+	directive1 := func(ctx context.Context) (any, error) {
+		permission, err := ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission(ctx, "TASKS")
+		if err != nil {
+			var zeroVal string
+			return zeroVal, err
+		}
+		access, err := ec.unmarshalNAccessLevel2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAccessLevel(ctx, "EDIT")
+		if err != nil {
+			var zeroVal string
+			return zeroVal, err
+		}
+		if ec.directives.RequireProjectAccess == nil {
+			var zeroVal string
+			return zeroVal, errors.New("directive requireProjectAccess is not implemented")
+		}
+		return ec.directives.RequireProjectAccess(ctx, rawArgs, directive0, permission, access)
+	}
+
+	tmp, err := directive1(ctx)
+	if err != nil {
+		var zeroVal string
+		return zeroVal, graphql.ErrorOnPath(ctx, err)
+	}
+	if data, ok := tmp.(string); ok {
+		return data, nil
+	} else {
+		var zeroVal string
+		return zeroVal, graphql.ErrorOnPath(ctx, fmt.Errorf(`unexpected type %T from directive, should be string`, tmp))
+	}
+}
+
+func (ec *executionContext) field_Mutation_unscheduleTasksByIds_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+
+	arg0, err := ec.field_Mutation_unscheduleTasksByIds_argsTaskIds(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["taskIds"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "abort", ec.unmarshalNBoolean2bool)
+	if err != nil {
+		return nil, err
+	}
+	args["abort"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_unscheduleTasksByIds_argsTaskIds(
+	ctx context.Context,
+	rawArgs map[string]any,
+) ([]string, error) {
+	if _, ok := rawArgs["taskIds"]; !ok {
+		var zeroVal []string
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("taskIds"))
+	directive0 := func(ctx context.Context) (any, error) {
+		tmp, ok := rawArgs["taskIds"]
+		if !ok {
+			var zeroVal []string
+			return zeroVal, nil
+		}
+		return ec.unmarshalNString2ᚕstringᚄ(ctx, tmp)
+	}
+
+	directive1 := func(ctx context.Context) (any, error) {
+		permission, err := ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission(ctx, "TASKS")
+		if err != nil {
+			var zeroVal []string
+			return zeroVal, err
+		}
+		access, err := ec.unmarshalNAccessLevel2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAccessLevel(ctx, "EDIT")
+		if err != nil {
+			var zeroVal []string
+			return zeroVal, err
+		}
+		if ec.directives.RequireProjectAccessForTasks == nil {
+			var zeroVal []string
+			return zeroVal, errors.New("directive requireProjectAccessForTasks is not implemented")
+		}
+		return ec.directives.RequireProjectAccessForTasks(ctx, rawArgs, directive0, permission, access)
+	}
+
+	tmp, err := directive1(ctx)
+	if err != nil {
+		var zeroVal []string
+		return zeroVal, graphql.ErrorOnPath(ctx, err)
+	}
+	if data, ok := tmp.([]string); ok {
+		return data, nil
+	} else if tmp == nil {
+		var zeroVal []string
+		return zeroVal, nil
+	} else {
+		var zeroVal []string
+		return zeroVal, graphql.ErrorOnPath(ctx, fmt.Errorf(`unexpected type %T from directive, should be []string`, tmp))
 	}
 }
 
@@ -43701,6 +43876,100 @@ func (ec *executionContext) fieldContext_Mutation_setVersionPriority(ctx context
 	return fc, nil
 }
 
+func (ec *executionContext) _Mutation_unscheduleTasksByIds(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_unscheduleTasksByIds,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().UnscheduleTasksByIds(ctx, fc.Args["taskIds"].([]string), fc.Args["abort"].(bool))
+		},
+		nil,
+		ec.marshalNBulkTaskOperationResult2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBulkTaskOperationResult,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_unscheduleTasksByIds(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "modifiedTasks":
+				return ec.fieldContext_BulkTaskOperationResult_modifiedTasks(ctx, field)
+			case "taskErrors":
+				return ec.fieldContext_BulkTaskOperationResult_taskErrors(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type BulkTaskOperationResult", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_unscheduleTasksByIds_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_unscheduleTasksByFilter(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_unscheduleTasksByFilter,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().UnscheduleTasksByFilter(ctx, fc.Args["versionId"].(string), fc.Args["filter"].(TaskFilterOptions), fc.Args["abort"].(bool))
+		},
+		nil,
+		ec.marshalNBulkTaskOperationResult2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBulkTaskOperationResult,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_unscheduleTasksByFilter(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "modifiedTasks":
+				return ec.fieldContext_BulkTaskOperationResult_modifiedTasks(ctx, field)
+			case "taskErrors":
+				return ec.fieldContext_BulkTaskOperationResult_taskErrors(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type BulkTaskOperationResult", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_unscheduleTasksByFilter_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Mutation_unscheduleVersionTasks(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -46130,6 +46399,8 @@ func (ec *executionContext) fieldContext_Patch_patchTriggerAliases(_ context.Con
 				return ec.fieldContext_PatchTriggerAlias_status(ctx, field)
 			case "downstreamRevision":
 				return ec.fieldContext_PatchTriggerAlias_downstreamRevision(ctx, field)
+			case "requiredLabels":
+				return ec.fieldContext_PatchTriggerAlias_requiredLabels(ctx, field)
 			case "taskSpecifiers":
 				return ec.fieldContext_PatchTriggerAlias_taskSpecifiers(ctx, field)
 			case "variantsTasks":
@@ -46870,6 +47141,35 @@ func (ec *executionContext) _PatchTriggerAlias_downstreamRevision(ctx context.Co
 }
 
 func (ec *executionContext) fieldContext_PatchTriggerAlias_downstreamRevision(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PatchTriggerAlias",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PatchTriggerAlias_requiredLabels(ctx context.Context, field graphql.CollectedField, obj *model.APIPatchTriggerDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PatchTriggerAlias_requiredLabels,
+		func(ctx context.Context) (any, error) {
+			return obj.RequiredLabels, nil
+		},
+		nil,
+		ec.marshalOString2ᚕᚖstringᚄ,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_PatchTriggerAlias_requiredLabels(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "PatchTriggerAlias",
 		Field:      field,
@@ -49075,6 +49375,8 @@ func (ec *executionContext) fieldContext_Project_patchTriggerAliases(_ context.C
 				return ec.fieldContext_PatchTriggerAlias_status(ctx, field)
 			case "downstreamRevision":
 				return ec.fieldContext_PatchTriggerAlias_downstreamRevision(ctx, field)
+			case "requiredLabels":
+				return ec.fieldContext_PatchTriggerAlias_requiredLabels(ctx, field)
 			case "taskSpecifiers":
 				return ec.fieldContext_PatchTriggerAlias_taskSpecifiers(ctx, field)
 			case "variantsTasks":
@@ -57610,6 +57912,8 @@ func (ec *executionContext) fieldContext_RepoRef_patchTriggerAliases(_ context.C
 				return ec.fieldContext_PatchTriggerAlias_status(ctx, field)
 			case "downstreamRevision":
 				return ec.fieldContext_PatchTriggerAlias_downstreamRevision(ctx, field)
+			case "requiredLabels":
+				return ec.fieldContext_PatchTriggerAlias_requiredLabels(ctx, field)
 			case "taskSpecifiers":
 				return ec.fieldContext_PatchTriggerAlias_taskSpecifiers(ctx, field)
 			case "variantsTasks":
@@ -88594,7 +88898,7 @@ func (ec *executionContext) unmarshalInputPatchTriggerAliasInput(ctx context.Con
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"alias", "childProjectIdentifier", "parentAsModule", "status", "downstreamRevision", "taskSpecifiers"}
+	fieldsInOrder := [...]string{"alias", "childProjectIdentifier", "parentAsModule", "status", "downstreamRevision", "requiredLabels", "taskSpecifiers"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -88636,6 +88940,13 @@ func (ec *executionContext) unmarshalInputPatchTriggerAliasInput(ctx context.Con
 				return it, err
 			}
 			it.DownstreamRevision = data
+		case "requiredLabels":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("requiredLabels"))
+			data, err := ec.unmarshalOString2ᚕᚖstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RequiredLabels = data
 		case "taskSpecifiers":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskSpecifiers"))
 			data, err := ec.unmarshalNTaskSpecifierInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskSpecifierᚄ(ctx, v)
@@ -102217,6 +102528,20 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_setVersionPriority(ctx, field)
 			})
+		case "unscheduleTasksByIds":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_unscheduleTasksByIds(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unscheduleTasksByFilter":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_unscheduleTasksByFilter(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "unscheduleVersionTasks":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_unscheduleVersionTasks(ctx, field)
@@ -103628,6 +103953,8 @@ func (ec *executionContext) _PatchTriggerAlias(ctx context.Context, sel ast.Sele
 			out.Values[i] = ec._PatchTriggerAlias_status(ctx, field, obj)
 		case "downstreamRevision":
 			out.Values[i] = ec._PatchTriggerAlias_downstreamRevision(ctx, field, obj)
+		case "requiredLabels":
+			out.Values[i] = ec._PatchTriggerAlias_requiredLabels(ctx, field, obj)
 		case "taskSpecifiers":
 			out.Values[i] = ec._PatchTriggerAlias_taskSpecifiers(ctx, field, obj)
 		case "variantsTasks":

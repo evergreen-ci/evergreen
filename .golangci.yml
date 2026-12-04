@@ -1,5 +1,6 @@
----
 version: "2"
+run:
+  relative-path-mode: wd
 linters:
   default: none
   enable:
@@ -13,14 +14,15 @@ linters:
     - unused
   settings:
     staticcheck:
-      # Only the simplification checks, which matches what gosimple ran before v2.
       checks:
-        - "S1*"
+        # Preserve the gosimple checks enabled in v1.
+        - 'S*'
   exclusions:
     generated: lax
     presets:
-      - legacy
       - std-error-handling
 formatters:
   enable:
     - goimports
+  exclusions:
+    generated: lax

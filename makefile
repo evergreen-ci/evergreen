@@ -107,8 +107,12 @@ ldFlags := $(if $(DEBUG_ENABLED),,-w -s )-X=github.com/evergreen-ci/evergreen.Bu
 gcFlags := $(if $(STAGING_ONLY),-N -l,)
 karmaFlags := $(if $(KARMA_REPORTER),--reporters $(KARMA_REPORTER),)
 
-golangciLintVersion := "v2.11.4"
-golangciLintInstallerChecksum := "edfa587f31bde70db161d1e5b783e086a1627d7e2f7c91de5f7cca79bcdf8631"
+golangciLintVersion := v2.15.0
+golangciLintInstallerChecksum := 1022ddb4d87ed252350ed03fc9677e250a4ae95cc6bcd4658c2a20a8a23d390f
+golangciLintBin := $(buildDir)/golangci-lint-$(golangciLintVersion)/golangci-lint
+ifeq ($(OS),Windows_NT)
+golangciLintBin := $(golangciLintBin).exe
+endif
 # end evergreen specific configuration
 
 ######################################################################
@@ -199,15 +203,12 @@ coverageHtmlOutput := $(foreach target,$(packages),$(buildDir)/output.$(target).
 curlRetryOpts := --retry 10 --retry-max-time 120
 
 # lint setup targets
-# The stamp is named after the version so bumping golangciLintVersion reinstalls the binary.
-golangciLintStamp := $(buildDir)/.golangci-lint-$(subst ",,$(golangciLintVersion))
-$(buildDir)/.lintSetup:$(golangciLintStamp)
-	@touch $@
-$(golangciLintStamp):
-	@curl $(curlRetryOpts) -o "$(buildDir)/install.sh" https://raw.githubusercontent.com/golangci/golangci-lint/$(golangciLintVersion)/install.sh
-	@echo "$(golangciLintInstallerChecksum) *$(buildDir)/install.sh" | shasum --check
-	@bash $(buildDir)/install.sh -b $(buildDir) $(golangciLintVersion) && touch $@
-$(buildDir)/run-linter:cmd/run-linter/run-linter.go $(buildDir)/.lintSetup
+$(golangciLintBin):
+	@mkdir -p "$(@D)"
+	@curl $(curlRetryOpts) -o "$(@D)/install.sh" https://raw.githubusercontent.com/golangci/golangci-lint/$(golangciLintVersion)/install.sh
+	@echo "$(golangciLintInstallerChecksum) *$(@D)/install.sh" | shasum --check
+	@bash "$(@D)/install.sh" -b "$(@D)" $(golangciLintVersion)
+$(buildDir)/run-linter:cmd/run-linter/run-linter.go $(golangciLintBin)
 	$(gobin) build -ldflags "-w" -o $@ $<
 # end lint setup targets
 
@@ -335,8 +336,10 @@ ifneq (go,$(gobin))
 # binary in it, the linter won't work properly.
 lintEnvVars := PATH="$(shell dirname $(gobin)):$(PATH)"
 endif
+# Keep the default aligned with the lint variant in self-tests.yml.
+lintEnvVars += GOTOOLCHAIN="$${GOTOOLCHAIN:-go1.24.13}"
 $(buildDir)/output.%.lint: $(buildDir)/run-linter .FORCE
-	@$(lintEnvVars) ./$< --output=$@ --lintBin=$(buildDir)/golangci-lint -customLinters="$(gobin) run github.com/evergreen-ci/evg-lint/evg-lint -set_exit_status" --lintArgs="--timeout=5m" --packages='$*'
+	@$(lintEnvVars) ./$< --output=$@ --lintBin="$(golangciLintBin)" -customLinters="$(gobin) run github.com/evergreen-ci/evg-lint/evg-lint -set_exit_status" --lintArgs="--timeout=5m" --packages='$*'
 $(buildDir)/output.%.coverage.html:$(buildDir)/output.%.coverage
 	$(gobin) tool cover -html=$< -o $@
 # end test and coverage artifacts

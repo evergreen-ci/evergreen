@@ -111,6 +111,9 @@ type APIPatchTriggerDefinition struct {
 	// By default, this field is empty and the downstream patch will be based off of its
 	// most recent commit.
 	DownstreamRevision *string `json:"downstream_revision,omitempty"`
+	// If used as a GitHub trigger alias, the alias only runs for PRs that have
+	// at least one of these labels.
+	RequiredLabels []*string `json:"required_labels,omitempty"`
 	// The list of variants/tasks from the alias that will run in the downstream
 	// project.
 	VariantsTasks []VariantTask `json:"variants_tasks,omitempty"`
@@ -128,6 +131,7 @@ func (t *APIPatchTriggerDefinition) BuildFromService(ctx context.Context, def pa
 	t.Status = utility.ToStringPtr(def.Status)
 	t.DownstreamRevision = utility.ToStringPtr(def.DownstreamRevision)
 	t.ParentAsModule = utility.ToStringPtr(def.ParentAsModule)
+	t.RequiredLabels = utility.ToStringPtrSlice(def.RequiredLabels)
 	var specifiers []APITaskSpecifier
 	for _, ts := range def.TaskSpecifiers {
 		specifier := APITaskSpecifier{}
@@ -146,6 +150,7 @@ func (t *APIPatchTriggerDefinition) ToService() patch.PatchTriggerDefinition {
 	trigger.Alias = utility.FromStringPtr(t.Alias)
 	trigger.ParentAsModule = utility.FromStringPtr(t.ParentAsModule)
 	trigger.DownstreamRevision = utility.FromStringPtr(t.DownstreamRevision)
+	trigger.RequiredLabels = utility.FromStringPtrSlice(t.RequiredLabels)
 	var specifiers []patch.TaskSpecifier
 	for _, ts := range t.TaskSpecifiers {
 		specifiers = append(specifiers, ts.ToService())

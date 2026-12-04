@@ -28,6 +28,8 @@ evergreen retry
 
 Sometimes Evergreen has trouble creating a PR patch, due to internal server errors or GitHub flakiness. Commenting `evergreen retry` will attempt to recreate this patch. This can also be used to submit a new patch.
 
+If the latest commit of a PR has no patch when "Merge when ready" (auto-merge) is enabled on it, Evergreen creates one automatically.
+
 ### Set PR patches to reuse a patch definition
 
 ```bash

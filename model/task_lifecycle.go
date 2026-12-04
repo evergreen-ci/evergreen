@@ -1527,7 +1527,7 @@ func checkUpdateBuildPRStatusPending(ctx context.Context, b *build.Build) error 
 	if p == nil {
 		return errors.Errorf("patch '%s' not found", b.Version)
 	}
-	if p.IsGithubPRPatch() && !evergreen.IsFinishedBuildStatus(b.Status) {
+	if p.IsGithubPRPatch() && !evergreen.IsFinishedBuildStatus(b.Status) && p.GithubPatchData.ShouldSendVariantStatus(b.BuildVariant) {
 		input := thirdparty.SendGithubStatusInput{
 			VersionId: p.Id.Hex(),
 			Owner:     p.GithubPatchData.BaseOwner,

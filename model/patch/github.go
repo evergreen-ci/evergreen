@@ -348,6 +348,22 @@ func HasNewerGithubIntent(ctx context.Context, baseRepoName string, prNumber int
 	return count > 0, nil
 }
 
+// HasGithubIntentForHead returns whether a GitHub PR patch intent for the given
+// PR and head hash was created after the given time.
+func HasGithubIntentForHead(ctx context.Context, baseRepoName string, prNumber int, headHash string, createdAfter time.Time) (bool, error) {
+	count, err := db.Count(ctx, IntentCollection, bson.M{
+		baseRepoNameKey: baseRepoName,
+		prNumberKey:     prNumber,
+		headHashKey:     headHash,
+		createdAtKey:    bson.M{"$gt": createdAfter},
+		intentTypeKey:   GithubIntentType,
+	})
+	if err != nil {
+		return false, errors.Wrapf(err, "counting patch intents for head '%s' of PR '%s#%d'", headHash, baseRepoName, prNumber)
+	}
+	return count > 0, nil
+}
+
 // UnprocessedMergeIntent is a GitHub merge queue intent that has not yet been
 // processed into a patch.
 type UnprocessedMergeIntent struct {
