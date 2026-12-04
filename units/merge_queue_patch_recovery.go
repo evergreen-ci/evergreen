@@ -83,6 +83,10 @@ func (j *mergeQueuePatchRecoveryJob) Run(ctx context.Context) {
 		return
 	}
 	if recoveryAppAuth == nil {
+		grip.Info(ctx, message.Fields{
+			"message": "GitHub recovery app is not configured, skipping merge queue patch recovery",
+			"job_id":  j.ID(),
+		})
 		return
 	}
 

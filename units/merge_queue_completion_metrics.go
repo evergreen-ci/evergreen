@@ -59,6 +59,10 @@ func (j *mergeQueueCompletionMetricsFallbackJob) Run(ctx context.Context) {
 		return
 	}
 	if recoveryAppAuth == nil {
+		grip.Info(ctx, message.Fields{
+			"message": "GitHub recovery app is not configured, skipping merge queue completion metrics fallback",
+			"job_id":  j.ID(),
+		})
 		return
 	}
 
