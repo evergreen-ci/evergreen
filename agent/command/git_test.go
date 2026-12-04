@@ -1540,3 +1540,40 @@ func TestBuildModuleCloneCommandQuotesRef(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "git checkout 'HEAD'\\'';touch /tmp/pwned;echo '\\'''", cmds[len(cmds)-1])
 }
+
+func TestDisableCredentialHelperEnvMacOSSkipsConfiguredHelper(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		env                 map[string]string
+		expectHelperInvoked bool
+	}{
+		"HelperRunsWithoutEnv": {
+			expectHelperInvoked: true,
+		},
+		"HelperDoesNotRunWithDisabledHelperEnvInMacOS": {
+			env:                 disableCredentialHelperEnvMacOS("darwin"),
+			expectHelperInvoked: false,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			dir := t.TempDir()
+			marker := filepath.ToSlash(filepath.Join(dir, "helper-invoked"))
+			globalConfig := filepath.Join(dir, "gitconfig")
+			// The file marker will be created only if the credential helper is run.
+			helper := fmt.Sprintf("[credential]\n\thelper = \"!f() { touch '%s'; }; f\"\n", marker)
+			require.NoError(t, os.WriteFile(globalConfig, []byte(helper), 0600))
+
+			// Run git command to trigger the credential helper.
+			cmd := exec.CommandContext(t.Context(), "git", "credential", "approve")
+			cmd.Dir = dir
+			cmd.Stdin = strings.NewReader("protocol=https\nhost=example.com\nusername=user\npassword=password\n\n")
+			cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+globalConfig, "GIT_CONFIG_NOSYSTEM=1")
+			for k, v := range tCase.env {
+				cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
+			}
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+
+			assert.Equal(t, tCase.expectHelperInvoked, utility.FileExists(marker))
+		})
+	}
+}
