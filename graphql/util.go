@@ -1865,50 +1865,40 @@ func getTasksByVersionOptions(ctx context.Context, v *model.Version, f TaskFilte
 	return opts, nil
 }
 
-const (
-	mergeQueueStatsDays     = 7
-	mergeQueueStatsCacheTTL = time.Minute
-)
+const mergeQueueStatsCacheTTL = time.Minute
 
 var (
-	mergeQueueStatsCache = ttlcache.WithOtel(ttlcache.NewInMemory[MergeQueueDailyStats](), "merge-queue-daily-stats")
+	mergeQueueStatsCache = ttlcache.WithOtel(ttlcache.NewInMemory[[]*patch.MergeQueueStatsPeriod](), "merge-queue-stats")
 	mergeQueueStatsGroup singleflight.Group
 )
 
-// getMergeQueueDailyStats returns the project's merge queue stats for each of
-// the last 7 24 hour periods and when they were computed. The result is the
-// same for every viewer, so it's cached briefly to avoid rerunning the
-// aggregation on every page load. Each app server has its own cache, so
-// callers polling across servers should use ComputedAt to ignore results older
-// than ones they already have.
-func getMergeQueueDailyStats(ctx context.Context, projectID string) (MergeQueueDailyStats, error) {
-	if stats, ok := mergeQueueStatsCache.Get(ctx, projectID, 0); ok {
+// getMergeQueueStats returns the project's merge queue stats for each of the
+// last days 24 hour periods, oldest first. The result is the same for every
+// viewer, so it's cached briefly to avoid rerunning the aggregation on every
+// page load.
+func getMergeQueueStats(ctx context.Context, projectID string, days int) ([]*patch.MergeQueueStatsPeriod, error) {
+	key := fmt.Sprintf("%s-%d", projectID, days)
+	if stats, ok := mergeQueueStatsCache.Get(ctx, key, 0); ok {
 		return stats, nil
 	}
-	res, err, _ := mergeQueueStatsGroup.Do(projectID, func() (any, error) {
+	res, err, _ := mergeQueueStatsGroup.Do(key, func() (any, error) {
 		// Concurrent callers share this result, so one caller canceling
 		// shouldn't fail the rest.
 		ctx := context.WithoutCancel(ctx)
-		computedAt := time.Now()
-		dailyStats, err := patch.GetMergeQueueDailyStats(ctx, projectID, computedAt, mergeQueueStatsDays)
+		end := time.Now()
+		periods, err := patch.GetMergeQueueStats(ctx, projectID, end.Add(-time.Duration(days)*24*time.Hour), end, days)
 		if err != nil {
 			return nil, err
 		}
-		stats := MergeQueueDailyStats{ComputedAt: computedAt}
-		for _, day := range dailyStats {
-			stats.Days = append(stats.Days, &MergeQueueDayStats{
-				StartTime:             day.Start,
-				EndTime:               day.End,
-				Succeeded:             day.Succeeded,
-				Failed:                day.Failed,
-				InvalidatedByUpstream: day.InvalidatedByUpstream,
-			})
+		stats := make([]*patch.MergeQueueStatsPeriod, 0, len(periods))
+		for i := range periods {
+			stats = append(stats, &periods[i])
 		}
-		mergeQueueStatsCache.Put(ctx, projectID, stats, computedAt.Add(mergeQueueStatsCacheTTL))
+		mergeQueueStatsCache.Put(ctx, key, stats, end.Add(mergeQueueStatsCacheTTL))
 		return stats, nil
 	})
 	if err != nil {
-		return MergeQueueDailyStats{}, err
+		return nil, err
 	}
-	return res.(MergeQueueDailyStats), nil
+	return res.([]*patch.MergeQueueStatsPeriod), nil
 }

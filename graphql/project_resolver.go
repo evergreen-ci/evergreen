@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/parsley"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/utility"
 )
@@ -94,14 +96,18 @@ func (r *projectResolver) IsFavorite(ctx context.Context, obj *restModel.APIProj
 	return false, nil
 }
 
-// MergeQueueDailyStats is the resolver for the mergeQueueDailyStats field.
-func (r *projectResolver) MergeQueueDailyStats(ctx context.Context, obj *restModel.APIProjectRef) (*MergeQueueDailyStats, error) {
-	projectID := utility.FromStringPtr(obj.Id)
-	stats, err := getMergeQueueDailyStats(ctx, projectID)
-	if err != nil {
-		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting daily merge queue stats for project '%s': %s", projectID, err.Error()))
+// MergeQueueStats is the resolver for the mergeQueueStats field.
+func (r *projectResolver) MergeQueueStats(ctx context.Context, obj *restModel.APIProjectRef, days int) ([]*patch.MergeQueueStatsPeriod, error) {
+	maxDays := int(patch.MaxMergeQueueStatsWindow / (24 * time.Hour))
+	if days < 1 || days > maxDays {
+		return nil, InputValidationError.Send(ctx, fmt.Sprintf("days must be between 1 and %d", maxDays))
 	}
-	return &stats, nil
+	projectID := utility.FromStringPtr(obj.Id)
+	stats, err := getMergeQueueStats(ctx, projectID, days)
+	if err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting merge queue stats for project '%s': %s", projectID, err.Error()))
+	}
+	return stats, nil
 }
 
 // ParsleyFilters is the resolver for the parsleyFilters field.

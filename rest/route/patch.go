@@ -505,12 +505,12 @@ func (h *mergeQueueStatsHandler) Run(ctx context.Context) gimlet.Responder {
 		})
 	}
 
-	stats, err := patch.GetMergeQueueStats(ctx, pRef.Id, h.startTime, h.endTime)
+	stats, err := patch.GetMergeQueueStats(ctx, pRef.Id, h.startTime, h.endTime, 1)
 	if err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting merge queue stats for project '%s'", pRef.Id))
 	}
 
-	return gimlet.NewJSONResponse(model.APIMergeQueueStats(*stats))
+	return gimlet.NewJSONResponse(model.APIMergeQueueStats(stats[0].MergeQueueStats))
 }
 
 ////////////////////////////////////////////////////////////////////////

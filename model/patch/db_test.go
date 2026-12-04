@@ -1156,21 +1156,33 @@ func TestGetMergeQueueStats(t *testing.T) {
 	}
 
 	t.Run("CountsMergeQueuePatchesInWindow", func(t *testing.T) {
-		stats, err := GetMergeQueueStats(t.Context(), "my-project", start, end)
+		stats, err := GetMergeQueueStats(t.Context(), "my-project", start, end, 1)
 		require.NoError(t, err)
-		require.NotNil(t, stats)
-		assert.Equal(t, MergeQueueStats{Succeeded: 3, Failed: 1, InvalidatedByUpstream: 3}, *stats)
+		require.Len(t, stats, 1)
+		assert.True(t, start.Equal(stats[0].StartTime))
+		assert.True(t, end.Equal(stats[0].EndTime))
+		assert.Equal(t, MergeQueueStats{Succeeded: 3, Failed: 1, InvalidatedByUpstream: 3}, stats[0].MergeQueueStats)
 	})
 
 	t.Run("NoPatchesReturnsZeroCounts", func(t *testing.T) {
-		stats, err := GetMergeQueueStats(t.Context(), "nonexistent", start, end)
+		stats, err := GetMergeQueueStats(t.Context(), "nonexistent", start, end, 1)
 		require.NoError(t, err)
-		require.NotNil(t, stats)
-		assert.Zero(t, *stats)
+		require.Len(t, stats, 1)
+		assert.Zero(t, stats[0].MergeQueueStats)
+	})
+
+	t.Run("StartNotBeforeEndShouldError", func(t *testing.T) {
+		_, err := GetMergeQueueStats(t.Context(), "my-project", end, end, 1)
+		assert.Error(t, err)
+	})
+
+	t.Run("ZeroPeriodsShouldError", func(t *testing.T) {
+		_, err := GetMergeQueueStats(t.Context(), "my-project", start, end, 0)
+		assert.Error(t, err)
 	})
 }
 
-func TestGetMergeQueueDailyStats(t *testing.T) {
+func TestGetMergeQueueStatsSplitsIntoPeriods(t *testing.T) {
 	require.NoError(t, db.ClearCollections(Collection))
 	t.Cleanup(func() { require.NoError(t, db.ClearCollections(Collection)) })
 
@@ -1198,18 +1210,18 @@ func TestGetMergeQueueDailyStats(t *testing.T) {
 		require.NoError(t, db.Insert(t.Context(), Collection, p))
 	}
 
-	dailyStats, err := GetMergeQueueDailyStats(t.Context(), "my-project", end, 3)
+	dailyStats, err := GetMergeQueueStats(t.Context(), "my-project", end.Add(-3*day), end, 3)
 	require.NoError(t, err)
 	require.Len(t, dailyStats, 3)
 
 	expected := []MergeQueueStats{
 		{InvalidatedByUpstream: 1},
-		{Failed: 1},
-		{Succeeded: 2},
+		{},
+		{Succeeded: 2, Failed: 1},
 	}
 	for i, dayStats := range dailyStats {
-		assert.True(t, end.Add(time.Duration(i-3)*day).Equal(dayStats.Start), "period %d start", i)
-		assert.True(t, end.Add(time.Duration(i-2)*day).Equal(dayStats.End), "period %d end", i)
+		assert.True(t, end.Add(time.Duration(i-3)*day).Equal(dayStats.StartTime), "period %d start", i)
+		assert.True(t, end.Add(time.Duration(i-2)*day).Equal(dayStats.EndTime), "period %d end", i)
 		assert.Equal(t, expected[i], dayStats.MergeQueueStats, "period %d", i)
 	}
 }

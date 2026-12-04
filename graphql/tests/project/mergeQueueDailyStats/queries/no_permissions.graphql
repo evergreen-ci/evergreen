@@ -1,9 +1,0 @@
-{
-  project(projectIdentifier: "evergreen") {
-    mergeQueueDailyStats {
-      days {
-        succeeded
-      }
-    }
-  }
-}
