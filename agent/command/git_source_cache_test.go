@@ -1114,6 +1114,9 @@ func TestNewModuleSourceCacheProjectDirMatchesTheCloneDirectory(t *testing.T) {
 
 	t.Run("AbsoluteModulePathEmbeddingTheWorkDir", func(t *testing.T) {
 		conf := sourceCacheTestConfig()
+		// The fixture's "/data/mci" workdir is not an absolute path on Windows (no
+		// volume letter), so embed one that is absolute on the platform running the test.
+		conf.WorkDir = t.TempDir()
 		// The module prefix expands ${workdir}, so the expanded path embeds the task working directory.
 		conf.ModulePaths = map[string]string{"module1": filepath.Join(conf.WorkDir, "src")}
 		opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: filepath.ToSlash(filepath.Join(conf.ModulePaths[module.Name], module.Name))}
