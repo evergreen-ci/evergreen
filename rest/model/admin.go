@@ -2178,6 +2178,7 @@ type APIServiceFlags struct {
 	ProjectTranslationCacheEnabled     bool `json:"project_translation_cache_enabled"`
 	GitHubStatusResyncEnabled          bool `json:"github_status_resync_enabled"`
 	GitHubWebhookRedeliveryEnabled     bool `json:"github_webhook_redelivery_enabled"`
+	GitHubRequiredStatusesOnlyEnabled  bool `json:"github_required_statuses_only_enabled"`
 	ContainerIsolationEnabled          bool `json:"container_isolation_enabled"`
 	SourceCacheAllProjectsEnabled      bool `json:"source_cache_all_projects_enabled"`
 	LiveArtifactCredentialsDisabled    bool `json:"live_artifact_credentials_disabled"`
@@ -2197,7 +2198,6 @@ type APIServiceFlags struct {
 	GraphQLComplexityRateLimiterDisabled bool `json:"graphql_complexity_rate_limiter_disabled"`
 
 	TaskQueueAutoUnscheduleDisabled bool `json:"task_queue_auto_unschedule_disabled"`
-	VirtualTasksDisabled            bool `json:"virtual_tasks_disabled"`
 	GitHubTokenReadOnlyEnabled      bool `json:"github_token_read_only_enabled"`
 }
 
@@ -2660,6 +2660,7 @@ func (as *APIServiceFlags) BuildFromService(h any) error {
 		as.ProjectTranslationCacheEnabled = v.ProjectTranslationCacheEnabled
 		as.GitHubStatusResyncEnabled = v.GitHubStatusResyncEnabled
 		as.GitHubWebhookRedeliveryEnabled = v.GitHubWebhookRedeliveryEnabled
+		as.GitHubRequiredStatusesOnlyEnabled = v.GitHubRequiredStatusesOnlyEnabled
 		as.ContainerIsolationEnabled = v.ContainerIsolationEnabled
 		as.SourceCacheAllProjectsEnabled = v.SourceCacheAllProjectsEnabled
 		as.LiveArtifactCredentialsDisabled = v.LiveArtifactCredentialsDisabled
@@ -2667,7 +2668,6 @@ func (as *APIServiceFlags) BuildFromService(h any) error {
 		as.GraphQLComplexityLimiterDisabled = v.GraphQLComplexityLimiterDisabled
 		as.GraphQLComplexityRateLimiterDisabled = v.GraphQLComplexityRateLimiterDisabled
 		as.TaskQueueAutoUnscheduleDisabled = v.TaskQueueAutoUnscheduleDisabled
-		as.VirtualTasksDisabled = v.VirtualTasksDisabled
 		as.GitHubTokenReadOnlyEnabled = v.GitHubTokenReadOnlyEnabled
 	default:
 		return errors.Errorf("programmatic error: expected service flags config but got type %T", h)
@@ -2720,6 +2720,7 @@ func (as *APIServiceFlags) ToService() (any, error) {
 		ProjectTranslationCacheEnabled:       as.ProjectTranslationCacheEnabled,
 		GitHubStatusResyncEnabled:            as.GitHubStatusResyncEnabled,
 		GitHubWebhookRedeliveryEnabled:       as.GitHubWebhookRedeliveryEnabled,
+		GitHubRequiredStatusesOnlyEnabled:    as.GitHubRequiredStatusesOnlyEnabled,
 		ContainerIsolationEnabled:            as.ContainerIsolationEnabled,
 		SourceCacheAllProjectsEnabled:        as.SourceCacheAllProjectsEnabled,
 		LiveArtifactCredentialsDisabled:      as.LiveArtifactCredentialsDisabled,
@@ -2727,7 +2728,6 @@ func (as *APIServiceFlags) ToService() (any, error) {
 		GraphQLComplexityLimiterDisabled:     as.GraphQLComplexityLimiterDisabled,
 		GraphQLComplexityRateLimiterDisabled: as.GraphQLComplexityRateLimiterDisabled,
 		TaskQueueAutoUnscheduleDisabled:      as.TaskQueueAutoUnscheduleDisabled,
-		VirtualTasksDisabled:                 as.VirtualTasksDisabled,
 		GitHubTokenReadOnlyEnabled:           as.GitHubTokenReadOnlyEnabled,
 	}, nil
 }

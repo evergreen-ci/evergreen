@@ -3840,6 +3840,39 @@ func TestAbortVersionTasks(t *testing.T) {
 	assert.Equal(t, evergreen.TaskAborted, otherExecTask.DisplayStatusCache)
 }
 
+func TestAbortTasksByIDs(t *testing.T) {
+	ctx := t.Context()
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(Collection))
+	})
+	require.NoError(t, db.ClearCollections(Collection))
+
+	require.NoError(t, db.InsertMany(ctx, Collection,
+		&Task{Id: "running", Status: evergreen.TaskStarted},
+		&Task{Id: "finished", Status: evergreen.TaskSucceeded},
+		&Task{Id: "not_selected", Status: evergreen.TaskStarted},
+		&Task{Id: "running_display_task", Status: evergreen.TaskStarted, DisplayOnly: true, ExecutionTasks: []string{"running_exec", "undispatched_exec"}},
+		&Task{Id: "running_exec", Status: evergreen.TaskStarted, DisplayTaskId: utility.ToStringPtr("running_display_task")},
+		&Task{Id: "undispatched_exec", Status: evergreen.TaskUndispatched, Activated: true, DisplayTaskId: utility.ToStringPtr("running_display_task")},
+	))
+
+	require.NoError(t, AbortTasksByIDs(ctx, []string{"running", "finished", "running_display_task"}, AbortInfo{User: "me"}))
+
+	for id, shouldAbort := range map[string]bool{
+		"running":              true,
+		"finished":             false,
+		"not_selected":         false,
+		"running_display_task": true,
+		"running_exec":         true,
+		"undispatched_exec":    false,
+	} {
+		dbTask, err := FindOneId(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, dbTask)
+		assert.Equal(t, shouldAbort, dbTask.Aborted, id)
+	}
+}
+
 func TestArchive(t *testing.T) {
 	ctx := t.Context()
 

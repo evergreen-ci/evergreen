@@ -755,7 +755,7 @@ func (h *attachFilesHandler) Parse(ctx context.Context, r *http.Request) error {
 	}
 	// Drop invalid links rather than rejecting the request so that a bad link
 	// doesn't fail the task or prevent its valid artifacts from being attached.
-	files, err := artifact.RemoveInvalidLinks(h.files)
+	files, err := artifact.RemoveInvalidFiles(h.files)
 	grip.Warning(ctx, message.WrapError(err, message.Fields{
 		"message":           "dropping invalid artifact links",
 		"task_id":           h.taskID,

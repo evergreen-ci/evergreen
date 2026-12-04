@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -301,6 +302,21 @@ func PresignFile(ctx context.Context, file File, resolver CredentialResolver) (s
 	return url, nil
 }
 
+var regionPattern = regexp.MustCompile(`^[a-z]{2,4}(-[a-z]+)+-[0-9]{1,2}$`)
+
+// maxRegionLength is well above the longest AWS region name, which keeps a
+// region within a single DNS label.
+const maxRegionLength = 32
+
+// validateRegion checks that a region looks like an AWS region, such as
+// us-east-2.
+func validateRegion(region string) error {
+	if len(region) > maxRegionLength || !regionPattern.MatchString(region) {
+		return errors.Errorf("region '%s' is not a valid AWS region", region)
+	}
+	return nil
+}
+
 // ValidatePresignDuration checks that a configured duration is supported by S3.
 func ValidatePresignDuration(duration time.Duration) error {
 	if duration < minimumPresignDuration || duration > maximumPresignDuration {
@@ -334,24 +350,31 @@ func GetAllArtifacts(ctx context.Context, tasks []TaskIDAndExecution) ([]File, e
 	return files, nil
 }
 
-// ValidateFiles checks that artifact and associated links are absolute HTTP(S) or T2 URLs.
+// ValidateFiles checks that artifact and associated links are absolute HTTP(S) or T2 URLs,
+// and that any region looks like an AWS region.
 // DoNotEncodeLink affects escaping but does not bypass validation.
 func ValidateFiles(files []File) error {
-	_, err := RemoveInvalidLinks(files)
+	_, err := RemoveInvalidFiles(files)
 	return err
 }
 
-// RemoveInvalidLinks returns the files with any links that fail ValidateFiles removed.
-// An artifact with an invalid link is removed entirely, whereas an invalid associated
-// link only removes that associated link from its artifact. The returned error
-// describes everything that was removed and is nil if all links are valid.
-func RemoveInvalidLinks(files []File) ([]File, error) {
+// RemoveInvalidFiles returns the files with anything that fails ValidateFiles removed.
+// An artifact with an invalid link or region is removed entirely, whereas an invalid
+// associated link only removes that associated link from its artifact. The returned
+// error describes everything that was removed and is nil if all files are valid.
+func RemoveInvalidFiles(files []File) ([]File, error) {
 	catcher := grip.NewBasicCatcher()
 	valid := make([]File, 0, len(files))
 	for _, file := range files {
 		if err := ValidateLink(file.Link); err != nil {
 			catcher.Wrapf(err, "validating link for artifact '%s'", file.Name)
 			continue
+		}
+		if file.Region != "" {
+			if err := validateRegion(file.Region); err != nil {
+				catcher.Wrapf(err, "validating region for artifact '%s'", file.Name)
+				continue
+			}
 		}
 		if len(file.AssociatedLinks) > 0 {
 			validLinks := make([]AssociatedLink, 0, len(file.AssociatedLinks))

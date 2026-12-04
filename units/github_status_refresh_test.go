@@ -776,6 +776,20 @@ func (s *githubStatusRefreshSuite) TestSkipsDormantBuilds() {
 	s.False(ok, "no status should be sent for a dormant build")
 }
 
+func (s *githubStatusRefreshSuite) TestSkipsBuildsWithStatusesTheBaseBranchDoesNotRequire() {
+	s.insertFinishedBuild("required")
+	s.insertFinishedBuild("notRequired")
+	s.patchDoc.GithubPatchData.RequiredStatusContexts = []string{"evergreen", "evergreen/required"}
+
+	job := s.runWithGitHubSender(s.patchDoc, s.env.InternalSender)
+	s.Require().NoError(job.Error())
+
+	s.Equal("evergreen", s.getStatus(s.env.InternalSender).Context)
+	s.Equal("evergreen/required", s.getStatus(s.env.InternalSender).Context)
+	_, ok := s.env.InternalSender.GetMessageSafe()
+	s.False(ok)
+}
+
 func (s *githubStatusRefreshSuite) TestStatusPendingForDeactivatedAfterRunningBuild() {
 	// A build that was activated may have already reported a status, so it gets
 	// an update rather than being skipped, even after being deactivated.

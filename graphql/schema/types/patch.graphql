@@ -107,6 +107,7 @@ type PatchTriggerAlias {
   parentAsModule: String
   status: String
   downstreamRevision: String
+  requiredLabels: [String!]
   taskSpecifiers: [TaskSpecifier!]
   variantsTasks: [VariantTask!]!
 }

@@ -282,7 +282,7 @@ func (a *Agent) runCommand(ctx context.Context, tc *taskContext, commandInfo mod
 		defer timer.Stop()
 		select {
 		case <-timer.C:
-		case <-cmdChan:
+		case <-cmdChan: //nolint:errcheck // The cancellation path returns the context error.
 		}
 
 		tc.addFailingCommand(cmd)
