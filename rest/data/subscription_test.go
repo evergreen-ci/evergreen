@@ -539,20 +539,13 @@ func TestSaveSubscriptionsAuthorization(t *testing.T) {
 	)
 
 	clearCollections := func(t *testing.T) {
-		require.NoError(t, db.ClearCollections(event.SubscriptionsCollection, user.Collection, evergreen.ScopeCollection, evergreen.RoleCollection,
-			model.ProjectRefCollection))
+		require.NoError(t, db.ClearCollections(event.SubscriptionsCollection, user.Collection, evergreen.ScopeCollection, evergreen.RoleCollection))
 		require.NoError(t, db.CreateCollections(evergreen.ScopeCollection))
 	}
 
 	setup := func(t *testing.T) (viewer, admin *user.DBUser) {
 		clearCollections(t)
 		t.Cleanup(func() { clearCollections(t) })
-
-		adminPRef := model.ProjectRef{
-			Id:         adminProject,
-			Identifier: adminProjectIdentifier,
-		}
-		require.NoError(t, adminPRef.Insert(t.Context()))
 
 		rm := evergreen.GetEnvironment().RoleManager()
 		require.NoError(t, rm.AddScope(t.Context(), gimlet.Scope{
