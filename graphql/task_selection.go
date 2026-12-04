@@ -96,8 +96,7 @@ func (op bulkTaskOperation) run(ctx context.Context, selectedTasks []task.Task) 
 	taskErrors := make([]*TaskError, 0, len(tasks))
 	for _, t := range tasks {
 		if reason := op.rejectReason(t); reason != "" {
-			err := &TaskError{TaskID: t.Id, Reason: reason}
-			taskErrors = append(taskErrors, err)
+			taskErrors = append(taskErrors, &TaskError{TaskID: t.Id, Reason: reason})
 			continue
 		}
 		eligible = append(eligible, t)
