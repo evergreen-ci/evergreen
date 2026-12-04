@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - DEVPROD-48528_non_fork # TODO: Temporary, remove before merging.
     paths:
       - "graphql/schema/**"
 
@@ -38,6 +39,10 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/setup@v3
+        with:
+          # The pnpm and Node versions are declared in the UI repo's package.json.
+          working-directory: ui
+          install: false
 
       - name: Install UI dependencies
         working-directory: ui
