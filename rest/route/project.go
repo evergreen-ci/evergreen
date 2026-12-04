@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 type projectGetHandler struct {
@@ -45,17 +47,19 @@ func makeFetchProjectsRoute() gimlet.RouteHandler {
 
 // Factory creates an instance of the handler.
 //
-//	@Summary		Fetch all projects
-//	@Description	Returns a paginated list of all non-hidden projects. Any authenticated user can access this endpoint, so potentially sensitive information (variables, task annotation settings, workstation settings, and container secrets) is omitted. subscriptions.subscriber.target is undocumented by the OpenAPI spec, and can be either a string or an object.
-//	@Tags			projects
-//	@Router			/projects [get]
-//	@Security		Api-User || Api-Key
-//	@Param			start_at	query	string	false	"The project identifier to start at in the pagination"
-//	@Param			limit		query	int		false	"The number of projects to be returned per page of pagination. Defaults to 100"
-//	@Param			owner_name	query	string	false	"Filter projects by owner name (GitHub organization)"
-//	@Param			repo_name	query	string	false	"Filter projects by repository name"
-//	@Param			active		query	bool	false	"If true, only return projects that are currently enabled"
-//	@Success		200			{array}	model.APIProjectRef
+//	@Summary			Fetch all projects
+//	@Description		Returns a paginated list of all non-hidden projects. Any authenticated user can access this endpoint, so potentially sensitive information (variables, task annotation settings, workstation settings, and container secrets) is omitted. subscriptions.subscriber.target is undocumented by the OpenAPI spec, and can be either a string or an object.
+//	@Tags				projects
+//	@Router				/projects [get]
+//	@Security			Api-User || Api-Key
+//	@Param				start_at	query		string	false	"Identifier of the first project on the next page. Defaults to the first project."
+//	@Param				limit		query		int		false	"The number of projects to be returned per page of pagination. Defaults to 100"
+//	@Param				owner_name	query		string	false	"Filter projects by owner name (GitHub organization)"
+//	@Param				repo_name	query		string	false	"Filter projects by repository name"
+//	@Param				active		query		bool	false	"If true, only return projects that are currently enabled"
+//	@Success			200			{array}		model.APIProjectRef
+//	@Header				200			{string}	Link	"Pagination link to the next page (rel=next) when more results exist. Follow it verbatim rather than constructing URLs."
+//	@x-pagination-type	"project-id-cursor"
 func (p *projectGetHandler) Factory() gimlet.RouteHandler {
 	return &projectGetHandler{}
 }
@@ -396,18 +400,39 @@ func (h *projectIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 	}
 
 	// if owner/repo has changed and the project is attached to repo, update scope and repo accordingly
+	reattached := false
 	if h.newProjectRef.UseRepoSettings() && h.ownerRepoChanged() {
+		// Authorize the destination repo before detaching so a rejected update
+		// leaves the old repo scope intact.
+		if _, err = h.newProjectRef.FindRepoRefForAttachment(ctx, h.user); err != nil {
+			if errors.Is(err, dbModel.ErrRepoRefUnauthorized) {
+				return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+					StatusCode: http.StatusForbidden,
+					Message:    err.Error(),
+				})
+			}
+			return gimlet.MakeJSONInternalErrorResponder(err)
+		}
 		if err = h.newProjectRef.RemoveFromRepoScope(ctx); err != nil {
 			return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "removing project from old repo scope"))
 		}
 		if err = h.newProjectRef.AddToRepoScope(ctx, h.user); err != nil { // will re-add using the new owner/repo
 			return gimlet.MakeJSONInternalErrorResponder(err)
 		}
+		reattached = true
 	}
 
 	// Complete all updates to the project ref.
 	if err = h.newProjectRef.Replace(ctx); err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "updating project '%s'", h.newProjectRef.Id))
+	}
+
+	if reattached {
+		// Audit the reattachment like the explicit attach endpoints; a logging failure should not fail the update.
+		// This must run after Replace so the logged "after" settings read the persisted project ref.
+		if logErr := dbModel.GetAndLogProjectRepoAttachment(ctx, h.newProjectRef.Id, h.user.Id, event.EventTypeProjectAttachedToRepo, false, before); logErr != nil {
+			grip.Error(ctx, errors.Wrap(logErr, "logging project repo attachment event"))
+		}
 	}
 
 	if err = dbModel.UpdateAdminRoles(ctx, h.newProjectRef, adminsToAdd, adminsToDelete); err != nil {
@@ -471,6 +496,10 @@ func validateProjectRefSettings(ctx context.Context, pRef *dbModel.ProjectRef) g
 
 	if err = dbModel.ValidateBbProject(ctx, pRef.Id, pRef.BuildBaronSettings, &pRef.TaskAnnotationSettings.FileTicketWebhook); err != nil {
 		return gimlet.MakeJSONErrorResponder(errors.Wrap(err, "validating build baron config"))
+	}
+
+	if err = pRef.ValidateExternalLinks(); err != nil {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{StatusCode: http.StatusBadRequest, Message: err.Error()})
 	}
 
 	if err = pRef.ArtifactCredentials.Validate(); err != nil {
@@ -778,6 +807,9 @@ const defaultVersionLimit = 5
 // unbounded limit lets one request materialize gigabytes server-side and can OOM the process.
 const maxVersionLimit = 100
 
+// maxVersionsBodySize bounds the optional JSON body for listing project versions.
+const maxVersionsBodySize = 64 * 1024
+
 type getProjectVersionsHandler struct {
 	projectName string
 	opts        dbModel.GetVersionsOptions
@@ -790,25 +822,21 @@ func makeGetProjectVersionsHandler() gimlet.RouteHandler {
 
 // Factory creates an instance of the handler.
 //
-//	@Summary		Get versions for a project
-//	@Description	Returns a paginated list of recent versions for a project. Parameters should be passed into the JSON body (the route still accepts limit and start as query parameters to support legacy behavior).
-//	@Tags			versions
-//	@Router			/projects/{project_id}/versions [get]
-//	@Security		Api-User || Api-Key
-//	@Param			project_id			path	string		true	"the project ID"
-//	@Param			skip				query	int			false	"Number of versions to skip."
-//	@Param			limit				query	int			false	"The number of versions to be returned per page of pagination. Defaults to 5, and cannot exceed 100."
-//	@Param			start				query	int			false	"The version order number to start at, for pagination. Will return the versions that are less than (and therefore older) the revision number specified."
-//	@Param			revision_end		query	int			false	"Will return the versions that are greater than (and therefore more recent) or equal to revision number specified."
-//	@Param			requester			query	string		false	"Returns versions for this requester only. Defaults to gitter_request (caused by git commit, aka the repotracker requester). Can also be set to patch_request, github_pull_request, trigger_request (Project Trigger versions) , github_merge_request (GitHub merge queue), and ad_hoc (periodic builds). Can be specified multiple times to include multiple requesters."
-//	@Param			requesters			body	[]string	false	"Returns versions for all specified requesters. Overridden by the requester query parameter if both are set."
-//	@Param			include_builds		query	bool		false	"If set, will return some information for each build in the version."
-//	@Param			by_build_variant	query	string		false	"If set, will only include information for this build, and only return versions with this build activated. Must have include_builds set."
-//	@Param			include_tasks		query	bool		false	"If set, will return some information for each task in the included builds. This is only allowed if include_builds is set."
-//	@Param			by_task				query	string		false	"If set, will only include information for this task, and will only return versions with this task activated. Must have include_tasks set."
-//	@Param			created_after		query	string		false	"Timestamp to look for applicable versions after or equal to create_time."
-//	@Param			created_before		query	string		false	"Timestamp to look for applicable versions before or equal to create_time."
-//	@Success		200					{array}	model.APIVersion
+//	@Summary			Get versions for a project
+//	@Description		Returns a paginated list of recent versions for a project. Only limit, start, requester, and created_after/created_before are read from the query string. All other options are read only from the JSON body. When include_builds is set, a request searches at most 1000 versions, if that is not enough to fill the page, the request fails, and the search can be narrowed with start or revision_end. The Link header keeps the original query string and only updates start and limit, so body-only options must be resent with each page request. A requester query parameter overrides requesters in the body. Do not set skip while paginating with start, since skip is applied on every page.
+//	@Tags				versions
+//	@Router				/projects/{project_id}/versions [get]
+//	@Security			Api-User || Api-Key
+//	@Param				project_id		path		string						true	"the project ID"
+//	@Param				limit			query		int							false	"The number of versions to be returned per page of pagination. Defaults to 5, and cannot exceed 100."
+//	@Param				start			query		int							false	"The version order number to start at, for pagination. Will return the versions that are less than (and therefore older) the revision number specified."
+//	@Param				requester		query		string						false	"Returns versions for this requester only. Defaults to gitter_request (caused by git commit, aka the repotracker requester). Can also be set to patch_request, github_pull_request, trigger_request (Project Trigger versions) , github_merge_request (GitHub merge queue), and ad_hoc (periodic builds). Can be specified multiple times to include multiple requesters."
+//	@Param				created_after	query		string						false	"Timestamp to look for applicable versions after or equal to create_time."
+//	@Param				created_before	query		string						false	"Timestamp to look for applicable versions before or equal to create_time."
+//	@Param				body			body		model.GetVersionsOptions	false	"All version query options, also accepted in the JSON body; filters not supported as query parameters (skip, revision_end, requesters, include_builds, by_build_variant, by_task) are only read from here."
+//	@Success			200				{array}		model.APIVersion
+//	@Header				200				{string}	Link	"Pagination link (rel=next) returned when the page holds exactly 'limit' versions. Follow it verbatim."
+//	@x-pagination-type	"revision-order-cursor"
 func (h *getProjectVersionsHandler) Factory() gimlet.RouteHandler {
 	return &getProjectVersionsHandler{}
 }
@@ -819,7 +847,16 @@ func (h *getProjectVersionsHandler) Parse(ctx context.Context, r *http.Request) 
 	h.url = util.HttpsUrl(r.Host)
 
 	// body is optional
-	b, _ := io.ReadAll(r.Body)
+	// Read one byte past the max so an oversized body can be told apart from one that's exactly the max.
+	body := utility.NewRequestReaderWithSize(r, maxVersionsBodySize+1)
+	defer body.Close()
+	b, err := io.ReadAll(body)
+	if err != nil {
+		return errors.Wrap(err, "reading request body")
+	}
+	if len(b) > maxVersionsBodySize {
+		return errors.Errorf("request body cannot exceed %d bytes", maxVersionsBodySize)
+	}
 	if len(b) > 0 {
 		if err := json.Unmarshal(b, &h.opts); err != nil {
 			return errors.Wrap(err, "unmarshalling JSON request body into version options")
@@ -837,6 +874,9 @@ func (h *getProjectVersionsHandler) Parse(ctx context.Context, r *http.Request) 
 
 	if h.opts.IncludeTasks && !h.opts.IncludeBuilds {
 		return errors.New("cannot include tasks without builds")
+	}
+	if h.opts.IncludeBuilds && h.opts.Skip > dbModel.MaxVersionsScannedWithBuilds {
+		return errors.Errorf("skip cannot exceed %d when including builds, use start to paginate instead", dbModel.MaxVersionsScannedWithBuilds)
 	}
 
 	// get some options from the query parameters for legacy usage
@@ -903,6 +943,18 @@ func (h *getProjectVersionsHandler) Parse(ctx context.Context, r *http.Request) 
 
 func (h *getProjectVersionsHandler) Run(ctx context.Context) gimlet.Responder {
 	versions, err := data.GetProjectVersionsWithOptions(ctx, h.projectName, h.opts)
+	if errors.Is(err, dbModel.ErrVersionScanLimitExceeded) {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+			StatusCode: http.StatusBadRequest,
+			Message:    fmt.Sprintf("%s, narrow the search with start or revision_end", err.Error()),
+		})
+	}
+	if mongo.IsTimeout(err) {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+			StatusCode: http.StatusServiceUnavailable,
+			Message:    "timed out getting versions",
+		})
+	}
 	if err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting versions for project '%s'", h.projectName))
 	}
@@ -1118,7 +1170,7 @@ func (h *getProjectTasksHandler) Parse(ctx context.Context, r *http.Request) err
 		return errors.New("start must be a non-negative integer")
 	}
 	for _, requester := range h.opts.Requesters {
-		if !utility.StringSliceContains(evergreen.AllRequesterTypes, requester) {
+		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			return errors.Errorf("'%s' is not a valid requester type", requester)
 		}
 	}
@@ -1210,7 +1262,7 @@ func (h *getProjectTaskExecutionsHandler) Parse(ctx context.Context, r *http.Req
 	}
 
 	for _, requester := range h.opts.Requesters {
-		if !utility.StringSliceContains(evergreen.AllRequesterTypes, requester) {
+		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			return errors.Errorf("'%s' is not a valid requester type", requester)
 		}
 	}
@@ -1442,7 +1494,7 @@ func (p *backstageVariablesPostHandler) Parse(ctx context.Context, r *http.Reque
 	}
 	for _, projVar := range p.opts.Vars {
 		name := projVar.Name
-		if !utility.StringSliceContains(allowedBackstageVariableNames, name) {
+		if !slices.Contains(allowedBackstageVariableNames, name) {
 			return gimlet.ErrorResponse{
 				StatusCode: http.StatusForbidden,
 				Message:    fmt.Sprintf("project variable '%s' cannot be modified by Backstage", name),
@@ -1456,7 +1508,7 @@ func (p *backstageVariablesPostHandler) Parse(ctx context.Context, r *http.Reque
 		}
 	}
 	for _, name := range p.opts.VarsToDelete {
-		if !utility.StringSliceContains(allowedBackstageVariableNames, name) {
+		if !slices.Contains(allowedBackstageVariableNames, name) {
 			return gimlet.ErrorResponse{
 				StatusCode: http.StatusForbidden,
 				Message:    fmt.Sprintf("project variable '%s' cannot be deleted by Backstage", name),

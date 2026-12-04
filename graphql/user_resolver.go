@@ -22,6 +22,7 @@ func (r *userResolver) Patches(ctx context.Context, obj *user.DBUser, patchesInp
 	opts := patchQueryOptions(patchesInput)
 	opts.Author = utility.ToStringPtr(obj.Id)
 	if !evergreen.PermissionsDisabledForTests() {
+		// Nested fields like Patch.version require task view access even for the patch author.
 		viewableProjects, err := mustHaveUser(ctx).GetViewableProjects(ctx)
 		if err != nil {
 			return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting viewable projects: %s", err.Error()), err)
@@ -29,7 +30,7 @@ func (r *userResolver) Patches(ctx context.Context, obj *user.DBUser, patchesInp
 		if viewableProjects == nil {
 			viewableProjects = []string{}
 		}
-		opts.ViewableProjects = viewableProjects
+		opts.PermittedProjects = viewableProjects
 	}
 	return &Patches{options: opts}, nil
 }

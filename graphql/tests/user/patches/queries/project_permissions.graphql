@@ -19,4 +19,15 @@
       }
     }
   }
+  ownUser: user(userId: "regular_user") {
+    patches(patchesInput: { patchName: "permission fixture" }) {
+      filteredPatchCount
+      patches {
+        id
+        version {
+          id
+        }
+      }
+    }
+  }
 }

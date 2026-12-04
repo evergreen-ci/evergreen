@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/cache"
 	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/task"
+	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/utility"
 	"github.com/evergreen-ci/utility/ttlcache"
 	"github.com/gonzojive/httpcache"
@@ -58,6 +58,13 @@ const (
 	githubCachedAttribute      = "evergreen.github.cached"
 	githubLocalCachedAttribute = "evergreen.github.local_cached"
 	githubAuthMethodAttribute  = "evergreen.github.auth_method"
+
+	githubRateLimitLimitAttribute     = "evergreen.github.rate_limit.limit"
+	githubRateLimitRemainingAttribute = "evergreen.github.rate_limit.remaining"
+	githubRateLimitUsedAttribute      = "evergreen.github.rate_limit.used"
+	githubRateLimitResetAttribute     = "evergreen.github.rate_limit.reset"
+	githubRateLimitResourceAttribute  = "evergreen.github.rate_limit.resource"
+	githubRequestIDAttribute          = "evergreen.github.request_id"
 )
 
 var githubWritePermissions = []string{
@@ -178,6 +185,32 @@ type GithubPatch struct {
 	// the patchId to copy the definitions for for the next patch the pr creates
 	RepeatPatchIdNextPatch string   `bson:"repeat_patch_id_next_patch"`
 	Labels                 []string `bson:"labels,omitempty"`
+	// RequiredStatusContexts are the Evergreen status contexts the base branch
+	// requires, always including the default context. It's empty if they
+	// weren't looked up, in which case every variant status is sent.
+	RequiredStatusContexts []string `bson:"required_status_contexts,omitempty"`
+}
+
+// RequiredVariants returns the build variants whose statuses the base branch
+// requires, and whether the required statuses were recorded at all.
+func (p GithubPatch) RequiredVariants() ([]string, bool) {
+	if len(p.RequiredStatusContexts) == 0 {
+		return nil, false
+	}
+	var variants []string
+	for _, statusContext := range p.RequiredStatusContexts {
+		if variant, ok := strings.CutPrefix(statusContext, GithubStatusDefaultContext+"/"); ok {
+			variants = append(variants, variant)
+		}
+	}
+	return variants, true
+}
+
+// ShouldSendVariantStatus returns whether a status should be sent to the PR
+// for the given build variant.
+func (p GithubPatch) ShouldSendVariantStatus(variant string) bool {
+	variants, recorded := p.RequiredVariants()
+	return !recorded || slices.Contains(variants, variant)
 }
 
 // GithubMergeGroup stores patch data for patches created from GitHub merge groups
@@ -206,19 +239,25 @@ type GithubMergeGroup struct {
 	// when the PR entered the merge queue.
 	HeadCommitDate time.Time `bson:"head_commit_date,omitempty"`
 
-	// RemovedFromQueueAt is set when GitHub sends a "destroyed" MergeGroupEvent,
+	// RemovedFromQueueAt is set when GitHub sends a "destroyed" MergeGroupEvent
+	// or Evergreen finds the merge group missing from GitHub's merge queue,
 	// indicating the patch is no longer in the merge queue. This is independent
 	// of the patch's test status - a patch may still be running tests but has
 	// already been removed from the queue.
 	RemovedFromQueueAt time.Time `bson:"removed_from_queue_at,omitempty"`
 	// RemovalReason indicates why the patch was removed from the queue.
 	// Possible values: "merged" (successfully merged), "invalidated" (tests failed),
-	// or "dequeued" (manually removed by user).
+	// "dequeued" (manually removed by user), or "recovered" (Evergreen found the
+	// merge group missing from GitHub's merge queue without a removal webhook).
 	RemovalReason string `bson:"removal_reason,omitempty"`
+	// MissingFromQueueAt is when Evergreen first found the merge group missing
+	// from GitHub's merge queue. It's cleared if the merge group shows up again,
+	// and the patch is only marked as removed once a later check still finds it missing.
+	MissingFromQueueAt time.Time `bson:"missing_from_queue_at,omitempty"`
 
 	// GitRefNotFound indicates that a git operation failed because the merge queue
 	// ref was deleted. This can happen for any removal reason (invalidated, dequeued,
-	// or merged) when GitHub deletes the ref before tasks complete.
+	// merged, or recovered) when GitHub deletes the ref before tasks complete.
 	GitRefNotFound bool `bson:"git_ref_not_found,omitempty"`
 
 	// InvalidatedByUpstream indicates this patch was removed from the queue because
@@ -236,6 +275,10 @@ const (
 	// GitHub merge queue removal reasons
 	MergeQueueReasonInvalidated = "invalidated" // Status checks failed
 	MergeQueueReasonMerged      = "merged"      // Successfully merged
+	// MergeQueueReasonRecovered marks a patch that Evergreen itself removed from the
+	// merge queue because polling GitHub showed its merge group is no longer queued
+	// and no removal webhook was ever received.
+	MergeQueueReasonRecovered = "recovered"
 
 	// Merge queue status values for metrics
 	MergeQueueStatusSuccess = "success" // Successfully completed/merged
@@ -332,7 +375,11 @@ func (c *retryConfig) shouldIgnoreCode(statusCode int) bool {
 
 func githubShouldRetry(caller string, config retryConfig) utility.HTTPRetryFunction {
 	return func(index int, req *http.Request, resp *http.Response, err error) bool {
-		trace.SpanFromContext(req.Context()).SetAttributes(attribute.Int(githubRetriesAttribute, index))
+		span := trace.SpanFromContext(req.Context())
+		span.SetAttributes(attribute.Int(githubRetriesAttribute, index))
+		if resp != nil {
+			span.SetAttributes(githubResponseAttributes(resp.Header)...)
+		}
 
 		if !(config.retry || config.retry404) {
 			return false
@@ -633,6 +680,12 @@ func GetGithubFile(ctx context.Context, owner, repo, path, ref string, ghAppAuth
 			defer resp.Body.Close()
 			span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
 			if resp.StatusCode == http.StatusNotFound {
+				// GitHub also returns a 404 when the ref doesn't exist, which
+				// is distinguishable only by the error message.
+				var errResp *github.ErrorResponse
+				if errors.As(err, &errResp) && strings.HasPrefix(errResp.Message, "No commit found for the ref") {
+					return RevisionNotFoundError{owner: owner, repo: repo, revision: ref}
+				}
 				return FileNotFoundError{filepath: path}
 			}
 			if err != nil {
@@ -795,11 +848,36 @@ func GetGithubMergeBaseRevision(ctx context.Context, owner, repo, baseRevision, 
 		attribute.String(githubRepoAttribute, repo),
 	))
 	defer span.End()
-	compare, err := getCommitComparison(ctx, owner, repo, baseRevision, currentCommitHash, caller)
+	compare, err := getCommitComparison(ctx, owner, repo, baseRevision, currentCommitHash, caller, nil)
 	if err != nil {
 		return "", errors.Wrapf(err, "retrieving comparison between commit hashes '%s' and '%s'", baseRevision, currentCommitHash)
 	}
 	return *compare.MergeBaseCommit.SHA, nil
+}
+
+// GetCommitComparisonStatus returns how headRevision compares to baseRevision
+// in a GitHub repo, which is one of "ahead", "behind", "identical", or
+// "diverged".
+func GetCommitComparisonStatus(ctx context.Context, owner, repo, baseRevision, headRevision string) (string, error) {
+	caller := "GetCommitComparisonStatus"
+	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
+		attribute.String(githubEndpointAttribute, caller),
+		attribute.String(githubOwnerAttribute, owner),
+		attribute.String(githubRepoAttribute, repo),
+	))
+	defer span.End()
+	// Only the status is needed. Every page includes it, even pages past the
+	// last commit, but only the first page includes the changed files, so
+	// request a later page to skip them.
+	opts := &github.ListOptions{Page: 2, PerPage: 1}
+	compare, err := getCommitComparison(ctx, owner, repo, baseRevision, headRevision, caller, opts)
+	if err != nil {
+		return "", errors.Wrapf(err, "comparing commits '%s' and '%s'", baseRevision, headRevision)
+	}
+	if compare.GetStatus() == "" {
+		return "", errors.Errorf("GitHub compare response for commits '%s' and '%s' is missing status", baseRevision, headRevision)
+	}
+	return compare.GetStatus(), nil
 }
 
 // IsMergeBaseAllowed will return true if the input merge base is newer than the oldest allowed merge base
@@ -812,7 +890,7 @@ func IsMergeBaseAllowed(ctx context.Context, owner, repo, oldestAllowedMergeBase
 		attribute.String(githubRepoAttribute, repo),
 	))
 	defer span.End()
-	compare, err := getCommitComparison(ctx, owner, repo, mergeBase, oldestAllowedMergeBase, caller)
+	compare, err := getCommitComparison(ctx, owner, repo, mergeBase, oldestAllowedMergeBase, caller, nil)
 	if err != nil {
 		return false, errors.Wrapf(err, "retrieving comparison between commit hashes '%s' and '%s'", oldestAllowedMergeBase, mergeBase)
 	}
@@ -824,7 +902,7 @@ func IsMergeBaseAllowed(ctx context.Context, owner, repo, oldestAllowedMergeBase
 	return status == "behind" || status == "identical", nil
 }
 
-func getCommitComparison(ctx context.Context, owner, repo, baseRevision, currentCommitHash, caller string) (*github.CommitsComparison, error) {
+func getCommitComparison(ctx context.Context, owner, repo, baseRevision, currentCommitHash, caller string, opts *github.ListOptions) (*github.CommitsComparison, error) {
 	span := trace.SpanFromContext(ctx)
 
 	token, err := getInstallationToken(ctx, owner, repo, nil)
@@ -836,7 +914,7 @@ func getCommitComparison(ctx context.Context, owner, repo, baseRevision, current
 	defer githubClient.Close()
 
 	compare, resp, err := githubClient.Repositories.CompareCommits(ctx,
-		owner, repo, baseRevision, currentCommitHash, nil)
+		owner, repo, baseRevision, currentCommitHash, opts)
 	if resp != nil {
 		defer resp.Body.Close()
 		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
@@ -1023,6 +1101,30 @@ func parseGithubRateLimit(h http.Header) github.Rate {
 	}
 
 	return rate
+}
+
+func githubResponseAttributes(h http.Header) []attribute.KeyValue {
+	var attrs []attribute.KeyValue
+	if requestID := h.Get("X-GitHub-Request-Id"); requestID != "" {
+		attrs = append(attrs, attribute.String(githubRequestIDAttribute, requestID))
+	}
+	if h.Get("X-Ratelimit-Limit") == "" {
+		return attrs
+	}
+
+	rate := parseGithubRateLimit(h)
+	attrs = append(attrs,
+		attribute.Int(githubRateLimitLimitAttribute, rate.Limit),
+		attribute.Int(githubRateLimitRemainingAttribute, rate.Remaining),
+		attribute.String(githubRateLimitResourceAttribute, h.Get("X-Ratelimit-Resource")),
+	)
+	if used, err := strconv.Atoi(h.Get("X-Ratelimit-Used")); err == nil {
+		attrs = append(attrs, attribute.Int(githubRateLimitUsedAttribute, used))
+	}
+	if !rate.Reset.IsZero() {
+		attrs = append(attrs, attribute.String(githubRateLimitResetAttribute, rate.Reset.UTC().Format(time.RFC3339)))
+	}
+	return attrs
 }
 
 // GithubAuthenticate does a POST to github with the code that it received, the ClientId, ClientSecret
@@ -1510,7 +1612,7 @@ func AppAuthorizedForOrg(ctx context.Context, requiredOrganization string, userI
 			}
 
 			prPermission := installation.GetPermissions().GetPullRequests()
-			if utility.StringSliceContains(githubWritePermissions, prPermission) {
+			if slices.Contains(githubWritePermissions, prPermission) {
 				return true, nil
 			}
 			return false, errors.Errorf("app ID '%d' is installed but has pull request permission '%s'", installation.GetAppID(), prPermission)
@@ -1542,7 +1644,16 @@ func githubAppSlugForUser(appUser *github.User, userID int, botSuffix string) (s
 // GitHubUserHasWritePermission returns true if the given user has write permission for the repo.
 // Returns an error if the user isn't found or the token isn't authed for this repo.
 func GitHubUserHasWritePermission(ctx context.Context, owner, repo, username string) (bool, error) {
-	caller := "userHasWritePermission"
+	return gitHubUserHasPermission(ctx, "userHasWritePermission", owner, repo, username, githubWritePermissions)
+}
+
+// GitHubUserHasReadPermission returns true if the given user can read the repo.
+// Returns an error if the user isn't found or the token isn't authed for this repo.
+func GitHubUserHasReadPermission(ctx context.Context, owner, repo, username string) (bool, error) {
+	return gitHubUserHasPermission(ctx, "userHasReadPermission", owner, repo, username, allGitHubPermissions)
+}
+
+func gitHubUserHasPermission(ctx context.Context, caller, owner, repo, username string, permissions []string) (bool, error) {
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
 		attribute.String(githubOwnerAttribute, owner),
@@ -1571,12 +1682,48 @@ func GitHubUserHasWritePermission(ctx context.Context, owner, repo, username str
 		return false, errors.Errorf("GitHub returned an invalid response to request for user permissions for '%s'", username)
 	}
 
-	return utility.StringSliceContains(githubWritePermissions, permissionLevel.GetPermission()), nil
+	return slices.Contains(permissions, permissionLevel.GetPermission()), nil
+}
+
+// IsGitHubRepoPublic returns true if the repo is visible to anyone on GitHub.
+func IsGitHubRepoPublic(ctx context.Context, owner, repo string) (bool, error) {
+	caller := "IsGitHubRepoPublic"
+	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
+		attribute.String(githubEndpointAttribute, caller),
+		attribute.String(githubOwnerAttribute, owner),
+		attribute.String(githubRepoAttribute, repo),
+	))
+	defer span.End()
+
+	token, err := getInstallationTokenWithDefaultOwnerRepo(ctx, nil)
+	if err != nil {
+		return false, errors.Wrap(err, "getting installation token")
+	}
+
+	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
+	defer githubClient.Close()
+
+	ghRepo, resp, err := githubClient.Repositories.Get(ctx, owner, repo)
+	if resp != nil {
+		defer resp.Body.Close()
+		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
+		if resp.StatusCode == http.StatusNotFound {
+			return false, nil
+		}
+		if err != nil {
+			return false, parseGithubErrorResponse(resp)
+		}
+	}
+	if err != nil {
+		return false, errors.Wrapf(err, "getting repo '%s/%s'", owner, repo)
+	}
+
+	return !ghRepo.GetPrivate(), nil
 }
 
 // ValidateGitHubPermission checks if the given permission is a valid GitHub permission.
 func ValidateGitHubPermission(permission string) error {
-	if !utility.StringSliceContains(allGitHubPermissions, permission) && permission != "" {
+	if !slices.Contains(allGitHubPermissions, permission) && permission != "" {
 		return errors.Errorf("invalid GitHub permission '%s'", permission)
 	}
 	return nil
@@ -1754,7 +1901,7 @@ func GetChangedFilesBetweenCommits(ctx context.Context, owner, repo, base, head 
 		attribute.String(githubRepoAttribute, repo),
 	))
 	defer span.End()
-	commits, err := getCommitComparison(ctx, owner, repo, base, head, caller)
+	commits, err := getCommitComparison(ctx, owner, repo, base, head, caller, nil)
 	if err != nil {
 		return nil, errors.Wrapf(err, "retrieving comparison between commit hashes '%s' and '%s'", base, head)
 	}
@@ -1859,6 +2006,9 @@ func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string) (
 		defer resp.Body.Close()
 		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
 	}
+	if errors.Is(err, github.ErrBranchNotProtected) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, errors.Wrap(err, "can't get branch protection rules")
 	}
@@ -1878,11 +2028,7 @@ func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string) (
 // strings. This may return duplicate rules.
 func GetEvergreenRulesetRules(ctx context.Context, owner, repo, branch string) ([]string, error) {
 	rules, err := GetRulesetRules(ctx, owner, repo, branch)
-	if err != nil {
-		return nil, err
-	}
-
-	return getRulesWithEvergreenPrefix(rules), nil
+	return getRulesWithEvergreenPrefix(rules), err
 }
 
 // GetRulesetRules returns all active rules from rulesets that apply to a branch
@@ -1914,13 +2060,8 @@ func GetRulesetRules(ctx context.Context, owner, repo, branch string) ([]string,
 		return nil, errors.Wrap(err, "getting rules for branch")
 	}
 
-	requiredStatusChecks := rules.RequiredStatusChecks
-	if requiredStatusChecks == nil {
-		return nil, nil
-	}
-
 	checks := []string{}
-	for _, statusCheck := range requiredStatusChecks {
+	for _, statusCheck := range rules.RequiredStatusChecks {
 		if statusCheck == nil {
 			continue
 		}
@@ -1930,6 +2071,11 @@ func GetRulesetRules(ctx context.Context, owner, repo, branch string) ([]string,
 			}
 			checks = append(checks, check.Context)
 		}
+	}
+	// The endpoint is paginated, so rules past the first page are missing.
+	// The partial checks are still returned for callers that can use them.
+	if resp.NextPage != 0 {
+		return checks, errors.New("rules for branch span more than one page")
 	}
 	return checks, nil
 }
@@ -1947,10 +2093,6 @@ func getCheckRunConclusion(status string) string {
 	default:
 		return githubCheckRunFailure
 	}
-}
-
-func makeTaskLink(uiBase string, taskID string, execution int) string {
-	return fmt.Sprintf("%s/task/%s/%d", uiBase, url.PathEscape(taskID), execution)
 }
 
 func makeCheckRunName(task *task.Task) string {
@@ -1979,7 +2121,7 @@ func CreateCheckRun(ctx context.Context, owner, repo, headSHA, uiBase string, ta
 		CompletedAt: &github.Timestamp{Time: task.FinishTime},
 		Status:      utility.ToStringPtr(githubCheckRunCompleted),
 		Conclusion:  utility.ToStringPtr(getCheckRunConclusion(task.Status)),
-		DetailsURL:  utility.ToStringPtr(makeTaskLink(uiBase, task.Id, task.Execution)),
+		DetailsURL:  utility.ToStringPtr(util.TaskURL(uiBase, task.Id, task.Execution)),
 	}
 
 	var checkRun *github.CheckRun
@@ -2028,7 +2170,7 @@ func UpdateCheckRun(ctx context.Context, owner, repo, uiBase string, checkRunID 
 		Name:       makeCheckRunName(task),
 		Status:     utility.ToStringPtr(githubCheckRunCompleted),
 		Conclusion: utility.ToStringPtr(getCheckRunConclusion(task.Status)),
-		DetailsURL: utility.ToStringPtr(makeTaskLink(uiBase, task.Id, task.Execution)),
+		DetailsURL: utility.ToStringPtr(util.TaskURL(uiBase, task.Id, task.Execution)),
 		Output:     output,
 	}
 
@@ -2149,37 +2291,47 @@ func GetCheckRun(ctx context.Context, owner, repo string, checkRunID int64) (*gi
 	return checkRun, nil
 }
 
-type mergeQueueFrontEntryResponse struct {
-	Data struct {
-		Repository struct {
-			MergeQueue struct {
-				Entries struct {
-					Nodes []struct {
-						BaseCommit struct {
-							Oid string `json:"oid"`
-						} `json:"baseCommit"`
-						HeadCommit struct {
-							Oid string `json:"oid"`
-						} `json:"headCommit"`
-						PullRequest struct {
-							Number int `json:"number"`
-						} `json:"pullRequest"`
-					} `json:"nodes"`
-				} `json:"entries"`
-			} `json:"mergeQueue"`
-		} `json:"repository"`
-	} `json:"data"`
-	Errors []struct {
-		Message string `json:"message"`
-	} `json:"errors"`
+// mergeQueueEntriesPageSize is how many merge queue entries to fetch per GraphQL page.
+const mergeQueueEntriesPageSize = 100
+
+// mergeQueueEntriesResponse is one page of merge queue entries from the GraphQL API.
+type mergeQueueEntriesResponse struct {
+	Repository struct {
+		// MergeQueue is null when the branch has no merge queue.
+		MergeQueue *struct {
+			Entries struct {
+				Nodes []struct {
+					BaseCommit struct {
+						Oid string `json:"oid"`
+					} `json:"baseCommit"`
+					HeadCommit struct {
+						Oid string `json:"oid"`
+					} `json:"headCommit"`
+					PullRequest struct {
+						Number int `json:"number"`
+					} `json:"pullRequest"`
+				} `json:"nodes"`
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+			} `json:"entries"`
+		} `json:"mergeQueue"`
+	} `json:"repository"`
 }
 
-// GetMergeQueueFrontEntry returns the head ref and head commit SHA of the merge group at the
-// front of the GitHub merge queue (queue position 1) for the given branch. It returns ok=false if
-// the queue is currently empty. There is no REST API with a notion of queue position, so this
+// MergeQueueEntry is one merge group in a GitHub merge queue.
+type MergeQueueEntry struct {
+	HeadRef string
+	HeadSHA string
+}
+
+// GetMergeQueueEntries returns the merge groups currently in the GitHub merge queue for the given
+// branch, in position order, so the first entry is the front of the queue. It returns ok=false if
+// the branch has no merge queue. There is no REST API with a notion of queue position, so this
 // queries the GraphQL API's mergeQueue.entries field instead, which is position-ordered.
-func GetMergeQueueFrontEntry(ctx context.Context, owner, repo, baseBranch string) (headRef, headSHA string, ok bool, err error) {
-	caller := "GetMergeQueueFrontEntry"
+func GetMergeQueueEntries(ctx context.Context, owner, repo, baseBranch string) (entries []MergeQueueEntry, ok bool, err error) {
+	caller := "GetMergeQueueEntries"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubOwnerAttribute, owner),
 		attribute.String(githubRepoAttribute, repo),
@@ -2188,63 +2340,170 @@ func GetMergeQueueFrontEntry(ctx context.Context, owner, repo, baseBranch string
 
 	token, err := getInstallationToken(ctx, owner, repo, nil)
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "getting installation token")
+		return nil, false, errors.Wrap(err, "getting installation token")
 	}
 
 	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
 	defer githubClient.Close()
 
-	reqBody, err := json.Marshal(map[string]any{
-		"query": `query($owner: String!, $repo: String!, $branch: String!) {
-			repository(owner: $owner, name: $repo) {
-				mergeQueue(branch: $branch) {
-					entries(first: 1) {
-						nodes { baseCommit { oid } headCommit { oid } pullRequest { number } }
-					}
+	query := `query($owner: String!, $repo: String!, $branch: String!, $first: Int!, $after: String) {
+		repository(owner: $owner, name: $repo) {
+			mergeQueue(branch: $branch) {
+				entries(first: $first, after: $after) {
+					nodes { baseCommit { oid } headCommit { oid } pullRequest { number } }
+					pageInfo { hasNextPage endCursor }
 				}
 			}
-		}`,
-		"variables": map[string]string{"owner": owner, "repo": repo, "branch": baseBranch},
-	})
+		}
+	}`
+
+	var after any
+	for {
+		variables := map[string]any{
+			"owner":  owner,
+			"repo":   repo,
+			"branch": baseBranch,
+			"first":  mergeQueueEntriesPageSize,
+			"after":  after,
+		}
+		var parsed mergeQueueEntriesResponse
+		if err := postGitHubGraphQL(ctx, githubClient.Client.Client(), query, variables, &parsed); err != nil {
+			return nil, false, err
+		}
+		if parsed.Repository.MergeQueue == nil {
+			return nil, false, nil
+		}
+		page := parsed.Repository.MergeQueue.Entries
+		for _, node := range page.Nodes {
+			if node.HeadCommit.Oid == "" {
+				continue
+			}
+			entries = append(entries, MergeQueueEntry{
+				// Merge group refs naming scheme.
+				HeadRef: fmt.Sprintf("refs/heads/gh-readonly-queue/%s/pr-%d-%s", baseBranch, node.PullRequest.Number, node.BaseCommit.Oid),
+				HeadSHA: node.HeadCommit.Oid,
+			})
+		}
+		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" {
+			return entries, true, nil
+		}
+		after = page.PageInfo.EndCursor
+	}
+}
+
+// postGitHubGraphQL sends a query to GitHub's GraphQL API and decodes returned data.
+func postGitHubGraphQL(ctx context.Context, client *http.Client, query string, variables map[string]any, data any) error {
+	reqBody, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "marshalling GraphQL request body")
+		return errors.Wrap(err, "marshalling GraphQL request body")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, githubGraphQLURL, bytes.NewReader(reqBody))
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "creating GraphQL request")
+		return errors.Wrap(err, "creating GraphQL request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := githubClient.Client.Client().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "sending GraphQL request")
+		return errors.Wrap(err, "sending GraphQL request")
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "reading GraphQL response body")
+		return errors.Wrap(err, "reading GraphQL response body")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", "", false, errors.Errorf("GraphQL request failed with status %d: %s", resp.StatusCode, body)
+		return errors.Errorf("GraphQL request failed with status %d: %s", resp.StatusCode, body)
 	}
 
-	var parsed mergeQueueFrontEntryResponse
+	var parsed struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "", "", false, errors.Wrap(err, "decoding GraphQL response")
+		return errors.Wrap(err, "decoding GraphQL response")
 	}
 	if len(parsed.Errors) > 0 {
-		return "", "", false, errors.Errorf("GraphQL error: %s", parsed.Errors[0].Message)
+		return errors.Errorf("GraphQL error: %s", parsed.Errors[0].Message)
+	}
+	return errors.Wrap(json.Unmarshal(parsed.Data, data), "decoding GraphQL response data")
+}
+
+// MergeQueueRemovalEvent is a GitHub RemovedFromMergeQueueEvent, which records the specific reason
+// a PR left the merge queue and who removed it.
+type MergeQueueRemovalEvent struct {
+	Reason    string
+	Actor     string
+	CreatedAt time.Time
+}
+
+type mergeQueueRemovalEventResponse struct {
+	Repository struct {
+		PullRequest struct {
+			TimelineItems struct {
+				Nodes []struct {
+					Reason string `json:"reason"`
+					Actor  struct {
+						Login string `json:"login"`
+					} `json:"actor"`
+					CreatedAt time.Time `json:"createdAt"`
+				} `json:"nodes"`
+			} `json:"timelineItems"`
+		} `json:"pullRequest"`
+	} `json:"repository"`
+}
+
+// GetLatestMergeQueueRemovalEvent returns the most recent RemovedFromMergeQueueEvent for the PR
+// that the merge queue head ref belongs to.
+func GetLatestMergeQueueRemovalEvent(ctx context.Context, owner, repo, headRef string) (*MergeQueueRemovalEvent, error) {
+	caller := "GetLatestMergeQueueRemovalEvent"
+	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
+		attribute.String(githubEndpointAttribute, caller),
+		attribute.String(githubOwnerAttribute, owner),
+		attribute.String(githubRepoAttribute, repo),
+	))
+	defer span.End()
+
+	prNum, err := strconv.Atoi(extractPRNumberFromHeadRef(headRef))
+	if err != nil {
+		return nil, errors.Wrapf(err, "parsing PR number from head ref '%s'", headRef)
 	}
 
-	nodes := parsed.Data.Repository.MergeQueue.Entries.Nodes
+	token, err := getInstallationToken(ctx, owner, repo, nil)
+	if err != nil {
+		return nil, errors.Wrap(err, "getting installation token")
+	}
+
+	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
+	defer githubClient.Close()
+
+	query := `query($owner: String!, $repo: String!, $number: Int!) {
+		repository(owner: $owner, name: $repo) {
+			pullRequest(number: $number) {
+				timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: 1) {
+					nodes {
+						... on RemovedFromMergeQueueEvent { reason actor { login } createdAt }
+					}
+				}
+			}
+		}
+	}`
+	var parsed mergeQueueRemovalEventResponse
+	if err := postGitHubGraphQL(ctx, githubClient.Client.Client(), query, map[string]any{"owner": owner, "repo": repo, "number": prNum}, &parsed); err != nil {
+		return nil, err
+	}
+
+	nodes := parsed.Repository.PullRequest.TimelineItems.Nodes
 	if len(nodes) == 0 {
-		return "", "", false, nil
+		return nil, nil
 	}
-
-	node := nodes[0]
-	// Merge group refs follow this naming scheme according to GitHub docs.
-	headRef = fmt.Sprintf("refs/heads/gh-readonly-queue/%s/pr-%d-%s", baseBranch, node.PullRequest.Number, node.BaseCommit.Oid)
-	return headRef, node.HeadCommit.Oid, true, nil
+	return &MergeQueueRemovalEvent{
+		Reason:    nodes[0].Reason,
+		Actor:     nodes[0].Actor.Login,
+		CreatedAt: nodes[0].CreatedAt,
+	}, nil
 }

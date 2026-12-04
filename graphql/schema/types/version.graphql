@@ -13,19 +13,44 @@ TaskFilterOptions defines the parameters that are used when fetching tasks from 
 """
 input TaskFilterOptions {
   baseStatuses: [String!] = []
+  excludeTaskIds: [String!] = []
+  """
+  Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+  effect with generated tasks.
+  """
   includeNeverActivatedTasks: Boolean = false
   limit: Int = 0
   page: Int = 0
   sorts: [SortOrder!]
   statuses: [String!] = []
   taskName: String
+  taskTags: [String!] = []
   variant: String
+  variantTags: [String!] = []
+}
+
+"""
+BulkTaskOperationResult is the result of an operation applied to a set of tasks. Tasks that could not be modified are
+reported in taskErrors rather than failing the whole operation.
+"""
+type BulkTaskOperationResult {
+  modifiedTasks: [Task!]!
+  taskErrors: [TaskError!]!
+}
+
+type TaskError {
+  taskId: String!
+  reason: String!
 }
 
 """
 TaskCountOptions defines the parameters that are used when counting tasks from a Version.
 """
 input TaskCountOptions {
+  """
+  Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+  effect with generated tasks.
+  """
   includeNeverActivatedTasks: Boolean
 }
 
@@ -54,7 +79,12 @@ type Version {
   activated: Boolean
   author: String!
   authorEmail: String!
-  baseVersion: Version
+  """
+  The mainline version this version is based on. If repotrackerOnly is true, only a version created by the
+  repotracker (gitter_request) is returned. Otherwise, the base version can have any mainline requester:
+  gitter_request, trigger_request, ad_hoc, or git_tag_request.
+  """
+  baseVersion(repotrackerOnly: Boolean = false): Version
   branch: String!
   buildVariants(options: BuildVariantOptions!): [GroupedBuildVariant!]
   buildVariantStats(options: BuildVariantOptions!): [GroupedTaskStatusCount!]
@@ -95,6 +125,7 @@ type Version {
   tasks(options: TaskFilterOptions!): VersionTasks!
   taskStatuses: [String!]!
   taskStatusStats: TaskStats
+  triggerModule: TriggerModule
   upstreamProject: UpstreamProject
   user: User!
   versionTiming: VersionTiming
@@ -137,14 +168,17 @@ type VersionTiming {
 type Manifest {
   id: String!
   branch: String!
+  changedModules: [String!]
   isBase: Boolean!
   moduleOverrides: StringMap
   modules: Map
+  previousVersionId: String
   project: String!
   revision: String!
 }
 
 type UpstreamProject {
+  baseVersion: Version # The repotracker (mainline commit) base version of the triggered version.
   owner: String!
   project: String!
   repo: String!
@@ -154,6 +188,14 @@ type UpstreamProject {
   triggerID: String! # ID of the trigger that created the upstream version (corresponds to a task ID or build ID)
   triggerType: String!
   version: Version
+}
+
+type TriggerModule {
+  branch: String!
+  name: String!
+  owner: String!
+  repo: String!
+  revision: String!
 }
 
 type ExternalLinkForMetadata {

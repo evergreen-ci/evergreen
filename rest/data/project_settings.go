@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/evergreen-ci/evergreen"
@@ -176,7 +176,7 @@ func PromoteVarsToRepo(ctx context.Context, projectIdentifier string, varNames [
 		VarsDescriptions: map[string]string{},
 	}
 	for key, value := range projectVars.Vars {
-		if !utility.StringSliceContains(varNames, key) {
+		if !slices.Contains(varNames, key) {
 			apiProjectVars.Vars[key] = value
 		}
 	}
@@ -323,21 +323,11 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 	case model.ProjectPagePluginSection:
 		restModel.RestoreRedactedFileTicketWebhookSecret(&newProjectRef.TaskAnnotationSettings, before.ProjectRef.TaskAnnotationSettings)
 		restModel.RestoreRedactedFileTicketWebhookSecret(&mergedSection.TaskAnnotationSettings, mergedBeforeRef.TaskAnnotationSettings)
-		for _, link := range mergedSection.ExternalLinks {
-			if link.DisplayName != "" && link.URLTemplate != "" {
-				// check length of link display name
-				if len(link.DisplayName) > 40 {
-					catcher.Add(errors.New(fmt.Sprintf("link display name, %s, must be 40 characters or less", link.DisplayName)))
-				}
-				// validate url template
-				formattedURL := strings.Replace(link.URLTemplate, "{version_id}", "version_id", -1)
-				if _, err := url.ParseRequestURI(formattedURL); err != nil {
-					catcher.Add(err)
-				}
-			}
+		if err = model.ValidateBbProject(ctx, projectId, mergedSection.BuildBaronSettings, &mergedSection.TaskAnnotationSettings.FileTicketWebhook); err != nil {
+			return nil, errors.Wrap(err, "validating build baron config")
 		}
-		if catcher.HasErrors() {
-			return nil, errors.Wrapf(catcher.Resolve(), "validating external links")
+		if err = mergedSection.ValidateExternalLinks(); err != nil {
+			return nil, err
 		}
 
 		// If we are trying to enable the performance plugin but the project's id and identifier are
@@ -444,7 +434,7 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 		// Remove any subscriptions that only existed in the original state.
 		toDelete := []string{}
 		for _, originalSub := range before.Subscriptions {
-			if !utility.StringSliceContains(subscriptionsToKeep, originalSub.ID) {
+			if !slices.Contains(subscriptionsToKeep, originalSub.ID) {
 				modified = true
 				toDelete = append(toDelete, originalSub.ID)
 			}
@@ -482,6 +472,11 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 	case model.ProjectPageTestSelectionSection:
 		if mergedSection.IsTestSelectionMainlineDefaultEnabled() && !mergedSection.IsTestSelectionDefaultEnabled() {
 			return nil, errors.New("test selection cannot be enabled for mainline commits without also being enabled for patches")
+		}
+	case model.ProjectPageTaskOwnershipAndFoliageSection:
+		if mergedSection.TaskOwnership.GeneratedTaskValidationPrefix == "" &&
+			(utility.FromBoolPtr(mergedSection.TaskOwnership.TrackGeneratedTaskTagValidation) || utility.FromBoolPtr(mergedSection.TaskOwnership.BlockTaskGenerationOnTagValidation)) {
+			return nil, errors.New("generated task validation prefix must be set when tracking or blocking generated tasks missing the validation prefix")
 		}
 	// This section does not support repo-level at this time.
 	case model.ProjectPageGithubAppSettingsSection:
@@ -665,18 +660,14 @@ func getSubscription[T any](subscriptions []event.Subscription, id string) (*T, 
 	return nil, nil
 }
 
+// validateModifiedIdentifier maps the shared identifier validation onto a bad
+// request error so both rename paths (settings page and REST route) fail the
+// same way.
 func validateModifiedIdentifier(ctx context.Context, pRef *model.ProjectRef) error {
-	conflictingRef, err := model.FindBranchProjectRef(ctx, pRef.Identifier)
-	if err != nil {
-		return errors.Wrapf(err, "checking for conflicting project ref")
-	}
-	if conflictingRef != nil && conflictingRef.Id != pRef.Id {
-		return errors.Errorf("identifier '%s' is already being used for another project", conflictingRef.Id)
-	}
-	if !projectIDRegexp.MatchString(pRef.Identifier) {
+	if err := pRef.ValidateIdentifier(ctx); err != nil {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
-			Message:    fmt.Sprintf("project identifier '%s' contains invalid characters", pRef.Identifier),
+			Message:    err.Error(),
 		}
 	}
 	return nil

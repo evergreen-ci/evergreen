@@ -86,6 +86,7 @@ var (
 	githubMergeGroupHeadSHAKey               = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "HeadSHA")
 	githubMergeGroupRemovedFromQueueAtKey    = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "RemovedFromQueueAt")
 	githubMergeGroupRemovalReasonKey         = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "RemovalReason")
+	githubMergeGroupMissingFromQueueAtKey    = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "MissingFromQueueAt")
 	GithubMergeGroupGitRefNotFoundKey        = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "GitRefNotFound")
 	githubMergeGroupInvalidatedByUpstreamKey = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "InvalidatedByUpstream")
 )
@@ -165,10 +166,10 @@ type ProjectOrUserPatchesOptions struct {
 	Project        *string
 	Requesters     []string
 	Statuses       []string
-
-	// ViewableProjects limits user patches to these projects. Nil disables the filter,
-	// and an empty slice excludes all patches.
-	ViewableProjects []string
+	// PermittedProjects, when non-nil, restricts results to patches in these
+	// project IDs. Nil means no filter (unrestricted callers); empty matches
+	// nothing, so callers with no project access see no patches.
+	PermittedProjects []string
 }
 
 // Based off of the implementation for Patch.GetRequester.
@@ -226,8 +227,15 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 	}
 	if opts.Project != nil {
 		match[ProjectKey] = utility.FromStringPtr(opts.Project)
-	} else if opts.ViewableProjects != nil {
-		match[ProjectKey] = bson.M{"$in": opts.ViewableProjects}
+	}
+	// PermittedProjects is an access filter, so it must narrow (AND) rather
+	// than override any exact project filter.
+	if opts.PermittedProjects != nil {
+		projectFilter := bson.M{"$in": opts.PermittedProjects}
+		if opts.Project != nil {
+			projectFilter["$eq"] = utility.FromStringPtr(opts.Project)
+		}
+		match[ProjectKey] = projectFilter
 	}
 
 	// Validate requesters and check if we're only filtering for merge queue patches.
@@ -366,13 +374,15 @@ func ProjectOrUserPatchesCount(ctx context.Context, opts ProjectOrUserPatchesOpt
 
 // ByUserPaginated produces a query that returns patches by the given user
 // before/after the input time, sorted by creation time and limited.
-// If projectIDs is non-empty, only patches belonging to those projects are returned.
-func ByUserPaginated(user string, ts time.Time, limit int, projectIDs ...string) db.Q {
+// If projectIDs is non-nil, only patches belonging to those projects are
+// returned; an empty non-nil slice matches nothing, so callers with no
+// project access see no patches. A nil slice applies no project filter.
+func ByUserPaginated(user string, ts time.Time, limit int, projectIDs []string) db.Q {
 	filter := bson.M{
 		AuthorKey:     user,
 		CreateTimeKey: bson.M{"$lte": ts},
 	}
-	if len(projectIDs) > 0 {
+	if projectIDs != nil {
 		filter[ProjectKey] = bson.M{"$in": projectIDs}
 	}
 	return db.Query(filter).Sort([]string{"-" + CreateTimeKey}).Limit(limit)
@@ -593,9 +603,12 @@ func FindMergeQueuePatchesByProject(ctx context.Context, projectID string) ([]Pa
 	return Find(ctx, db.Query(query))
 }
 
-// HasDuplicateMergeQueuePatch reports whether a patch exists for the merge patch with this
-// project, org, repo, and head SHA.
-func HasDuplicateMergeQueuePatch(ctx context.Context, projectID, org, repo, headSHA string) (bool, error) {
+// FindDuplicateMergeQueuePatchID returns the ID of a merge queue patch created in the last 24 hours
+// for this project, org, repo, and head SHA, ignoring the patch with excludeID if it's set. It only
+// considers patches that are finalized or were created within gracePeriod, which is how long an
+// unfinalized patch counts as still being created. It returns an empty ID if there is no such patch.
+func FindDuplicateMergeQueuePatchID(ctx context.Context, projectID, org, repo, headSHA string, excludeID mgobson.ObjectId, gracePeriod time.Duration) (string, error) {
+	now := time.Now()
 	query := bson.M{
 		AliasKey:   evergreen.CommitQueueAlias,
 		ProjectKey: projectID,
@@ -603,15 +616,25 @@ func HasDuplicateMergeQueuePatch(ctx context.Context, projectID, org, repo, head
 		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRepoKey):    repo,
 		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupHeadSHAKey): headSHA,
 		CreateTimeKey: bson.M{
-			"$gte": time.Now().Add(-24 * time.Hour),
+			"$gte": now.Add(-24 * time.Hour),
 		},
+		"$or": []bson.M{
+			{VersionKey: bson.M{"$nin": []any{"", nil}}},
+			{CreateTimeKey: bson.M{"$gte": now.Add(-gracePeriod)}},
+		},
+	}
+	if excludeID.Valid() {
+		query[IdKey] = bson.M{"$ne": excludeID}
 	}
 
 	patches, err := Find(ctx, db.Query(query).WithFields(IdKey).Limit(1))
 	if err != nil {
-		return false, errors.Wrap(err, "finding merge queue patches by head SHA")
+		return "", errors.Wrap(err, "finding merge queue patches by head SHA")
 	}
-	return len(patches) > 0, nil
+	if len(patches) == 0 {
+		return "", nil
+	}
+	return patches[0].Id.Hex(), nil
 }
 
 // FindFinalizedMergeQueuePatchesMissingCompletionMetrics returns finalized merge queue patches that did not receive
@@ -707,6 +730,35 @@ func groupPatchesAndBuildUpdates(ctx context.Context, patches []Patch, reason st
 	return patchesInvalidatedByUpstream, updateForUpstream, patchesOwnFailure, updateForOwnFailure
 }
 
+// FindMergeQueuePatchesInQueueByHeadSHA returns the merge group's patches that have not been
+// marked as removed from the GitHub merge queue.
+func FindMergeQueuePatchesInQueueByHeadSHA(ctx context.Context, org, repo, headSHA string) ([]Patch, error) {
+	query := bson.M{
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupOrgKey):     org,
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRepoKey):    repo,
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupHeadSHAKey): headSHA,
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovedFromQueueAtKey): bson.M{
+			"$exists": false,
+		},
+	}
+	return Find(ctx, db.Query(query))
+}
+
+// SetMergeQueuePatchesMissingFromQueueAt records when the patches' merge groups were first found
+// missing from GitHub's merge queue. A zero missingAt clears it.
+func SetMergeQueuePatchesMissingFromQueueAt(ctx context.Context, patchIDs []mgobson.ObjectId, missingAt time.Time) error {
+	if len(patchIDs) == 0 {
+		return nil
+	}
+	missingAtKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupMissingFromQueueAtKey)
+	update := bson.M{"$set": bson.M{missingAtKey: missingAt}}
+	if utility.IsZeroTime(missingAt) {
+		update = bson.M{"$unset": bson.M{missingAtKey: 1}}
+	}
+	_, err := UpdateAll(ctx, bson.M{IdKey: bson.M{"$in": patchIDs}}, update)
+	return err
+}
+
 // MarkMergeQueuePatchesRemovedFromQueue updates patches matching the given HeadSHA to mark them
 // as removed from the GitHub merge queue. Returns the patches that were updated.
 func MarkMergeQueuePatchesRemovedFromQueue(ctx context.Context, org, repo, headSHA, reason string) ([]Patch, error) {
@@ -717,16 +769,7 @@ func MarkMergeQueuePatchesRemovedFromQueue(ctx context.Context, org, repo, headS
 		return nil, errors.New("reason cannot be empty")
 	}
 
-	query := bson.M{
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupOrgKey):     org,
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRepoKey):    repo,
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupHeadSHAKey): headSHA,
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovedFromQueueAtKey): bson.M{
-			"$exists": false,
-		},
-	}
-
-	patches, err := Find(ctx, db.Query(query))
+	patches, err := FindMergeQueuePatchesInQueueByHeadSHA(ctx, org, repo, headSHA)
 	if err != nil {
 		return nil, errors.Wrap(err, "finding patches")
 	}

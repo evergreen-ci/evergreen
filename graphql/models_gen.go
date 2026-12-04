@@ -56,11 +56,19 @@ type AdminTasksToRestartPayload struct {
 // BuildVariantOptions is an input to the mainlineCommits query.
 // It stores values for statuses, tasks, and variants which are used to filter for matching versions.
 type BuildVariantOptions struct {
-	IncludeBaseTasks           *bool    `json:"includeBaseTasks,omitempty"`
+	IncludeBaseTasks *bool `json:"includeBaseTasks,omitempty"`
+	// Ignored by the mainlineCommits query, which always includes never-activated tasks.
 	IncludeNeverActivatedTasks *bool    `json:"includeNeverActivatedTasks,omitempty"`
 	Statuses                   []string `json:"statuses,omitempty"`
 	Tasks                      []string `json:"tasks,omitempty"`
 	Variants                   []string `json:"variants,omitempty"`
+}
+
+// BulkTaskOperationResult is the result of an operation applied to a set of tasks. Tasks that could not be modified are
+// reported in taskErrors rather than failing the whole operation.
+type BulkTaskOperationResult struct {
+	ModifiedTasks []*model.APITask `json:"modifiedTasks"`
+	TaskErrors    []*TaskError     `json:"taskErrors"`
 }
 
 type ChildPatchAlias struct {
@@ -172,12 +180,6 @@ type EditSpawnHostInput struct {
 	ServicePassword     *string                 `json:"servicePassword,omitempty"`
 	SleepSchedule       *host.SleepScheduleInfo `json:"sleepSchedule,omitempty"`
 	VolumeID            *string                 `json:"volumeId,omitempty"`
-}
-
-// ExecutionTasksFilterOptions is an input for the task.executionTasksFull field.
-// It's used to filter a display task's execution tasks.
-type ExecutionTasksFilterOptions struct {
-	Statuses []string `json:"statuses,omitempty"`
 }
 
 type ExternalLinkForMetadata struct {
@@ -304,13 +306,15 @@ type MainlineCommitsOptions struct {
 }
 
 type Manifest struct {
-	ID              string            `json:"id"`
-	Branch          string            `json:"branch"`
-	IsBase          bool              `json:"isBase"`
-	ModuleOverrides map[string]string `json:"moduleOverrides,omitempty"`
-	Modules         map[string]any    `json:"modules,omitempty"`
-	Project         string            `json:"project"`
-	Revision        string            `json:"revision"`
+	ID                string            `json:"id"`
+	Branch            string            `json:"branch"`
+	ChangedModules    []string          `json:"changedModules,omitempty"`
+	IsBase            bool              `json:"isBase"`
+	ModuleOverrides   map[string]string `json:"moduleOverrides,omitempty"`
+	Modules           map[string]any    `json:"modules,omitempty"`
+	PreviousVersionID *string           `json:"previousVersionId,omitempty"`
+	Project           string            `json:"project"`
+	Revision          string            `json:"revision"`
 }
 
 // MoveProjectInput is the input to the attachProjectToNewRepo mutation.
@@ -389,6 +393,21 @@ type ProjectBuildVariant struct {
 	Tasks       []string `json:"tasks"`
 }
 
+type ProjectCommits struct {
+	Pagination *ProjectCommitsPagination `json:"pagination"`
+	Versions   []*model1.Version         `json:"versions"`
+}
+
+type ProjectCommitsOptions struct {
+	Limit    *int `json:"limit,omitempty"`
+	MaxOrder *int `json:"maxOrder,omitempty"`
+}
+
+type ProjectCommitsPagination struct {
+	HasNextPage   bool `json:"hasNextPage"`
+	NextPageOrder int  `json:"nextPageOrder"`
+}
+
 // ProjectEvents contains project event log entries that concern the history of changes related to project
 // settings.
 // Although RepoSettings uses RepoRef in practice to have stronger types, this can't be enforced
@@ -426,8 +445,10 @@ type QuarantineTaskInput struct {
 }
 
 type QuarantineTestInput struct {
-	TaskID   string `json:"taskId"`
-	TestName string `json:"testName"`
+	TaskID                    string   `json:"taskId"`
+	TestName                  string   `json:"testName"`
+	ExistingJiraTicketsToLink []string `json:"existingJiraTicketsToLink,omitempty"`
+	Justification             *string  `json:"justification,omitempty"`
 }
 
 // QuarantineVariantInput is the input to the quarantineVariant mutation. It marks every known test of every known task in the build variant as manually quarantined in the test selection service.
@@ -555,7 +576,14 @@ type Subscriber struct {
 
 // TaskCountOptions defines the parameters that are used when counting tasks from a Version.
 type TaskCountOptions struct {
+	// Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+	// effect with generated tasks.
 	IncludeNeverActivatedTasks *bool `json:"includeNeverActivatedTasks,omitempty"`
+}
+
+type TaskError struct {
+	TaskID string `json:"taskId"`
+	Reason string `json:"reason"`
 }
 
 // TaskFiles is the return value for the taskFiles query.
@@ -567,14 +595,19 @@ type TaskFiles struct {
 
 // TaskFilterOptions defines the parameters that are used when fetching tasks from a Version.
 type TaskFilterOptions struct {
-	BaseStatuses               []string     `json:"baseStatuses,omitempty"`
+	BaseStatuses   []string `json:"baseStatuses,omitempty"`
+	ExcludeTaskIds []string `json:"excludeTaskIds,omitempty"`
+	// Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+	// effect with generated tasks.
 	IncludeNeverActivatedTasks *bool        `json:"includeNeverActivatedTasks,omitempty"`
 	Limit                      *int         `json:"limit,omitempty"`
 	Page                       *int         `json:"page,omitempty"`
 	Sorts                      []*SortOrder `json:"sorts,omitempty"`
 	Statuses                   []string     `json:"statuses,omitempty"`
 	TaskName                   *string      `json:"taskName,omitempty"`
+	TaskTags                   []string     `json:"taskTags,omitempty"`
 	Variant                    *string      `json:"variant,omitempty"`
+	VariantTags                []string     `json:"variantTags,omitempty"`
 }
 
 type TaskHistory struct {
@@ -679,6 +712,14 @@ type TestSortOptions struct {
 	Direction SortDirection    `json:"direction"`
 }
 
+type TriggerModule struct {
+	Branch   string `json:"branch"`
+	Name     string `json:"name"`
+	Owner    string `json:"owner"`
+	Repo     string `json:"repo"`
+	Revision string `json:"revision"`
+}
+
 // UnquarantineTaskInput is the input to the unquarantineTask mutation.
 type UnquarantineTaskInput struct {
 	TaskID string `json:"taskId"`
@@ -720,6 +761,7 @@ type UpdateVolumeInput struct {
 }
 
 type UpstreamProject struct {
+	BaseVersion *model1.Version `json:"baseVersion,omitempty"`
 	Owner       string          `json:"owner"`
 	Project     string          `json:"project"`
 	Repo        string          `json:"repo"`
@@ -777,6 +819,8 @@ type WaterfallOptions struct {
 	// Return all builds and tasks for each matching version instead of applying the waterfall filters to them.
 	IncludeAllBuildsAndTasks *bool `json:"includeAllBuildsAndTasks,omitempty"`
 	Limit                    *int  `json:"limit,omitempty"`
+	// Max active versions to return to the client, between 1 and 300. Mostly used to allow smaller tests.
+	MaxVersions *int `json:"maxVersions,omitempty"`
 	// Return versions with an order greater than minOrder. Used for paginating backward.
 	MinOrder *int `json:"minOrder,omitempty"`
 	// Return versions with an order lower than maxOrder. Used for paginating forward.
@@ -787,9 +831,11 @@ type WaterfallOptions struct {
 	Revision           *string  `json:"revision,omitempty"`
 	Statuses           []string `json:"statuses,omitempty"`
 	Tasks              []string `json:"tasks,omitempty"`
+	TaskTags           []string `json:"taskTags,omitempty"`
 	// Toggle case sensitivity when matching on task names. Note that if false, performance will be slower.
 	TaskCaseSensitive *bool    `json:"taskCaseSensitive,omitempty"`
 	Variants          []string `json:"variants,omitempty"`
+	VariantTags       []string `json:"variantTags,omitempty"`
 	// Toggle case sensitivity when matching on variant names. Note that if false, performance will be slower.
 	VariantCaseSensitive *bool `json:"variantCaseSensitive,omitempty"`
 }

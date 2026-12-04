@@ -365,7 +365,7 @@ func (bvt *BuildVariantTaskUnit) UnmarshalYAML(unmarshal func(any) error) error 
 
 func (bvt *BuildVariantTaskUnit) SkipOnRequester(requester string) bool {
 	if len(bvt.AllowedRequesters) != 0 {
-		return !utility.StringSliceContains(evaluateRequesters(bvt.AllowedRequesters), requester)
+		return !slices.Contains(evaluateRequesters(bvt.AllowedRequesters), requester)
 	}
 
 	return evergreen.IsPatchRequester(requester) && bvt.SkipOnPatchBuild() ||
@@ -394,7 +394,7 @@ func (bvt *BuildVariantTaskUnit) SkipOnNonPatchBuild() bool {
 
 func (bvt *BuildVariantTaskUnit) SkipOnGitTagBuild() bool {
 	if len(bvt.AllowedRequesters) != 0 {
-		return !utility.StringSliceContains(evaluateRequesters(bvt.AllowedRequesters), evergreen.GitTagRequester)
+		return !slices.Contains(evaluateRequesters(bvt.AllowedRequesters), evergreen.GitTagRequester)
 	}
 
 	return !utility.FromBoolTPtr(bvt.AllowForGitTag)
@@ -581,6 +581,12 @@ func (m Module) GetOwnerAndRepo() (string, string, error) {
 func IsWikiRepo(repo string) bool {
 	r := strings.TrimSuffix(strings.TrimSpace(repo), ".git")
 	return strings.HasSuffix(r, ".wiki")
+}
+
+// GitHubAppTokenRepo returns the repo name to request a GitHub App token for,
+// without a ".git" suffix. A wiki uses its parent repo's token.
+func GitHubAppTokenRepo(repo string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(repo), ".git"), ".wiki")
 }
 
 type ModuleList []Module
@@ -1011,14 +1017,14 @@ func NewTaskIdConfigForRepotrackerVersion(ctx context.Context, p *Project, v *Ve
 			}
 			if tg := p.FindTaskGroup(t.Name); tg != nil {
 				for _, groupTask := range tg.Tasks {
-					if isCreatingSubsetOfTasks && !utility.StringSliceContains(taskNamesInBV, groupTask) {
+					if isCreatingSubsetOfTasks && !slices.Contains(taskNamesInBV, groupTask) {
 						continue
 					}
 					taskId := generateId(groupTask, projectIdentifier, &bv, rev, v)
 					execTable[TVPair{bv.Name, groupTask}] = util.CleanName(taskId)
 				}
 			} else {
-				if isCreatingSubsetOfTasks && !utility.StringSliceContains(taskNamesInBV, t.Name) {
+				if isCreatingSubsetOfTasks && !slices.Contains(taskNamesInBV, t.Name) {
 					continue
 				}
 				// create a unique Id for each task
@@ -1109,7 +1115,7 @@ func generateIdsForVariant(vt TVPair, proj *Project, v *Version, tasks TVPairSet
 		rev = fmt.Sprintf("patch_%s_%s", v.Revision, v.Id)
 	}
 	for _, t := range projBV.Tasks { // create Ids for each task that can run on the variant and is requested by the patch.
-		if utility.StringSliceContains(taskNamesForVariant, t.Name) {
+		if slices.Contains(taskNamesForVariant, t.Name) {
 			table[TVPair{vt.Variant, t.Name}] = util.CleanName(generateId(t.Name, projectIdentifier, projBV, rev, v))
 		} else if tg, ok := tgMap[t.Name]; ok {
 			for _, name := range tg.Tasks {
@@ -1119,7 +1125,7 @@ func generateIdsForVariant(vt TVPair, proj *Project, v *Version, tasks TVPairSet
 	}
 	for _, t := range projBV.DisplayTasks {
 		// create Ids for each task that can run on the variant and is requested by the patch.
-		if utility.StringSliceContains(taskNamesForVariant, t.Name) {
+		if slices.Contains(taskNamesForVariant, t.Name) {
 			table[TVPair{vt.Variant, t.Name}] = util.CleanName(generateId(fmt.Sprintf("display_%s", t.Name), projectIdentifier, projBV, rev, v))
 		}
 	}
@@ -1172,6 +1178,7 @@ func PopulateExpansions(ctx context.Context, t *task.Task, h *host.Host, knownHo
 	expansions.Put("project_id", projectRef.Id)
 	expansions.Put("github_org", projectRef.Owner)
 	expansions.Put("github_repo", projectRef.Repo)
+	expansions.Put("config_file_path", projectRef.RemotePath)
 	if h != nil {
 		expansions.Put("distro_id", h.Distro.Id)
 		expansions.Put("distro_arch", h.Distro.Arch)
@@ -1266,6 +1273,7 @@ func PopulateExpansions(ctx context.Context, t *task.Task, h *host.Host, knownHo
 		}
 		if p.IsMergeQueuePatch() {
 			expansions.Put("is_commit_queue", "true")
+			expansions.Put("is_merge_queue", "true")
 			// this looks like "gh-readonly-queue/main/pr-515-9cd8a2532bcddf58369aa82eb66ba88e2323c056"
 			expansions.Put("github_head_branch", p.GithubMergeData.HeadBranch)
 		}
@@ -1305,7 +1313,7 @@ func (p *Project) GetParameters() []patch.Parameter {
 
 // RunOnVariant returns true if the plugin command should run on variant; returns false otherwise
 func (p PluginCommandConf) RunOnVariant(variant string) bool {
-	return len(p.Variants) == 0 || utility.StringSliceContains(p.Variants, variant)
+	return len(p.Variants) == 0 || slices.Contains(p.Variants, variant)
 }
 
 // GetDisplayName returns the display name of the plugin command. If none is
@@ -1344,29 +1352,35 @@ func (p *Project) FindTaskGroup(name string) *TaskGroup {
 // that contains the given task.
 func (p *Project) FindTaskGroupForTask(bvName, taskName string) *TaskGroup {
 	// First, map all task groups that contain the given task.
-	tgWithTask := map[string]TaskGroup{}
-	for _, tg := range p.TaskGroups {
-		for _, t := range tg.Tasks {
-			if t == taskName {
-				tgWithTask[tg.Name] = tg
-			}
+	tgWithTask := map[string]*TaskGroup{}
+	for i := range p.TaskGroups {
+		tg := &p.TaskGroups[i]
+		if slices.Contains(tg.Tasks, taskName) {
+			tgWithTask[tg.Name] = tg
 		}
+	}
+	if len(tgWithTask) == 0 {
+		return nil
 	}
 
 	// Second, find the build variant in question.
-	var bv BuildVariant
-	for _, pbv := range p.BuildVariants {
-		if pbv.Name == bvName {
-			bv = pbv
+	var bv *BuildVariant
+	for i := range p.BuildVariants {
+		if p.BuildVariants[i].Name == bvName {
+			bv = &p.BuildVariants[i]
 			break
 		}
 	}
+	if bv == nil {
+		return nil
+	}
 
 	// Third, loop through the build variant's task units.
-	for _, t := range bv.Tasks {
+	for i := range bv.Tasks {
 		// Check if the task group is in the map of task groups with the task.
-		if tg, ok := tgWithTask[t.Name]; ok {
-			return &tg
+		if tg, ok := tgWithTask[bv.Tasks[i].Name]; ok {
+			tgCopy := *tg
+			return &tgCopy
 		}
 	}
 
@@ -1487,12 +1501,15 @@ func (p *Project) FindTaskForVariant(task, variant string) *BuildVariantTaskUnit
 		tgMap[tg.Name] = tg
 	}
 
-	for _, bvt := range bv.Tasks {
+	for i := range bv.Tasks {
+		bvt := &bv.Tasks[i]
 		if bvt.Name == task {
 			if projectTask := p.FindProjectTask(task); projectTask != nil {
-				return &bvt
+				bvtCopy := *bvt
+				return &bvtCopy
 			} else if _, exists := tgMap[task]; exists {
-				return &bvt
+				bvtCopy := *bvt
+				return &bvtCopy
 			}
 		}
 		if tg, ok := tgMap[bvt.Name]; ok {
@@ -1500,8 +1517,9 @@ func (p *Project) FindTaskForVariant(task, variant string) *BuildVariantTaskUnit
 				// task group tasks need to be repopulated from the task list
 				// Note that the build variant task unit retains the task
 				// group's name.
-				bvt.Populate(*p.FindProjectTask(task), *bv)
-				return &bvt
+				bvtCopy := *bvt
+				bvtCopy.Populate(*p.FindProjectTask(task), *bv)
+				return &bvtCopy
 			}
 		}
 	}
@@ -1558,9 +1576,10 @@ func (p *Project) addImplicitTaskGroupDependency(bvt *BuildVariantTaskUnit) {
 }
 
 func (p *Project) FindBuildVariant(build string) *BuildVariant {
-	for _, b := range p.BuildVariants {
-		if b.Name == build {
-			return &b
+	for i := range p.BuildVariants {
+		if p.BuildVariants[i].Name == build {
+			bv := p.BuildVariants[i]
+			return &bv
 		}
 	}
 	return nil
@@ -2436,7 +2455,7 @@ func GetVariantsAndTasksFromPatchProject(ctx context.Context, settings *evergree
 		// Note that this can return the incorrect set of tasks based on
 		// requester settings because requester settings may be overridden at
 		// the build variant task level.
-		if len(task.AllowedRequesters) != 0 && !utility.StringSliceContains(evaluateRequesters(task.AllowedRequesters), p.GetRequester()) {
+		if len(task.AllowedRequesters) != 0 && !slices.Contains(evaluateRequesters(task.AllowedRequesters), p.GetRequester()) {
 			continue
 		}
 		if utility.FromBoolPtr(task.Disable) || !utility.FromBoolTPtr(task.Patchable) || utility.FromBoolPtr(task.GitTagOnly) {

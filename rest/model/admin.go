@@ -59,6 +59,7 @@ func NewConfigModel() *APIAdminSettings {
 		Spawnhost:           &APISpawnHostConfig{},
 		Tracer:              &APITracerSettings{},
 		GitHubCheckRun:      &APIGitHubCheckRunConfig{},
+		GitHubRecoveryApp:   &APIGitHubRecoveryAppConfig{},
 		Sage:                &APISageConfig{},
 	}
 }
@@ -123,6 +124,7 @@ type APIAdminSettings struct {
 	Spawnhost               *APISpawnHostConfig           `json:"spawnhost,omitempty"`
 	Tracer                  *APITracerSettings            `json:"tracer,omitempty"`
 	GitHubCheckRun          *APIGitHubCheckRunConfig      `json:"github_check_run,omitempty"`
+	GitHubRecoveryApp       *APIGitHubRecoveryAppConfig   `json:"github_recovery_app,omitempty"`
 	ShutdownWaitSeconds     *int                          `json:"shutdown_wait_seconds,omitempty"`
 	Sage                    *APISageConfig                `json:"sage,omitempty"`
 }
@@ -796,6 +798,8 @@ type APIBucketsConfig struct {
 	RetryFailedLogMoveMaxJobsPerRun  *int             `json:"retry_failed_log_move_max_jobs_per_run,omitempty"`
 	TestResultsBucket                APIBucketConfig  `json:"test_results_bucket"`
 	SourceCacheBucket                APIBucketConfig  `json:"source_cache_bucket"`
+	SourceCacheOptOutProjects        []string         `json:"source_cache_opt_out_projects"`
+	GitHubFileCacheBucket            APIBucketConfig  `json:"github_file_cache_bucket"`
 	InternalBuckets                  []string         `json:"internal_buckets"`
 	Credentials                      APIS3Credentials `json:"credentials"`
 }
@@ -873,8 +877,10 @@ func (a *APIBucketsConfig) BuildFromService(h any) error {
 		a.LogBucketFailedTasks.buildFromService(v.LogBucketFailedTasks)
 		a.TestResultsBucket.buildFromService(v.TestResultsBucket)
 		a.SourceCacheBucket.buildFromService(v.SourceCacheBucket)
+		a.GitHubFileCacheBucket.buildFromService(v.GitHubFileCacheBucket)
 
 		a.LongRetentionProjects = v.LongRetentionProjects
+		a.SourceCacheOptOutProjects = v.SourceCacheOptOutProjects
 		a.RetryFailedLogMoveLookbackDays = utility.ToIntPtr(v.RetryFailedLogMoveLookbackDays)
 		a.RetryFailedLogMoveLookbackMonths = utility.ToIntPtr(v.RetryFailedLogMoveLookbackDays)
 		a.RetryFailedLogMoveMaxJobsPerRun = utility.ToIntPtr(v.RetryFailedLogMoveMaxJobsPerRun)
@@ -911,10 +917,12 @@ func (a *APIBucketsConfig) ToService() (any, error) {
 		LogBucketLongRetention:          a.LogBucketLongRetention.ToService(),
 		LogBucketFailedTasks:            a.LogBucketFailedTasks.ToService(),
 		LongRetentionProjects:           a.LongRetentionProjects,
+		SourceCacheOptOutProjects:       a.SourceCacheOptOutProjects,
 		RetryFailedLogMoveLookbackDays:  utility.FromIntPtr(lookbackDays),
 		RetryFailedLogMoveMaxJobsPerRun: utility.FromIntPtr(a.RetryFailedLogMoveMaxJobsPerRun),
 		TestResultsBucket:               a.TestResultsBucket.ToService(),
 		SourceCacheBucket:               a.SourceCacheBucket.ToService(),
+		GitHubFileCacheBucket:           a.GitHubFileCacheBucket.ToService(),
 		Credentials:                     creds,
 	}, nil
 }
@@ -1204,8 +1212,8 @@ func (a *APIOAuthConfig) ToService() (any, error) {
 
 // APIBanner is a public structure representing the banner part of the admin settings
 type APIBanner struct {
-	Text  *string `json:"banner"`
-	Theme *string `json:"theme"`
+	Text  *string `json:"banner" extensions:"x-nullable"`
+	Theme *string `json:"theme" extensions:"x-nullable"`
 }
 
 // APIUiV2URL is a public structure representing the new UI url (e.g. Spruce)
@@ -1497,9 +1505,8 @@ func (a *APIOwnerRepo) ToService() (any, error) {
 }
 
 type APIProjectCreationConfig struct {
-	TotalProjectLimit int            `json:"total_project_limit"`
-	RepoProjectLimit  int            `json:"repo_project_limit"`
-	RepoExceptions    []APIOwnerRepo `json:"repo_exceptions"`
+	RepoProjectLimit int            `json:"repo_project_limit"`
+	RepoExceptions   []APIOwnerRepo `json:"repo_exceptions"`
 }
 
 func (a *APIProjectCreationConfig) BuildFromService(h any) error {
@@ -1512,7 +1519,6 @@ func (a *APIProjectCreationConfig) BuildFromService(h any) error {
 			}
 			a.RepoExceptions = append(a.RepoExceptions, apiOwnerRepo)
 		}
-		a.TotalProjectLimit = v.TotalProjectLimit
 		a.RepoProjectLimit = v.RepoProjectLimit
 	default:
 		return errors.Errorf("programmatic error: expected Project Creation config but got type %T", h)
@@ -1527,8 +1533,7 @@ func (a *APIProjectCreationConfig) ToService() (any, error) {
 	}
 
 	config := evergreen.ProjectCreationConfig{
-		TotalProjectLimit: a.TotalProjectLimit,
-		RepoProjectLimit:  a.RepoProjectLimit,
+		RepoProjectLimit: a.RepoProjectLimit,
 	}
 
 	for _, r := range a.RepoExceptions {
@@ -2070,6 +2075,7 @@ type APISchedulerConfig struct {
 	GenerateTaskFactor               int64   `json:"generate_task_factor"`
 	NumDependentsFactor              float64 `json:"num_dependents_factor"`
 	StepbackTaskFactor               int64   `json:"stepback_task_factor"`
+	GitTagFactor                     int64   `json:"git_tag_factor"`
 	TranslateProjectConcurrencyLimit int     `json:"translate_project_concurrency_limit"`
 	TranslateProjectCacheBytesLimit  int64   `json:"translate_project_cache_bytes_limit"`
 	TranslateProjectCacheTTLSeconds  int64   `json:"translate_project_cache_ttl_seconds"`
@@ -2097,6 +2103,7 @@ func (a *APISchedulerConfig) BuildFromService(h any) error {
 		a.GenerateTaskFactor = v.GenerateTaskFactor
 		a.NumDependentsFactor = v.NumDependentsFactor
 		a.StepbackTaskFactor = v.StepbackTaskFactor
+		a.GitTagFactor = v.GitTagFactor
 		a.TranslateProjectConcurrencyLimit = v.TranslateProjectConcurrencyLimit
 		a.TranslateProjectCacheBytesLimit = v.TranslateProjectCacheBytesLimit
 		a.TranslateProjectCacheTTLSeconds = v.TranslateProjectCacheTTLSeconds
@@ -2127,6 +2134,7 @@ func (a *APISchedulerConfig) ToService() (any, error) {
 		GenerateTaskFactor:               a.GenerateTaskFactor,
 		NumDependentsFactor:              a.NumDependentsFactor,
 		StepbackTaskFactor:               a.StepbackTaskFactor,
+		GitTagFactor:                     a.GitTagFactor,
 		TranslateProjectConcurrencyLimit: a.TranslateProjectConcurrencyLimit,
 		TranslateProjectCacheBytesLimit:  a.TranslateProjectCacheBytesLimit,
 		TranslateProjectCacheTTLSeconds:  a.TranslateProjectCacheTTLSeconds,
@@ -2138,7 +2146,6 @@ type APIServiceFlags struct {
 	TaskDispatchDisabled               bool `json:"task_dispatch_disabled"`
 	HostInitDisabled                   bool `json:"host_init_disabled"`
 	LargeParserProjectsDisabled        bool `json:"large_parser_projects_disabled"`
-	CrossFileYAMLAnchorsEnabled        bool `json:"cross_file_yaml_anchors_enabled"`
 	MonitorDisabled                    bool `json:"monitor_disabled"`
 	MergeQueueRecoveryEnabled          bool `json:"merge_queue_recovery_enabled"`
 	AlertsDisabled                     bool `json:"alerts_disabled"`
@@ -2169,7 +2176,10 @@ type APIServiceFlags struct {
 	PodDiagnosticsDisabled             bool `json:"pod_diagnostics_disabled"`
 	RetryFailedLogMoveEnabled          bool `json:"retry_failed_log_move_enabled"`
 	ProjectTranslationCacheEnabled     bool `json:"project_translation_cache_enabled"`
+	GitHubStatusResyncEnabled          bool `json:"github_status_resync_enabled"`
+	GitHubRequiredStatusesOnlyEnabled  bool `json:"github_required_statuses_only_enabled"`
 	ContainerIsolationEnabled          bool `json:"container_isolation_enabled"`
+	SourceCacheAllProjectsEnabled      bool `json:"source_cache_all_projects_enabled"`
 	LiveArtifactCredentialsDisabled    bool `json:"live_artifact_credentials_disabled"`
 
 	// Notifications Flags
@@ -2187,13 +2197,12 @@ type APIServiceFlags struct {
 	GraphQLComplexityRateLimiterDisabled bool `json:"graphql_complexity_rate_limiter_disabled"`
 
 	TaskQueueAutoUnscheduleDisabled bool `json:"task_queue_auto_unschedule_disabled"`
-	VirtualTasksDisabled            bool `json:"virtual_tasks_disabled"`
+	GitHubTokenReadOnlyEnabled      bool `json:"github_token_read_only_enabled"`
 }
 
 // APIServiceFlagsResponse contains service flags used by Evergreen clients.
 type APIServiceFlagsResponse struct {
-	DebugSpawnHostDisabled      bool `json:"debug_spawn_host_disabled"`
-	CrossFileYAMLAnchorsEnabled bool `json:"cross_file_yaml_anchors_enabled"`
+	DebugSpawnHostDisabled bool `json:"debug_spawn_host_disabled"`
 }
 
 type APIProjectTasksPair struct {
@@ -2611,7 +2620,6 @@ func (as *APIServiceFlags) BuildFromService(h any) error {
 		as.TaskDispatchDisabled = v.TaskDispatchDisabled
 		as.HostInitDisabled = v.HostInitDisabled
 		as.LargeParserProjectsDisabled = v.LargeParserProjectsDisabled
-		as.CrossFileYAMLAnchorsEnabled = v.CrossFileYAMLAnchorsEnabled
 		as.MonitorDisabled = v.MonitorDisabled
 		as.MergeQueueRecoveryEnabled = v.MergeQueueRecoveryEnabled
 		as.AlertsDisabled = v.AlertsDisabled
@@ -2649,13 +2657,16 @@ func (as *APIServiceFlags) BuildFromService(h any) error {
 		as.PodDiagnosticsDisabled = v.PodDiagnosticsDisabled
 		as.RetryFailedLogMoveEnabled = v.RetryFailedLogMoveEnabled
 		as.ProjectTranslationCacheEnabled = v.ProjectTranslationCacheEnabled
+		as.GitHubStatusResyncEnabled = v.GitHubStatusResyncEnabled
+		as.GitHubRequiredStatusesOnlyEnabled = v.GitHubRequiredStatusesOnlyEnabled
 		as.ContainerIsolationEnabled = v.ContainerIsolationEnabled
+		as.SourceCacheAllProjectsEnabled = v.SourceCacheAllProjectsEnabled
 		as.LiveArtifactCredentialsDisabled = v.LiveArtifactCredentialsDisabled
 		as.APIRateLimiterDisabled = v.APIRateLimiterDisabled
 		as.GraphQLComplexityLimiterDisabled = v.GraphQLComplexityLimiterDisabled
 		as.GraphQLComplexityRateLimiterDisabled = v.GraphQLComplexityRateLimiterDisabled
 		as.TaskQueueAutoUnscheduleDisabled = v.TaskQueueAutoUnscheduleDisabled
-		as.VirtualTasksDisabled = v.VirtualTasksDisabled
+		as.GitHubTokenReadOnlyEnabled = v.GitHubTokenReadOnlyEnabled
 	default:
 		return errors.Errorf("programmatic error: expected service flags config but got type %T", h)
 	}
@@ -2668,7 +2679,6 @@ func (as *APIServiceFlags) ToService() (any, error) {
 		TaskDispatchDisabled:                 as.TaskDispatchDisabled,
 		HostInitDisabled:                     as.HostInitDisabled,
 		LargeParserProjectsDisabled:          as.LargeParserProjectsDisabled,
-		CrossFileYAMLAnchorsEnabled:          as.CrossFileYAMLAnchorsEnabled,
 		MonitorDisabled:                      as.MonitorDisabled,
 		MergeQueueRecoveryEnabled:            as.MergeQueueRecoveryEnabled,
 		AlertsDisabled:                       as.AlertsDisabled,
@@ -2706,13 +2716,16 @@ func (as *APIServiceFlags) ToService() (any, error) {
 		PodDiagnosticsDisabled:               as.PodDiagnosticsDisabled,
 		RetryFailedLogMoveEnabled:            as.RetryFailedLogMoveEnabled,
 		ProjectTranslationCacheEnabled:       as.ProjectTranslationCacheEnabled,
+		GitHubStatusResyncEnabled:            as.GitHubStatusResyncEnabled,
+		GitHubRequiredStatusesOnlyEnabled:    as.GitHubRequiredStatusesOnlyEnabled,
 		ContainerIsolationEnabled:            as.ContainerIsolationEnabled,
+		SourceCacheAllProjectsEnabled:        as.SourceCacheAllProjectsEnabled,
 		LiveArtifactCredentialsDisabled:      as.LiveArtifactCredentialsDisabled,
 		APIRateLimiterDisabled:               as.APIRateLimiterDisabled,
 		GraphQLComplexityLimiterDisabled:     as.GraphQLComplexityLimiterDisabled,
 		GraphQLComplexityRateLimiterDisabled: as.GraphQLComplexityRateLimiterDisabled,
 		TaskQueueAutoUnscheduleDisabled:      as.TaskQueueAutoUnscheduleDisabled,
-		VirtualTasksDisabled:                 as.VirtualTasksDisabled,
+		GitHubTokenReadOnlyEnabled:           as.GitHubTokenReadOnlyEnabled,
 	}, nil
 }
 
@@ -3062,50 +3075,73 @@ func (c *APIGitHubCheckRunConfig) ToService() (any, error) {
 	return config, nil
 }
 
+type APIGitHubRecoveryAppConfig struct {
+	AppID      *int64  `json:"app_id"`
+	PrivateKey *string `json:"private_key"`
+}
+
+func (c *APIGitHubRecoveryAppConfig) BuildFromService(h any) error {
+	switch v := h.(type) {
+	case evergreen.GitHubRecoveryAppConfig:
+		c.AppID = utility.ToInt64Ptr(v.AppID)
+		c.PrivateKey = utility.ToStringPtr(v.PrivateKey)
+	default:
+		return errors.Errorf("programmatic error: expected GitHub recovery app config but got type %T", h)
+	}
+	return nil
+}
+
+func (c *APIGitHubRecoveryAppConfig) ToService() (any, error) {
+	return evergreen.GitHubRecoveryAppConfig{
+		AppID:      utility.FromInt64Ptr(c.AppID),
+		PrivateKey: utility.FromStringPtr(c.PrivateKey),
+	}, nil
+}
+
 type APITaskLimitsConfig struct {
 	// MaxTasksPerVersion is the maximum number of tasks that a single version
 	// can have.
-	MaxTasksPerVersion *int `json:"max_tasks_per_version"`
+	MaxTasksPerVersion *int `json:"max_tasks_per_version" extensions:"!x-nullable"`
 	// MaxIncludesPerVersion is the maximum number of includes that a single
 	// version can have.
-	MaxIncludesPerVersion *int `json:"max_includes_per_version"`
+	MaxIncludesPerVersion *int `json:"max_includes_per_version" extensions:"!x-nullable"`
 	// MaxHourlyPatchTasks is the maximum number of patch tasks a single user can
 	// schedule per hour.
-	MaxHourlyPatchTasks *int `json:"max_hourly_patch_tasks"`
+	MaxHourlyPatchTasks *int `json:"max_hourly_patch_tasks" extensions:"!x-nullable"`
 	// MaxPendingGeneratedTasks is the maximum number of tasks that can be created
 	// by all generated task at once.
-	MaxPendingGeneratedTasks *int `json:"max_pending_generated_tasks"`
+	MaxPendingGeneratedTasks *int `json:"max_pending_generated_tasks" extensions:"!x-nullable"`
 	// MaxGenerateTaskJSONSize is the maximum size of a JSON file in MB that can be specified in the GenerateTasks command.
-	MaxGenerateTaskJSONSize *int `json:"max_generate_task_json_size"`
+	MaxGenerateTaskJSONSize *int `json:"max_generate_task_json_size" extensions:"!x-nullable"`
 	// MaxConcurrentLargeParserProjectTasks is the maximum number of tasks with parser projects stored in S3 that can be running at once.
-	MaxConcurrentLargeParserProjectTasks *int `json:"max_concurrent_large_parser_project_tasks"`
+	MaxConcurrentLargeParserProjectTasks *int `json:"max_concurrent_large_parser_project_tasks" extensions:"!x-nullable"`
 	// MaxDegradedModeConcurrentLargeParserProjectTasks is the maximum number of tasks with parser projects stored in S3 that can be running at once during CPU degraded mode.
-	MaxDegradedModeConcurrentLargeParserProjectTasks *int `json:"max_degraded_mode_concurrent_large_parser_project_tasks"`
+	MaxDegradedModeConcurrentLargeParserProjectTasks *int `json:"max_degraded_mode_concurrent_large_parser_project_tasks" extensions:"!x-nullable"`
 	// MaxDegradedModeParserProjectSize is the maximum parser project size in MB during CPU degraded mode.
-	MaxDegradedModeParserProjectSize *int `json:"max_degraded_mode_parser_project_size"`
+	MaxDegradedModeParserProjectSize *int `json:"max_degraded_mode_parser_project_size" extensions:"!x-nullable"`
 	// MaxParserProjectSize is the maximum allowed size in MB for parser projects that are stored in S3.
-	MaxParserProjectSize *int `json:"max_parser_project_size"`
+	MaxParserProjectSize *int `json:"max_parser_project_size" extensions:"!x-nullable"`
 	// MaxExecTimeoutSecs is the maximum number of seconds a task can run and set their timeout to.
-	MaxExecTimeoutSecs *int `json:"max_exec_timeout_secs"`
+	MaxExecTimeoutSecs *int `json:"max_exec_timeout_secs" extensions:"!x-nullable"`
 	// MaxTaskExecution is the maximum task (zero based) execution number.
-	MaxTaskExecution *int `json:"max_task_execution"`
+	MaxTaskExecution *int `json:"max_task_execution" extensions:"!x-nullable"`
 	// MaxDailyAutomaticRestarts is the maximum number of times a project can automatically restart a task within a 24-hour period.
-	MaxDailyAutomaticRestarts *int `json:"max_daily_automatic_restarts"`
+	MaxDailyAutomaticRestarts *int `json:"max_daily_automatic_restarts" extensions:"!x-nullable"`
 	// MaxScheduledTasksPerDistro is the cap for the number of max tasks materialized into a distro's queue doc per pass.
-	MaxScheduledTasksPerDistro *int `json:"max_scheduled_tasks_per_distro"`
+	MaxScheduledTasksPerDistro *int `json:"max_scheduled_tasks_per_distro" extensions:"!x-nullable"`
 	// TaskQueueAutoUnscheduleThreshold is the planned distro queue length at which the scheduler unschedules every patch task in the queue.
-	TaskQueueAutoUnscheduleThreshold *int `json:"task_queue_auto_unschedule_threshold"`
+	TaskQueueAutoUnscheduleThreshold *int `json:"task_queue_auto_unschedule_threshold" extensions:"!x-nullable"`
 	// HourlyPatchTaskOverrides sets a separate hourly patch task scheduling limit for individual projects or repos.
-	HourlyPatchTaskOverrides []APIHourlyPatchTaskOverride `json:"hourly_patch_task_overrides"`
+	HourlyPatchTaskOverrides []APIHourlyPatchTaskOverride `json:"hourly_patch_task_overrides" extensions:"!x-nullable"`
 }
 
 // APIHourlyPatchTaskOverride is a per-project or per-repo override to the
 // hourly per-user patch task scheduling limit.
 type APIHourlyPatchTaskOverride struct {
 	// ProjectOrRepoID is the ID of the branch project or repo the override applies to.
-	ProjectOrRepoID *string `json:"project_or_repo_id"`
+	ProjectOrRepoID *string `json:"project_or_repo_id" extensions:"!x-nullable"`
 	// MaxHourlyPatchTasks is the maximum number of patch tasks a single user can schedule per hour in the target project or repo.
-	MaxHourlyPatchTasks *int `json:"max_hourly_patch_tasks"`
+	MaxHourlyPatchTasks *int `json:"max_hourly_patch_tasks" extensions:"!x-nullable"`
 }
 
 func (o *APIHourlyPatchTaskOverride) BuildFromService(h evergreen.HourlyPatchTaskOverride) {

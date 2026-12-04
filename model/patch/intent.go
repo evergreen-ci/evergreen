@@ -52,6 +52,11 @@ type Intent interface {
 	// GetCalledBy indicates whether the intent was created automatically
 	// by Evergreen or manually by the user.
 	GetCalledBy() string
+
+	// GetSubmittedBy returns the authenticated user who submitted the intent,
+	// which can differ from the patch's author when the patch was created on
+	// someone else's behalf. Empty when the submitter is unknown.
+	GetSubmittedBy() string
 }
 
 // FindIntent returns an intent of the specified type from the database
@@ -67,4 +72,9 @@ func FindIntent(ctx context.Context, id, intentType string) (Intent, error) {
 	}
 
 	return intent, nil
+}
+
+// RemoveIntent deletes the intent with the given ID from the database.
+func RemoveIntent(ctx context.Context, id string) error {
+	return db.Remove(ctx, IntentCollection, bson.M{"_id": id})
 }

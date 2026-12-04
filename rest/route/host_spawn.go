@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -188,6 +189,25 @@ func (h *hostModifyHandler) Run(ctx context.Context) gimlet.Responder {
 
 	if foundHost.Status == evergreen.HostTerminated {
 		return gimlet.MakeJSONErrorResponder(errors.New("cannot modify a terminated host"))
+	}
+
+	if h.options.AttachVolume != "" {
+		v, err := host.FindVolumeByID(ctx, h.options.AttachVolume)
+		if err != nil {
+			return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding volume '%s'", h.options.AttachVolume))
+		}
+		if v == nil {
+			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+				StatusCode: http.StatusNotFound,
+				Message:    fmt.Sprintf("volume '%s' not found", h.options.AttachVolume),
+			})
+		}
+		if user.Id != v.CreatedBy {
+			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+				StatusCode: http.StatusUnauthorized,
+				Message:    fmt.Sprintf("not authorized to attach volume '%s'", v.ID),
+			})
+		}
 	}
 
 	// Validate host modify request
@@ -573,11 +593,11 @@ func (h *attachVolumeHandler) Run(ctx context.Context) gimlet.Responder {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting host '%s' with owner '%s'", h.hostID, user.Id))
 	}
 
-	if utility.StringSliceContains(evergreen.DownHostStatus, targetHost.Status) {
+	if slices.Contains(evergreen.DownHostStatus, targetHost.Status) {
 		return gimlet.MakeJSONErrorResponder(errors.Errorf("cannot attach volume to host '%s' whose status is '%s'", targetHost.Id, targetHost.Status))
 	}
 	if h.attachment.DeviceName != "" {
-		if utility.StringSliceContains(targetHost.HostVolumeDeviceNames(), h.attachment.DeviceName) {
+		if slices.Contains(targetHost.HostVolumeDeviceNames(), h.attachment.DeviceName) {
 			return gimlet.MakeJSONErrorResponder(errors.Errorf("host '%s' already has a volume with device name '%s'", h.hostID, h.attachment.DeviceName))
 		}
 	}

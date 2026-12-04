@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,10 +29,13 @@ import (
 	"github.com/mongodb/grip/level"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
 	githubActionClosed          = "closed"
+	githubActionCreated         = "created"
 	githubActionOpened          = "opened"
 	githubActionSynchronize     = "synchronize"
 	githubActionReopened        = "reopened"
@@ -41,6 +45,8 @@ const (
 	githubActionChecksRequested = "checks_requested"
 	githubActionRerequested     = "rerequested"
 	githubActionDestroyed       = "destroyed"
+	// githubActionAutoMergeEnabled is sent when "Merge when ready" is pressed before a PR can merge.
+	githubActionAutoMergeEnabled = "auto_merge_enabled"
 
 	// pull request comments
 	retryComment            = "evergreen retry"
@@ -60,11 +66,22 @@ const (
 	// githubWebhookTimeout is the maximum timeout for processing a GitHub webhook.
 	githubWebhookTimeout = 5 * time.Minute
 
+	// prPatchIntentGracePeriod is how long to wait for a PR patch intent to become a patch before treating it as failed.
+	prPatchIntentGracePeriod = 10 * time.Minute
+
 	// graphiteTimeout is the maximum timeout for communicating with Graphite.
 	graphiteTimeout = 10 * time.Second
 
 	// graphiteKind is what we have to pass into the Graphite CI API under current restrictions.
 	graphiteKind = "GITHUB_ACTIONS"
+
+	githubWebhookEventOtelAttribute = "evergreen.github.webhook_event"
+	githubWebhookRepoOtelAttribute  = "evergreen.github.webhook_repo"
+	githubWebhookLagMsOtelAttribute = "evergreen.github.webhook_lag_ms"
+
+	// maxGitHubWebhookLag is the longest webhook lag that's recorded. Longer
+	// lags are most likely manual redeliveries rather than GitHub delays.
+	maxGitHubWebhookLag = time.Hour
 )
 
 var (
@@ -79,12 +96,13 @@ type githubHookApi struct {
 	queue  amboy.Queue
 	secret []byte
 
-	event     any
-	eventType string
-	msgID     string
-	sc        data.Connector
-	settings  *evergreen.Settings
-	comments  githubComments
+	event      any
+	eventType  string
+	msgID      string
+	receivedAt time.Time
+	sc         data.Connector
+	settings   *evergreen.Settings
+	comments   githubComments
 
 	// isCommenterAuthorized checks whether a GitHub comment author is
 	// authorized to trigger CI. It can be overridden in tests.
@@ -125,6 +143,7 @@ func (gh *githubHookApi) Factory() gimlet.RouteHandler {
 }
 
 func (gh *githubHookApi) Parse(ctx context.Context, r *http.Request) error {
+	gh.receivedAt = time.Now()
 	payload := getGitHubPayload(r.Context())
 	if payload == nil {
 		return gimlet.ErrorResponse{
@@ -178,6 +197,66 @@ func (gh *githubHookApi) shouldSkipWebhook(ctx context.Context, owner, repo stri
 	return (fromApp && !hasApp) || (!fromApp && hasApp)
 }
 
+// recordWebhookLag sets the webhook's event type, repo and, if it can be
+// measured, how late GitHub delivered it on the request span.
+func (gh *githubHookApi) recordWebhookLag(ctx context.Context) {
+	span := trace.SpanFromContext(ctx)
+	span.SetAttributes(
+		attribute.String(githubWebhookEventOtelAttribute, gh.eventType),
+		attribute.String(githubWebhookRepoOtelAttribute, webhookRepo(gh.event)),
+	)
+	if lag, ok := githubWebhookLag(gh.event, gh.receivedAt); ok {
+		span.SetAttributes(attribute.Int64(githubWebhookLagMsOtelAttribute, lag.Milliseconds()))
+	}
+}
+
+// webhookRepo returns the full name (owner/name) of the event's base repo, or
+// an empty string if the event has no repo.
+func webhookRepo(event any) string {
+	if e, ok := event.(*github.PushEvent); ok {
+		return e.GetRepo().GetFullName()
+	} else if e, ok := event.(interface{ GetRepo() *github.Repository }); ok {
+		return e.GetRepo().GetFullName()
+	}
+	return ""
+}
+
+// githubWebhookLag returns how long after the event happened the webhook was
+// received. It returns false if GitHub doesn't set a timestamp for the event
+// or the lag is implausible.
+func githubWebhookLag(event any, receivedAt time.Time) (time.Duration, bool) {
+	sentAt := webhookSentAt(event)
+	if sentAt.IsZero() {
+		return 0, false
+	}
+	lag := receivedAt.Sub(sentAt)
+	return lag, lag >= 0 && lag <= maxGitHubWebhookLag
+}
+
+// webhookSentAt returns when GitHub says the event happened, or the zero time
+// if the event has no reliable timestamp set by GitHub. Commit timestamps are
+// never used because the commit author controls them. Branch and tag deletions
+// are skipped because GitHub may not update the repo's pushed_at for them.
+func webhookSentAt(event any) time.Time {
+	if e, ok := event.(*github.PullRequestEvent); ok {
+		prActions := []string{githubActionOpened, githubActionSynchronize, githubActionReopened, githubActionAutoBaseChange,
+			githubActionClosed, githubActionLabeled, githubActionUnlabeled}
+		if slices.Contains(prActions, e.GetAction()) {
+			return e.GetPullRequest().GetUpdatedAt().Time
+		}
+	} else if e, ok := event.(*github.PushEvent); ok {
+		if e.GetDeleted() {
+			return time.Time{}
+		}
+		return e.GetRepo().GetPushedAt().Time
+	} else if e, ok := event.(*github.IssueCommentEvent); ok {
+		if e.GetAction() == githubActionCreated {
+			return e.GetComment().GetCreatedAt().Time
+		}
+	}
+	return time.Time{}
+}
+
 func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 	// GitHub occasionally aborts requests early before we are able to complete the full operation
 	// (for example enqueueing a PR to the commit queue). We therefore want to use a custom timeout without cancel.
@@ -208,6 +287,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 		if gh.shouldSkipWebhook(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), fromApp) {
 			break
 		}
+		gh.recordWebhookLag(ctx)
 		if event.Action == nil {
 			err := gimlet.ErrorResponse{
 				StatusCode: http.StatusBadRequest,
@@ -223,8 +303,27 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 		}
 
 		action := utility.FromStringPtr(event.Action)
-		if action == githubActionOpened || action == githubActionSynchronize ||
-			action == githubActionReopened || action == githubActionAutoBaseChange {
+		needsPatch := action == githubActionOpened || action == githubActionSynchronize ||
+			action == githubActionReopened || action == githubActionAutoBaseChange
+		if action == githubActionAutoMergeEnabled {
+			// A PR cannot merge until its latest commit is tested, so recover one whose patch webhook was lost.
+			var err error
+			needsPatch, err = prHeadNeedsPatch(ctx, event.GetPullRequest())
+			if err != nil {
+				grip.Error(ctx, message.WrapError(err, message.Fields{
+					"source":    "GitHub hook",
+					"msg_id":    gh.msgID,
+					"event":     gh.eventType,
+					"action":    action,
+					"repo":      event.GetPullRequest().GetBase().GetRepo().GetFullName(),
+					"pr_number": event.GetPullRequest().GetNumber(),
+					"hash":      event.GetPullRequest().GetHead().GetSHA(),
+					"message":   "can't check if PR head needs a patch",
+				}))
+				return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "checking if PR head needs a patch"))
+			}
+		}
+		if needsPatch {
 			grip.Info(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,
@@ -354,6 +453,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 		if gh.shouldSkipWebhook(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), fromApp) {
 			break
 		}
+		gh.recordWebhookLag(ctx)
 		grip.Debug(ctx, message.Fields{
 			"source": "GitHub hook",
 			"msg_id": gh.msgID,
@@ -381,6 +481,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 		if gh.shouldSkipWebhook(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), fromApp) {
 			break
 		}
+		gh.recordWebhookLag(ctx)
 		if err := gh.handleComment(ctx, event); err != nil {
 			return gimlet.MakeJSONInternalErrorResponder(err)
 		}
@@ -437,7 +538,7 @@ func (gh *githubHookApi) rerunCheckRun(ctx context.Context, owner, repo string, 
 		})
 		return errors.Wrapf(taskErr, "finding task '%s' for check run", taskIDFromCheckrun)
 	}
-	if !utility.StringSliceContains(evergreen.TaskCompletedStatuses, taskToRestart.Status) {
+	if !slices.Contains(evergreen.TaskCompletedStatuses, taskToRestart.Status) {
 		return errors.Errorf("task '%s' is not in a completed state", taskIDFromCheckrun)
 	}
 	githubUser, err := user.FindByGithubUID(ctx, uid)
@@ -456,7 +557,10 @@ func (gh *githubHookApi) rerunCheckRun(ctx context.Context, owner, repo string, 
 	if githubUser == nil {
 		return errors.Errorf("user with GitHub ID '%d' not found", uid)
 	}
-	if err := model.ResetTaskOrDisplayTask(ctx, gh.settings, taskToRestart, githubUser.Id, evergreen.GithubCheckRun, false, nil); err != nil {
+	if err := model.ResetTaskOrDisplayTask(ctx, gh.settings, taskToRestart, model.ResetTaskOptions{
+		User:   githubUser.Id,
+		Origin: evergreen.GithubCheckRun,
+	}); err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
 			"source":  "GitHub hook",
 			"msg_id":  gh.msgID,
@@ -678,7 +782,14 @@ func (gh *githubHookApi) handleMergeGroupDestroyed(ctx context.Context, event *g
 		"message":  "merge group destroyed",
 	})
 
-	updatedPatches, err := patch.MarkMergeQueuePatchesRemovedFromQueue(ctx, org, repo, headSHA, reason)
+	updatedPatches, err := model.RemoveMergeGroupFromQueue(ctx, model.MergeGroupRemovalOptions{
+		Org:           org,
+		Repo:          repo,
+		HeadSHA:       headSHA,
+		HeadRef:       event.GetMergeGroup().GetHeadRef(),
+		Reason:        reason,
+		EndTimeSource: patch.MergeQueueEndTimeSourceGitHubWebhookDestroyed,
+	})
 	if err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
 			"source":   "GitHub hook",
@@ -688,45 +799,23 @@ func (gh *githubHookApi) handleMergeGroupDestroyed(ctx context.Context, event *g
 			"repo":     repo,
 			"head_sha": headSHA,
 			"reason":   reason,
-			"message":  "error marking merge queue patches as removed from queue",
+			"message":  "error removing merge group's patches from the merge queue",
 		}))
-		return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "marking patches as removed from queue"))
+		return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "removing merge group's patches from the merge queue"))
 	}
 
-	catcher := grip.NewSimpleCatcher()
-	for _, p := range updatedPatches {
-		// Patches may not be finalized if the merge group was destroyed before
-		// the patch intent was processed into a version with tasks.
-		if p.Version == "" {
-			continue
-		}
-		err := model.CancelPatch(ctx, &p, task.AbortInfo{User: evergreen.GithubMergeUser})
-		grip.Error(ctx, message.WrapError(err, message.Fields{
-			"source":     "GitHub hook",
-			"msg_id":     gh.msgID,
-			"event":      gh.eventType,
-			"org":        org,
-			"repo":       repo,
-			"head_sha":   headSHA,
-			"reason":     reason,
-			"patch_id":   p.Id.Hex(),
-			"version_id": p.Version,
-			"message":    "error cancelling merge queue patch",
+	// Start a new job to collect metrics about the item if it wasn't merged.
+	if rootPatchIdx := slices.IndexFunc(updatedPatches, func(p patch.Patch) bool { return !p.IsChild() }); rootPatchIdx >= 0 && reason != thirdparty.MergeQueueReasonMerged {
+		removalDetailJob := units.NewMergeQueueRemovalDetailJob(updatedPatches[rootPatchIdx].Project, org, repo, event.GetMergeGroup().GetHeadRef(), headSHA, reason, gh.receivedAt)
+		grip.Warning(ctx, message.WrapError(amboy.EnqueueUniqueJob(ctx, gh.queue, removalDetailJob), message.Fields{
+			"source":   "GitHub hook",
+			"msg_id":   gh.msgID,
+			"org":      org,
+			"repo":     repo,
+			"head_sha": headSHA,
+			"message":  "could not enqueue merge queue removal detail job",
 		}))
-		catcher.Wrapf(err, "cancelling patch '%s'", p.Id.Hex())
 	}
-
-	if catcher.HasErrors() {
-		return gimlet.NewJSONInternalErrorResponse(errors.Wrap(catcher.Resolve(), "cancelling merge queue patches"))
-	}
-
-	updatedPatchIDs := make([]string, 0, len(updatedPatches))
-	for _, p := range updatedPatches {
-		updatedPatchIDs = append(updatedPatchIDs, p.Id.Hex())
-	}
-	model.EmitMergeQueueDestroyedSpans(ctx, updatedPatchIDs, org, repo, headSHA, event.GetMergeGroup().GetHeadRef(), reason)
-
-	model.EmitMergeQueueCompletionMetricsFromWebhook(ctx, updatedPatchIDs)
 
 	logFields := message.Fields{
 		"source":   "GitHub hook",
@@ -796,7 +885,12 @@ func (gh *githubHookApi) handleComment(ctx context.Context, event *github.IssueC
 	if isKeepDefinitionsComment(commentBody) {
 		grip.Info(ctx, gh.getCommentLogWithMessage(event, fmt.Sprintf("'%s' triggered", commentBody)))
 
-		err := keepPRPatchDefinition(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber())
+		authorized, err := gh.authorizeCommenter(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber(), event.GetSender().GetLogin())
+		if !authorized {
+			return errors.Wrap(err, "commenting on PR about unauthorized commenter")
+		}
+
+		err = keepPRPatchDefinition(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber())
 
 		grip.Error(ctx, message.WrapError(err, gh.getCommentLogWithMessage(event,
 			"problem keeping pr patch definitions")))
@@ -808,7 +902,12 @@ func (gh *githubHookApi) handleComment(ctx context.Context, event *github.IssueC
 	if isResetDefinitionsComment(commentBody) {
 		grip.Info(ctx, gh.getCommentLogWithMessage(event, fmt.Sprintf("'%s' triggered", commentBody)))
 
-		err := resetPRPatchDefinition(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber())
+		authorized, err := gh.authorizeCommenter(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber(), event.GetSender().GetLogin())
+		if !authorized {
+			return errors.Wrap(err, "commenting on PR about unauthorized commenter")
+		}
+
+		err = resetPRPatchDefinition(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber())
 
 		grip.Error(ctx, message.WrapError(err, gh.getCommentLogWithMessage(event,
 			"problem resetting pr patch definitions")))
@@ -1045,6 +1144,33 @@ func (gh *githubHookApi) createPRPatch(ctx context.Context, owner, repo, calledB
 	return gh.AddIntentForPR(ctx, pr, pr.User.GetLogin(), calledBy, alias, commenter, true)
 }
 
+// authorizeCommenter returns whether the commenter is allowed to trigger CI
+// actions on the repo.
+func (gh *githubHookApi) authorizeCommenter(ctx context.Context, owner, repo string, prNum int, commenter string) (bool, error) {
+	authorized, err := gh.isCommenterAuthorized(ctx, gh.settings.GithubPRCreatorOrg, owner, repo, commenter)
+	if err != nil {
+		grip.Error(ctx, message.WrapError(err, message.Fields{
+			"message":   "checking commenter authorization",
+			"commenter": commenter,
+			"owner":     owner,
+			"repo":      repo,
+			"pr_num":    prNum,
+		}))
+	}
+	if authorized {
+		return true, nil
+	}
+	grip.Warning(ctx, message.Fields{
+		"message":   "commenter is not authorized to trigger CI",
+		"commenter": commenter,
+		"owner":     owner,
+		"repo":      repo,
+		"pr_num":    prNum,
+	})
+	unauthorizedComment := fmt.Sprintf("GitHub user %s is not authorized to trigger Evergreen CI.", commenter)
+	return false, gh.sc.AddCommentToPR(ctx, owner, repo, prNum, unauthorizedComment)
+}
+
 // keepPRPatchDefinition looks for the most recent patch created for the pr number and updates the
 // RepeatPatchIdNextPatch field in the githubPatchData to the patch id of the latest patch.
 // When the next github patch intent is created for that PR, it will look at this field on the last pr patch
@@ -1082,7 +1208,7 @@ func (gh *githubHookApi) refreshPatchStatus(ctx context.Context, owner, repo str
 
 	job := units.NewGithubStatusRefreshJob(p)
 	job.Run(ctx)
-	return nil
+	return errors.Wrapf(job.Error(), "refreshing GitHub statuses for patch '%s'", p.Id.Hex())
 }
 
 // AddIntentForPR processes a PR and decides whether to create a patch for it or not. It does this by checking a
@@ -1119,27 +1245,9 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 	}
 
 	if commenter != "" {
-		requiredOrg := gh.settings.GithubPRCreatorOrg
-		authorized, err := gh.isCommenterAuthorized(ctx, requiredOrg, baseOwnerRepo[0], baseOwnerRepo[1], commenter)
-		if err != nil {
-			grip.Error(ctx, message.WrapError(err, message.Fields{
-				"message":   "checking commenter authorization",
-				"commenter": commenter,
-				"owner":     baseOwnerRepo[0],
-				"repo":      baseOwnerRepo[1],
-				"pr_num":    pr.GetNumber(),
-			}))
-		}
+		authorized, err := gh.authorizeCommenter(ctx, baseOwnerRepo[0], baseOwnerRepo[1], pr.GetNumber(), commenter)
 		if !authorized {
-			grip.Warning(ctx, message.Fields{
-				"message":   "commenter is not authorized to trigger CI",
-				"commenter": commenter,
-				"owner":     baseOwnerRepo[0],
-				"repo":      baseOwnerRepo[1],
-				"pr_num":    pr.GetNumber(),
-			})
-			unauthorizedComment := fmt.Sprintf("GitHub user %s is not authorized to trigger Evergreen CI.", commenter)
-			return gh.sc.AddCommentToPR(ctx, baseOwnerRepo[0], baseOwnerRepo[1], pr.GetNumber(), unauthorizedComment)
+			return err
 		}
 	}
 
@@ -1254,6 +1362,30 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 	}
 
 	return errors.Wrap(data.AddPRPatchIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
+}
+
+// prHeadNeedsPatch returns whether the PR's head commit has no patch and none on the way.
+// A patch is on the way while an intent for the head commit is recent enough to still be processing.
+func prHeadNeedsPatch(ctx context.Context, pr *github.PullRequest) (bool, error) {
+	if pr == nil || pr.Base == nil || pr.Base.Repo == nil || pr.Head == nil {
+		return false, errors.New("incomplete pull request event")
+	}
+	baseRepo := pr.Base.Repo
+	headSHA := pr.Head.GetSHA()
+
+	hasIntent, err := patch.HasGithubIntentForHead(ctx, baseRepo.GetFullName(), pr.GetNumber(), headSHA, time.Now().Add(-prPatchIntentGracePeriod))
+	if err != nil {
+		return false, errors.Wrap(err, "checking for a recent patch intent")
+	}
+	if hasIntent {
+		return false, nil
+	}
+
+	latestPatch, err := patch.FindLatestGithubPRPatch(ctx, baseRepo.GetOwner().GetLogin(), baseRepo.GetName(), pr.GetNumber())
+	if err != nil {
+		return false, errors.Wrap(err, "finding latest PR patch")
+	}
+	return latestPatch == nil || latestPatch.GithubPatchData.HeadHash != headSHA, nil
 }
 
 // handlePRLabeled processes a GitHub PR "labeled" event by finding the existing
@@ -1547,7 +1679,7 @@ func (gh *githubHookApi) handleCreatedGitTag(ctx context.Context, event *github.
 func (gh *githubHookApi) handleDeletedGitTag(ctx context.Context, event *github.PushEvent, tag model.GitTag, owner, repo string) error {
 	err := model.RemoveGitTagFromVersions(ctx, owner, repo, tag)
 	if err != nil {
-		grip.ErrorWhen(ctx, !errors.Is(context.Canceled, err), message.WrapError(err, message.Fields{
+		grip.ErrorWhen(ctx, !errors.Is(err, context.Canceled), message.WrapError(err, message.Fields{
 			"source":  "GitHub hook",
 			"message": "removing tag from versions",
 			"ref":     event.GetRef(),
@@ -1652,7 +1784,7 @@ func (gh *githubHookApi) createVersionForTag(ctx context.Context, pRef model.Pro
 		if gh.settings == nil {
 			gh.settings, err = evergreen.GetConfig(ctx)
 			if err != nil {
-				return nil, errors.Wrap(err, "getting admin settings")
+				return nil, fmt.Errorf("getting admin settings: %w", err)
 			}
 		}
 		projectInfo, err = gh.sc.GetProjectFromFile(ctx, pRef, remotePath, gh.settings)

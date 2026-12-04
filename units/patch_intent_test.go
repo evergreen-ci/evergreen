@@ -2,8 +2,9 @@ package units
 
 import (
 	"context"
-	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -54,7 +55,6 @@ type PatchIntentUnitsSuite struct {
 	user            string
 	hash            string
 	baseHash        string
-	diffURL         string
 	desc            string
 	project         string
 	variants        []string
@@ -221,7 +221,6 @@ func (s *PatchIntentUnitsSuite) SetupTest() {
 	s.user = evergreen.GithubPatchUser
 	s.hash = "8b9b7ee42ef46d40e391910e3afd00e187a9dae8"
 	s.baseHash = "7c38f3f63c05675329518c148d3a176e1da6ec2d"
-	s.diffURL = "https://github.com/evergreen-ci/evergreen/pull/5290.diff"
 	s.githubPatchData = thirdparty.GithubPatch{
 		PRNumber:   448,
 		BaseOwner:  "evergreen-ci",
@@ -307,18 +306,143 @@ func TestReportGitHubProcessingError(t *testing.T) {
 	})
 }
 
+const (
+	mergeGroupTestProjectID = "mq-project"
+	mergeGroupTestOrg       = "evergreen-ci"
+	mergeGroupTestRepo      = "commit-queue-sandbox"
+	mergeGroupTestHeadSHA   = "d2a90288ad96adca4a7d0122d8d4fd1deb24db11"
+)
+
+// setupMergeGroupDedupeTest sets up a merge queue project and returns a mock environment that's also set as the
+// global environment, since GitHub statuses are sent through the global environment.
+func setupMergeGroupDedupeTest(t *testing.T) *mock.Environment {
+	ctx := t.Context()
+	env := &mock.Environment{}
+	require.NoError(t, env.Configure(ctx))
+	require.NoError(t, (&evergreen.UIConfig{Url: "https://example.com"}).Set(ctx))
+
+	originalEnv := evergreen.GetEnvironment()
+	evergreen.SetEnvironment(env)
+	collections := []string{model.ProjectRefCollection, patch.Collection, patch.IntentCollection,
+		patch.GitHubIntentInfoCollection, event.SubscriptionsCollection, user.Collection}
+	require.NoError(t, db.ClearCollections(collections...))
+	t.Cleanup(func() {
+		evergreen.SetEnvironment(originalEnv)
+		assert.NoError(t, db.ClearCollections(collections...))
+	})
+
+	require.NoError(t, (&model.ProjectRef{
+		Id:          mergeGroupTestProjectID,
+		Enabled:     true,
+		Owner:       mergeGroupTestOrg,
+		Repo:        mergeGroupTestRepo,
+		Branch:      "main",
+		CommitQueue: model.CommitQueueParams{Enabled: utility.TruePtr()},
+	}).Replace(ctx))
+	return env
+}
+
+func insertMergeGroupTestIntent(t *testing.T, msgID string) patch.Intent {
+	headRef := "refs/heads/gh-readonly-queue/main/pr-515-9cd8a2532bcddf58369aa82eb66ba88e2323c056"
+	baseSHA := "7a45fe6ea28f5969d885bc913e551b8b3c4f09d1"
+	mge := github.MergeGroupEvent{
+		MergeGroup: &github.MergeGroup{
+			HeadSHA: utility.ToStringPtr(mergeGroupTestHeadSHA),
+			HeadRef: &headRef,
+			BaseSHA: &baseSHA,
+		},
+		Org:  &github.Organization{Login: utility.ToStringPtr(mergeGroupTestOrg)},
+		Repo: &github.Repository{Name: utility.ToStringPtr(mergeGroupTestRepo)},
+	}
+	intent, err := patch.NewGithubMergeIntent(t.Context(), msgID, patch.AutomatedCaller, &mge)
+	require.NoError(t, err)
+	require.NoError(t, intent.Insert(t.Context()))
+	return intent
+}
+
+func insertMergeGroupTestPatch(t *testing.T, id mgobson.ObjectId) patch.Patch {
+	p := patch.Patch{
+		Id:         id,
+		Project:    mergeGroupTestProjectID,
+		Alias:      evergreen.CommitQueueAlias,
+		Version:    id.Hex(),
+		Status:     evergreen.VersionStarted,
+		CreateTime: time.Now(),
+		GithubMergeData: thirdparty.GithubMergeGroup{
+			Org:     mergeGroupTestOrg,
+			Repo:    mergeGroupTestRepo,
+			HeadSHA: mergeGroupTestHeadSHA,
+		},
+	}
+	require.NoError(t, p.Insert(t.Context()))
+	return p
+}
+
+func TestBuildGithubMergeDocWithExistingPatchForSameHeadSHASkipsPatchWithoutGitHubStatus(t *testing.T) {
+	ctx := testutil.TestSpan(t.Context(), t)
+	env := setupMergeGroupDedupeTest(t)
+	existingPatch := insertMergeGroupTestPatch(t, mgobson.NewObjectId())
+
+	intent := insertMergeGroupTestIntent(t, "merge-queue-patch-recovery-duplicate")
+	j, ok := NewGitHubPatchIntentProcessor(env, mgobson.NewObjectId(), intent, mergeGroupTestProjectID).(*patchIntentProcessor)
+	require.True(t, ok)
+	j.Run(ctx)
+	require.NoError(t, j.Error())
+	assert.Empty(t, j.gitHubError)
+
+	patches, err := patch.Find(ctx, db.Query(bson.M{}))
+	require.NoError(t, err)
+	require.Len(t, patches, 1)
+	assert.Equal(t, existingPatch.Id, patches[0].Id)
+
+	dbIntent, err := patch.FindIntent(ctx, intent.ID(), patch.GithubMergeIntentType)
+	require.NoError(t, err)
+	require.NotNil(t, dbIntent)
+	assert.True(t, dbIntent.IsProcessed())
+
+	var intentInfos []patch.GitHubIntentInfo
+	require.NoError(t, db.FindAllQ(ctx, patch.GitHubIntentInfoCollection, db.Query(nil), &intentInfos))
+	assert.Empty(t, intentInfos)
+	var subscriptions []event.Subscription
+	require.NoError(t, db.FindAllQ(ctx, event.SubscriptionsCollection, db.Query(nil), &subscriptions))
+	assert.Empty(t, subscriptions)
+	assert.False(t, env.InternalSender.HasMessage(), "should not send a GitHub status")
+}
+
+func TestBuildGithubMergeDocOnRetryWithOwnPatchAlreadyInsertedDoesNotSkip(t *testing.T) {
+	ctx, cancel := context.WithTimeout(testutil.TestSpan(t.Context(), t), 30*time.Second)
+	defer cancel()
+	env := setupMergeGroupDedupeTest(t)
+
+	intent := insertMergeGroupTestIntent(t, "merge-group-webhook")
+	j, ok := NewGitHubPatchIntentProcessor(env, mgobson.NewObjectId(), intent, mergeGroupTestProjectID).(*patchIntentProcessor)
+	require.True(t, ok)
+	insertMergeGroupTestPatch(t, j.PatchID)
+
+	patchDoc := intent.NewPatch()
+	// Getting the changed files calls GitHub, which may fail locally, so only check that the job got past the
+	// duplicate check.
+	_, _ = j.buildGithubMergeDoc(ctx, patchDoc)
+	assert.Equal(t, evergreen.GithubMergeUser, patchDoc.Author)
+	assert.Equal(t, mergeGroupTestProjectID, patchDoc.Project)
+}
+
+// fetchDiffContent returns the vendored fixture diff, so the suite does not
+// depend on GitHub's diff endpoint, whose 503s broke CI.
+func (s *PatchIntentUnitsSuite) fetchDiffContent() string {
+	body, err := os.ReadFile(filepath.Join("testdata", "cli-patch.diff"))
+	s.Require().NoError(err)
+	return string(body)
+}
+
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Finalize:     true,
 		Alias:        "doesntexist",
@@ -337,18 +461,40 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithNoTasksAndVariants() {
 	s.Equal("patch has no build variants or tasks", err.Error())
 }
 
+func (s *PatchIntentUnitsSuite) TestBuildCliPatchDocStoresBaseSHAOnBaseDiff() {
+	body := s.fetchDiffContent()
+
+	// Resolving a branch or tag base needs GitHub App credentials, so use a
+	// full SHA as the base to keep the test hermetic.
+	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
+		User:         s.user,
+		Project:      s.project,
+		BaseGitHash:  s.hash,
+		PatchContent: body,
+		Description:  s.desc,
+	})
+	s.NoError(err)
+	s.Require().NotNil(intent)
+	s.NoError(intent.Insert(s.ctx))
+
+	j := NewPatchIntentProcessor(s.env, mgobson.NewObjectId(), intent).(*patchIntentProcessor)
+	patchDoc := intent.NewPatch()
+	s.Require().Equal(s.hash, patchDoc.Patches[0].Githash)
+	s.NoError(j.buildCliPatchDoc(s.ctx, patchDoc))
+
+	s.Equal(s.hash, patchDoc.Githash)
+	s.Require().NotEmpty(patchDoc.Patches)
+	s.Equal(s.hash, patchDoc.Patches[0].Githash)
+}
+
 func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	intent, err := patch.NewCliIntent(patch.CLIIntentParams{
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Finalize:     true,
 		Alias:        "typo",
@@ -368,11 +514,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinalizePatchWithBadAlias() {
 }
 
 func (s *PatchIntentUnitsSuite) TestCantFinishCommitQueuePatchWithNoTasksAndVariants() {
-	resp, err := http.Get(s.diffURL)
-	s.Require().NoError(err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+	body := s.fetchDiffContent()
 
 	s.NoError(db.ClearCollections(model.ProjectAliasCollection))
 
@@ -385,7 +527,7 @@ func (s *PatchIntentUnitsSuite) TestCantFinishCommitQueuePatchWithNoTasksAndVari
 		User:         s.user,
 		Project:      s.project,
 		BaseGitHash:  s.hash,
-		PatchContent: string(body),
+		PatchContent: body,
 		Description:  s.desc,
 		Alias:        evergreen.CommitQueueAlias,
 	})
@@ -1816,7 +1958,7 @@ tasks:
 	s.NoError(err)
 
 	s.Empty(p.Triggers.ChildPatches)
-	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}))
+	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, ""))
 
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
 	s.NoError(err)
@@ -1901,7 +2043,7 @@ tasks:
 	s.Require().Len(projectRef.PatchTriggerAliases, 1)
 	projectRef.PatchTriggerAliases[0].DownstreamRevision = "abc"
 
-	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}))
+	s.NoError(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, ""))
 
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
 	s.NoError(err)
@@ -2132,7 +2274,7 @@ tasks:
 	s.NoError(err)
 
 	s.Empty(p.Triggers.ChildPatches)
-	s.Error(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}), "should error if no tasks/variants match")
+	s.Error(processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, ""), "should error if no tasks/variants match")
 	s.Len(p.Triggers.ChildPatches, 1)
 
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
@@ -2201,7 +2343,7 @@ tasks:
 
 	s.Empty(p.Triggers.ChildPatches)
 
-	err = processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"})
+	err = processTriggerAliases(s.ctx, p, projectRef, s.env, []string{"patch-alias"}, "")
 	s.Error(err, "should error when user doesn't have adequate permissions")
 	s.Contains(err.Error(), "not authorized to submit patches on child project")
 
@@ -2210,6 +2352,40 @@ tasks:
 	dbPatch, err := patch.FindOneId(s.ctx, p.Id.Hex())
 	s.NoError(err)
 	s.Empty(dbPatch.Triggers.ChildPatches)
+}
+
+func TestSetGitHubPatchingError(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		err      error
+		expected string
+	}{
+		"IncludeFetchGitHubServerErrorShouldSetGitHubInternalError": {
+			err:      errors.Wrapf(thirdparty.APIRequestError{StatusCode: http.StatusBadGateway, Message: "Server Error"}, "%s: retrieving file for include 'foo.yml'", model.LoadProjectError),
+			expected: GitHubInternalError,
+		},
+		"LoadProjectErrorShouldSetInvalidConfig": {
+			err:      errors.Wrap(errors.New("yaml: line 3: mapping values are not allowed"), model.LoadProjectError),
+			expected: InvalidConfig,
+		},
+		"TranslateProjectConfigErrorShouldSetInvalidConfig": {
+			err:      errors.Wrap(errors.New("unknown field"), model.TranslateProjectConfigError),
+			expected: InvalidConfig,
+		},
+		"EmptyConfigErrorShouldSetEmptyConfig": {
+			err:      errors.New(model.EmptyConfigurationError),
+			expected: EmptyConfig,
+		},
+		"UnrecognizedErrorShouldNotSetGitHubError": {
+			err:      errors.New("something else"),
+			expected: "",
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			j := &patchIntentProcessor{}
+			assert.Equal(t, tCase.err, j.setGitHubPatchingError(tCase.err))
+			assert.Equal(t, tCase.expected, j.gitHubError)
+		})
+	}
 }
 
 func TestMakeMergeQueueDescription(t *testing.T) {
@@ -2983,6 +3159,116 @@ func TestGitHubStatusRuleTarget(t *testing.T) {
 	})
 }
 
+func TestCreateGitHubMergeSubscriptionTargetsMergeGroupForChildPatches(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(event.SubscriptionsCollection, evergreen.ConfigCollection))
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(event.SubscriptionsCollection, evergreen.ConfigCollection))
+	})
+	require.NoError(t, evergreen.SetServiceFlags(ctx, evergreen.ServiceFlags{GithubStatusAPIDisabled: true}))
+
+	env := &mock.Environment{}
+	require.NoError(t, env.Configure(ctx))
+
+	patchID := mgobson.NewObjectId()
+	childIDs := []string{mgobson.NewObjectId().Hex(), mgobson.NewObjectId().Hex()}
+	p := &patch.Patch{
+		Id: patchID,
+		GithubMergeData: thirdparty.GithubMergeGroup{
+			Org:        "merge-owner",
+			Repo:       "merge-repo",
+			BaseBranch: "main",
+			HeadSHA:    "merge-head-sha",
+		},
+		Triggers: patch.TriggerInfo{ChildPatches: childIDs},
+	}
+	j := &patchIntentProcessor{PatchID: patchID, env: env}
+
+	require.NoError(t, j.createGitHubMergeSubscription(ctx, p))
+
+	subs := []event.Subscription{}
+	require.NoError(t, db.FindAllQ(ctx, event.SubscriptionsCollection, db.Query(bson.M{}), &subs))
+	// The parent has a patch and a build subscription, plus one per child.
+	require.Len(t, subs, 2+len(childIDs))
+
+	var foundChildIDs []string
+	for _, sub := range subs {
+		require.Equal(t, event.GithubMergeSubscriberType, sub.Subscriber.Type)
+		target, ok := sub.Subscriber.Target.(*event.GithubMergeSubscriber)
+		require.True(t, ok)
+		assert.Equal(t, "merge-owner", target.Owner)
+		assert.Equal(t, "merge-repo", target.Repo)
+		assert.Equal(t, "merge-head-sha", target.Ref)
+		if target.ChildId == "" {
+			continue
+		}
+		foundChildIDs = append(foundChildIDs, target.ChildId)
+		assert.Equal(t, target.ChildId, sub.Filter.ID)
+		assert.Equal(t, event.ResourceTypePatch, sub.ResourceType)
+		assert.Equal(t, event.TriggerOutcome, sub.Trigger)
+	}
+	assert.ElementsMatch(t, childIDs, foundChildIDs)
+}
+
+func TestCreateGitHubSubscriptionsOnlyNotifiesForRequiredVariants(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		requiredContexts []string
+		notifiedVariants []string
+		ignoredVariants  []string
+	}{
+		"NoRequiredContextsShouldNotifyForEveryVariant": {
+			notifiedVariants: []string{"ubuntu", "windows"},
+		},
+		"RequiredVariantsShouldOnlyNotifyForThoseVariants": {
+			requiredContexts: []string{"evergreen", "evergreen/ubuntu", "evergreen/rhel.8"},
+			notifiedVariants: []string{"ubuntu", "rhel.8"},
+			ignoredVariants:  []string{"windows", "rhel88", "ubuntu-arm"},
+		},
+		"OnlyDefaultContextShouldNotNotifyForAnyVariant": {
+			requiredContexts: []string{"evergreen"},
+			ignoredVariants:  []string{"ubuntu", "windows"},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx := t.Context()
+			require.NoError(t, db.ClearCollections(event.SubscriptionsCollection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(event.SubscriptionsCollection))
+			})
+
+			patchID := mgobson.NewObjectId()
+			p := &patch.Patch{
+				Id: patchID,
+				GithubPatchData: thirdparty.GithubPatch{
+					BaseOwner:              "owner",
+					BaseRepo:               "repo",
+					PRNumber:               1,
+					HeadHash:               "head-hash",
+					RequiredStatusContexts: tCase.requiredContexts,
+				},
+			}
+			j := &patchIntentProcessor{PatchID: patchID}
+			require.NoError(t, j.createGitHubSubscriptions(ctx, p))
+
+			buildSubsForVariant := func(variant string) []event.Subscription {
+				subs, err := event.FindSubscriptionsByAttributes(ctx, event.ResourceTypeBuild, event.Attributes{
+					Object:       []string{event.ObjectBuild},
+					InVersion:    []string{patchID.Hex()},
+					BuildVariant: []string{variant},
+				})
+				require.NoError(t, err)
+				return subs
+			}
+			for _, variant := range tCase.notifiedVariants {
+				assert.Len(t, buildSubsForVariant(variant), 1, variant)
+			}
+			for _, variant := range tCase.ignoredVariants {
+				assert.Empty(t, buildSubsForVariant(variant), variant)
+			}
+		})
+	}
+}
+
 func TestIsUserAuthorized(t *testing.T) {
 	t.Run("ForkPRExternalCollaboratorPermissionChecksBaseRepository", func(t *testing.T) {
 		originalGitHubUserInOrganization := githubUserInOrganization
@@ -3355,5 +3641,40 @@ func TestResolveGitHubPRAuthor(t *testing.T) {
 		resolvedUser, err := resolveGitHubPRAuthor(t.Context(), 12345)
 		assert.NoError(t, err)
 		assert.Equal(t, "github-user", resolvedUser.GetLogin())
+	})
+}
+
+func TestResolveCliPatchBaseRevision(t *testing.T) {
+	env := &mock.Environment{}
+	require.NoError(t, env.Configure(t.Context()))
+	testutil.ConfigureIntegrationTest(t, env.Settings())
+
+	const tagCommit = "da7cb3cbbce495e7bb66602d2c4cd79ae64ce668"
+	projectRef := &model.ProjectRef{Id: "evergreen", Owner: "evergreen-ci", Repo: "evergreen"}
+
+	t.Run("TagShouldResolveToCommit", func(t *testing.T) {
+		sha, err := resolveCliPatchBaseRevision(t.Context(), projectRef, "v1")
+		require.NoError(t, err)
+		assert.Equal(t, tagCommit, sha)
+	})
+	t.Run("ShortSHAShouldFallBackToGitHubAPI", func(t *testing.T) {
+		sha, err := resolveCliPatchBaseRevision(t.Context(), projectRef, tagCommit[:7])
+		require.NoError(t, err)
+		assert.Equal(t, tagCommit, sha)
+	})
+	t.Run("BranchShouldTakePrecedenceOverTagLikeGitHubAPI", func(t *testing.T) {
+		// commit-queue-sandbox has both a branch and a tag named demo that
+		// point to different commits.
+		sandboxRef := &model.ProjectRef{Id: "commit-queue-sandbox", Owner: "evergreen-ci", Repo: "commit-queue-sandbox"}
+		sha, err := resolveCliPatchBaseRevision(t.Context(), sandboxRef, "demo")
+		require.NoError(t, err)
+
+		commit, err := thirdparty.GetCommitEvent(t.Context(), sandboxRef.Owner, sandboxRef.Repo, "demo")
+		require.NoError(t, err)
+		assert.Equal(t, commit.GetSHA(), sha)
+	})
+	t.Run("NonexistentRefShouldError", func(t *testing.T) {
+		_, err := resolveCliPatchBaseRevision(t.Context(), projectRef, "nonexistent-ref")
+		assert.Error(t, err)
 	})
 }

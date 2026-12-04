@@ -91,6 +91,19 @@
       "desc": "222",
       "status": "failed",
       "alias": "__github"
+    },
+    {
+      "_id": {
+        "$oid": "5e4ff3abe3c3317e352062f1"
+      },
+      "branch": "evergreen",
+      "author": "privileged_user",
+      "create_time": {
+        "$date": "2020-01-01T00:00:07Z"
+      },
+      "desc": "other user's patch",
+      "status": "created",
+      "alias": "__commit_queue"
     }
   ],
   "project_ref": [
@@ -102,7 +115,10 @@
   "distro": [
     {
       "_id": "rhel71-power8-large",
-      "aliases": ["rhel71-power8", "rhel71-power8-build"],
+      "aliases": [
+        "rhel71-power8",
+        "rhel71-power8-build"
+      ],
       "arch": "linux_ppc64le",
       "work_dir": "/data/mci",
       "provider": "static",

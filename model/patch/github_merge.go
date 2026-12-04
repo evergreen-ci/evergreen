@@ -225,6 +225,10 @@ func (g *githubMergeIntent) ShouldFinalizePatch() bool {
 	return true
 }
 
+func (g *githubMergeIntent) GetSubmittedBy() string {
+	return ""
+}
+
 // RepeatPreviousPatchDefinition does not apply to GitHub merge groups.
 func (g *githubMergeIntent) RepeatPreviousPatchDefinition() (string, bool) {
 	return "", false
@@ -279,4 +283,22 @@ func (g *githubMergeIntent) NewPatch() *Patch {
 // GetAlias defines the variants and tasks this intent should run on
 func (g *githubMergeIntent) GetAlias() string {
 	return evergreen.CommitQueueAlias
+}
+
+// EmitMergeQueueRemovalDetailSpan emits a span describing the specific reason GitHub removed a
+// merge group's PR from the merge queue. A nil event means GitHub recorded no removal for the PR.
+func EmitMergeQueueRemovalDetailSpan(ctx context.Context, projectIdentifier, org, repo, headRef, headSHA, reason string, event *thirdparty.MergeQueueRemovalEvent) {
+	attrs := append(BuildMergeQueueSpanAttributes(org, repo, extractBaseBranchFromHeadRef(headRef), headSHA, thirdparty.BuildGithubHeadPRURL(org, repo, headRef)),
+		attribute.String(MergeQueueAttrProjectID, projectIdentifier),
+		attribute.String(MergeQueueAttrRemovalReason, reason),
+		attribute.Bool(MergeQueueAttrRemovalEventFound, event != nil),
+	)
+	if event != nil {
+		attrs = append(attrs,
+			attribute.String(MergeQueueAttrRemovalReasonDetail, event.Reason),
+			attribute.String(MergeQueueAttrRemovalActor, event.Actor),
+		)
+	}
+	_, span := tracer.Start(ctx, MergeQueueRemovalDetailSpan, trace.WithAttributes(attrs...))
+	span.End()
 }

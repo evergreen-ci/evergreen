@@ -11,7 +11,6 @@ import (
 	dbModel "github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
-	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/rest/data"
 	"github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/units"
@@ -78,6 +77,19 @@ func (p *patchChangeStatusHandler) Run(ctx context.Context) gimlet.Responder {
 	foundPatch, err := data.FindPatchById(ctx, p.patchId)
 	if err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding patch '%s'", p.patchId))
+	}
+
+	if p.Activated != nil {
+		patchDoc, err := foundPatch.ToService()
+		if err != nil {
+			return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "converting patch to service model"))
+		}
+		if !dbModel.UserCanModifyPatch(ctx, user, patchDoc) {
+			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+				StatusCode: http.StatusForbidden,
+				Message:    fmt.Sprintf("user '%s' is not authorized to change activation of patch '%s'", user.Username(), p.patchId),
+			})
+		}
 	}
 
 	if p.Priority != nil {
@@ -260,15 +272,17 @@ func makeUserPatchHandler() gimlet.RouteHandler {
 
 // Factory creates an instance of the handler.
 //
-//	@Summary		Fetch patches by user
-//	@Description	Returns a paginated list of all patches associated with a specific user
-//	@Tags			patches
-//	@Router			/users/{user_id}/patches [get]
-//	@Security		Api-User || Api-Key
-//	@Param			user_id		path	string	true	"the user's ID"
-//	@Param			start_at	query	string	false	"The create_time of the patch to start at in the pagination. Defaults to now"
-//	@Param			limit		query	int		false	"The number of patches to be returned per page of pagination. Defaults to 100"
-//	@Success		200			{array}	model.APIPatch
+//	@Summary			Fetch patches by user
+//	@Description		Returns a paginated list of all patches associated with a specific user
+//	@Tags				patches
+//	@Router				/users/{user_id}/patches [get]
+//	@Security			Api-User || Api-Key
+//	@Param				user_id		path		string	true	"the user's ID"
+//	@Param				start_at	query		string	false	"create_time cursor in the API date format (see Dates); pages list patches created at or before this time. Defaults to now."
+//	@Param				limit		query		int		false	"The number of patches to be returned per page of pagination. Defaults to 100"
+//	@Success			200			{array}		model.APIPatch
+//	@Header				200			{string}	Link	"Pagination link to the next page (rel=next) when more results exist. Follow it verbatim rather than constructing URLs."
+//	@x-pagination-type	"time-cursor"
 func (p *patchesByUserHandler) Factory() gimlet.RouteHandler {
 	return &patchesByUserHandler{}
 }
@@ -298,23 +312,17 @@ func (p *patchesByUserHandler) Parse(ctx context.Context, r *http.Request) error
 
 func (p *patchesByUserHandler) Run(ctx context.Context) gimlet.Responder {
 	usr := MustHaveUser(ctx)
-	isSuperUser := usr.HasPermission(ctx, gimlet.PermissionOpts{
-		Resource:      evergreen.SuperUserPermissionsID,
-		ResourceType:  evergreen.SuperUserResourceType,
-		Permission:    evergreen.PermissionProjectSettings,
-		RequiredLevel: evergreen.ProjectSettingsEdit.Value,
-	})
-
-	var projectIDs []string
-	if !isSuperUser {
-		var err error
-		projectIDs, err = permittedProjectIDs(ctx, usr)
-		if err != nil {
-			return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "resolving permitted projects"))
-		}
+	projectIDs, err := data.PermittedProjectsForUserPatches(ctx, usr, p.user)
+	if err != nil {
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "resolving permitted projects"))
+	}
+	// Fail closed: callers with no project access get no patches. Nil means the
+	// caller is unrestricted (listing their own patches or superuser).
+	if projectIDs != nil && len(projectIDs) == 0 {
+		return gimlet.NewResponseBuilder()
 	}
 
-	patches, err := data.FindPatchesByUser(ctx, p.user, p.key, p.limit+1, projectIDs...)
+	patches, err := data.FindPatchesByUser(ctx, p.user, p.key, p.limit+1, projectIDs)
 	if err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding patches for user '%s'", p.user))
 	}
@@ -346,33 +354,6 @@ func (p *patchesByUserHandler) Run(ctx context.Context) gimlet.Responder {
 	return resp
 }
 
-// permittedProjectIDs returns the project IDs the user has viewTasks access to.
-func permittedProjectIDs(ctx context.Context, usr *user.DBUser) ([]string, error) {
-	rm := evergreen.GetEnvironment().RoleManager()
-	roles, err := rm.GetRoles(ctx, usr.Roles())
-	if err != nil {
-		return nil, errors.Wrap(err, "getting user roles")
-	}
-
-	scopeIDs := make([]string, 0, len(roles))
-	for _, r := range roles {
-		if level, ok := r.Permissions[evergreen.PermissionTasks]; ok && level >= evergreen.TasksView.Value {
-			scopeIDs = append(scopeIDs, r.Scope)
-		}
-	}
-
-	scopes, err := rm.FilterScopesByResourceType(ctx, scopeIDs, evergreen.ProjectResourceType)
-	if err != nil {
-		return nil, errors.Wrap(err, "filtering scopes by project resource type")
-	}
-
-	var projectIDs []string
-	for _, s := range scopes {
-		projectIDs = append(projectIDs, s.Resources...)
-	}
-	return projectIDs, nil
-}
-
 ////////////////////////////////////////////////////////////////////////
 //
 // Handler for the patches for a project
@@ -392,15 +373,17 @@ func makePatchesByProjectRoute() gimlet.RouteHandler {
 
 // Factory creates an instance of the handler.
 //
-//	@Summary		Fetch patches by project
-//	@Description	Returns a paginated list of all patches associated with a specific project
-//	@Tags			patches
-//	@Router			/projects/{project_id}/patches [get]
-//	@Security		Api-User || Api-Key
-//	@Param			project_id	path	string	true	"the project ID"
-//	@Param			start_at	query	string	false	"The create_time of the patch to start at in the pagination. Defaults to now"
-//	@Param			limit		query	int		false	"The number of patches to be returned per page of pagination. Defaults to 100"
-//	@Success		200			{array}	model.APIPatch
+//	@Summary			Fetch patches by project
+//	@Description		Returns a paginated list of all patches associated with a specific project
+//	@Tags				patches
+//	@Router				/projects/{project_id}/patches [get]
+//	@Security			Api-User || Api-Key
+//	@Param				project_id	path		string	true	"the project ID"
+//	@Param				start_at	query		string	false	"create_time cursor in the API date format (see Dates); pages list patches created at or before this time. Defaults to now."
+//	@Param				limit		query		int		false	"The number of patches to be returned per page of pagination. Defaults to 100"
+//	@Success			200			{array}		model.APIPatch
+//	@Header				200			{string}	Link	"Pagination link to the next page (rel=next) when more results exist. Follow it verbatim rather than constructing URLs."
+//	@x-pagination-type	"time-cursor"
 func (p *patchesByProjectHandler) Factory() gimlet.RouteHandler {
 	return &patchesByProjectHandler{}
 }
@@ -496,7 +479,26 @@ func (p *patchAbortHandler) Parse(ctx context.Context, r *http.Request) error {
 
 func (p *patchAbortHandler) Run(ctx context.Context) gimlet.Responder {
 	usr := MustHaveUser(ctx)
-	if err := data.AbortPatch(ctx, p.patchId, usr.Id); err != nil {
+	existingPatch, err := patch.FindOneId(ctx, p.patchId)
+	if err != nil {
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding patch '%s'", p.patchId))
+	}
+	if existingPatch == nil {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+			StatusCode: http.StatusNotFound,
+			Message:    fmt.Sprintf("patch '%s' not found", p.patchId),
+		})
+	}
+	// Aborting a finalized patch only aborts its tasks, which any user who can
+	// edit the project's tasks may do, but aborting an unfinalized patch
+	// deletes it.
+	if existingPatch.Version == "" && !dbModel.UserCanModifyPatch(ctx, usr, *existingPatch) {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+			StatusCode: http.StatusForbidden,
+			Message:    fmt.Sprintf("user '%s' is not authorized to abort patch '%s'", usr.Username(), p.patchId),
+		})
+	}
+	if err := dbModel.CancelPatch(ctx, existingPatch, task.AbortInfo{User: usr.Id}); err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "aborting patch '%s'", p.patchId))
 	}
 

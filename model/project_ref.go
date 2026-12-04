@@ -61,6 +61,7 @@ type ProjectRef struct {
 	WaterfallDisabled      *bool               `bson:"waterfall_disabled,omitempty" json:"waterfall_disabled,omitempty" yaml:"waterfall_disabled"`
 	StepbackDisabled       *bool               `bson:"stepback_disabled,omitempty" json:"stepback_disabled,omitempty" yaml:"stepback_disabled"`
 	StepbackBisect         *bool               `bson:"stepback_bisect,omitempty" json:"stepback_bisect,omitempty" yaml:"stepback_bisect"`
+	StepbackPushTriggers   *bool               `bson:"stepback_push_triggers,omitempty" json:"stepback_push_triggers,omitempty" yaml:"stepback_push_triggers"`
 	VersionControlEnabled  *bool               `bson:"version_control_enabled,omitempty" json:"version_control_enabled,omitempty" yaml:"version_control_enabled"`
 	PRTestingEnabled       *bool               `bson:"pr_testing_enabled,omitempty" json:"pr_testing_enabled,omitempty" yaml:"pr_testing_enabled"`
 	ManualPRTestingEnabled *bool               `bson:"manual_pr_testing_enabled,omitempty" json:"manual_pr_testing_enabled,omitempty" yaml:"manual_pr_testing_enabled"`
@@ -131,9 +132,6 @@ type ProjectRef struct {
 	ProjectHealthView ProjectHealthView `bson:"project_health_view" json:"project_health_view" yaml:"project_health_view"`
 	ParsleyFilters    []parsley.Filter  `bson:"parsley_filters,omitempty" json:"parsley_filters,omitempty"`
 
-	// SourceCacheMode gates whether tasks may use the git source cache.
-	SourceCacheMode SourceCacheMode `bson:"source_cache_mode,omitempty" json:"source_cache_mode,omitempty" yaml:"source_cache_mode,omitempty"`
-
 	// GitHubDynamicTokenPermissionGroups is a list of permission groups for GitHub dynamic access tokens.
 	GitHubDynamicTokenPermissionGroups []GitHubDynamicTokenPermissionGroup `bson:"github_dynamic_token_permission_groups,omitempty" json:"github_dynamic_token_permission_groups,omitempty" yaml:"github_dynamic_token_permission_groups,omitempty"`
 
@@ -147,10 +145,6 @@ type ProjectRef struct {
 
 	// Test selection settings
 	TestSelection TestSelectionSettings `bson:"test_selection,omitempty" json:"test_selection,omitzero" yaml:"test_selection,omitempty"`
-
-	// VirtualTasksEnabled controls whether virtual task registration is enabled
-	// for the project.
-	VirtualTasksEnabled *bool `bson:"virtual_tasks_enabled,omitempty" json:"virtual_tasks_enabled,omitempty" yaml:"virtual_tasks_enabled,omitempty"`
 
 	// TaskOwnership contains default team ownership settings for tasks. This is related to Foliage Web Services (FWS).
 	TaskOwnership TaskOwnershipSettings `bson:"task_ownership,omitempty" json:"task_ownership,omitzero" yaml:"task_ownership,omitempty"`
@@ -310,7 +304,7 @@ func (p *ProjectRef) ValidateGitHubPermissionGroupsByRequester() error {
 	}
 	for requester, groupName := range p.GitHubPermissionGroupByRequester {
 		catcher.ErrorfWhen(
-			!utility.StringSliceContains(evergreen.AllRequesterTypes, requester),
+			!slices.Contains(evergreen.AllRequesterTypes, requester),
 			"requester '%s' is not a valid requester", requester)
 
 		_, found := p.GetGitHubPermissionGroup(requester)
@@ -420,17 +414,6 @@ const (
 	ProjectHealthViewFailed ProjectHealthView = "FAILED"
 )
 
-// SourceCacheMode controls whether a project's tasks may use the git source cache.
-// The empty value (unset) disables the cache and is the default; it also lets a
-// branch inherit the repo-level mode under the merged project ref.
-type SourceCacheMode string
-
-const (
-	SourceCacheModeDisabled  SourceCacheMode = "OFF"
-	SourceCacheModeAll       SourceCacheMode = "ALL"
-	SourceCacheModeWaterfall SourceCacheMode = "WATERFALL"
-)
-
 type ProjectBanner struct {
 	Theme evergreen.BannerTheme `bson:"theme" json:"theme"`
 	Text  string                `bson:"text" json:"text"`
@@ -440,6 +423,26 @@ type ExternalLink struct {
 	DisplayName string   `bson:"display_name,omitempty" json:"display_name,omitempty" yaml:"display_name,omitempty"`
 	Requesters  []string `bson:"requesters,omitempty" json:"requesters,omitempty" yaml:"requesters,omitempty"`
 	URLTemplate string   `bson:"url_template,omitempty" json:"url_template,omitempty" yaml:"url_template,omitempty"`
+}
+
+// FormatURL returns the link's URL with the version ID and revision placeholders substituted.
+func (l ExternalLink) FormatURL(versionID, revision string) string {
+	formatted := strings.ReplaceAll(l.URLTemplate, "{version_id}", versionID)
+	return strings.ReplaceAll(formatted, "{revision}", revision)
+}
+
+// ValidateExternalLinks returns an error if any of the project's external links has an overlong display name
+// or a URL template that isn't a valid http(s) URL.
+func (p *ProjectRef) ValidateExternalLinks() error {
+	catcher := grip.NewBasicCatcher()
+	for _, link := range p.ExternalLinks {
+		if link.DisplayName == "" || link.URLTemplate == "" {
+			continue
+		}
+		catcher.ErrorfWhen(len(link.DisplayName) > 40, "link display name, %s, must be 40 characters or less", link.DisplayName)
+		catcher.Wrapf(util.CheckURL(link.FormatURL("version", "revision")), "validating URL for external link '%s'", link.DisplayName)
+	}
+	return errors.Wrap(catcher.Resolve(), "validating external links")
 }
 
 type CommitQueueParams struct {
@@ -515,6 +518,9 @@ type TestSelectionSettings struct {
 	// MainlineDefaultEnabled indicates whether test selection is enabled for
 	// mainline commit tasks that are otherwise eligible for test selection.
 	MainlineDefaultEnabled *bool `bson:"mainline_default_enabled,omitempty" json:"mainline_default_enabled,omitzero" yaml:"mainline_default_enabled,omitempty"`
+	// QuarantineJiraTicketsRequired indicates whether users must link at least
+	// one Jira ticket when manually quarantining a test in this project.
+	QuarantineJiraTicketsRequired *bool `bson:"quarantine_jira_tickets_required,omitempty" json:"quarantine_jira_tickets_required,omitzero" yaml:"quarantine_jira_tickets_required,omitempty"`
 }
 
 // TaskOwnershipSettings contains default team ownership settings for tasks in
@@ -525,6 +531,15 @@ type TaskOwnershipSettings struct {
 	// DefaultMothraTeamForBreakingCommit is the default Mothra team for
 	// breaking commit tasks in this project.
 	DefaultMothraTeamForBreakingCommit string `bson:"default_mothra_team_for_breaking_commit,omitempty" json:"default_mothra_team_for_breaking_commit,omitempty" yaml:"default_mothra_team_for_breaking_commit,omitempty"`
+	// GeneratedTaskValidationPrefix is the required prefix for generated task
+	// tags. Only one of the task's tags needs to have this prefix.
+	GeneratedTaskValidationPrefix string `bson:"generated_task_validation_prefix,omitempty" json:"generated_task_validation_prefix,omitempty" yaml:"generated_task_validation_prefix,omitempty"`
+	// TrackGeneratedTaskTagValidation enables tracking generated tasks that
+	// don't have the GeneratedTaskValidationPrefix.
+	TrackGeneratedTaskTagValidation *bool `bson:"track_generated_task_tag_validation,omitempty" json:"track_generated_task_tag_validation,omitempty" yaml:"track_generated_task_tag_validation,omitempty"`
+	// BlockTaskGenerationOnTagValidation enables failing generate.tasks if any
+	// task it generates doesn't have GeneratedTaskValidationPrefix.
+	BlockTaskGenerationOnTagValidation *bool `bson:"block_task_generation_on_tag_validation,omitempty" json:"block_task_generation_on_tag_validation,omitempty" yaml:"block_task_generation_on_tag_validation,omitempty"`
 }
 
 var (
@@ -544,7 +559,6 @@ var (
 	ProjectRefHiddenKey                             = bsonutil.MustHaveTag(ProjectRef{}, "Hidden")
 	ProjectRefRepotrackerErrorKey                   = bsonutil.MustHaveTag(ProjectRef{}, "RepotrackerError")
 	ProjectRefDisabledStatsCacheKey                 = bsonutil.MustHaveTag(ProjectRef{}, "DisabledStatsCache")
-	ProjectRefSourceCacheModeKey                    = bsonutil.MustHaveTag(ProjectRef{}, "SourceCacheMode")
 	ProjectRefAdminsKey                             = bsonutil.MustHaveTag(ProjectRef{}, "Admins")
 	ProjectRefGitTagAuthorizedUsersKey              = bsonutil.MustHaveTag(ProjectRef{}, "GitTagAuthorizedUsers")
 	ProjectRefGitTagAuthorizedTeamsKey              = bsonutil.MustHaveTag(ProjectRef{}, "GitTagAuthorizedTeams")
@@ -559,6 +573,7 @@ var (
 	projectRefWaterfallDisabledKey                  = bsonutil.MustHaveTag(ProjectRef{}, "WaterfallDisabled")
 	projectRefStepbackDisabledKey                   = bsonutil.MustHaveTag(ProjectRef{}, "StepbackDisabled")
 	projectRefStepbackBisectKey                     = bsonutil.MustHaveTag(ProjectRef{}, "StepbackBisect")
+	projectRefStepbackPushTriggersKey               = bsonutil.MustHaveTag(ProjectRef{}, "StepbackPushTriggers")
 	projectRefVersionControlEnabledKey              = bsonutil.MustHaveTag(ProjectRef{}, "VersionControlEnabled")
 	projectRefNotifyOnFailureKey                    = bsonutil.MustHaveTag(ProjectRef{}, "NotifyOnBuildFailure")
 	projectRefSpawnHostScriptPathKey                = bsonutil.MustHaveTag(ProjectRef{}, "SpawnHostScriptPath")
@@ -583,7 +598,6 @@ var (
 	projectRefLastAutoRestartedTaskAtKey            = bsonutil.MustHaveTag(ProjectRef{}, "LastAutoRestartedTaskAt")
 	projectRefNumAutoRestartedTasksKey              = bsonutil.MustHaveTag(ProjectRef{}, "NumAutoRestartedTasks")
 	projectRefTestSelectionKey                      = bsonutil.MustHaveTag(ProjectRef{}, "TestSelection")
-	projectRefVirtualTasksEnabledKey                = bsonutil.MustHaveTag(ProjectRef{}, "VirtualTasksEnabled")
 	projectRefTaskOwnershipKey                      = bsonutil.MustHaveTag(ProjectRef{}, "TaskOwnership")
 
 	commitQueueEnabledKey       = bsonutil.MustHaveTag(CommitQueueParams{}, "Enabled")
@@ -666,22 +680,6 @@ func (p *ProjectRef) IsStatsCacheDisabled() bool {
 	return utility.FromBoolPtr(p.DisabledStatsCache)
 }
 
-// GetSourceCacheMode returns the project's source cache mode, which is empty
-// (disabled) when unset.
-func (p *ProjectRef) GetSourceCacheMode() SourceCacheMode {
-	return p.SourceCacheMode
-}
-
-// SourceCacheEnabled reports whether the source cache is granted for a task
-// with the given patch status. ALL enables it for every build; WATERFALL only
-// for mainline (non-patch) builds.
-func SourceCacheEnabled(mode SourceCacheMode, isPatch bool) bool {
-	if mode == SourceCacheModeAll {
-		return true
-	}
-	return mode == SourceCacheModeWaterfall && !isPatch
-}
-
 func (p *ProjectRef) IsDebugSpawnHostsEnabled() bool {
 	return !utility.FromBoolTPtr(p.DebugSpawnHostsDisabled)
 }
@@ -714,10 +712,6 @@ func (p *ProjectRef) AliasesNeeded() bool {
 	return p.IsGithubChecksEnabled() || p.IsGitTagVersionsEnabled() || p.IsGithubChecksEnabled() || p.IsPRTestingEnabled()
 }
 
-func (p *ProjectRef) IsVirtualTasksEnabled() bool {
-	return utility.FromBoolPtr(p.VirtualTasksEnabled)
-}
-
 func (p *ProjectRef) IsTestSelectionAllowed() bool {
 	return utility.FromBoolPtr(p.TestSelection.Allowed)
 }
@@ -728,6 +722,10 @@ func (p *ProjectRef) IsTestSelectionDefaultEnabled() bool {
 
 func (p *ProjectRef) IsTestSelectionMainlineDefaultEnabled() bool {
 	return utility.FromBoolPtr(p.TestSelection.MainlineDefaultEnabled)
+}
+
+func (p *ProjectRef) IsTestSelectionQuarantineJiraTicketsRequired() bool {
+	return utility.FromBoolPtr(p.TestSelection.QuarantineJiraTicketsRequired)
 }
 
 // IsTestSelectionFilteringEnabled returns whether test selection may filter
@@ -750,7 +748,6 @@ const (
 	ProjectRefCollection     = "project_ref"
 	ProjectTriggerLevelTask  = "task"
 	ProjectTriggerLevelBuild = "build"
-	ProjectTriggerLevelPush  = "push"
 	intervalPrefix           = "@every"
 	maxBatchTime             = 153722867 // math.MaxInt64 / 60 / 1_000_000_000
 )
@@ -805,6 +802,15 @@ func (p *ProjectRef) Add(ctx context.Context, creator *user.DBUser) error {
 	// Ensure that any new project is originally explicitly disabled and set to private.
 	p.Enabled = false
 
+	// Authorize the repo attachment before writing anything
+	var repoRef *RepoRef
+	if p.UseRepoSettings() {
+		var err error
+		if repoRef, err = p.FindRepoRefForAttachment(ctx, creator); err != nil {
+			return err
+		}
+	}
+
 	// if a hidden project exists for this configuration, use that ID
 	if p.Owner != "" && p.Repo != "" && p.Branch != "" {
 		hidden, err := FindHiddenProjectRefByOwnerRepoAndBranch(ctx, p.Owner, p.Repo, p.Branch)
@@ -816,6 +822,26 @@ func (p *ProjectRef) Add(ctx context.Context, creator *user.DBUser) error {
 			err := p.Replace(ctx)
 			if err != nil {
 				return errors.Wrapf(err, "upserting project ref '%s'", hidden.Id)
+			}
+			if err := hidden.RemoveFromRepoScope(ctx); err != nil {
+				return errors.Wrap(err, "removing hidden project from repo scopes")
+			}
+			if p.UseRepoSettings() {
+				if err := p.addToRepoScope(ctx, repoRef, creator); err != nil {
+					return errors.Wrap(err, "adding replacement project to repo scopes")
+				}
+			}
+			restricted, err := p.resolveRestricted(ctx)
+			if err != nil {
+				return errors.Wrap(err, "resolving replacement project access restrictions")
+			}
+			if restricted {
+				err = p.MakeRestricted(ctx)
+			} else {
+				err = p.MakeUnrestricted(ctx)
+			}
+			if err != nil {
+				return errors.Wrap(err, "updating replacement project access scopes")
 			}
 			_, err = p.UpdateAdminRoles(ctx, p.Admins, nil)
 			return err
@@ -862,15 +888,6 @@ func (p *ProjectRef) MergeWithProjectConfig(ctx context.Context, version string)
 		pRefToMerge := ProjectRef{
 			GithubPRTriggerAliases: projectConfig.GithubPRTriggerAliases,
 			GithubMQTriggerAliases: projectConfig.GithubMQTriggerAliases,
-		}
-		if projectConfig.WorkstationConfig != nil {
-			pRefToMerge.WorkstationConfig = *projectConfig.WorkstationConfig
-		}
-		if projectConfig.BuildBaronSettings != nil {
-			pRefToMerge.BuildBaronSettings = *projectConfig.BuildBaronSettings
-		}
-		if projectConfig.TaskAnnotationSettings != nil {
-			pRefToMerge.TaskAnnotationSettings = *projectConfig.TaskAnnotationSettings
 		}
 		reflectedRef := reflect.ValueOf(p).Elem()
 		reflectedConfig := reflect.ValueOf(pRefToMerge)
@@ -928,12 +945,41 @@ func DefaultGithubAppCredentialsToRepo(ctx context.Context, projectId string) er
 // adds the branch to the unrestricted branches under repo scope, and
 // adds repo view permission for branch admins, and adds branch edit access for repo admins.
 func (p *ProjectRef) AddToRepoScope(ctx context.Context, u *user.DBUser) error {
-	rm := evergreen.GetEnvironment().RoleManager()
+	repoRef, err := p.FindRepoRefForAttachment(ctx, u)
+	if err != nil {
+		return err
+	}
+	return p.addToRepoScope(ctx, repoRef, u)
+}
+
+// FindRepoRefForAttachment returns the repo ref for the project's current
+// Owner and Repo after verifying the user is authorized to attach to it. A
+// nil repo ref with no error means no repo ref exists yet and the user is
+// authorized to create one. Callers that detach the project from its current
+// repo before reattaching must run this first so a rejected attach leaves
+// scope membership untouched.
+func (p *ProjectRef) FindRepoRefForAttachment(ctx context.Context, u *user.DBUser) (*RepoRef, error) {
 	repoRef, err := FindRepoRefByOwnerAndRepo(ctx, p.Owner, p.Repo)
 	if err != nil {
-		return errors.Wrapf(err, "finding repo ref '%s'", p.RepoRefId)
+		return nil, errors.Wrapf(err, "finding repo ref '%s'", p.RepoRefId)
 	}
+	if u != nil {
+		if repoRef == nil {
+			if err := p.checkCanCreateNewRepoRef(ctx, u); err != nil {
+				return nil, err
+			}
+		} else if err := p.checkRepoRefAdmin(ctx, u, repoRef); err != nil {
+			return nil, err
+		}
+	}
+	return repoRef, nil
+}
+
+// addToRepoScope updates repo scopes. New attachments must be authorized by the caller.
+func (p *ProjectRef) addToRepoScope(ctx context.Context, repoRef *RepoRef, u *user.DBUser) error {
+	rm := evergreen.GetEnvironment().RoleManager()
 	if repoRef == nil {
+		var err error
 		repoRef, err = p.createNewRepoRef(ctx, u)
 		if err != nil {
 			return errors.Wrapf(err, "creating new repo ref")
@@ -964,7 +1010,7 @@ func (p *ProjectRef) AddToRepoScope(ctx context.Context, u *user.DBUser) error {
 		return errors.Wrapf(err, "adding resource to repo '%s' admin scope", p.RepoRefId)
 	}
 	// If the branch is unrestricted, add it to this scope so users who requested all-repo permissions have access.
-	if !p.IsRestricted() {
+	if !p.isRestrictedWithRepo(repoRef) {
 		if err := rm.AddResourceToScope(ctx, GetUnrestrictedBranchProjectsScope(p.RepoRefId), p.Id); err != nil {
 			return errors.Wrap(err, "adding resource to unrestricted branches scope")
 		}
@@ -1031,7 +1077,7 @@ func (p *ProjectRef) DetachFromRepo(ctx context.Context, u *user.DBUser) error {
 	hasInternalAliases := map[string]bool{}
 	hasPatchAlias := false
 	for _, a := range before.Aliases {
-		if utility.StringSliceContains(evergreen.InternalAliases, a.Alias) {
+		if slices.Contains(evergreen.InternalAliases, a.Alias) {
 			hasInternalAliases[a.Alias] = true
 		} else { // if it's not an internal alias, it's a patch alias. Only add repo patch aliases if no patch aliases exist for the project.
 			hasPatchAlias = true
@@ -1051,7 +1097,7 @@ func (p *ProjectRef) DetachFromRepo(ctx context.Context, u *user.DBUser) error {
 	if !hasPatchAlias {
 		// if the branch doesn't have patch aliases set, add any non-internal aliases that exist for the repo
 		for _, repoAlias := range repoAliases {
-			if !utility.StringSliceContains(evergreen.InternalAliases, repoAlias.Alias) {
+			if !slices.Contains(evergreen.InternalAliases, repoAlias.Alias) {
 				repoAliasesToCopy = append(repoAliasesToCopy, repoAlias)
 			}
 		}
@@ -1066,14 +1112,8 @@ func (p *ProjectRef) DetachFromRepo(ctx context.Context, u *user.DBUser) error {
 // trying to attach a project to.
 var ErrRepoRefUnauthorized = errors.New("user is not an admin of the repo")
 
-// checkExistingRepoRefAdmin verifies that the user is allowed to attach the project to the repo ref
-// matching the project's current owner/repo. If no such repo ref exists yet, there is nothing to
-// authorize against, since the user will become its admin.
-func (p *ProjectRef) checkExistingRepoRefAdmin(ctx context.Context, u *user.DBUser) error {
-	repoRef, err := FindRepoRefByOwnerAndRepo(ctx, p.Owner, p.Repo)
-	if err != nil {
-		return errors.Wrapf(err, "finding repo ref for '%s/%s'", p.Owner, p.Repo)
-	}
+// checkRepoRefAdmin verifies that the user is allowed to attach the project to the given repo ref.
+func (p *ProjectRef) checkRepoRefAdmin(ctx context.Context, u *user.DBUser, repoRef *RepoRef) error {
 	if repoRef == nil {
 		return nil
 	}
@@ -1089,14 +1129,38 @@ func (p *ProjectRef) checkExistingRepoRefAdmin(ctx context.Context, u *user.DBUs
 	return nil
 }
 
+// checkCanCreateNewRepoRef verifies that the user is allowed to create a new repo
+// ref for the project's owner/repo.
+func (p *ProjectRef) checkCanCreateNewRepoRef(ctx context.Context, u *user.DBUser) error {
+	allowedOrgs := evergreen.GetEnvironment().Settings().GithubOrgs
+	if err := p.ValidateOwnerAndRepo(allowedOrgs); err != nil {
+		return errors.Wrap(err, "validating owner and repo")
+	}
+	allEnabledProjects, err := FindMergedEnabledProjectRefsByOwnerAndRepo(ctx, p.Owner, p.Repo)
+	if err != nil {
+		return errors.Wrap(err, "finding all enabled projects")
+	}
+	if len(allEnabledProjects) == 0 {
+		return nil
+	}
+	for _, project := range allEnabledProjects {
+		if u.HasPermission(ctx, gimlet.PermissionOpts{
+			Resource:      project.Id,
+			ResourceType:  evergreen.ProjectResourceType,
+			Permission:    evergreen.PermissionProjectSettings,
+			RequiredLevel: evergreen.ProjectSettingsEdit.Value,
+		}) {
+			return nil
+		}
+	}
+	return errors.Wrapf(ErrRepoRefUnauthorized, "user '%s' cannot create a repo ref for '%s/%s' because they do not have project settings edit permission on any of its existing enabled projects", u.Id, p.Owner, p.Repo)
+}
+
 // AttachToRepo adds the branch to the relevant repo scopes, and updates the project to point to the repo.
 // Any values that previously were unset will now use the repo value, unless this would introduce
 // a GitHub project conflict. If no repo ref currently exists, the user attaching it will be added as the repo ref admin.
 func (p *ProjectRef) AttachToRepo(ctx context.Context, u *user.DBUser) error {
-	if err := p.checkExistingRepoRefAdmin(ctx, u); err != nil {
-		return err
-	}
-
+	// AddToRepoScope below authorizes the attach and creates the repo ref if needed.
 	// Before allowing a project to attach to a repo, verify that this is a valid GitHub organization.
 	config, err := evergreen.GetConfig(ctx)
 	if err != nil {
@@ -1130,9 +1194,14 @@ func (p *ProjectRef) AttachToRepo(ctx context.Context, u *user.DBUser) error {
 // updates the project to point to the new repo. Any Github project conflicts are disabled.
 // If no repo ref currently exists for the new repo, the user attaching it will be added as the repo ref admin.
 func (p *ProjectRef) AttachToNewRepo(ctx context.Context, u *user.DBUser) error {
-	// Moving to a repo that already has a repo ref requires the same authorization as AttachToRepo.
+	// Moving to a repo that already has a repo ref requires the same authorization as
+	// AttachToRepo. This must run before detaching from the old repo scope below.
 	if p.UseRepoSettings() {
-		if err := p.checkExistingRepoRefAdmin(ctx, u); err != nil {
+		repoRef, err := FindRepoRefByOwnerAndRepo(ctx, p.Owner, p.Repo)
+		if err != nil {
+			return errors.Wrapf(err, "finding repo ref for '%s/%s'", p.Owner, p.Repo)
+		}
+		if err := p.checkRepoRefAdmin(ctx, u, repoRef); err != nil {
 			return err
 		}
 	}
@@ -1217,10 +1286,8 @@ func (p *ProjectRef) RemoveFromRepoScope(ctx context.Context) error {
 		return nil
 	}
 	rm := evergreen.GetEnvironment().RoleManager()
-	if !p.IsRestricted() {
-		if err := rm.RemoveResourceFromScope(ctx, GetUnrestrictedBranchProjectsScope(p.RepoRefId), p.Id); err != nil {
-			return errors.Wrap(err, "removing resource from unrestricted branches scope")
-		}
+	if err := rm.RemoveResourceFromScope(ctx, GetUnrestrictedBranchProjectsScope(p.RepoRefId), p.Id); err != nil {
+		return errors.Wrap(err, "removing resource from unrestricted branches scope")
 	}
 	if err := rm.RemoveResourceFromScope(ctx, GetRepoAdminScope(p.RepoRefId), p.Id); err != nil {
 		return errors.Wrapf(err, "removing admin scope from repo '%s'", p.Repo)
@@ -1233,8 +1300,12 @@ func (p *ProjectRef) RemoveFromRepoScope(ctx context.Context) error {
 // gives the inputted creator admin permissions.
 func (p *ProjectRef) addPermissions(ctx context.Context, creator *user.DBUser) error {
 	rm := evergreen.GetEnvironment().RoleManager()
+	restricted, err := p.resolveRestricted(ctx)
+	if err != nil {
+		return err
+	}
 	parentScope := evergreen.UnrestrictedProjectsScope
-	if p.IsRestricted() {
+	if restricted {
 		parentScope = evergreen.RestrictedProjectsScope
 	}
 	if err := rm.AddResourceToScope(ctx, parentScope, p.Id); err != nil {
@@ -1356,29 +1427,16 @@ func mergeProjectRefAfterFetch(ctx context.Context, pRef *ProjectRef, identifier
 	return pRef, nil
 }
 
-// GetNumberOfEnabledProjects returns the current number of enabled projects on evergreen.
-func GetNumberOfEnabledProjects(ctx context.Context) (int, error) {
-	// Empty owner and repo will return all enabled project count.
-	return getNumberOfEnabledProjects(ctx, "", "")
-}
-
 // GetNumberOfEnabledProjectsForOwnerRepo returns the number of enabled projects for a given owner/repo.
 func GetNumberOfEnabledProjectsForOwnerRepo(ctx context.Context, owner, repo string) (int, error) {
 	if owner == "" || repo == "" {
 		return 0, errors.New("owner and repo must be specified")
 	}
-	return getNumberOfEnabledProjects(ctx, owner, repo)
-}
-
-func getNumberOfEnabledProjects(ctx context.Context, owner, repo string) (int, error) {
 	pipeline := []bson.M{
 		{"$match": bson.M{ProjectRefEnabledKey: true}},
+		{"$match": byOwnerAndRepo(owner, repo)},
+		{"$count": "count"},
 	}
-	if owner != "" && repo != "" {
-		// Check owner and repos in project ref or repo ref.
-		pipeline = append(pipeline, bson.M{"$match": byOwnerAndRepo(owner, repo)})
-	}
-	pipeline = append(pipeline, bson.M{"$count": "count"})
 	type Count struct {
 		Count int `bson:"count"`
 	}
@@ -2007,8 +2065,16 @@ func filterProjectsByBranch(pRefs []ProjectRef, branch string) []ProjectRef {
 	return res
 }
 
-// UserHasRepoViewPermission returns true if the user has permission to view any branch project settings.
+// UserHasRepoViewPermission returns true if the user can view the repo settings or any attached project's settings.
 func UserHasRepoViewPermission(ctx context.Context, u *user.DBUser, repoRefId string) (bool, error) {
+	if u.HasPermission(ctx, gimlet.PermissionOpts{
+		Resource:      repoRefId,
+		ResourceType:  evergreen.ProjectResourceType,
+		Permission:    evergreen.PermissionProjectSettings,
+		RequiredLevel: evergreen.ProjectSettingsView.Value,
+	}) {
+		return true, nil
+	}
 	projectRefs := []ProjectRef{}
 	err := db.FindAllQ(ctx,
 		ProjectRefCollection,
@@ -2467,15 +2533,14 @@ func SaveProjectPageForSection(ctx context.Context, projectId string, p *Project
 			projectRefWaterfallDisabledKey:       p.WaterfallDisabled,
 			projectRefStepbackDisabledKey:        p.StepbackDisabled,
 			projectRefStepbackBisectKey:          p.StepbackBisect,
+			projectRefStepbackPushTriggersKey:    p.StepbackPushTriggers,
 			projectRefVersionControlEnabledKey:   p.VersionControlEnabled,
 			ProjectRefDeactivatePreviousKey:      p.DeactivatePrevious,
 			projectRefRepotrackerDisabledKey:     p.RepotrackerDisabled,
 			projectRefPatchingDisabledKey:        p.PatchingDisabled,
 			ProjectRefDisabledStatsCacheKey:      p.DisabledStatsCache,
-			ProjectRefSourceCacheModeKey:         p.SourceCacheMode,
 			projectRefDebugSpawnHostsDisabledKey: p.DebugSpawnHostsDisabled,
 			projectRefRunEveryMainlineCommitKey:  p.RunEveryMainlineCommit,
-			projectRefVirtualTasksEnabledKey:     p.VirtualTasksEnabled,
 		}
 		// Allow a user to modify owner and repo only if they are editing an unattached project
 		if !isRepo && !p.UseRepoSettings() && !defaultToRepo {
@@ -2678,7 +2743,7 @@ func DefaultSectionToRepo(ctx context.Context, projectId string, section Project
 	case ProjectPagePullRequestsSection, ProjectPageGitTagsSection, ProjectPageMergeQueueSection, ProjectPageCommitChecksSection:
 		for _, a := range before.Aliases {
 			// remove only internal aliases; any alias without these labels is a patch alias
-			if utility.StringSliceContains(evergreen.InternalAliases, a.Alias) {
+			if slices.Contains(evergreen.InternalAliases, a.Alias) {
 				err = RemoveProjectAlias(ctx, projectId, a.ID.Hex())
 				if err == nil {
 					modified = true // track if any aliases here were correctly modified so we can log the changes
@@ -2699,7 +2764,7 @@ func DefaultSectionToRepo(ctx context.Context, projectId string, section Project
 		catcher := grip.NewBasicCatcher()
 		// remove only patch aliases, i.e. aliases without an Evergreen-internal label
 		for _, a := range before.Aliases {
-			if !utility.StringSliceContains(evergreen.InternalAliases, a.Alias) {
+			if !slices.Contains(evergreen.InternalAliases, a.Alias) {
 				err = RemoveProjectAlias(ctx, projectId, a.ID.Hex())
 				if err == nil {
 					modified = true // track if any aliases were correctly modified so we can log the changes
@@ -2916,6 +2981,9 @@ func (p *ProjectRef) isValidCron(ctx context.Context, proposedCron time.Time, no
 	if mostRecentCommit == nil {
 		return true, nil
 	}
+	if _, err := mostRecentCommit.GetBuildVariants(ctx); err != nil {
+		return false, errors.Wrap(err, "getting build variant info for version")
+	}
 
 	return !isDuplicateCron(mostRecentCommit), nil
 }
@@ -2954,30 +3022,69 @@ func (p *ProjectRef) GetActivationTimeForTask(ctx context.Context, t *BuildVaria
 		return time.Now(), nil
 	}
 
-	lastActivated, err := VersionFindOne(ctx, VersionByLastTaskActivation(p.Id, t.Variant, t.Name).WithFields(VersionBuildVariantsKey))
+	lastActivated, err := findLastActivatedTaskBatchTime(ctx, p.Id, t.Variant, t.Name)
 	if err != nil {
-		return versionCreateTime, errors.Wrap(err, "finding version")
+		return versionCreateTime, errors.Wrapf(err, "finding last activated batchtime task '%s' in build variant '%s'", t.Name, t.Variant)
 	}
 	if lastActivated == nil {
 		return versionCreateTime, nil
 	}
-	if _, err := lastActivated.GetBuildVariants(ctx); err != nil {
-		return versionCreateTime, errors.Wrap(err, "getting build variant info for version")
+	return lastActivated.ActivateAt.Add(time.Minute * time.Duration(p.getBatchTimeForTask(t))), nil
+}
+
+// findLastActivatedTaskBatchTime returns the batchtime task status for the
+// given build variant and task from the most recent version in which that task
+// was activated, or nil if there is no such version.
+func findLastActivatedTaskBatchTime(ctx context.Context, projectID, bvName, taskName string) (*BatchTimeTaskStatus, error) {
+	// In newer versions, task batchtime info is stored in a separate
+	// collection.
+	bt, err := VersionTaskBatchTimesFindByLastTaskActivation(ctx, projectID, bvName, taskName)
+	if err != nil {
+		return nil, errors.Wrap(err, "finding batchtime task activation")
+	}
+	// In the legacy case, versions may still have task batchtime stored
+	// directly in the version doc, so check for that as well.
+	v, err := VersionFindOne(ctx, VersionByLastTaskActivation(projectID, bvName, taskName).WithFields(VersionBuildVariantsKey, VersionRevisionOrderNumberKey))
+	if err != nil {
+		return nil, errors.Wrap(err, "finding batchtime task activation")
 	}
 
-	for _, buildStatus := range lastActivated.BuildVariants {
-		// don't check buildStatus activation; this corresponds to the batchtime for the overall variant, not the individual tasks.
-		if buildStatus.BuildVariant != t.Variant {
-			continue
-		}
-		for _, taskStatus := range buildStatus.BatchTimeTasks {
-			if taskStatus.TaskName != t.Name || !taskStatus.Activated {
-				continue
-			}
-			return taskStatus.ActivateAt.Add(time.Minute * time.Duration(p.getBatchTimeForTask(t))), nil
+	if v != nil && (bt == nil || v.RevisionOrderNumber >= bt.Order) {
+		// The last activated task is in a version that has the legacy batchtime
+		// task status stored in the version doc, so return that.
+		return batchTimeTaskStatusFor(v.BuildVariants, bvName, taskName), nil
+	}
+
+	if bt == nil {
+		return nil, nil
+	}
+
+	return batchTimeTaskStatusFor(versionBuildVariantsFromTaskBatchTimes(bt.BuildVariants), bvName, taskName), nil
+}
+
+func versionBuildVariantsFromTaskBatchTimes(bt []BuildVariantTaskBatchTime) []VersionBuildStatus {
+	buildStatuses := make([]VersionBuildStatus, len(bt))
+	for i, v := range bt {
+		buildStatuses[i] = VersionBuildStatus{
+			BuildVariant:   v.BuildVariant,
+			BatchTimeTasks: v.BatchTimeTasks,
 		}
 	}
-	return versionCreateTime, nil
+	return buildStatuses
+}
+
+func batchTimeTaskStatusFor(buildStatuses []VersionBuildStatus, bvName, taskName string) *BatchTimeTaskStatus {
+	for _, bs := range buildStatuses {
+		if bs.BuildVariant != bvName {
+			continue
+		}
+		for _, ts := range bs.BatchTimeTasks {
+			if ts.TaskName == taskName {
+				return &ts
+			}
+		}
+	}
+	return nil
 }
 
 // isValidBVCron checks is a build variant cron is valid.
@@ -3033,56 +3140,33 @@ func (p *ProjectRef) GetGithubProjectConflicts(ctx context.Context) (GithubProje
 	return res, nil
 }
 
-// shouldValidateTotalProjectLimit will return true if:
-// - we are creating a new project
-// - the original project was disabled
-func shouldValidateTotalProjectLimit(isNewProject bool, originalMergedRef *ProjectRef) bool {
-	return isNewProject || !originalMergedRef.Enabled
-}
-
-// shouldValidateOwnerRepoLimit will return true if:
-// - we are creating a new project
-// - the original project was disabled
-// - the owner or repo has changed
-// - the owner/repo is not part of exception
+// shouldValidateOwnerRepoLimit checks new projects, previously disabled projects, and projects whose owner or repo
+// changed, unless the new owner/repo is exempt from the per-repo limit.
 func shouldValidateOwnerRepoLimit(isNewProject bool, config *evergreen.Settings, originalMergedRef, mergedRefToValidate *ProjectRef) bool {
-	return (shouldValidateTotalProjectLimit(isNewProject, originalMergedRef) ||
+	return (isNewProject || !originalMergedRef.Enabled ||
 		originalMergedRef.Owner != mergedRefToValidate.Owner || originalMergedRef.Repo != mergedRefToValidate.Repo) &&
 		!config.ProjectCreation.IsExceptionToRepoLimit(mergedRefToValidate.Owner, mergedRefToValidate.Repo)
 }
 
-// ValidateEnabledProjectsLimit takes in a the original and new merged project refs and validates project limits,
-// assuming the given project is going to be enabled.
-// Returns a status code and error if we are already at limit with enabled projects.
+// ValidateEnabledProjectsLimit takes the original and new merged project refs and validates the per-repo
+// project limit, assuming the given project is going to be enabled.
+// Returns a status code and error if the project's owner/repo is already at its limit of enabled projects.
 func ValidateEnabledProjectsLimit(ctx context.Context, config *evergreen.Settings, originalMergedRef, mergedRefToValidate *ProjectRef) (int, error) {
-	if config.ProjectCreation.TotalProjectLimit == 0 || config.ProjectCreation.RepoProjectLimit == 0 {
+	if config.ProjectCreation.RepoProjectLimit == 0 {
 		return http.StatusOK, nil
 	}
 
 	isNewProject := originalMergedRef == nil
-	catcher := grip.NewBasicCatcher()
-	if shouldValidateTotalProjectLimit(isNewProject, originalMergedRef) {
-		allEnabledProjects, err := GetNumberOfEnabledProjects(ctx)
-		if err != nil {
-			return http.StatusInternalServerError, errors.Wrap(err, "getting number of enabled projects")
-		}
-		if allEnabledProjects >= config.ProjectCreation.TotalProjectLimit {
-			catcher.Errorf("total enabled project limit of %d reached", config.ProjectCreation.TotalProjectLimit)
-		}
+	if !shouldValidateOwnerRepoLimit(isNewProject, config, originalMergedRef, mergedRefToValidate) {
+		return http.StatusOK, nil
 	}
 
-	if shouldValidateOwnerRepoLimit(isNewProject, config, originalMergedRef, mergedRefToValidate) {
-		enabledOwnerRepoProjects, err := GetNumberOfEnabledProjectsForOwnerRepo(ctx, mergedRefToValidate.Owner, mergedRefToValidate.Repo)
-		if err != nil {
-			return http.StatusInternalServerError, errors.Wrapf(err, "getting number of projects for '%s/%s'", mergedRefToValidate.Owner, mergedRefToValidate.Repo)
-		}
-		if enabledOwnerRepoProjects >= config.ProjectCreation.RepoProjectLimit {
-			catcher.Errorf("enabled project limit of %d reached for '%s/%s'", config.ProjectCreation.RepoProjectLimit, mergedRefToValidate.Owner, mergedRefToValidate.Repo)
-		}
+	enabledOwnerRepoProjects, err := GetNumberOfEnabledProjectsForOwnerRepo(ctx, mergedRefToValidate.Owner, mergedRefToValidate.Repo)
+	if err != nil {
+		return http.StatusInternalServerError, errors.Wrapf(err, "getting number of projects for '%s/%s'", mergedRefToValidate.Owner, mergedRefToValidate.Repo)
 	}
-
-	if catcher.HasErrors() {
-		return http.StatusBadRequest, catcher.Resolve()
+	if enabledOwnerRepoProjects >= config.ProjectCreation.RepoProjectLimit {
+		return http.StatusBadRequest, errors.Errorf("enabled project limit of %d reached for '%s/%s'", config.ProjectCreation.RepoProjectLimit, mergedRefToValidate.Owner, mergedRefToValidate.Repo)
 	}
 	return http.StatusOK, nil
 }
@@ -3099,13 +3183,54 @@ func (p *ProjectRef) ValidateOwnerAndRepo(validOrgs []string) error {
 }
 
 func validateOwner(owner string, validOrgs []string) error {
-	if len(validOrgs) > 0 && !utility.StringSliceContains(validOrgs, owner) {
+	if len(validOrgs) > 0 && !slices.Contains(validOrgs, owner) {
 		return errors.New("owner not authorized")
 	}
 	return nil
 }
 
+const (
+	// DebugExternalIDPrefix is the prefix Evergreen puts on the AssumeRole
+	// external ID for user-initiated role assumptions.
+	DebugExternalIDPrefix = "debug-"
+	// UntrackedExternalIDPrefix is the prefix Evergreen puts on the
+	// AssumeRole external ID for untracked (repo-based) branches.
+	UntrackedExternalIDPrefix = "untracked-"
+)
+
+// reservedProjectIDPrefixes are the prefixes Evergreen puts on AssumeRole
+// external IDs before the project ID. Project IDs must not start with one of
+// them; identifiers never appear in external IDs.
+var reservedProjectIDPrefixes = []string{DebugExternalIDPrefix, UntrackedExternalIDPrefix}
+
+// ValidateReservedProjectIDPrefix returns an error if the given project ID
+// starts with a reserved prefix. The check is case-insensitive.
+func ValidateReservedProjectIDPrefix(id string) error {
+	lowerID := strings.ToLower(id)
+	for _, prefix := range reservedProjectIDPrefixes {
+		if strings.HasPrefix(lowerID, prefix) {
+			return fmt.Errorf("project ID '%s' cannot start with reserved prefix '%s'", id, prefix)
+		}
+	}
+	return nil
+}
+
+// projectIDRegexp matches the characters allowed in a project ID/identifier:
+// RFC-3986 unreserved characters (https://www.rfc-editor.org/rfc/rfc3986#section-2.3),
+// plus parentheses and spaces for backward compatibility.
+var projectIDRegexp = regexp.MustCompile(`^[0-9a-zA-Z-._~\(\) ]+$`)
+
+// ValidProjectIdentifier reports whether the identifier is safe to use in file
+// paths and URLs: only allowed characters, and never empty or a dot-only name.
+func ValidProjectIdentifier(identifier string) bool {
+	return identifier != "." && identifier != ".." && projectIDRegexp.MatchString(identifier)
+}
+
 func (p *ProjectRef) ValidateIdentifier(ctx context.Context) error {
+	// The identifier names files in tooling like "admin all-configs", so it must not contain path separators.
+	if !ValidProjectIdentifier(p.Identifier) {
+		return errors.Errorf("identifier '%s' contains invalid characters", p.Identifier)
+	}
 	if p.Id == p.Identifier { // we already know the id is unique
 		return nil
 	}
@@ -3240,7 +3365,7 @@ func (p *ProjectRef) removeFromAdminsList(user string) {
 }
 
 func (p *ProjectRef) AuthorizedForGitTag(ctx context.Context, githubUser, owner, repo string) bool {
-	if utility.StringSliceContains(p.GitTagAuthorizedUsers, githubUser) {
+	if slices.Contains(p.GitTagAuthorizedUsers, githubUser) {
 		return true
 	}
 	// check if user has permissions with mana before asking github about the teams
@@ -3509,7 +3634,7 @@ func (t *TriggerDefinition) Validate(ctx context.Context, downstreamProject stri
 
 	// should be saved using its ID, in case the user used the project's identifier
 	t.Project = upstreamProject.Id
-	if t.Level != ProjectTriggerLevelBuild && t.Level != ProjectTriggerLevelTask && t.Level != ProjectTriggerLevelPush {
+	if t.Level != ProjectTriggerLevelBuild && t.Level != ProjectTriggerLevelTask && t.Level != evergreen.ProjectTriggerLevelPush {
 		return errors.Errorf("invalid level: %s", t.Level)
 	}
 	if t.Status != "" && t.Status != evergreen.TaskFailed && t.Status != evergreen.TaskSucceeded {
@@ -3544,7 +3669,7 @@ func ValidateTriggerDefinition(ctx context.Context, definition patch.PatchTrigge
 		return definition, errors.Wrapf(err, "finding child project '%s'", definition.ChildProject)
 	}
 
-	if !utility.StringSliceContains(validTriggerStatuses, definition.Status) {
+	if !slices.Contains(validTriggerStatuses, definition.Status) {
 		return definition, errors.Errorf("invalid status: %s", definition.Status)
 	}
 

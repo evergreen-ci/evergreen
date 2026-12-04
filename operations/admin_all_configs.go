@@ -77,6 +77,12 @@ func fetchAndWriteConfigs(ctx context.Context, c *legacyClient, projects []model
 		if !p.Enabled && !includeDisabled {
 			continue
 		}
+		// Defense in depth: an identifier from the server must never pick a path
+		// outside the target directory.
+		if !model.ValidProjectIdentifier(p.Identifier) {
+			grip.Warningf(ctx, "project '%s' has identifier '%s' that is not a safe file name; skipping config write", p.Id, p.Identifier)
+			continue
+		}
 		repo := projectRepo{
 			Owner:      p.Owner,
 			Repo:       p.Repo,

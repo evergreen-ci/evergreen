@@ -15,7 +15,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/thirdparty"
-	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/anser/bsonutil"
@@ -25,23 +24,6 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-)
-
-const (
-	taskCollection         = "tasks"
-	oldTaskCollection      = "old_tasks"
-	taskVersionKey         = "version"
-	taskDisplayOnlyKey     = "display_only"
-	taskCostKey            = "cost"
-	taskPredictedCostKey   = "predicted_cost"
-	taskOnDemandCostKey    = "on_demand_ec2_cost"
-	taskAdjustedCostKey    = "adjusted_ec2_cost"
-	taskS3UsageKey         = "s3_usage"
-	taskS3ArtifactsKey     = "artifacts"
-	taskS3LogsKey          = "logs"
-	taskS3PutRequestsKey   = "put_requests"
-	taskS3UploadBytesKey   = "upload_bytes"
-	taskS3ArtifactCountKey = "count"
 )
 
 type Version struct {
@@ -76,9 +58,12 @@ type Version struct {
 	// BuildVariants contains information about build variant activation. This
 	// is not always loaded in version document queries because it can be large.
 	// See (Version).GetBuildVariants to fetch this field.
-	BuildVariants   []VersionBuildStatus `bson:"build_variants_status,omitempty" json:"build_variants_status,omitempty"`
-	PeriodicBuildID string               `bson:"periodic_build_id,omitempty" json:"periodic_build_id,omitempty"`
-	Aborted         bool                 `bson:"aborted,omitempty" json:"aborted,omitempty"`
+	BuildVariants []VersionBuildStatus `bson:"build_variants_status,omitempty" json:"build_variants_status,omitempty"`
+	// buildVariantsLoaded caches whether BuildVariants has already been loaded,
+	// including batchtime tasks.
+	buildVariantsLoaded bool   `bson:"-" json:"-"`
+	PeriodicBuildID     string `bson:"periodic_build_id,omitempty" json:"periodic_build_id,omitempty"`
+	Aborted             bool   `bson:"aborted,omitempty" json:"aborted,omitempty"`
 
 	// This stores whether or not a version has tasks which were activated.
 	// We use a bool ptr in order to distinguish the unset value from the default value
@@ -127,6 +112,12 @@ type Version struct {
 	// TriggerSHA is the SHA of the untracked commit that triggered the downstream version,
 	// this field is only populated for push level triggers.
 	TriggerSHA string `bson:"trigger_sha,omitempty" json:"trigger_sha,omitempty"`
+	// The below fields identify the module whose commit (TriggerSHA) triggered the
+	// downstream version. These fields are only populated for push level triggers.
+	TriggerModule string `bson:"trigger_module,omitempty" json:"trigger_module,omitempty"`
+	TriggerOwner  string `bson:"trigger_owner,omitempty" json:"trigger_owner,omitempty"`
+	TriggerRepo   string `bson:"trigger_repo,omitempty" json:"trigger_repo,omitempty"`
+	TriggerBranch string `bson:"trigger_branch,omitempty" json:"trigger_branch,omitempty"`
 
 	// this is only used for aggregations, and is not stored in the DB
 	Builds []build.Build `bson:"build_variants,omitempty" json:"build_variants,omitempty"`
@@ -179,13 +170,27 @@ func (v *Version) ActivateAndSetBuildVariants(ctx context.Context) error {
 	if err != nil {
 		return errors.Wrap(err, "getting build variant info for version")
 	}
+	taskBatchTimes := taskBatchTimesForBuildVariants(bvs)
+	if len(taskBatchTimes) > 0 {
+		bt := &VersionTaskBatchTimes{
+			Id:            v.Id,
+			Identifier:    v.Identifier,
+			Requester:     v.Requester,
+			Order:         v.RevisionOrderNumber,
+			Ignored:       v.Ignored,
+			BuildVariants: taskBatchTimes,
+		}
+		if err := bt.Upsert(ctx); err != nil {
+			return errors.Wrap(err, "setting task batchtimes")
+		}
+	}
 	return VersionUpdateOne(
 		ctx,
 		bson.M{VersionIdKey: v.Id},
 		bson.M{
 			"$set": bson.M{
 				VersionActivatedKey:     true,
-				VersionBuildVariantsKey: bvs,
+				VersionBuildVariantsKey: withoutTaskBatchTimes(bvs),
 			},
 		},
 	)
@@ -238,6 +243,25 @@ func (v *Version) Insert(ctx context.Context) error {
 
 func (v *Version) IsChild() bool {
 	return v.ParentPatchID != ""
+}
+
+// FindBaseVersion finds the base version for the version.
+// Set repotrackerOnly to true if you only want to get repotracker (gitter_request) versions. Otherwise,
+// if the version is a patch, it will return the base version. If the version is a mainline commit,
+// it will return the previously run mainline commit.
+func (v *Version) FindBaseVersion(ctx context.Context, repotrackerOnly bool) (*Version, error) {
+	if repotrackerOnly || evergreen.IsPatchRequester(v.Requester) {
+		baseVersion, err := VersionFindOne(ctx, BaseVersionByProjectIdAndRevision(v.Identifier, v.Revision))
+		if err != nil {
+			return nil, errors.Wrapf(err, "finding base version with id: '%s'", v.Id)
+		}
+		return baseVersion, nil
+	}
+	previousVersion, err := VersionFindOne(ctx, VersionByProjectIdAndOrder(v.Identifier, v.RevisionOrderNumber-1))
+	if err != nil {
+		return nil, errors.Wrapf(err, "finding base version with id: '%s'", v.Id)
+	}
+	return previousVersion, nil
 }
 
 func (v *Version) AddSatisfiedTrigger(ctx context.Context, definitionID string) error {
@@ -339,54 +363,85 @@ func (v *Version) UpdatePreGenerationProjectStorageMethod(ctx context.Context, m
 	return nil
 }
 
-// GetBuildVariants returns the build variants for the version. If the version
-// already has build variants cached, it'll use that; otherwise, it will load
-// the build variants from the DB. If the version does not exist in the DB yet,
-// it'll return v's own in-memory BuildVariants, if any.
+// GetBuildVariants returns the build variants for the version, including their
+// batchtime tasks.
+// The version only loads build variants if it hasn't do so already. If the
+// version does not exist in the DB yet, it'll return the version's in-memory
+// BuildVariants, if any.
 func (v *Version) GetBuildVariants(ctx context.Context) ([]VersionBuildStatus, error) {
-	if v.BuildVariants != nil {
+	if v.buildVariantsLoaded {
 		return v.BuildVariants, nil
 	}
-	versionWithBuildVariants, err := VersionFindOneIdWithBuildVariants(ctx, v.Id)
-	if err != nil {
-		return nil, errors.Wrapf(err, "finding version '%s'", v.Id)
-	}
-	bvs := []VersionBuildStatus{}
-	// If the version is nil, then the version doesn't exist in the DB, so it's
-	// safe to assume that BuildVariants is not populated. This intentionally
-	// does not error if the version doesn't exist in the DB so that this method
-	// can be called even if the version hasn't been inserted into the DB yet.
-	if versionWithBuildVariants != nil && versionWithBuildVariants.BuildVariants != nil {
-		bvs = versionWithBuildVariants.BuildVariants
-	}
-	v.BuildVariants = bvs
 
+	if v.BuildVariants == nil {
+		versionWithBuildVariants, err := VersionFindOneIdWithBuildVariants(ctx, v.Id)
+		if err != nil {
+			return nil, errors.Wrapf(err, "finding version '%s'", v.Id)
+		}
+		if versionWithBuildVariants != nil && versionWithBuildVariants.BuildVariants != nil {
+			v.BuildVariants = versionWithBuildVariants.BuildVariants
+		} else {
+			v.BuildVariants = []VersionBuildStatus{}
+		}
+	}
+
+	// In newer versions, the task batchtimes are stored in a separate
+	// collection, so populate those if they're not already loaded.
+	bt, err := VersionTaskBatchTimesFindOne(ctx, v.Id)
+	if err != nil {
+		return nil, errors.Wrapf(err, "finding batchtime tasks for version '%s'", v.Id)
+	}
+	if bt != nil {
+		attachTaskBatchTimes(v.BuildVariants, bt.BuildVariants)
+	}
+
+	v.buildVariantsLoaded = true
 	return v.BuildVariants, nil
 }
 
-// versionS3CostBSONFields returns BSON pairs for the S3-only cost fields; EC2/EBS fields are managed by UpdateAggregateTaskCosts.
-func versionS3CostBSONFields(prefix string, c cost.Cost) bson.D {
-	return bson.D{
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.OnDemandS3ArtifactPutCostKey), Value: c.OnDemandS3ArtifactPutCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.AdjustedS3ArtifactPutCostKey), Value: c.AdjustedS3ArtifactPutCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.OnDemandS3LogPutCostKey), Value: c.OnDemandS3LogPutCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.AdjustedS3LogPutCostKey), Value: c.AdjustedS3LogPutCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.OnDemandS3ArtifactStorageCostKey), Value: c.OnDemandS3ArtifactStorageCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.AdjustedS3ArtifactStorageCostKey), Value: c.AdjustedS3ArtifactStorageCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.OnDemandS3LogStorageCostKey), Value: c.OnDemandS3LogStorageCost},
-		{Key: bsonutil.GetDottedKeyName(prefix, cost.AdjustedS3LogStorageCostKey), Value: c.AdjustedS3LogStorageCost},
+// attachTaskBatchTimes sets each build variant's batchtime tasks.
+func attachTaskBatchTimes(bvs []VersionBuildStatus, btt []BuildVariantTaskBatchTime) {
+	taskBatchTimesForBV := make(map[string][]BatchTimeTaskStatus, len(btt))
+	for _, v := range btt {
+		taskBatchTimesForBV[v.BuildVariant] = v.BatchTimeTasks
+	}
+	for i := range bvs {
+		if tasks, ok := taskBatchTimesForBV[bvs[i].BuildVariant]; ok {
+			bvs[i].BatchTimeTasks = tasks
+		}
 	}
 }
 
-// UpdateAggregateTaskCosts aggregates the actual and predicted costs from all execution tasks
-// in the version and updates the version's Cost and PredictedCost fields in the database.
+// SplitTaskBatchTimes returns a copy of the version with the task batchtimes
+// split off into a separate doc. The task batchtimes doc is nil if the version
+// has no tasks with batchtime.
+func (v *Version) SplitTaskBatchTimes() (Version, *VersionTaskBatchTimes) {
+	bvs := taskBatchTimesForBuildVariants(v.BuildVariants)
+	if len(bvs) == 0 {
+		return *v, nil
+	}
+	stripped := *v
+	stripped.BuildVariants = withoutTaskBatchTimes(v.BuildVariants)
+	return stripped, &VersionTaskBatchTimes{
+		Id:            v.Id,
+		Identifier:    v.Identifier,
+		Requester:     v.Requester,
+		Order:         v.RevisionOrderNumber,
+		Ignored:       v.Ignored,
+		BuildVariants: bvs,
+	}
+}
+
+// UpdateAggregateTaskCosts aggregates the actual and predicted costs and the S3 usage from all
+// execution tasks in the version and updates the version's Cost, PredictedCost, and S3Usage fields
+// in the database.
 func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 	env := evergreen.GetEnvironment()
-	tasksColl := env.DB().Collection(taskCollection)
+	tasksColl := env.DB().Collection(task.Collection)
 
 	match := bson.M{
-		taskVersionKey: v.Id,
-		taskDisplayOnlyKey: bson.M{
+		task.VersionKey: v.Id,
+		task.DisplayOnlyKey: bson.M{
 			"$ne": true,
 		},
 	}
@@ -394,35 +449,49 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 	pipeline := []bson.M{
 		{"$match": match},
 		{"$unionWith": bson.M{
-			"coll": oldTaskCollection,
+			"coll": task.OldCollection,
 			"pipeline": []bson.M{
 				{"$match": match},
 			},
 		}},
 		{"$group": bson.M{
 			"_id": nil,
-			// Actual EC2/EBS per-task costs; S3 actual costs are accumulated per-task by IncrementVersionS3CostAndUsage.
-			"total_on_demand":                bson.M{"$sum": "$" + taskCostKey + "." + taskOnDemandCostKey},
-			"total_adjusted":                 bson.M{"$sum": "$" + taskCostKey + "." + taskAdjustedCostKey},
-			"total_on_demand_ebs_throughput": bson.M{"$sum": "$" + taskCostKey + "." + cost.OnDemandEBSThroughputCostKey},
-			"total_adjusted_ebs_throughput":  bson.M{"$sum": "$" + taskCostKey + "." + cost.AdjustedEBSThroughputCostKey},
-			"total_on_demand_ebs_storage":    bson.M{"$sum": "$" + taskCostKey + "." + cost.OnDemandEBSStorageCostKey},
-			"total_adjusted_ebs_storage":     bson.M{"$sum": "$" + taskCostKey + "." + cost.AdjustedEBSStorageCostKey},
+			// Actual per-task costs.
+			"total_on_demand":                          bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandEC2CostKey},
+			"total_adjusted":                           bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedEC2CostKey},
+			"total_on_demand_ebs_throughput":           bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandEBSThroughputCostKey},
+			"total_adjusted_ebs_throughput":            bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedEBSThroughputCostKey},
+			"total_on_demand_ebs_storage":              bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandEBSStorageCostKey},
+			"total_adjusted_ebs_storage":               bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedEBSStorageCostKey},
+			"total_adjusted_engflow":                   bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedEngFlowCostKey},
+			"total_on_demand_s3_artifact_put_cost":     bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandS3ArtifactPutCostKey},
+			"total_adjusted_s3_artifact_put_cost":      bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedS3ArtifactPutCostKey},
+			"total_on_demand_s3_log_put_cost":          bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandS3LogPutCostKey},
+			"total_adjusted_s3_log_put_cost":           bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedS3LogPutCostKey},
+			"total_on_demand_s3_artifact_storage_cost": bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandS3ArtifactStorageCostKey},
+			"total_adjusted_s3_artifact_storage_cost":  bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedS3ArtifactStorageCostKey},
+			"total_on_demand_s3_log_storage_cost":      bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.OnDemandS3LogStorageCostKey},
+			"total_adjusted_s3_log_storage_cost":       bson.M{"$sum": "$" + task.TaskCostKey + "." + cost.AdjustedS3LogStorageCostKey},
+			"total_s3_artifact_put_requests":           bson.M{"$sum": "$" + bsonutil.GetDottedKeyName(task.S3UsageKey, s3usage.ArtifactsKey, s3usage.PutRequestsKey)},
+			"total_s3_artifact_upload_bytes":           bson.M{"$sum": "$" + bsonutil.GetDottedKeyName(task.S3UsageKey, s3usage.ArtifactsKey, s3usage.UploadBytesKey)},
+			"total_s3_artifact_count":                  bson.M{"$sum": "$" + bsonutil.GetDottedKeyName(task.S3UsageKey, s3usage.ArtifactsKey, s3usage.ArtifactCountKey)},
+			"total_s3_log_put_requests":                bson.M{"$sum": "$" + bsonutil.GetDottedKeyName(task.S3UsageKey, s3usage.LogsKey, s3usage.PutRequestsKey)},
+			"total_s3_log_upload_bytes":                bson.M{"$sum": "$" + bsonutil.GetDottedKeyName(task.S3UsageKey, s3usage.LogsKey, s3usage.UploadBytesKey)},
 			// Predicted per-task costs (all components including S3).
-			"expected_on_demand":                          bson.M{"$sum": "$" + taskPredictedCostKey + "." + taskOnDemandCostKey},
-			"expected_adjusted":                           bson.M{"$sum": "$" + taskPredictedCostKey + "." + taskAdjustedCostKey},
-			"expected_on_demand_ebs_throughput":           bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandEBSThroughputCostKey},
-			"expected_adjusted_ebs_throughput":            bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedEBSThroughputCostKey},
-			"expected_on_demand_ebs_storage":              bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandEBSStorageCostKey},
-			"expected_adjusted_ebs_storage":               bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedEBSStorageCostKey},
-			"expected_on_demand_s3_artifact_put_cost":     bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandS3ArtifactPutCostKey},
-			"expected_adjusted_s3_artifact_put_cost":      bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedS3ArtifactPutCostKey},
-			"expected_on_demand_s3_log_put_cost":          bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandS3LogPutCostKey},
-			"expected_adjusted_s3_log_put_cost":           bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedS3LogPutCostKey},
-			"expected_on_demand_s3_artifact_storage_cost": bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandS3ArtifactStorageCostKey},
-			"expected_adjusted_s3_artifact_storage_cost":  bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedS3ArtifactStorageCostKey},
-			"expected_on_demand_s3_log_storage_cost":      bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.OnDemandS3LogStorageCostKey},
-			"expected_adjusted_s3_log_storage_cost":       bson.M{"$sum": "$" + taskPredictedCostKey + "." + cost.AdjustedS3LogStorageCostKey},
+			"expected_on_demand":                          bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandEC2CostKey},
+			"expected_adjusted":                           bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedEC2CostKey},
+			"expected_on_demand_ebs_throughput":           bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandEBSThroughputCostKey},
+			"expected_adjusted_ebs_throughput":            bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedEBSThroughputCostKey},
+			"expected_on_demand_ebs_storage":              bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandEBSStorageCostKey},
+			"expected_adjusted_ebs_storage":               bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedEBSStorageCostKey},
+			"expected_on_demand_s3_artifact_put_cost":     bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandS3ArtifactPutCostKey},
+			"expected_adjusted_s3_artifact_put_cost":      bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedS3ArtifactPutCostKey},
+			"expected_on_demand_s3_log_put_cost":          bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandS3LogPutCostKey},
+			"expected_adjusted_s3_log_put_cost":           bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedS3LogPutCostKey},
+			"expected_on_demand_s3_artifact_storage_cost": bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandS3ArtifactStorageCostKey},
+			"expected_adjusted_s3_artifact_storage_cost":  bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedS3ArtifactStorageCostKey},
+			"expected_on_demand_s3_log_storage_cost":      bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.OnDemandS3LogStorageCostKey},
+			"expected_adjusted_s3_log_storage_cost":       bson.M{"$sum": "$" + task.PredictedTaskCostKey + "." + cost.AdjustedS3LogStorageCostKey},
 		}},
 	}
 
@@ -439,6 +508,22 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 		TotalAdjustedEBSThroughput float64 `bson:"total_adjusted_ebs_throughput"`
 		TotalOnDemandEBSStorage    float64 `bson:"total_on_demand_ebs_storage"`
 		TotalAdjustedEBSStorage    float64 `bson:"total_adjusted_ebs_storage"`
+		TotalAdjustedEngFlow       float64 `bson:"total_adjusted_engflow"`
+
+		TotalOnDemandS3ArtifactPutCost     float64 `bson:"total_on_demand_s3_artifact_put_cost"`
+		TotalAdjustedS3ArtifactPutCost     float64 `bson:"total_adjusted_s3_artifact_put_cost"`
+		TotalOnDemandS3LogPutCost          float64 `bson:"total_on_demand_s3_log_put_cost"`
+		TotalAdjustedS3LogPutCost          float64 `bson:"total_adjusted_s3_log_put_cost"`
+		TotalOnDemandS3ArtifactStorageCost float64 `bson:"total_on_demand_s3_artifact_storage_cost"`
+		TotalAdjustedS3ArtifactStorageCost float64 `bson:"total_adjusted_s3_artifact_storage_cost"`
+		TotalOnDemandS3LogStorageCost      float64 `bson:"total_on_demand_s3_log_storage_cost"`
+		TotalAdjustedS3LogStorageCost      float64 `bson:"total_adjusted_s3_log_storage_cost"`
+
+		TotalS3ArtifactPutRequests int   `bson:"total_s3_artifact_put_requests"`
+		TotalS3ArtifactUploadBytes int64 `bson:"total_s3_artifact_upload_bytes"`
+		TotalS3ArtifactCount       int   `bson:"total_s3_artifact_count"`
+		TotalS3LogPutRequests      int   `bson:"total_s3_log_put_requests"`
+		TotalS3LogUploadBytes      int64 `bson:"total_s3_log_upload_bytes"`
 		// Predicted costs (summed from task predicted_cost).
 		PredictedOnDemand              float64 `bson:"expected_on_demand"`
 		PredictedAdjusted              float64 `bson:"expected_adjusted"`
@@ -461,6 +546,7 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 	}
 
 	var total, predicted cost.Cost
+	var usage s3usage.S3Usage
 	if len(results) > 0 {
 		total.OnDemandEC2Cost = results[0].TotalOnDemand
 		total.AdjustedEC2Cost = results[0].TotalAdjusted
@@ -468,6 +554,15 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 		total.AdjustedEBSThroughputCost = results[0].TotalAdjustedEBSThroughput
 		total.OnDemandEBSStorageCost = results[0].TotalOnDemandEBSStorage
 		total.AdjustedEBSStorageCost = results[0].TotalAdjustedEBSStorage
+		total.AdjustedEngFlowCost = results[0].TotalAdjustedEngFlow
+		total.OnDemandS3ArtifactPutCost = results[0].TotalOnDemandS3ArtifactPutCost
+		total.AdjustedS3ArtifactPutCost = results[0].TotalAdjustedS3ArtifactPutCost
+		total.OnDemandS3LogPutCost = results[0].TotalOnDemandS3LogPutCost
+		total.AdjustedS3LogPutCost = results[0].TotalAdjustedS3LogPutCost
+		total.OnDemandS3ArtifactStorageCost = results[0].TotalOnDemandS3ArtifactStorageCost
+		total.AdjustedS3ArtifactStorageCost = results[0].TotalAdjustedS3ArtifactStorageCost
+		total.OnDemandS3LogStorageCost = results[0].TotalOnDemandS3LogStorageCost
+		total.AdjustedS3LogStorageCost = results[0].TotalAdjustedS3LogStorageCost
 
 		predicted.OnDemandEC2Cost = results[0].PredictedOnDemand
 		predicted.AdjustedEC2Cost = results[0].PredictedAdjusted
@@ -483,6 +578,12 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 		predicted.AdjustedS3ArtifactStorageCost = results[0].PredictedAdjustedS3ArtifactStorageCost
 		predicted.OnDemandS3LogStorageCost = results[0].PredictedOnDemandS3LogStorageCost
 		predicted.AdjustedS3LogStorageCost = results[0].PredictedAdjustedS3LogStorageCost
+
+		usage.Artifacts.PutRequests = results[0].TotalS3ArtifactPutRequests
+		usage.Artifacts.UploadBytes = results[0].TotalS3ArtifactUploadBytes
+		usage.Artifacts.Count = results[0].TotalS3ArtifactCount
+		usage.Logs.PutRequests = results[0].TotalS3LogPutRequests
+		usage.Logs.UploadBytes = results[0].TotalS3LogUploadBytes
 	}
 
 	if err := VersionUpdateOne(ctx, bson.M{VersionIdKey: v.Id}, bson.M{
@@ -510,44 +611,52 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedEBSThroughputCostKey): total.AdjustedEBSThroughputCost,
 			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandEBSStorageCostKey):    total.OnDemandEBSStorageCost,
 			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedEBSStorageCostKey):    total.AdjustedEBSStorageCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedEngFlowCostKey):       total.AdjustedEngFlowCost,
+
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandS3ArtifactPutCostKey):     total.OnDemandS3ArtifactPutCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedS3ArtifactPutCostKey):     total.AdjustedS3ArtifactPutCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandS3LogPutCostKey):          total.OnDemandS3LogPutCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedS3LogPutCostKey):          total.AdjustedS3LogPutCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandS3ArtifactStorageCostKey): total.OnDemandS3ArtifactStorageCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedS3ArtifactStorageCostKey): total.AdjustedS3ArtifactStorageCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.OnDemandS3LogStorageCostKey):      total.OnDemandS3LogStorageCost,
+			bsonutil.GetDottedKeyName(VersionCostKey, cost.AdjustedS3LogStorageCostKey):      total.AdjustedS3LogStorageCost,
+
+			bsonutil.GetDottedKeyName(VersionS3UsageKey, s3usage.ArtifactsKey, s3usage.PutRequestsKey):   usage.Artifacts.PutRequests,
+			bsonutil.GetDottedKeyName(VersionS3UsageKey, s3usage.ArtifactsKey, s3usage.UploadBytesKey):   usage.Artifacts.UploadBytes,
+			bsonutil.GetDottedKeyName(VersionS3UsageKey, s3usage.ArtifactsKey, s3usage.ArtifactCountKey): usage.Artifacts.Count,
+			bsonutil.GetDottedKeyName(VersionS3UsageKey, s3usage.LogsKey, s3usage.PutRequestsKey):        usage.Logs.PutRequests,
+			bsonutil.GetDottedKeyName(VersionS3UsageKey, s3usage.LogsKey, s3usage.UploadBytesKey):        usage.Logs.UploadBytes,
 		},
 	}); err != nil {
 		return errors.Wrap(err, "updating version aggregated task costs")
 	}
 
-	total.OnDemandS3ArtifactPutCost = v.Cost.OnDemandS3ArtifactPutCost
-	total.AdjustedS3ArtifactPutCost = v.Cost.AdjustedS3ArtifactPutCost
-	total.OnDemandS3LogPutCost = v.Cost.OnDemandS3LogPutCost
-	total.AdjustedS3LogPutCost = v.Cost.AdjustedS3LogPutCost
-	total.OnDemandS3ArtifactStorageCost = v.Cost.OnDemandS3ArtifactStorageCost
-	total.AdjustedS3ArtifactStorageCost = v.Cost.AdjustedS3ArtifactStorageCost
-	total.OnDemandS3LogStorageCost = v.Cost.OnDemandS3LogStorageCost
-	total.AdjustedS3LogStorageCost = v.Cost.AdjustedS3LogStorageCost
-
 	v.Cost = total
 	v.PredictedCost = predicted
+	v.S3Usage = usage
 	return nil
 }
 
-// IncrementVersionS3CostAndUsage atomically increments the version's S3 cost and usage fields by one task's contribution.
-func IncrementVersionS3CostAndUsage(ctx context.Context, versionID string, taskCost cost.Cost, s3Usage s3usage.S3Usage) error {
-	if taskCost.IsZero() && s3Usage.IsZero() {
+// refreshFinishedVersionCosts recalculates the version's costs if the version
+// has already finished, so that S3 usage reported after the version finished is
+// included (e.g. for teardown group).
+func refreshFinishedVersionCosts(ctx context.Context, versionID string) error {
+	v, err := VersionFindOne(ctx, VersionById(versionID).WithFields(VersionIdKey, VersionStatusKey))
+	if err != nil {
+		return errors.Wrapf(err, "finding version '%s'", versionID)
+	}
+	if v == nil || !evergreen.IsFinishedVersionStatus(v.Status) {
 		return nil
 	}
-	inc := versionS3CostBSONFields(VersionCostKey, taskCost)
-	inc = append(inc,
-		bson.E{Key: bsonutil.GetDottedKeyName(VersionS3UsageKey, taskS3ArtifactsKey, taskS3PutRequestsKey), Value: s3Usage.Artifacts.PutRequests},
-		bson.E{Key: bsonutil.GetDottedKeyName(VersionS3UsageKey, taskS3ArtifactsKey, taskS3UploadBytesKey), Value: s3Usage.Artifacts.UploadBytes},
-		bson.E{Key: bsonutil.GetDottedKeyName(VersionS3UsageKey, taskS3ArtifactsKey, taskS3ArtifactCountKey), Value: s3Usage.Artifacts.Count},
-		bson.E{Key: bsonutil.GetDottedKeyName(VersionS3UsageKey, taskS3LogsKey, taskS3PutRequestsKey), Value: s3Usage.Logs.PutRequests},
-		bson.E{Key: bsonutil.GetDottedKeyName(VersionS3UsageKey, taskS3LogsKey, taskS3UploadBytesKey), Value: s3Usage.Logs.UploadBytes},
-	)
-	return VersionUpdateOne(ctx, bson.D{{Key: VersionIdKey, Value: versionID}}, bson.D{{Key: "$inc", Value: inc}})
+	return errors.Wrapf(v.UpdateAggregateTaskCosts(ctx), "aggregating task costs for finished version '%s'", versionID)
 }
 
-// TrackVersionS3CostForTask increments the version's S3 cost and usage by this task's contribution
-// and emits an OTel span. source should be evergreen.TaskSucceeded when the agent ran teardown
-// (full data) or evergreen.TaskSystemFailed when the agent was dead and data is from the last
+// TrackVersionS3CostForTask emits an OTel span for this task's S3 cost and
+// usage. If the version has already finished, it also recalculates the
+// version's costs to include this task's S3 cost and usage. source should be
+// evergreen.TaskSucceeded when the agent ran teardown (full data) or
+// evergreen.TaskSystemFailed when the agent was dead and data is from the last
 // intermediate report.
 func TrackVersionS3CostForTask(ctx context.Context, taskID, versionID, source string, taskCost cost.Cost, s3Usage s3usage.S3Usage) error {
 	var avgFilePutCost, maxFilePutCost, minFilePutCost float64
@@ -562,6 +671,7 @@ func TrackVersionS3CostForTask(ctx context.Context, taskID, versionID, source st
 		trace.WithNewRoot(),
 		trace.WithAttributes(
 			attribute.String(evergreen.TaskIDOtelAttribute, taskID),
+			attribute.String(evergreen.VersionIDOtelAttribute, versionID),
 			attribute.String(evergreen.TaskS3CostTaskStatusOtelAttribute, source),
 			attribute.Int(evergreen.TaskS3ArtifactPutRequestsOtelAttribute, s3Usage.Artifacts.PutRequests),
 			attribute.Int64(evergreen.TaskS3ArtifactUploadBytesOtelAttribute, s3Usage.Artifacts.UploadBytes),
@@ -592,7 +702,7 @@ func TrackVersionS3CostForTask(ctx context.Context, taskID, versionID, source st
 		))
 	span.End()
 
-	return IncrementVersionS3CostAndUsage(ctx, versionID, taskCost, s3Usage)
+	return refreshFinishedVersionCosts(ctx, versionID)
 }
 
 // GetHighestTaskExecution returns the highest execution number of all tasks in the version.
@@ -613,6 +723,7 @@ func (v *Version) GetHighestTaskExecution(ctx context.Context) (int, error) {
 type VersionBuildStatus struct {
 	BuildVariant     string                `bson:"build_variant" json:"id"`
 	DisplayName      string                `bson:"display_name,omitempty" json:"display_name,omitempty"`
+	Tags             []string              `bson:"tags,omitempty" json:"-"`
 	BuildId          string                `bson:"build_id,omitempty" json:"build_id,omitempty"`
 	BatchTimeTasks   []BatchTimeTaskStatus `bson:"batchtime_tasks,omitempty" json:"batchtime_tasks,omitempty"`
 	ActivationStatus `bson:",inline"`
@@ -652,11 +763,25 @@ type VersionMetadata struct {
 	GitTag              GitTag
 	ChangedFiles        []string
 	IngestTime          time.Time
+	// ModuleResolver, if set, is used to create the version's manifest along
+	// with the version.
+	ModuleResolver *ModuleResolver
+	// SourceModule is only set for push level triggers.
+	SourceModule *SourceModule
+}
+
+// SourceModule identifies the module whose commit triggered a downstream version.
+type SourceModule struct {
+	Name   string
+	Owner  string
+	Repo   string
+	Branch string
 }
 
 var (
 	VersionBuildStatusIdKey             = bsonutil.MustHaveTag(VersionBuildStatus{}, "BuildId")
 	VersionBuildStatusDisplayNameKey    = bsonutil.MustHaveTag(VersionBuildStatus{}, "DisplayName")
+	VersionBuildStatusTagsKey           = bsonutil.MustHaveTag(VersionBuildStatus{}, "Tags")
 	VersionBuildStatusVariantKey        = bsonutil.MustHaveTag(VersionBuildStatus{}, "BuildVariant")
 	VersionBuildStatusActivatedKey      = bsonutil.MustHaveTag(VersionBuildStatus{}, "Activated")
 	VersionBuildStatusBatchTimeTasksKey = bsonutil.MustHaveTag(VersionBuildStatus{}, "BatchTimeTasks")
@@ -777,18 +902,40 @@ func GetMainlineCommitVersionsWithOptions(ctx context.Context, projectId string,
 
 // GetVersionsOptions is a struct that holds the options for retrieving a list of versions
 type GetVersionsOptions struct {
-	Start          int       `json:"start"`
-	RevisionEnd    int       `json:"revision_end"`
-	Requesters     []string  `json:"requesters"`
-	Limit          int       `json:"limit"`
-	Skip           int       `json:"skip"`
-	IncludeBuilds  bool      `json:"include_builds"`
-	IncludeTasks   bool      `json:"include_tasks"`
-	ByBuildVariant string    `json:"by_build_variant"`
-	ByTask         string    `json:"by_task"`
-	CreatedAfter   time.Time `json:"created_after"`
-	CreatedBefore  time.Time `json:"created_before"`
+	// Start is the version revision order number to start at; returns versions older than it (for pagination).
+	Start int `json:"start"`
+	// RevisionEnd returns versions with revision order numbers greater than or equal to it.
+	RevisionEnd int `json:"revision_end"`
+	// Requesters returns versions for these requesters only.
+	Requesters []string `json:"requesters"`
+	// Limit is the number of versions to return per page; defaults to 5 and cannot exceed 100.
+	Limit int `json:"limit"`
+	// Skip is the number of versions to skip before the page begins; applied on every request, so do not combine
+	// with Start when following the Link header. Cannot exceed 1000 when include_builds is set.
+	Skip int `json:"skip"`
+	// IncludeBuilds returns some information for each build in the version.
+	IncludeBuilds bool `json:"include_builds"`
+	// IncludeTasks returns some information for each task in the included builds; requires IncludeBuilds.
+	IncludeTasks bool `json:"include_tasks"`
+	// ByBuildVariant only includes information for this build, and only returns versions with this build activated;
+	// requires IncludeBuilds.
+	ByBuildVariant string `json:"by_build_variant"`
+	// ByTask only includes information for this task, and only returns versions with this task activated; requires
+	// IncludeTasks.
+	ByTask string `json:"by_task"`
+	// CreatedAfter returns versions created at or after this time.
+	CreatedAfter time.Time `json:"created_after"`
+	// CreatedBefore returns versions created at or before this time.
+	CreatedBefore time.Time `json:"created_before"`
 }
+
+// MaxVersionsScannedWithBuilds bounds how many versions past the skip one GetVersionsWithOptions call joins
+// against builds and tasks. It also bounds the skip itself, which callers must validate.
+const MaxVersionsScannedWithBuilds = 1000
+
+// ErrVersionScanLimitExceeded is returned when a request including builds searches the maximum number of
+// versions without filling the page and older versions still remain.
+var ErrVersionScanLimitExceeded = errors.Errorf("searched %d versions without finding enough matches", MaxVersionsScannedWithBuilds)
 
 // GetVersionsWithOptions returns versions for a project, that satisfy a set of query parameters defined by
 // the input GetVersionsOptions.
@@ -832,6 +979,9 @@ func GetVersionsWithOptions(ctx context.Context, projectName string, opts GetVer
 
 	pipeline := []bson.M{{"$match": match}}
 	pipeline = append(pipeline, bson.M{"$sort": bson.M{VersionRevisionOrderNumberKey: -1}})
+	if opts.IncludeBuilds {
+		pipeline = append(pipeline, bson.M{"$limit": MaxVersionsScannedWithBuilds + opts.Skip})
+	}
 
 	// initial projection of version items
 	project := bson.M{
@@ -921,6 +1071,23 @@ func GetVersionsWithOptions(ctx context.Context, projectName string, opts GetVer
 	if err := db.AggregateSecondary(ctx, VersionCollection, pipeline, &res); err != nil {
 		return nil, errors.Wrap(err, "aggregating versions and builds")
 	}
+	if !opts.IncludeBuilds || len(res) >= opts.Limit {
+		return res, nil
+	}
+
+	// A short page is only complete if the search reached the end of history.
+	pastLimit := []Version{}
+	q := db.Query(match).
+		Sort([]string{"-" + VersionRevisionOrderNumberKey}).
+		Skip(MaxVersionsScannedWithBuilds + opts.Skip).
+		Limit(1).
+		WithFields(VersionIdKey)
+	if err := db.FindAllQSecondary(ctx, VersionCollection, q, &pastLimit); err != nil {
+		return nil, errors.Wrap(err, "checking for versions past the scan limit")
+	}
+	if len(pastLimit) > 0 {
+		return nil, ErrVersionScanLimitExceeded
+	}
 	return res, nil
 }
 
@@ -960,70 +1127,83 @@ func GetVersionsToModify(ctx context.Context, projectName string, opts ModifyVer
 
 // constructManifest will construct a manifest from the given project and version.
 func constructManifest(ctx context.Context, v *Version, projectRef *ProjectRef, moduleList ModuleList) (*manifest.Manifest, error) {
-	if len(moduleList) == 0 {
-		return nil, nil
-	}
-	newManifest := &manifest.Manifest{
-		Id:          v.Id,
-		Revision:    v.Revision,
-		ProjectName: v.Identifier,
-		Branch:      projectRef.Branch,
-		IsBase:      v.Requester == evergreen.RepotrackerVersionRequester,
-	}
-
-	projVars, err := FindMergedProjectVars(ctx, projectRef.Id)
-	if err != nil {
-		return nil, errors.Wrapf(err, "getting project vars for project '%s'", projectRef.Id)
-	}
-	if projVars != nil {
-		expansions := util.NewExpansions(projVars.Vars)
-		for i := range moduleList {
-			if err = util.ExpandValues(&moduleList[i], expansions); err != nil {
-				return nil, errors.Wrapf(err, "expanding module '%s'", moduleList[i].Name)
-			}
-		}
-	}
-
-	var baseManifest *manifest.Manifest
-	shouldUseBaseRevision := utility.StringSliceContains(evergreen.PatchRequesters, v.Requester) || v.Requester == evergreen.AdHocRequester
-	if shouldUseBaseRevision {
-		baseManifest, err = manifest.FindFromVersion(ctx, v.Id, v.Identifier, v.Revision, v.Requester)
-		if err != nil {
-			return nil, errors.Wrap(err, "getting base manifest")
-		}
-	}
-
-	modules := map[string]*manifest.Module{}
 	ingestTime := v.IngestTime
 	if utility.IsZeroTime(ingestTime) {
 		ingestTime = v.CreateTime
 	}
-	for _, module := range moduleList {
-		_, modRepo, err := module.GetOwnerAndRepo()
-		if err != nil {
-			return nil, errors.Wrapf(err, "getting owner and repo for '%s'", module.Name)
-		}
-		// GitHub wikis are always cloned at default-branch HEAD. Do not reuse
-		// base manifest pins; every run must resolve via getManifestModule.
-		if shouldUseBaseRevision && !module.AutoUpdate && baseManifest != nil && !IsWikiRepo(modRepo) {
-			if baseModule, ok := baseManifest.Modules[module.Name]; ok {
-				// Use base module revision unless the YAML explicitly specifies a different ref.
-				if module.Ref == "" || module.Ref == baseModule.Revision {
-					modules[module.Name] = baseModule
-					continue
-				}
-			}
-		}
-
-		mfstModule, err := getManifestModule(ctx, projectRef, module, v.Requester, ingestTime)
-		if err != nil {
-			return nil, errors.Wrapf(err, "module '%s'", module.Name)
-		}
-
-		modules[module.Name] = mfstModule
+	opts := ModuleResolverOpts{
+		VersionID:           v.Id,
+		Revision:            v.Revision,
+		Requester:           v.Requester,
+		RevisionOrderNumber: v.RevisionOrderNumber,
+		IngestTime:          ingestTime,
 	}
-	newManifest.Modules = modules
-	return newManifest, nil
+	if v.TriggerModule != "" {
+		opts.TriggeringModuleCommit = &manifest.Module{
+			Owner:    v.TriggerOwner,
+			Repo:     v.TriggerRepo,
+			Branch:   v.TriggerBranch,
+			Revision: v.TriggerSHA,
+		}
+	}
+	return NewModuleResolver(projectRef, opts).Manifest(ctx, v, moduleList)
+}
+
+// setChangedModules records which modules changed compared to the version's
+// base version for patches.
+func setChangedModules(ctx context.Context, v *Version, newManifest, baseManifest *manifest.Manifest) {
+	prevVersionID := ""
+	prevManifest := baseManifest
+	if baseManifest != nil {
+		prevVersionID = baseManifest.Id
+	}
+	// Periodic builds inherit from their base version but are on the
+	// waterfall, so they're compared to the version before them.
+	if !evergreen.IsPatchRequester(v.Requester) {
+		prev, prevMfst, err := findPreviousSystemVersionManifest(ctx, v)
+		if err != nil {
+			grip.Error(ctx, message.WrapError(err, message.Fields{
+				"message":    "finding previous version's manifest to determine changed modules",
+				"source":     "manifest-creation",
+				"version_id": v.Id,
+				"project_id": v.Identifier,
+			}))
+			return
+		}
+		prevManifest = prevMfst
+		if prev != nil {
+			prevVersionID = prev.Id
+		}
+	}
+	// FindFromVersion returns the version's own manifest if it's being recreated.
+	if prevManifest == nil || prevManifest.Id == v.Id {
+		return
+	}
+	newManifest.PreviousVersionID = prevVersionID
+	newManifest.ChangedModules = newManifest.GetChangedModules(prevManifest)
+}
+
+// findPreviousSystemVersionManifest returns the prior version on the
+// waterfall and its manifest. If that version doesn't have its own manifest
+// (e.g. git tag versions), this falls back to the manifest of the mainline
+// version at the same revision.
+func findPreviousSystemVersionManifest(ctx context.Context, v *Version) (*Version, *manifest.Manifest, error) {
+	if v.RevisionOrderNumber <= 0 {
+		return nil, nil, nil
+	}
+	prev, err := VersionFindOne(ctx, VersionBySystemRequesterOrdered(v.Identifier, v.RevisionOrderNumber).
+		WithFields(VersionIdKey, VersionIdentifierKey, VersionRevisionKey, VersionRequesterKey))
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "finding previous version")
+	}
+	if prev == nil {
+		return nil, nil, nil
+	}
+	prevManifest, err := manifest.FindFromVersion(ctx, prev.Id, prev.Identifier, prev.Revision, prev.Requester)
+	if err != nil {
+		return nil, nil, errors.Wrapf(err, "finding manifest for previous version '%s'", prev.Id)
+	}
+	return prev, prevManifest, nil
 }
 
 func getManifestModule(ctx context.Context, projectRef *ProjectRef, module Module, requester string, ingestTime time.Time) (*manifest.Module, error) {
@@ -1044,76 +1224,71 @@ func getManifestModule(ctx context.Context, projectRef *ProjectRef, module Modul
 		}, nil
 	}
 
-	if module.Ref == "" {
-		ghCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		defer cancel()
+	revision, rule, err := resolveModuleRevision(ctx, owner, repo, module, requester, ingestTime)
+	if err != nil {
+		return nil, err
+	}
+	return &manifest.Module{
+		Branch:        module.Branch,
+		Revision:      revision,
+		Repo:          repo,
+		Owner:         owner,
+		URL:           thirdparty.GitHubCommitURL(owner, repo, revision),
+		SelectionRule: rule,
+	}, nil
+}
 
-		var revision, url string
-		useHistory := !evergreen.IsPatchRequester(requester) && requester != evergreen.AdHocRequester
-
-		// For versions aligned by ingest time, use the latest module revision Evergreen had ingested.
-		// Otherwise, use the current module branch head.
-		if useHistory {
-			repoRevision, err := FindLatestRepositoryRevisionByIngestTime(ctx, owner, repo, module.Branch, ingestTime)
-			if err != nil {
-				return nil, errors.Wrapf(err, "finding latest repository revision by ingest time for module '%s' in '%s/%s'", module.Name, owner, repo)
-			}
-			if repoRevision != nil {
-				revision = repoRevision.Revision
-				githubCommit, err := thirdparty.GetCommitEvent(ghCtx, owner, repo, revision)
-				if err == nil {
-					url = githubCommit.GetURL()
-				}
-			}
-		}
-
-		if revision == "" {
-			opts := &github.CommitsListOptions{
-				SHA: module.Branch,
-				ListOptions: github.ListOptions{
-					PerPage: 1,
-				},
-			}
-			if useHistory {
-				opts.Until = ingestTime
-			}
-			githubCommits, _, err := thirdparty.GetGithubCommits(ghCtx, owner, repo, opts)
-			if err != nil {
-				return nil, errors.Wrapf(err, "retrieving git commit for module '%s' on branch '%s'", module.Name, module.Branch)
-			}
-			if len(githubCommits) == 0 {
-				return nil, errors.Errorf("no commits found for module '%s' on branch '%s'", module.Name, module.Branch)
-			}
-			revision = githubCommits[0].GetSHA()
-			url = githubCommits[0].GetURL()
-		}
-
-		return &manifest.Module{
-			Branch:   module.Branch,
-			Revision: revision,
-			Repo:     repo,
-			Owner:    owner,
-			URL:      url,
-		}, nil
+// resolveModuleRevision returns the module commit to use for a version and how
+// it was chosen.
+func resolveModuleRevision(ctx context.Context, owner, repo string, module Module, requester string, ingestTime time.Time) (string, manifest.ModuleSelectionRule, error) {
+	if module.Ref != "" {
+		return module.Ref, manifest.ModuleSelectionPinnedRef, nil
 	}
 
-	ghCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 
-	sha := module.Ref
-	gitCommit, err := thirdparty.GetCommitEvent(ghCtx, owner, repo, module.Ref)
-	if err != nil {
-		return nil, errors.Wrapf(err, "retrieving getting git commit for module '%s' with hash '%s'", module.Name, module.Ref)
+	var until time.Time
+	if evergreen.IsPatchRequester(requester) || requester == evergreen.AdHocRequester {
+		// Patches use the current branch head, resolved with git so it doesn't
+		// depend on the GitHub API being available.
+		if sha, err := thirdparty.GitLsRemote(ctx, owner, repo, moduleBranchRef(module.Branch)); err == nil {
+			return sha, manifest.ModuleSelectionGitHubFallback, nil
+		}
+	} else {
+		// Versions aligned by ingest time use the latest module commit
+		// Evergreen had ingested by then.
+		repoRevision, err := FindLatestRepositoryRevisionByIngestTime(ctx, owner, repo, module.Branch, ingestTime)
+		if err != nil {
+			return "", "", errors.Wrapf(err, "finding latest repository revision by ingest time for module '%s' in '%s/%s'", module.Name, owner, repo)
+		}
+		if repoRevision != nil {
+			return repoRevision.Revision, manifest.ModuleSelectionLatestIngested, nil
+		}
+		until = ingestTime
 	}
-	url := gitCommit.GetURL()
 
-	return &manifest.Module{
-		Branch:   module.Branch,
-		Revision: sha,
-		Repo:     repo,
-		Owner:    owner,
-		URL:      url,
-	}, nil
+	githubCommits, _, err := thirdparty.GetGithubCommits(ctx, owner, repo, &github.CommitsListOptions{
+		SHA:         module.Branch,
+		Until:       until,
+		ListOptions: github.ListOptions{PerPage: 1},
+	})
+	if err != nil {
+		return "", "", errors.Wrapf(err, "retrieving git commit for module '%s' on branch '%s'", module.Name, module.Branch)
+	}
+	if len(githubCommits) == 0 {
+		return "", "", errors.Errorf("no commits found for module '%s' on branch '%s'", module.Name, module.Branch)
+	}
+	return githubCommits[0].GetSHA(), manifest.ModuleSelectionGitHubFallback, nil
+}
+
+// moduleBranchRef returns the git ref for a module branch. Modules without a
+// branch use the repo's default branch.
+func moduleBranchRef(branch string) string {
+	if branch == "" {
+		return "HEAD"
+	}
+	return "refs/heads/" + branch
 }
 
 // CreateManifest inserts a newly constructed manifest into the DB.

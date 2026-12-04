@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,8 +80,7 @@ func (s *ProjectPatchByIDSuite) SetupTest() {
 	settings := env.Settings()
 	settings.GithubOrgs = []string{getTestProjectRef().Owner}
 	projectSetting := evergreen.ProjectCreationConfig{
-		TotalProjectLimit: 1,
-		RepoProjectLimit:  1,
+		RepoProjectLimit: 1,
 	}
 	s.NoError(projectSetting.Set(ctx))
 	s.rm = makePatchProjectByID(settings).(*projectIDPatchHandler)
@@ -171,6 +171,21 @@ func (s *ProjectPatchByIDSuite) TestRunInvalidIdentifierChange() {
 	s.Contains(err.Error(), "project ID is immutable")
 }
 
+func (s *ProjectPatchByIDSuite) TestRunRejectsPathCharactersInIdentifier() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "Test1"})
+
+	for _, identifier := range []string{"../evil", "a/b", `/a\b`, "/etc/passwd", ".", "..", ""} {
+		json := []byte(fmt.Sprintf(`{"identifier": %q}`, identifier))
+		req, _ := http.NewRequest(http.MethodPatch, "http://example.com/api/rest/v2/projects/dimoxinil", bytes.NewBuffer(json))
+		req = gimlet.SetURLVars(req, map[string]string{"project_id": "dimoxinil"})
+		s.Require().NoError(s.rm.Parse(ctx, req))
+		resp := s.rm.Run(ctx)
+		s.Equal(http.StatusBadRequest, resp.Status(), "identifier %q should be rejected", identifier)
+	}
+}
+
 func (s *ProjectPatchByIDSuite) TestRunInvalidNonExistingId() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -206,6 +221,97 @@ func (s *ProjectPatchByIDSuite) TestRunProjectCreateValidationFail() {
 	s.NotNil(resp)
 	s.NotNil(resp.Data())
 	s.Equal(http.StatusBadRequest, resp.Status())
+}
+
+// setupRepoChangeFixture inserts repo refs for the project's current repo and a
+// destination repo, and attaches the project to the current one.
+func (s *ProjectPatchByIDSuite) setupRepoChangeFixture() {
+	ctx := s.T().Context()
+	for _, repoRef := range []serviceModel.RepoRef{
+		{ProjectRef: serviceModel.ProjectRef{Id: "old_repo_ref", Owner: "dimoxinil", Repo: "dimoxinil-enterprise-repo"}},
+		{ProjectRef: serviceModel.ProjectRef{Id: "dest_repo_ref", Owner: "dimoxinil", Repo: "dest-repo"}},
+	} {
+		s.Require().NoError(db.Insert(ctx, serviceModel.RepoRefCollection, repoRef))
+	}
+	pRef, err := serviceModel.FindBranchProjectRef(ctx, "dimoxinil")
+	s.Require().NoError(err)
+	s.Require().NotNil(pRef)
+	pRef.RepoRefId = "old_repo_ref"
+	s.Require().NoError(pRef.Replace(ctx))
+	rm := s.env.RoleManager()
+	s.Require().NoError(rm.AddScope(ctx, gimlet.Scope{
+		ID:        serviceModel.GetRepoAdminScope("old_repo_ref"),
+		Type:      evergreen.ProjectResourceType,
+		Resources: []string{"old_repo_ref"},
+	}))
+	s.Require().NoError(rm.AddResourceToScope(ctx, serviceModel.GetRepoAdminScope("old_repo_ref"), "dimoxinil"))
+}
+
+func (s *ProjectPatchByIDSuite) patchOwnerRepo(ctx context.Context, owner, repo string) gimlet.Responder {
+	req, _ := http.NewRequest(http.MethodPatch, "http://example.com/api/rest/v2/projects/dimoxinil",
+		bytes.NewBufferString(fmt.Sprintf(`{"owner_name": "%s", "repo_name": "%s"}`, owner, repo)))
+	req = gimlet.SetURLVars(req, map[string]string{"project_id": "dimoxinil"})
+	s.Require().NoError(s.rm.Parse(ctx, req))
+	return s.rm.Run(ctx)
+}
+
+func (s *ProjectPatchByIDSuite) TestRunRepoChangeWithoutDestinationRepoAdminIsRejectedAndKeepsOldScope() {
+	rm := s.env.RoleManager()
+	ctx := s.T().Context()
+	s.setupRepoChangeFixture()
+
+	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "attacker"})
+	s.Equal(http.StatusForbidden, s.patchOwnerRepo(ctx, "dimoxinil", "dest-repo").Status())
+
+	pRefFromDB, err := serviceModel.FindBranchProjectRef(ctx, "dimoxinil")
+	s.Require().NoError(err)
+	s.Require().NotNil(pRefFromDB)
+	s.Equal("old_repo_ref", pRefFromDB.RepoRefId)
+	scope, err := rm.GetScope(ctx, serviceModel.GetRepoAdminScope("old_repo_ref"))
+	s.Require().NoError(err)
+	s.Require().NotNil(scope)
+	s.Contains(scope.Resources, "dimoxinil")
+}
+
+func (s *ProjectPatchByIDSuite) TestRunRepoChangeWithDestinationRepoAdminReattachesAndLogsEvent() {
+	rm := s.env.RoleManager()
+	ctx := s.T().Context()
+	s.setupRepoChangeFixture()
+	s.Require().NoError(rm.AddScope(ctx, gimlet.Scope{
+		ID:        serviceModel.GetRepoAdminScope("dest_repo_ref"),
+		Type:      evergreen.ProjectResourceType,
+		Resources: []string{"dest_repo_ref"},
+	}))
+	s.Require().NoError(rm.UpdateRole(ctx, gimlet.Role{
+		ID:          "dest_repo_admin",
+		Scope:       serviceModel.GetRepoAdminScope("dest_repo_ref"),
+		Permissions: gimlet.Permissions{evergreen.PermissionProjectSettings: evergreen.ProjectSettingsEdit.Value},
+	}))
+
+	repoAdmin := user.DBUser{Id: "repo_admin", SystemRoles: []string{"dest_repo_admin"}}
+	s.Require().NoError(repoAdmin.Insert(ctx))
+	ctx = gimlet.AttachUser(ctx, &repoAdmin)
+	s.Equal(http.StatusOK, s.patchOwnerRepo(ctx, "dimoxinil", "dest-repo").Status())
+
+	pRefFromDB, err := serviceModel.FindBranchProjectRef(ctx, "dimoxinil")
+	s.Require().NoError(err)
+	s.Require().NotNil(pRefFromDB)
+	s.Equal("dest_repo_ref", pRefFromDB.RepoRefId)
+	s.Equal("dest-repo", pRefFromDB.Repo)
+	scope, err := rm.GetScope(ctx, serviceModel.GetRepoAdminScope("dest_repo_ref"))
+	s.Require().NoError(err)
+	s.Require().NotNil(scope)
+	s.Contains(scope.Resources, "dimoxinil")
+
+	events, err := serviceModel.MostRecentProjectEvents(ctx, "dimoxinil", 10)
+	s.Require().NoError(err)
+	found := false
+	for _, e := range events {
+		if e.EventType == event.EventTypeProjectAttachedToRepo {
+			found = true
+		}
+	}
+	s.True(found, "expected a project attached-to-repo event")
 }
 
 func (s *ProjectPatchByIDSuite) TestRunValid() {
@@ -249,10 +355,19 @@ func (s *ProjectPatchByIDSuite) TestRunWithCommitQueueEnabled() {
 	s.Equal("cannot enable commit queue without a commit queue patch definition", errResp.Message)
 }
 
+func (s *ProjectPatchByIDSuite) clearFileTicketWebhook(ctx context.Context) {
+	pRef, err := serviceModel.FindBranchProjectRef(ctx, "dimoxinil")
+	s.Require().NoError(err)
+	s.Require().NotNil(pRef)
+	pRef.TaskAnnotationSettings = evergreen.AnnotationsSettings{}
+	s.Require().NoError(pRef.Replace(ctx))
+}
+
 func (s *ProjectPatchByIDSuite) TestRunWithValidBbConfig() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "Test1"})
+	s.clearFileTicketWebhook(ctx)
 	jsonBody := []byte(`{"enabled": true, "build_baron_settings": {"ticket_create_project": "EVG", "ticket_search_projects": ["EVG"]}}`)
 	req, _ := http.NewRequest(http.MethodPatch, "http://example.com/api/rest/v2/projects/dimoxinil", bytes.NewBuffer(jsonBody))
 	req = gimlet.SetURLVars(req, map[string]string{"project_id": "dimoxinil"})
@@ -270,9 +385,8 @@ func (s *ProjectPatchByIDSuite) TestRunWithValidBbConfig() {
 }
 
 func (s *ProjectPatchByIDSuite) TestRunWithInvalidBbConfig() {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "Test1"})
+	ctx := gimlet.AttachUser(s.T().Context(), &user.DBUser{Id: "Test1"})
+	s.clearFileTicketWebhook(ctx)
 	jsonBody := []byte(`{"enabled": true, "build_baron_settings": {"ticket_create_project": "EVG"}}`)
 	req, _ := http.NewRequest(http.MethodPatch, "http://example.com/api/rest/v2/projects/dimoxinil", bytes.NewBuffer(jsonBody))
 	req = gimlet.SetURLVars(req, map[string]string{"project_id": "dimoxinil"})
@@ -289,9 +403,7 @@ func (s *ProjectPatchByIDSuite) TestRunWithInvalidBbConfig() {
 }
 
 func (s *ProjectPatchByIDSuite) TestGitTagVersionsEnabled() {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "Test1"})
+	ctx := gimlet.AttachUser(s.T().Context(), &user.DBUser{Id: "Test1"})
 	jsonBody := []byte(`{"enabled": true, "git_tag_versions_enabled": true, "aliases": [{"alias": "__git_tag", "git_tag": "my_git_tag", "variant": ".*", "task": ".*", "tag": ".*"}]}`)
 	req, _ := http.NewRequest(http.MethodPatch, "http://example.com/api/rest/v2/projects/dimoxinil", bytes.NewBuffer(jsonBody))
 	req = gimlet.SetURLVars(req, map[string]string{"project_id": "dimoxinil"})
@@ -1146,6 +1258,38 @@ func TestGetProjectVersions(t *testing.T) {
 	assert.Contains(string(respJson), `"version_id":"v1"`)
 }
 
+func TestGetProjectVersionsScanLimitExceededReturnsBadRequest(t *testing.T) {
+	require.NoError(t, db.ClearCollections(serviceModel.VersionCollection, serviceModel.ProjectRefCollection, build.Collection, task.Collection))
+	project := serviceModel.ProjectRef{
+		Id:         "proj",
+		Identifier: "proj_ident",
+	}
+	require.NoError(t, project.Insert(t.Context()))
+	versions := []any{}
+	for i := 1; i <= 1001; i++ {
+		versions = append(versions, serviceModel.Version{
+			Id:                  fmt.Sprintf("v%d", i),
+			Identifier:          "proj",
+			Requester:           evergreen.RepotrackerVersionRequester,
+			RevisionOrderNumber: i,
+		})
+	}
+	require.NoError(t, db.InsertMany(t.Context(), serviceModel.VersionCollection, versions...))
+
+	h := &getProjectVersionsHandler{}
+	body := []byte(`{"include_builds": true, "include_tasks": true, "by_task": "nonexistent"}`)
+	req, err := http.NewRequest(http.MethodGet, "https://example.com/rest/v2/projects/proj_ident/versions", bytes.NewReader(body))
+	require.NoError(t, err)
+	req = gimlet.SetURLVars(req, map[string]string{"project_id": "proj_ident"})
+	require.NoError(t, h.Parse(t.Context(), req))
+
+	resp := h.Run(t.Context())
+	assert.Equal(t, http.StatusBadRequest, resp.Status())
+	errResp, ok := resp.Data().(gimlet.ErrorResponse)
+	require.True(t, ok)
+	assert.Contains(t, errResp.Message, "narrow the search with start or revision_end")
+}
+
 func TestGetProjectVersionsParseRequesters(t *testing.T) {
 	ctx := t.Context()
 
@@ -1208,6 +1352,50 @@ func TestGetProjectVersionsParseRequesters(t *testing.T) {
 	}
 }
 
+func TestGetProjectVersionsParseSkip(t *testing.T) {
+	parse := func(t *testing.T, body string) error {
+		h := &getProjectVersionsHandler{}
+		req, err := http.NewRequest(http.MethodGet, "https://example.com/rest/v2/projects/proj/versions", strings.NewReader(body))
+		require.NoError(t, err)
+		req = gimlet.SetURLVars(req, map[string]string{"project_id": "proj"})
+		return h.Parse(t.Context(), req)
+	}
+
+	t.Run("SkipAboveMaxWithBuildsShouldError", func(t *testing.T) {
+		body := fmt.Sprintf(`{"include_builds": true, "skip": %d}`, serviceModel.MaxVersionsScannedWithBuilds+1)
+		assert.ErrorContains(t, parse(t, body), "skip cannot exceed")
+	})
+	t.Run("SkipAtMaxWithBuildsShouldSucceed", func(t *testing.T) {
+		body := fmt.Sprintf(`{"include_builds": true, "skip": %d}`, serviceModel.MaxVersionsScannedWithBuilds)
+		assert.NoError(t, parse(t, body))
+	})
+	t.Run("SkipAboveMaxWithoutBuildsShouldSucceed", func(t *testing.T) {
+		body := fmt.Sprintf(`{"skip": %d}`, serviceModel.MaxVersionsScannedWithBuilds+1)
+		assert.NoError(t, parse(t, body))
+	})
+}
+
+func TestGetProjectVersionsParseBodySize(t *testing.T) {
+	makeBody := func(size int) []byte {
+		prefix, suffix := `{"requesters": ["`, `"]}`
+		return []byte(prefix + strings.Repeat("a", size-len(prefix)-len(suffix)) + suffix)
+	}
+	parse := func(t *testing.T, body []byte) error {
+		h := &getProjectVersionsHandler{}
+		req, err := http.NewRequest(http.MethodGet, "https://example.com/rest/v2/projects/proj/versions", bytes.NewReader(body))
+		require.NoError(t, err)
+		req = gimlet.SetURLVars(req, map[string]string{"project_id": "proj"})
+		return h.Parse(t.Context(), req)
+	}
+
+	t.Run("BodyAtMaxSizeShouldSucceed", func(t *testing.T) {
+		assert.NoError(t, parse(t, makeBody(maxVersionsBodySize)))
+	})
+	t.Run("BodyOverMaxSizeShouldError", func(t *testing.T) {
+		assert.ErrorContains(t, parse(t, makeBody(maxVersionsBodySize+1)), "request body cannot exceed")
+	})
+}
+
 func TestGetProjectVersionsParseLimit(t *testing.T) {
 	ctx := t.Context()
 
@@ -1268,8 +1456,22 @@ func TestDeleteProject(t *testing.T) {
 		evergreen.ScopeCollection,
 		user.Collection,
 	))
+
+	rm := testutil.NewEnvironment(ctx, t).RoleManager()
+	assert.NoError(t, rm.AddScope(ctx, gimlet.Scope{
+		ID:        serviceModel.GetRepoAdminScope("repo_ref"),
+		Type:      evergreen.ProjectResourceType,
+		Resources: []string{"repo_ref"},
+	}))
+	assert.NoError(t, rm.UpdateRole(ctx, gimlet.Role{
+		ID:          serviceModel.GetRepoAdminRole("repo_ref"),
+		Scope:       serviceModel.GetRepoAdminScope("repo_ref"),
+		Permissions: gimlet.Permissions{evergreen.PermissionProjectSettings: evergreen.ProjectSettingsEdit.Value},
+	}))
+
 	u := user.DBUser{
-		Id: "me",
+		Id:          "me",
+		SystemRoles: []string{serviceModel.GetRepoAdminRole("repo_ref")},
 	}
 	require.NoError(t, u.Insert(t.Context()))
 

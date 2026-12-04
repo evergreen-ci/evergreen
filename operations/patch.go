@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/evergreen-ci/evergreen"
@@ -41,7 +42,6 @@ const (
 func getPatchFlags(flags ...cli.Flag) []cli.Flag {
 	return mergeFlagSlices(
 		addProjectFlag(flags...),
-		addCrossFileAnchorsFlag(),
 		addPatchFinalizeFlag(),
 		addVariantsFlag(),
 		addParameterFlag(),
@@ -180,7 +180,6 @@ func Patch() cli.Command {
 				RepeatFailed:                       c.Bool(repeatFailedDefinitionFlag),
 				IncludeModules:                     c.Bool(includeModulesFlag),
 				SelectNone:                         c.Bool(emptyFlagName),
-				CrossFileYAMLAnchors:               c.Bool(crossFileAnchorsFlagName),
 			}
 
 			var err error
@@ -211,7 +210,7 @@ func Patch() cli.Command {
 				if err != nil {
 					return errors.Wrap(err, "confirming uncommitted changes")
 				}
-				if keepGoing && utility.StringSliceContains(params.Variants, "all") && utility.StringSliceContains(params.Tasks, "all") {
+				if keepGoing && slices.Contains(params.Variants, "all") && slices.Contains(params.Tasks, "all") {
 					keepGoing = confirm(`For some projects, scheduling all tasks/variants may result in a very large patch build. Continue?`, true)
 				}
 				if !keepGoing {
@@ -486,20 +485,19 @@ func PatchFile() cli.Command {
 				grip.Error(ctx, errors.Wrap(grip.SetLevel(l), "increasing log level to suppress non-errors for JSON output"))
 			}
 			params := &patchParams{
-				Project:              c.String(projectFlagName),
-				Variants:             utility.SplitCommas(c.StringSlice(variantsFlagName)),
-				Tasks:                utility.SplitCommas(c.StringSlice(tasksFlagName)),
-				Aliases:              utility.SplitCommas(c.StringSlice(patchAliasFlagName)),
-				SkipConfirm:          c.Bool(skipConfirmFlagName) || outputJSON,
-				Description:          c.String(patchDescriptionFlagName),
-				AutoDescription:      c.Bool(autoDescriptionFlag),
-				ShowSummary:          c.Bool(patchVerboseFlagName),
-				Large:                c.Bool(largeFlagName),
-				PatchAuthor:          c.String(patchAuthorFlag),
-				RepeatPatchId:        c.String(repeatPatchIdFlag),
-				RepeatDefinition:     c.Bool(repeatDefinitionFlag) || c.String(repeatPatchIdFlag) != "",
-				RepeatFailed:         c.Bool(repeatFailedDefinitionFlag),
-				CrossFileYAMLAnchors: c.Bool(crossFileAnchorsFlagName),
+				Project:          c.String(projectFlagName),
+				Variants:         utility.SplitCommas(c.StringSlice(variantsFlagName)),
+				Tasks:            utility.SplitCommas(c.StringSlice(tasksFlagName)),
+				Aliases:          utility.SplitCommas(c.StringSlice(patchAliasFlagName)),
+				SkipConfirm:      c.Bool(skipConfirmFlagName) || outputJSON,
+				Description:      c.String(patchDescriptionFlagName),
+				AutoDescription:  c.Bool(autoDescriptionFlag),
+				ShowSummary:      c.Bool(patchVerboseFlagName),
+				Large:            c.Bool(largeFlagName),
+				PatchAuthor:      c.String(patchAuthorFlag),
+				RepeatPatchId:    c.String(repeatPatchIdFlag),
+				RepeatDefinition: c.Bool(repeatDefinitionFlag) || c.String(repeatPatchIdFlag) != "",
+				RepeatFailed:     c.Bool(repeatFailedDefinitionFlag),
 			}
 			var err error
 			diffPath := c.String(diffPathFlagName)

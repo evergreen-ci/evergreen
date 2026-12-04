@@ -180,6 +180,9 @@ func (restapi restAPI) getTaskInfo(w http.ResponseWriter, r *http.Request) {
 		}
 
 		for _, f := range strippedFiles {
+			if artifact.ValidateLink(f.Link) != nil {
+				continue
+			}
 			file := taskFile{
 				Name:           f.Name,
 				URL:            f.Link,
