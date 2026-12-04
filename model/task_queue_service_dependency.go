@@ -27,15 +27,31 @@ const (
 )
 
 type basicCachedDAGDispatcherImpl struct {
-	mu          sync.RWMutex
+	mu sync.RWMutex
+	*dagDispatchQueue
+	distroID    string
+	useAliases  bool
+	ttl         time.Duration
+	lastUpdated time.Time
+	refreshing  *dispatchQueueRefresh
+}
+
+// A published queue keeps the same graph and node maps until it is replaced.
+// Its dispatch flags and task group membership are protected by the dispatcher mutex.
+type dagDispatchQueue struct {
 	distroID    string
 	graph       *multi.DirectedGraph
 	sorted      []graph.Node
-	itemNodeMap map[string]graph.Node      // map[TaskQueueItem.Id]Node
-	nodeItemMap map[int64]*TaskQueueItem   // map[node.ID()]*TaskQueueItem
-	taskGroups  map[string]schedulableUnit // map[compositeGroupID(TaskQueueItem.Group, TaskQueueItem.BuildVariant, TaskQueueItem.Project, TaskQueueItem.Version)]schedulableUnit
-	ttl         time.Duration
-	lastUpdated time.Time
+	itemNodeMap map[string]graph.Node
+	nodeItemMap map[int64]*TaskQueueItem
+	taskGroups  map[string]*schedulableUnit
+	replaced    chan struct{}
+}
+
+type dispatchQueueRefresh struct {
+	done          chan struct{}
+	claims        map[string]struct{}
+	blockedGroups map[string]struct{}
 }
 
 // schedulableUnit represents a unit of tasks that must be kept together in the queue because they
@@ -43,20 +59,18 @@ type basicCachedDAGDispatcherImpl struct {
 // _not_ represent builds or DAGs of tasks and their dependencies.
 type schedulableUnit struct {
 	id           string
-	group        string
-	project      string
-	version      string
-	variant      string
 	runningHosts int // number of hosts unit is currently running on
 	maxHosts     int // number of hosts unit can run on
-	tasks        []TaskQueueItem
+	tasks        []*TaskQueueItem
+	lookup       chan struct{}
 }
 
 // newDistroTaskDAGDispatchService creates a basicCachedDAGDispatcherImpl from a slice of TaskQueueItems.
 func newDistroTaskDAGDispatchService(ctx context.Context, taskQueue TaskQueue, ttl time.Duration) (*basicCachedDAGDispatcherImpl, error) {
 	d := &basicCachedDAGDispatcherImpl{
-		distroID: taskQueue.Distro,
-		ttl:      ttl,
+		dagDispatchQueue: &dagDispatchQueue{replaced: make(chan struct{})},
+		distroID:         taskQueue.Distro,
+		ttl:              ttl,
 	}
 
 	if taskQueue.Length() != 0 {
@@ -73,34 +87,93 @@ func (d *basicCachedDAGDispatcherImpl) Type() string {
 }
 
 func (d *basicCachedDAGDispatcherImpl) Refresh(ctx context.Context) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	if d.useAliases {
+		return d.refresh(ctx, FindDistroSecondaryTaskQueue)
+	}
+	return d.refresh(ctx, FindDistroTaskQueue)
+}
 
-	if !shouldRefreshCached(d.ttl, d.lastUpdated) {
+func (d *basicCachedDAGDispatcherImpl) refresh(ctx context.Context, loadQueue func(context.Context, string) (TaskQueue, error)) error {
+	d.mu.RLock()
+	fresh := !shouldRefreshCached(d.ttl, d.lastUpdated)
+	d.mu.RUnlock()
+	if fresh {
 		return nil
 	}
 
-	taskQueue, err := FindDistroTaskQueue(ctx, d.distroID)
+	var refresh *dispatchQueueRefresh
+	for {
+		d.mu.Lock()
+		if !shouldRefreshCached(d.ttl, d.lastUpdated) {
+			d.mu.Unlock()
+			return nil
+		}
+		if d.refreshing == nil {
+			refresh = &dispatchQueueRefresh{
+				done:          make(chan struct{}),
+				claims:        make(map[string]struct{}),
+				blockedGroups: make(map[string]struct{}),
+			}
+			d.refreshing = refresh
+			d.mu.Unlock()
+			break
+		}
+		done := d.refreshing.done
+		hasQueue := len(d.sorted) != 0
+		d.mu.Unlock()
+		if hasQueue {
+			return nil
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	ctx, span := tracer.Start(ctx, "RefreshTaskDispatchQueue", trace.WithAttributes(attribute.String(evergreen.DistroIDOtelAttribute, d.distroID)))
+	defer span.End()
+	var timing *dispatchLockTiming
+	if span.IsRecording() {
+		timing = &dispatchLockTiming{}
+		defer timing.setAttributes(span)
+	}
+
+	taskQueue, err := loadQueue(ctx, d.distroID)
+	var replacement dagDispatchQueue
+	if err == nil {
+		err = errors.Wrapf(replacement.build(ctx, d.distroID, taskQueue.Queue), "building the directed graph for distro '%s'", d.distroID)
+	}
+
+	defer timing.lock(&d.mu)()
+	defer func() {
+		close(refresh.done)
+		d.refreshing = nil
+	}()
 	if err != nil {
 		return errors.WithStack(err)
 	}
-
-	taskQueueItems := taskQueue.Queue
-	if err := d.rebuild(ctx, taskQueueItems); err != nil {
-		return errors.Wrapf(err, "building the directed graph for distro '%s'", d.distroID)
+	// The database snapshot can predate claims made while it was being loaded.
+	for id := range refresh.claims {
+		if node := replacement.getNodeByItemID(id); node != nil {
+			replacement.getItemByNodeID(node.ID()).IsDispatched = true
+		}
 	}
-
+	for id := range refresh.blockedGroups {
+		delete(replacement.taskGroups, id)
+	}
+	d.installQueue(&replacement)
 	return nil
 }
 
-func (d *basicCachedDAGDispatcherImpl) addItem(item *TaskQueueItem) {
+func (d *dagDispatchQueue) addItem(item *TaskQueueItem) {
 	node := d.graph.NewNode()
 	d.graph.AddNode(node)
 	d.nodeItemMap[node.ID()] = item
 	d.itemNodeMap[item.Id] = node
 }
 
-func (d *basicCachedDAGDispatcherImpl) getItemByNodeID(id int64) *TaskQueueItem {
+func (d *dagDispatchQueue) getItemByNodeID(id int64) *TaskQueueItem {
 	if item, ok := d.nodeItemMap[id]; ok {
 		return item
 	}
@@ -108,7 +181,7 @@ func (d *basicCachedDAGDispatcherImpl) getItemByNodeID(id int64) *TaskQueueItem 
 	return nil
 }
 
-func (d *basicCachedDAGDispatcherImpl) getNodeByItemID(id string) graph.Node {
+func (d *dagDispatchQueue) getNodeByItemID(id string) graph.Node {
 	if node, ok := d.itemNodeMap[id]; ok {
 		return node
 	}
@@ -118,7 +191,7 @@ func (d *basicCachedDAGDispatcherImpl) getNodeByItemID(id string) graph.Node {
 
 // Each node is a task and each edge definition represents a dependency: an edge (A, B) means that B depends on A.
 // There is a dependency <from> A <to> B.
-func (d *basicCachedDAGDispatcherImpl) addEdge(ctx context.Context, fromID string, toID string) error {
+func (d *dagDispatchQueue) addEdge(ctx context.Context, fromID, toID string) error {
 	fromNode := d.getNodeByItemID(fromID)
 	toNode := d.getNodeByItemID(toID)
 
@@ -151,11 +224,29 @@ func (d *basicCachedDAGDispatcherImpl) addEdge(ctx context.Context, fromID strin
 }
 
 func (d *basicCachedDAGDispatcherImpl) rebuild(ctx context.Context, items []TaskQueueItem) error {
+	var queue dagDispatchQueue
+	if err := queue.build(ctx, d.distroID, items); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.installQueue(&queue)
+	return nil
+}
+
+func (d *basicCachedDAGDispatcherImpl) installQueue(queue *dagDispatchQueue) {
+	close(d.replaced)
+	d.dagDispatchQueue = queue
+	d.lastUpdated = time.Now()
+}
+
+func (d *dagDispatchQueue) build(ctx context.Context, distroID string, items []TaskQueueItem) error {
+	d.distroID = distroID
+	d.replaced = make(chan struct{})
 	d.graph = multi.NewDirectedGraph()
-	d.sorted = []graph.Node{}
-	d.itemNodeMap = map[string]graph.Node{}     // map[TaskQueueItem.Id]Node
-	d.nodeItemMap = map[int64]*TaskQueueItem{}  // map[node.ID()]*TaskQueueItem
-	d.taskGroups = map[string]schedulableUnit{} // map[compositeGroupID(TaskQueueItem.Group, TaskQueueItem.BuildVariant, TaskQueueItem.Project, TaskQueueItem.Version)]schedulableUnit
+	d.itemNodeMap = make(map[string]graph.Node, len(items))
+	d.nodeItemMap = make(map[int64]*TaskQueueItem, len(items))
+	d.taskGroups = make(map[string]*schedulableUnit)
 
 	for i := range items {
 		items[i].queueIndex = i
@@ -163,26 +254,22 @@ func (d *basicCachedDAGDispatcherImpl) rebuild(ctx context.Context, items []Task
 	}
 
 	// Save the task groups.
-	for _, item := range items {
+	for i := range items {
+		item := &items[i]
 		if item.Group != "" {
 			// If it's the first time encountering the task group create an entry for it in the taskGroups map.
 			// Otherwise, append to the taskQueueItem array in the map.
 			id := compositeGroupID(item.Group, item.BuildVariant, item.Project, item.Version)
-			if _, ok := d.taskGroups[id]; !ok {
-				d.taskGroups[id] = schedulableUnit{
+			unit := d.taskGroups[id]
+			if unit == nil {
+				unit = &schedulableUnit{
 					id:       id,
-					group:    item.Group,
-					project:  item.Project,
-					version:  item.Version,
-					variant:  item.BuildVariant,
 					maxHosts: item.GroupMaxHosts,
-					tasks:    []TaskQueueItem{item},
+					lookup:   make(chan struct{}, 1),
 				}
-			} else {
-				taskGroup := d.taskGroups[id]
-				taskGroup.tasks = append(taskGroup.tasks, item)
-				d.taskGroups[id] = taskGroup
+				d.taskGroups[id] = unit
 			}
+			unit.tasks = append(unit.tasks, item)
 		}
 	}
 
@@ -221,7 +308,7 @@ func (d *basicCachedDAGDispatcherImpl) rebuild(ctx context.Context, items []Task
 				"dispatcher":                 DAGDispatcher,
 				"function":                   "rebuild",
 				"message":                    "problem ordering the tasks and associated dependencies within the DirectedGraph",
-				"distro_id":                  d.distroID,
+				"distro_id":                  distroID,
 				"initial_num_taskqueueitems": len(items),
 				"num_task_groups":            len(d.taskGroups),
 			}))
@@ -242,19 +329,15 @@ func (d *basicCachedDAGDispatcherImpl) rebuild(ctx context.Context, items []Task
 			"function":   "rebuild",
 			"message":    "tasks in the queue form dependency cycle(s)",
 			"cycles":     cycles,
-			"distro_id":  d.distroID,
+			"distro_id":  distroID,
 		})
 	}
 	d.sorted = sorted
-	d.lastUpdated = time.Now()
 
 	return nil
 }
 
-// FindNextTask returns the next dispatchable task in the queue, and returns the tasks that need to be checked for dependencies.
-// Rather than use a single parent lock, this function uses granular locking for performance reasons, to prevent lock contention
-// caused by latency in the function's DB operations. Read locks are placed on operations that fetch queue items, and write locks
-// are placed on operations that mark queue items as dispatched.
+// FindNextTask returns the next dispatchable task in the queue.
 func (d *basicCachedDAGDispatcherImpl) FindNextTask(ctx context.Context, spec TaskSpec, amiUpdatedTime time.Time) *TaskQueueItem {
 	ctx, span := tracer.Start(ctx, "FindNextTask", trace.WithAttributes(
 		attribute.String(evergreen.DistroIDOtelAttribute, d.distroID),
@@ -263,24 +346,65 @@ func (d *basicCachedDAGDispatcherImpl) FindNextTask(ctx context.Context, spec Ta
 		attribute.String(evergreen.BuildNameOtelAttribute, spec.BuildVariant),
 	))
 	defer span.End()
+	var timing *dispatchLockTiming
+	if span.IsRecording() {
+		timing = &dispatchLockTiming{}
+		defer timing.setAttributes(span)
+	}
 
-	// If the host just ran a task group, give it one back.
 	if spec.Group != "" {
 		span.SetAttributes(
 			attribute.String(evergreen.TaskGroupOtelAttribute, spec.Group),
 			attribute.Int(evergreen.TaskGroupMaxHostsOtelAttribute, spec.GroupMaxHosts),
 		)
-		taskGroupID := compositeGroupID(spec.Group, spec.BuildVariant, spec.Project, spec.Version)
-		taskGroupUnit, ok, _ := d.getTaskGroup(taskGroupID)
-		if ok {
-			if next := d.tryMarkNextTaskGroupTaskDispatched(ctx, taskGroupUnit); next != nil {
-				return next
-			}
-		}
-		// If the task group is not present in the TaskGroups map, then all its tasks are considered dispatched.
-		// Fall through to get a task that's not in this task group.
 	}
+	for ctx.Err() == nil {
+		queue := d.currentQueue(timing)
+		if next := d.findNextTask(ctx, queue, spec, amiUpdatedTime, timing); next != nil {
+			return next
+		}
+		if !d.waitForReplacement(ctx, queue, timing) {
+			break
+		}
+	}
+	return nil
+}
 
+func (d *basicCachedDAGDispatcherImpl) currentQueue(timing *dispatchLockTiming) *dagDispatchQueue {
+	defer timing.lock(d.mu.RLocker())()
+	return d.dagDispatchQueue
+}
+
+func (d *basicCachedDAGDispatcherImpl) waitForReplacement(ctx context.Context, queue *dagDispatchQueue, timing *dispatchLockTiming) bool {
+	unlock := timing.lock(d.mu.RLocker())
+	refreshing := d.refreshing
+	unlock()
+	select {
+	case <-queue.replaced:
+		return true
+	default:
+	}
+	if refreshing == nil {
+		return false
+	}
+	// A stale queue can run out of work while a replacement is being built.
+	select {
+	case <-refreshing.done:
+		return queue != d.currentQueue(timing)
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *dagDispatchQueue, spec TaskSpec, amiUpdatedTime time.Time, timing *dispatchLockTiming) *TaskQueueItem {
+	if spec.Group != "" {
+		groupID := compositeGroupID(spec.Group, spec.BuildVariant, spec.Project, spec.Version)
+		next, _, _ := d.findTaskGroupTask(ctx, queue, groupID, taskGroupDispatchOptions{wait: true}, timing)
+		if next != nil {
+			return next
+		}
+	}
+	span := trace.SpanFromContext(ctx)
 	settings := evergreen.GetEnvironment().Settings()
 	// Continue even if we can't count large parser projects; this may just mean we schedule a slightly higher number of expensive tasks.
 	numLargeParserProjectTasks, err := task.CountLargeParserProjectTasks(ctx)
@@ -293,17 +417,24 @@ func (d *basicCachedDAGDispatcherImpl) FindNextTask(ctx context.Context, spec Ta
 	}
 
 	dependencyCaches := make(map[string]task.Task)
-	sorted := d.getSortedCopy()
-	for i := range sorted {
-		node := sorted[i]
+	visitedGroups := map[string]struct{}{}
+	var busyGroups []string
+	groupOptions := taskGroupDispatchOptions{settings: settings, numLargeParserProjectTasks: numLargeParserProjectTasks}
+	for _, node := range queue.sorted {
+		if ctx.Err() != nil {
+			return nil
+		}
+		select {
+		case <-queue.replaced:
+			return nil
+		default:
+		}
 		// topo.SortStabilized represents nodes in a dependency cycle with a nil Node.
 		if node == nil {
 			continue
 		}
 
-		d.mu.RLock()
-		item := d.getItemByNodeID(node.ID()) // item is a *TaskQueueItem sourced from d.nodeItemMap, which is a map[node.ID()]*TaskQueueItem.
-		d.mu.RUnlock()
+		item := queue.getItemByNodeID(node.ID())
 		if item == nil {
 			continue
 		}
@@ -317,7 +448,8 @@ func (d *basicCachedDAGDispatcherImpl) FindNextTask(ctx context.Context, spec Ta
 				RecordDispatchSkip(ctx)
 				continue
 			}
-			if itemNotDispatched := d.tryMarkItemDispatched(item); !itemNotDispatched {
+			claimed := d.tryClaimTask(ctx, queue, item, nil, false, timing)
+			if claimed == nil {
 				RecordDispatchSkip(ctx)
 				continue
 			}
@@ -414,156 +546,82 @@ func (d *basicCachedDAGDispatcherImpl) FindNextTask(ctx context.Context, spec Ta
 				)
 				continue
 			}
-			return item
+			return claimed
 		}
 
-		// For a task group task, do some arithmetic to see if the group's next task is dispatchable.
-		taskGroupID := compositeGroupID(item.Group, item.BuildVariant, item.Project, item.Version)
-		taskGroupUnit, _, hasDispatchableTask := d.getTaskGroup(taskGroupID)
-		if !hasDispatchableTask {
+		groupID := compositeGroupID(item.Group, item.BuildVariant, item.Project, item.Version)
+		if _, visited := visitedGroups[groupID]; visited {
 			RecordDispatchSkip(ctx)
 			continue
 		}
-
-		if taskGroupUnit.runningHosts >= taskGroupUnit.maxHosts {
-			RecordDispatchSkip(ctx)
+		visitedGroups[groupID] = struct{}{}
+		next, busy, err := d.findTaskGroupTask(ctx, queue, groupID, groupOptions, timing)
+		if next != nil || err != nil {
+			return next
 		}
-		if taskGroupUnit.runningHosts < taskGroupUnit.maxHosts {
-			numHosts, err := host.NumHostsByTaskSpec(ctx, item.Group, item.BuildVariant, item.Project, item.Version)
-			if err != nil {
-				grip.WarningWhen(ctx, !errors.Is(context.Canceled, err), message.WrapError(err, message.Fields{
-					"dispatcher": DAGDispatcher,
-					"function":   "FindNextTask",
-					"message":    "problem running NumHostsByTaskSpec query - returning nil",
-					"group":      item.Group,
-					"variant":    item.BuildVariant,
-					"project":    item.Project,
-					"version":    item.Version,
-					"distro_id":  d.distroID,
-				}))
-				return nil
-			}
-			taskGroupUnit.runningHosts = numHosts
-			d.setTaskGroup(taskGroupUnit, taskGroupID)
-			if taskGroupUnit.runningHosts >= taskGroupUnit.maxHosts {
-				RecordDispatchSkip(ctx)
-			}
-			// This is a best-effort attempt to return the next task in the task group, but is not
-			// a foolproof operation and runs the potential risk of dispatching a task group task
-			// that exceeds the configured max hosts for the group.
-			if taskGroupUnit.runningHosts < taskGroupUnit.maxHosts {
-				if next := d.tryMarkNextTaskGroupTaskDispatched(ctx, taskGroupUnit); next != nil {
-					nextTaskFromDB, err := task.FindOneId(ctx, next.Id)
-					if err != nil {
-						grip.WarningWhen(ctx, !errors.Is(context.Canceled, err), message.WrapError(err, message.Fields{
-							"dispatcher": DAGDispatcher,
-							"function":   "FindNextTask",
-							"message":    "problem finding task in db",
-							"task_id":    item.Id,
-							"group":      item.Group,
-							"distro_id":  d.distroID,
-						}))
-						return nil
-					}
-					if nextTaskFromDB == nil {
-						grip.Warning(ctx, message.Fields{
-							"dispatcher": DAGDispatcher,
-							"function":   "FindNextTask",
-							"message":    "task from db not found",
-							"task_id":    item.Id,
-							"group":      item.Group,
-							"distro_id":  d.distroID,
-						})
-						return nil
-					}
-					shouldContinue, shouldReturn := checkMaxConcurrentLargeParserProjectTasks(ctx, settings, nextTaskFromDB, numLargeParserProjectTasks)
-					if shouldReturn {
-						return nil
-					}
-					if shouldContinue {
-						continue
-					}
-					return next
-				}
-			}
+		if busy {
+			busyGroups = append(busyGroups, groupID)
+		}
+	}
+
+	// Wait for busy groups only after checking the rest of the queue for work.
+	groupOptions.wait = true
+	for _, groupID := range busyGroups {
+		next, _, err := d.findTaskGroupTask(ctx, queue, groupID, groupOptions, timing)
+		if next != nil || err != nil {
+			return next
 		}
 	}
 	return nil
 }
 
-// getSortedCopy constructs a copy of the sorted graph in a thread-safe manner.
-func (d *basicCachedDAGDispatcherImpl) getSortedCopy() []graph.Node {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	sorted := make([]graph.Node, len(d.sorted))
-	copy(sorted, d.sorted)
-	return sorted
-}
-
-// tryMarkItemDispatched will dispatch a standalone task if all of the following are true:
-// (a) it's not marked as dispatched in the in-memory queue.
-// (b) a record of the task exists in the database.
-// (c) it never previously ran on another host.
-// (d) all of its dependencies are satisfied.
-// Returns false if the item has already been marked dispatched by a separate request.
-func (d *basicCachedDAGDispatcherImpl) tryMarkItemDispatched(item *TaskQueueItem) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	if item.IsDispatched {
-		return false
+// tryClaimTask records a dispatch against the current snapshot only.
+func (d *basicCachedDAGDispatcherImpl) tryClaimTask(ctx context.Context, queue *dagDispatchQueue, item *TaskQueueItem, unit *schedulableUnit, lastInGroup bool, timing *dispatchLockTiming) *TaskQueueItem {
+	defer timing.lock(&d.mu)()
+	if ctx.Err() != nil || queue != d.dagDispatchQueue || item.IsDispatched {
+		return nil
+	}
+	if unit != nil && queue.taskGroups[unit.id] != unit {
+		return nil
 	}
 
-	// Cache the task as dispatched from the in-memory queue's point of view.
-	// However, it won't actually be dispatched to a host if it doesn't satisfy all constraints.
-	item.IsDispatched = true // *TaskQueueItem
-	return true
+	item.IsDispatched = true
+	claimed := *item
+	if d.refreshing != nil {
+		d.refreshing.claims[item.Id] = struct{}{}
+	}
+	if lastInGroup {
+		delete(queue.taskGroups, unit.id)
+	}
+	return &claimed
 }
 
-func (d *basicCachedDAGDispatcherImpl) tryMarkNextTaskGroupTaskDispatched(ctx context.Context, taskGroupUnit schedulableUnit) *TaskQueueItem {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	next := d.nextTaskGroupTask(ctx, taskGroupUnit)
-	if next != nil {
-		// next is a *TaskQueueItem, sourced for d.taskGroups (map[string]schedulableUnit) tasks' field, which in turn is a []TaskQueueItem.
-		// taskGroupTask is a *TaskQueueItem sourced from d.nodeItemMap, which is a map[node.ID()]*TaskQueueItem.
-		node := d.getNodeByItemID(next.Id)
-		if node == nil {
-			return nil
-		}
-		taskGroupTask := d.getItemByNodeID(node.ID())
-		if taskGroupTask == nil {
-			return nil
-		}
-		taskGroupTask.IsDispatched = true
-		return next
-	}
-	return nil
+type dispatchLockTiming struct {
+	wait time.Duration
+	hold time.Duration
 }
 
-// getTaskGroup fetches a task group from the dispatcher's in-memory map. ok denotes whether the task
-// group corresponding to the input taskGroupID was found, and hasDispatchableTask denotes whether
-// the task group has non-dispatched tasks that are ready to dispatch (because their dependencies are met).
-func (d *basicCachedDAGDispatcherImpl) getTaskGroup(taskGroupID string) (schedulableUnit, bool, bool) {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	taskGroupUnit, ok := d.taskGroups[taskGroupID]
-	if !ok {
-		return taskGroupUnit, false, false
+func (t *dispatchLockTiming) lock(mu sync.Locker) func() {
+	if t == nil {
+		mu.Lock()
+		return mu.Unlock
 	}
-	hasDispatchableTask := false
-	for _, item := range taskGroupUnit.tasks {
-		if item.DependenciesMet && !item.IsDispatched {
-			hasDispatchableTask = true
-		}
+	start := time.Now()
+	mu.Lock()
+	acquired := time.Now()
+	t.wait += acquired.Sub(start)
+	return func() {
+		hold := time.Since(acquired)
+		mu.Unlock()
+		t.hold += hold
 	}
-	return taskGroupUnit, true, hasDispatchableTask
 }
 
-func (d *basicCachedDAGDispatcherImpl) setTaskGroup(taskGroupUnit schedulableUnit, taskGroupID string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.taskGroups[taskGroupID] = taskGroupUnit
+func (t *dispatchLockTiming) setAttributes(span trace.Span) {
+	span.SetAttributes(
+		attribute.Float64("evergreen.dispatcher.lock_wait_ms", float64(t.wait)/float64(time.Millisecond)),
+		attribute.Float64("evergreen.dispatcher.lock_hold_ms", float64(t.hold)/float64(time.Millisecond)),
+	)
 }
 
 // checkMaxConcurrentLargeParserProjectTasks checks whether the task is allowed to be dispatched according to the current limitations
@@ -603,29 +661,108 @@ func GetMaxConcurrentLargeParserProjTasks(settings *evergreen.Settings) int {
 	return maxConcurrentLargeParserProjTasks
 }
 
-func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, unit schedulableUnit) *TaskQueueItem {
-	if len(d.taskGroups[unit.id].tasks) != len(unit.tasks) {
+type taskGroupDispatchOptions struct {
+	wait                       bool
+	settings                   *evergreen.Settings
+	numLargeParserProjectTasks int
+}
+
+func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, queue *dagDispatchQueue, groupID string, opts taskGroupDispatchOptions, timing *dispatchLockTiming) (*TaskQueueItem, bool, error) {
+	unlock := timing.lock(d.mu.RLocker())
+	unit := queue.taskGroups[groupID]
+	current := queue == d.dagDispatchQueue
+	unlock()
+	if unit == nil || !current {
+		RecordDispatchSkip(ctx)
+		return nil, false, nil
+	}
+
+	// Serialize lookups within a group to avoid having a burst of hosts all query
+	// the same tasks. Other groups and standalone tasks can still be selected.
+	select {
+	case unit.lookup <- struct{}{}:
+	default:
+		if !opts.wait {
+			RecordDispatchSkip(ctx)
+			return nil, true, nil
+		}
+		select {
+		case unit.lookup <- struct{}{}:
+		case <-queue.replaced:
+			return nil, false, nil
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+	}
+	defer func() { <-unit.lookup }()
+
+	newHost := opts.settings != nil
+	candidates := d.taskGroupCandidates(queue, unit, newHost, timing)
+	if len(candidates) == 0 {
+		RecordDispatchSkip(ctx)
+		return nil, false, nil
+	}
+	if newHost {
+		first := candidates[0]
+		numHosts, err := host.NumHostsByTaskSpec(ctx, first.Group, first.BuildVariant, first.Project, first.Version)
+		if err != nil {
+			grip.WarningWhen(ctx, !errors.Is(err, context.Canceled), message.WrapError(err, message.Fields{
+				"dispatcher": DAGDispatcher,
+				"function":   "FindNextTask",
+				"message":    "problem running NumHostsByTaskSpec query - returning nil",
+				"group":      first.Group,
+				"variant":    first.BuildVariant,
+				"project":    first.Project,
+				"version":    first.Version,
+				"distro_id":  d.distroID,
+			}))
+			return nil, false, err
+		}
+		// This count is advisory. The route enforces the host limit after assignment.
+		if numHosts >= unit.maxHosts {
+			unlock := timing.lock(&d.mu)
+			if queue == d.dagDispatchQueue {
+				unit.runningHosts = numHosts
+			}
+			unlock()
+			RecordDispatchSkip(ctx)
+			return nil, false, nil
+		}
+	}
+	return d.nextTaskGroupTask(ctx, queue, unit, candidates, opts, timing), false, nil
+}
+
+func (d *basicCachedDAGDispatcherImpl) taskGroupCandidates(queue *dagDispatchQueue, unit *schedulableUnit, newHost bool, timing *dispatchLockTiming) []*TaskQueueItem {
+	defer timing.lock(d.mu.RLocker())()
+	if queue != d.dagDispatchQueue || queue.taskGroups[unit.id] != unit || (newHost && unit.runningHosts >= unit.maxHosts) {
 		return nil
 	}
-	for i, nextTaskQueueItem := range unit.tasks {
-		// Dispatch this task if all of the following are true:
-		// (a) it's not marked as dispatched in the in-memory queue.
-		// (b) a record of the task exists in the database.
-		// (c) if it belongs to a TaskGroup bound to a single host - it's not blocked by a previous task within the TaskGroup that failed.
-		// (d) it never previously ran on another host.
-		// (e) all of its dependencies are satisfied.
-
-		if nextTaskQueueItem.IsDispatched {
-			continue
+	var candidates []*TaskQueueItem
+	dependenciesMet := !newHost
+	for _, item := range unit.tasks {
+		if !item.IsDispatched {
+			candidates = append(candidates, item)
+			dependenciesMet = dependenciesMet || item.DependenciesMet
 		}
+	}
+	if !dependenciesMet {
+		return nil
+	}
+	return candidates
+}
 
-		nextTaskFromDB, err := task.FindOneId(ctx, nextTaskQueueItem.Id)
+func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, queue *dagDispatchQueue, unit *schedulableUnit, candidates []*TaskQueueItem, opts taskGroupDispatchOptions, timing *dispatchLockTiming) *TaskQueueItem {
+	for _, item := range candidates {
+		if ctx.Err() != nil {
+			return nil
+		}
+		nextTaskFromDB, err := task.FindOneId(ctx, item.Id)
 		if err != nil {
-			grip.WarningWhen(ctx, !errors.Is(context.Canceled, err), message.WrapError(err, message.Fields{
+			grip.WarningWhen(ctx, !errors.Is(err, context.Canceled), message.WrapError(err, message.Fields{
 				"dispatcher": DAGDispatcher,
 				"function":   "nextTaskGroupTask",
 				"message":    "problem finding task in db",
-				"task_id":    nextTaskQueueItem.Id,
+				"task_id":    item.Id,
 				"distro_id":  d.distroID,
 			}))
 			return nil
@@ -635,7 +772,7 @@ func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, un
 				"dispatcher": DAGDispatcher,
 				"function":   "nextTaskGroupTask",
 				"message":    "task from db not found",
-				"task_id":    nextTaskQueueItem.Id,
+				"task_id":    item.Id,
 				"distro_id":  d.distroID,
 			})
 			return nil
@@ -643,24 +780,23 @@ func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, un
 
 		if isBlockedSingleHostTaskGroup(unit, nextTaskFromDB) {
 			RecordDispatchSkip(ctx)
-			delete(d.taskGroups, unit.id)
+			d.blockTaskGroup(queue, unit, timing)
 			return nil
 		}
 
-		if nextTaskFromDB.StartTime != utility.ZeroTime {
+		if !utility.IsZeroTime(nextTaskFromDB.StartTime) {
 			RecordDispatchSkip(ctx)
 			continue
 		}
 
-		dependencyCaches := make(map[string]task.Task)
-		dependenciesMet, err := nextTaskFromDB.DependenciesMet(ctx, dependencyCaches)
+		dependenciesMet, err := nextTaskFromDB.DependenciesMet(ctx, make(map[string]task.Task))
 		if err != nil {
 			grip.Warning(ctx, message.WrapError(err, message.Fields{
 				"dispatcher": DAGDispatcher,
 				"function":   "nextTaskGroupTask",
 				"message":    "error checking dependencies for task",
 				"outcome":    "skip and continue",
-				"task_id":    nextTaskQueueItem.Id,
+				"task_id":    item.Id,
 				"distro_id":  d.distroID,
 			}))
 			continue
@@ -671,24 +807,38 @@ func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, un
 			continue
 		}
 
-		// Cache the task as dispatched from the in-memory queue's point of view.
-		// However, it won't actually be dispatched to a host if it doesn't satisfy all constraints.
-		d.taskGroups[unit.id].tasks[i].IsDispatched = true
-
-		// If this is the last task in the schedulableUnit.tasks, delete the task group.
-		if i == len(unit.tasks)-1 {
-			delete(d.taskGroups, unit.id)
+		claimed := d.tryClaimTask(ctx, queue, item, unit, item == unit.tasks[len(unit.tasks)-1], timing)
+		if claimed == nil {
+			return nil
 		}
-
-		return &nextTaskQueueItem
+		if opts.settings != nil {
+			shouldContinue, shouldReturn := checkMaxConcurrentLargeParserProjectTasks(ctx, opts.settings, nextTaskFromDB, opts.numLargeParserProjectTasks)
+			if shouldReturn {
+				return nil
+			}
+			if shouldContinue {
+				continue
+			}
+		}
+		return claimed
 	}
-
 	return nil
+}
+
+func (d *basicCachedDAGDispatcherImpl) blockTaskGroup(queue *dagDispatchQueue, unit *schedulableUnit, timing *dispatchLockTiming) {
+	defer timing.lock(&d.mu)()
+	if queue != d.dagDispatchQueue || queue.taskGroups[unit.id] != unit {
+		return
+	}
+	delete(queue.taskGroups, unit.id)
+	if d.refreshing != nil {
+		d.refreshing.blockedGroups[unit.id] = struct{}{}
+	}
 }
 
 // isBlockedSingleHostTaskGroup checks if the task is running in a 1-host task group, has finished,
 // and did not succeed. But rely on EndTask to block later tasks.
-func isBlockedSingleHostTaskGroup(unit schedulableUnit, dbTask *task.Task) bool {
+func isBlockedSingleHostTaskGroup(unit *schedulableUnit, dbTask *task.Task) bool {
 	return unit.maxHosts == 1 && !utility.IsZeroTime(dbTask.FinishTime) && dbTask.Status != evergreen.TaskSucceeded
 }
 
