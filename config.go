@@ -39,7 +39,7 @@ var (
 
 	// Agent version to control agent rollover. The format is the calendar date
 	// (YYYY-MM-DD).
-	AgentVersion = "2026-12-04"
+	AgentVersion = "2026-12-01c"
 )
 
 const (
