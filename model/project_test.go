@@ -634,6 +634,9 @@ func TestPopulateExpansions(t *testing.T) {
 	assert.True(expansions.Exists("github_commit"))
 	require.NoError(db.ClearCollections(patch.Collection))
 
+	require.NoError(VersionUpdateOne(t.Context(), bson.M{VersionIdKey: v.Id}, bson.M{
+		"$set": bson.M{VersionRequesterKey: evergreen.GithubMergeRequester},
+	}))
 	mergeQueueTestPR := patch.Patch{
 		Version: v.Id,
 		GithubPatchData: thirdparty.GithubPatch{
@@ -653,6 +656,9 @@ func TestPopulateExpansions(t *testing.T) {
 	assert.Equal("trunk-merge/pr-42/0d4f0f6a", expansions.Get("github_pr_head_branch"))
 	assert.Equal("43", expansions.Get("github_pr_number"))
 	require.NoError(db.ClearCollections(patch.Collection))
+	require.NoError(VersionUpdateOne(t.Context(), bson.M{VersionIdKey: v.Id}, bson.M{
+		"$set": bson.M{VersionRequesterKey: evergreen.GithubPRRequester},
+	}))
 
 	patchDoc := &patch.Patch{
 		Version: v.Id,
