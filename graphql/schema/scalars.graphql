@@ -1,4 +1,5 @@
 # Define scalars used in other files.
+# TODO: Temporary comment to trigger the sync-graphql-schema workflow, remove before merging.
 scalar Time
 scalar Duration
 scalar StringMap
