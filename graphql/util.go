@@ -1865,7 +1865,10 @@ func getTasksByVersionOptions(ctx context.Context, v *model.Version, f TaskFilte
 	return opts, nil
 }
 
-const mergeQueueStatsCacheTTL = time.Minute
+const (
+	mergeQueueStatsCacheTTL = time.Minute
+	mergeQueueStatsTimeout  = 30 * time.Second
+)
 
 var (
 	mergeQueueStatsCache = ttlcache.WithOtel(ttlcache.NewInMemory[[]*patch.MergeQueueStatsPeriod](), "merge-queue-stats")
@@ -1884,7 +1887,8 @@ func getMergeQueueStats(ctx context.Context, projectID string, days int) ([]*pat
 	res, err, _ := mergeQueueStatsGroup.Do(key, func() (any, error) {
 		// Concurrent callers share this result, so one caller canceling
 		// shouldn't fail the rest.
-		ctx := context.WithoutCancel(ctx)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeQueueStatsTimeout)
+		defer cancel()
 		end := time.Now()
 		periods, err := patch.GetMergeQueueStats(ctx, projectID, end.Add(-time.Duration(days)*24*time.Hour), end, days)
 		if err != nil {

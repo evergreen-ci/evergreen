@@ -786,7 +786,7 @@ func TestGetMergeQueueStats(t *testing.T) {
 		assert.Equal(t, 2, lastDaySucceeded(stats))
 	})
 
-	t.Run("RecomputesAfterCacheExpires", func(t *testing.T) {
+	t.Run("RecomputesAfterCacheCleared", func(t *testing.T) {
 		clearCache()
 		stats, err := getMergeQueueStats(t.Context(), "my-project", 1)
 		require.NoError(t, err)
