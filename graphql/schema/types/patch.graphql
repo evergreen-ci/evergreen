@@ -182,3 +182,11 @@ type Patches {
   filteredPatchCount: Int!
   patches: [Patch!]!
 }
+
+type MergeQueueStats {
+  endTime: Time!
+  failed: Int!
+  invalidatedByUpstream: Int!
+  startTime: Time!
+  succeeded: Int!
+}

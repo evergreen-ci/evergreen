@@ -275,6 +275,7 @@ type Project {
   identifier: String!
   isFavorite: Boolean!
   manualPrTestingEnabled: Boolean
+  mergeQueueStats(days: Int! = 7): [MergeQueueStats!]!
   notifyOnBuildFailure: Boolean
   oldestAllowedMergeBase: String!
   owner: String!

@@ -2,6 +2,7 @@ package patch
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/utility"
+	"github.com/evergreen-ci/utility/ttlcache"
 	"github.com/mongodb/anser/bsonutil"
 	adb "github.com/mongodb/anser/db"
 	"github.com/mongodb/grip"
@@ -19,6 +21,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.opentelemetry.io/otel/attribute"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -692,11 +695,40 @@ func ResolveMergeQueueStatsWindow(start, end *time.Time) (time.Time, time.Time, 
 	return resolvedStart, resolvedEnd, nil
 }
 
+// MergeQueueStatsPeriod counts a project's merge queue patches by outcome for
+// the patches created in [StartTime, EndTime).
+type MergeQueueStatsPeriod struct {
+	StartTime       time.Time `bson:"_id"`
+	EndTime         time.Time `bson:"-"`
+	MergeQueueStats `bson:",inline"`
+}
+
 // GetMergeQueueStats returns stats for the project's merge queue patches that
 // were created in [start, end) and either finished, were merged, or were
-// invalidated by upstream.
-func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.Time) (*MergeQueueStats, error) {
+// invalidated by upstream. The range is split into the given number of equal
+// periods, returned oldest first, including periods with no patches.
+func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.Time, periods int) ([]MergeQueueStatsPeriod, error) {
 	ctx = utility.ContextWithAppendedAttributes(ctx, []attribute.KeyValue{attribute.String(evergreen.AggregationNameOtelAttribute, "GetMergeQueueStats")})
+
+	// Dates are stored with millisecond precision, so truncate the period
+	// boundaries to match what's returned from the aggregation.
+	start = start.Truncate(time.Millisecond)
+	end = end.Truncate(time.Millisecond)
+	if periods < 1 || end.Sub(start) < time.Duration(periods)*time.Millisecond {
+		return nil, errors.Errorf("can't split the time range into %d periods", periods)
+	}
+	periodLength := end.Sub(start) / time.Duration(periods)
+	stats := make([]MergeQueueStatsPeriod, periods)
+	boundaries := make([]time.Time, 0, periods+1)
+	for i := range stats {
+		stats[i].StartTime = start.Add(time.Duration(i) * periodLength).Truncate(time.Millisecond)
+		boundaries = append(boundaries, stats[i].StartTime)
+		if i > 0 {
+			stats[i-1].EndTime = stats[i].StartTime
+		}
+	}
+	stats[periods-1].EndTime = end
+	boundaries = append(boundaries, end)
 
 	invalidatedByUpstreamKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupInvalidatedByUpstreamKey)
 	removalReasonKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovalReasonKey)
@@ -723,22 +755,72 @@ func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.T
 				{removalReasonKey: thirdparty.MergeQueueReasonMerged},
 			},
 		}},
-		{"$group": bson.M{
-			"_id":                     nil,
-			"succeeded":               countIf(bson.M{"$or": []any{merged, bson.M{"$and": []any{hasStatus(evergreen.VersionSucceeded), notInvalidated}}}}),
-			"failed":                  countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionFailed), notInvalidated, notMerged}}),
-			"invalidated_by_upstream": countIf(bson.M{"$and": []any{invalidatedByUpstream, notMerged}}),
+		{"$bucket": bson.M{
+			"groupBy":    "$" + CreateTimeKey,
+			"boundaries": boundaries,
+			"output": bson.M{
+				"succeeded":               countIf(bson.M{"$or": []any{merged, bson.M{"$and": []any{hasStatus(evergreen.VersionSucceeded), notInvalidated}}}}),
+				"failed":                  countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionFailed), notInvalidated, notMerged}}),
+				"invalidated_by_upstream": countIf(bson.M{"$and": []any{invalidatedByUpstream, notMerged}}),
+			},
 		}},
 	}
 
-	var res []MergeQueueStats
+	var res []MergeQueueStatsPeriod
 	if err := db.Aggregate(ctx, Collection, pipeline, &res); err != nil {
 		return nil, errors.Wrap(err, "aggregating merge queue patch stats")
 	}
-	if len(res) == 0 {
-		return &MergeQueueStats{}, nil
+	for _, r := range res {
+		for i := range stats {
+			if stats[i].StartTime.Equal(r.StartTime) {
+				stats[i].MergeQueueStats = r.MergeQueueStats
+				break
+			}
+		}
 	}
-	return &res[0], nil
+	return stats, nil
+}
+
+const (
+	mergeQueueStatsCacheTTL = time.Minute
+	mergeQueueStatsTimeout  = 30 * time.Second
+)
+
+var (
+	mergeQueueStatsCache = ttlcache.WithOtel(ttlcache.NewInMemory[[]*MergeQueueStatsPeriod](), "merge-queue-stats")
+	mergeQueueStatsGroup singleflight.Group
+)
+
+// GetCachedDailyMergeQueueStats returns the project's merge queue stats for
+// each of the last days 24 hour periods, oldest first. The result is the same
+// for every viewer, so it's cached briefly to avoid rerunning the aggregation
+// on every page load.
+func GetCachedDailyMergeQueueStats(ctx context.Context, projectID string, days int) ([]*MergeQueueStatsPeriod, error) {
+	key := fmt.Sprintf("%s-%d", projectID, days)
+	if stats, ok := mergeQueueStatsCache.Get(ctx, key, 0); ok {
+		return stats, nil
+	}
+	res, err, _ := mergeQueueStatsGroup.Do(key, func() (any, error) {
+		// Concurrent callers share this result, so one caller canceling
+		// shouldn't fail the rest.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeQueueStatsTimeout)
+		defer cancel()
+		end := time.Now()
+		periods, err := GetMergeQueueStats(ctx, projectID, end.Add(-time.Duration(days)*24*time.Hour), end, days)
+		if err != nil {
+			return nil, err
+		}
+		stats := make([]*MergeQueueStatsPeriod, 0, len(periods))
+		for i := range periods {
+			stats = append(stats, &periods[i])
+		}
+		mergeQueueStatsCache.Put(ctx, key, stats, end.Add(mergeQueueStatsCacheTTL))
+		return stats, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.([]*MergeQueueStatsPeriod), nil
 }
 
 // determineInvalidatedByUpstream determines if a merge queue patch was invalidated due to
