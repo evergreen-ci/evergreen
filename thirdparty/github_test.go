@@ -772,3 +772,28 @@ func TestGithubAppSlugForUser(t *testing.T) {
 		})
 	}
 }
+
+func TestGithubPatchIsMergeQueueTestPR(t *testing.T) {
+	for name, test := range map[string]struct {
+		patch    GithubPatch
+		expected bool
+	}{
+		"TrunkTestPR": {
+			patch:    GithubPatch{Author: "trunk-io[bot]", HeadBranch: "trunk-merge/pr-42/0d4f0f6a"},
+			expected: true,
+		},
+		"TrunkAppPROnAnotherBranch": {
+			patch: GithubPatch{Author: "trunk-io[bot]", HeadBranch: "trunk-io/update-trunk"},
+		},
+		"UserPROnTrunkTestBranch": {
+			patch: GithubPatch{Author: "octocat", HeadBranch: "trunk-merge/pr-42/0d4f0f6a"},
+		},
+		"UserPR": {
+			patch: GithubPatch{Author: "octocat", HeadBranch: "feature"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, test.expected, test.patch.IsMergeQueueTestPR())
+		})
+	}
+}
