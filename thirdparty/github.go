@@ -213,6 +213,22 @@ func (p GithubPatch) ShouldSendVariantStatus(variant string) bool {
 	return !recorded || slices.Contains(variants, variant)
 }
 
+const (
+	// trunkGitHubAppLogin is the GitHub login of the Trunk merge queue's
+	// GitHub App.
+	trunkGitHubAppLogin = "trunk-io[bot]"
+	// trunkMergeQueueTestBranchPrefix prefixes the head branch of the PRs that
+	// the Trunk merge queue opens to test queued PRs.
+	trunkMergeQueueTestBranchPrefix = "trunk-merge/"
+)
+
+// IsMergeQueueTestPR returns whether the PR was opened by a third-party merge
+// queue to test queued changes before it merges them. Only the Trunk merge
+// queue is recognized.
+func (p GithubPatch) IsMergeQueueTestPR() bool {
+	return p.Author == trunkGitHubAppLogin && strings.HasPrefix(p.HeadBranch, trunkMergeQueueTestBranchPrefix)
+}
+
 // GithubMergeGroup stores patch data for patches created from GitHub merge groups
 type GithubMergeGroup struct {
 	Org        string `bson:"org"`

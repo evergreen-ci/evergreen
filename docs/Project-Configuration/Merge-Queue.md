@@ -116,6 +116,19 @@ the behavior once they're in the merge queue.
 The temporary branch gets deleted only after the PR is merged, or if the PR
 fails the check or is removed from the queue.
 
+## Trunk Merge Queue
+
+The [Trunk merge queue](https://docs.trunk.io/merge-queue) can test a queued PR
+on a draft PR that its GitHub App opens from a `trunk-merge/` branch. Evergreen
+tests that PR like any other PR: [PR testing](Github-Integrations#github-pull-request-testing)
+must be enabled, the Patch Definitions for GitHub Pull Request Testing select
+its tasks, and its statuses are sent to the test PR. Evergreen's merge queue
+integration is not involved, so `allowed_requesters` treats these tasks as
+`github_pr` tasks and a failed task does not fail the rest of the version.
+
+The tasks do get the merge queue [expansions](Project-Configuration-Files#expansions),
+so a task can tell that it is testing a queued change and not a PR under review.
+
 ## Merge Queue Settings
 
 GitHub's merge queue docs and UI hints can be confusing. The descriptions of the
