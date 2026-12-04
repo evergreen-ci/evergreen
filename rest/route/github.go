@@ -34,14 +34,7 @@ import (
 )
 
 const (
-	githubActionClosed          = "closed"
 	githubActionCreated         = "created"
-	githubActionOpened          = "opened"
-	githubActionSynchronize     = "synchronize"
-	githubActionReopened        = "reopened"
-	githubActionAutoBaseChange  = "automatic_base_change_succeeded"
-	githubActionLabeled         = "labeled"
-	githubActionUnlabeled       = "unlabeled"
 	githubActionChecksRequested = "checks_requested"
 	githubActionRerequested     = "rerequested"
 	githubActionDestroyed       = "destroyed"
@@ -239,8 +232,15 @@ func githubWebhookLag(event any, receivedAt time.Time) (time.Duration, bool) {
 // are skipped because GitHub may not update the repo's pushed_at for them.
 func webhookSentAt(event any) time.Time {
 	if e, ok := event.(*github.PullRequestEvent); ok {
-		prActions := []string{githubActionOpened, githubActionSynchronize, githubActionReopened, githubActionAutoBaseChange,
-			githubActionClosed, githubActionLabeled, githubActionUnlabeled}
+		prActions := []string{
+			thirdparty.GithubPRActionOpened,
+			thirdparty.GithubPRActionSynchronize,
+			thirdparty.GithubPRActionReopened,
+			thirdparty.GithubPRActionAutoBaseChange,
+			thirdparty.GithubPRActionClosed,
+			thirdparty.GithubPRActionLabeled,
+			thirdparty.GithubPRActionUnlabeled,
+		}
 		if slices.Contains(prActions, e.GetAction()) {
 			return e.GetPullRequest().GetUpdatedAt().Time
 		}
@@ -303,8 +303,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 		}
 
 		action := utility.FromStringPtr(event.Action)
-		needsPatch := action == githubActionOpened || action == githubActionSynchronize ||
-			action == githubActionReopened || action == githubActionAutoBaseChange
+		needsPatch := slices.Contains(thirdparty.GithubPRPatchActions, action)
 		if action == githubActionAutoMergeEnabled {
 			// A PR cannot merge until its latest commit is tested, so recover one whose patch webhook was lost.
 			var err error
@@ -388,7 +387,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 				}))
 				return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "adding patch intent"))
 			}
-		} else if action == githubActionClosed {
+		} else if action == thirdparty.GithubPRActionClosed {
 			grip.Info(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,
@@ -412,7 +411,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 			}
 
 			return gimlet.NewJSONResponse(struct{}{})
-		} else if action == githubActionLabeled {
+		} else if action == thirdparty.GithubPRActionLabeled {
 			grip.Info(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,
@@ -436,7 +435,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 				}))
 				return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "handling labeled PR event"))
 			}
-		} else if action == githubActionUnlabeled {
+		} else if action == thirdparty.GithubPRActionUnlabeled {
 			grip.Debug(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,
@@ -757,7 +756,7 @@ func (gh *githubHookApi) AddIntentForGithubMerge(ctx context.Context, mg *github
 	if err != nil {
 		return errors.Wrap(err, "creating GitHub merge intent")
 	}
-	if err := data.AddGithubMergeIntent(ctx, intent, projectID, gh.queue); err != nil {
+	if err := data.AddGitHubIntent(ctx, intent, projectID, gh.queue); err != nil {
 		return errors.Wrap(err, "saving GitHub merge intent")
 	}
 	return nil
@@ -1338,7 +1337,7 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 
 	// If no conflicting patches exist, we can create the patch
 	if len(conflictingPatches) == 0 {
-		return errors.Wrap(data.AddPRPatchIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
+		return errors.Wrap(data.AddGitHubIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
 	}
 
 	// If we don't want to override any existing patches, comment to inform the user and no-op.
@@ -1361,7 +1360,7 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 		return errors.Wrap(err, "overriding other PRs")
 	}
 
-	return errors.Wrap(data.AddPRPatchIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
+	return errors.Wrap(data.AddGitHubIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
 }
 
 // prHeadNeedsPatch returns whether the PR's head commit has no patch and none on the way.

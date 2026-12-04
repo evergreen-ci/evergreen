@@ -24,8 +24,8 @@ import (
 const (
 	mergeQueuePatchRecoveryJobName = "merge-queue-patch-recovery"
 	minimumStuckTime               = 5 * time.Minute
-	// pendingIntentMaxAge is how long an unprocessed merge intent is treated as
-	// in flight regardless of its processor job. After that, it's only in flight
+	// pendingIntentMaxAge is how long an unprocessed intent is treated as in
+	// flight regardless of its processor job. After that, it's only in flight
 	// if its processor job is still in the queue and not completed; otherwise
 	// the job was lost (e.g. never enqueued or crashed) and the intent would
 	// block recovery indefinitely.
@@ -143,10 +143,17 @@ func (j *mergeQueuePatchRecoveryJob) syncProject(ctx context.Context, projectRef
 // processed into a patch, either because it's recent or because its processor
 // job is still waiting or running in the queue.
 func isMergeIntentInFlight(ctx context.Context, q amboy.Queue, intent patch.UnprocessedMergeIntent, now time.Time) bool {
-	if now.Sub(intent.CreatedAt) < pendingIntentMaxAge {
+	return isIntentInFlight(ctx, q, patch.GithubMergeIntentType, intent.ID, intent.CreatedAt, now)
+}
+
+// isIntentInFlight returns whether an unprocessed intent may still be
+// processed into a patch, either because it's recent or because its processor
+// job is still pending in the queue.
+func isIntentInFlight(ctx context.Context, q amboy.Queue, intentType, intentID string, createdAt, now time.Time) bool {
+	if now.Sub(createdAt) < pendingIntentMaxAge {
 		return true
 	}
-	processor, ok := q.Get(ctx, patchIntentProcessorJobID(patch.GithubMergeIntentType, intent.ID))
+	processor, ok := q.Get(ctx, patchIntentProcessorJobID(intentType, intentID))
 	return ok && !processor.Status().Completed
 }
 
