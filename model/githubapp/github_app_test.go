@@ -11,6 +11,7 @@ import (
 	"github.com/evergreen-ci/evergreen/mock"
 	"github.com/evergreen-ci/evergreen/testutil"
 	"github.com/google/go-github/v70/github"
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -221,6 +222,20 @@ func TestCreateGitHubAppAuth(t *testing.T) {
 	assert.Equal(t, []byte("key"), authFields.PrivateKey)
 }
 
+func TestCreateGitHubRecoveryAppAuth(t *testing.T) {
+	t.Run("ConfiguredAppShouldReturnAuth", func(t *testing.T) {
+		settings := &evergreen.Settings{GitHubRecoveryApp: evergreen.GitHubRecoveryAppConfig{AppID: 1234, PrivateKey: "key"}}
+		authFields := CreateGitHubRecoveryAppAuth(settings)
+		require.NotNil(t, authFields)
+		assert.Equal(t, int64(1234), authFields.AppID)
+		assert.Equal(t, []byte("key"), authFields.PrivateKey)
+	})
+	t.Run("MissingAppIDShouldReturnNil", func(t *testing.T) {
+		settings := &evergreen.Settings{GitHubRecoveryApp: evergreen.GitHubRecoveryAppConfig{PrivateKey: "key"}}
+		assert.Nil(t, CreateGitHubRecoveryAppAuth(settings))
+	})
+}
+
 func TestCreateCacheID(t *testing.T) {
 	testCases := map[string]struct {
 		installationID int64
@@ -298,4 +313,81 @@ func TestGithubClientShouldRetry(t *testing.T) {
 		resp := &http.Response{StatusCode: http.StatusUnprocessableEntity, Body: http.NoBody}
 		assert.False(t, retryFn(0, makeRequest(), resp, nil))
 	})
+
+	t.Run("NotFoundDoesNotRetry", func(t *testing.T) {
+		retryFn := githubClientShouldRetry(retryConfig{retry422: true})
+		resp := &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}
+		assert.False(t, retryFn(0, makeRequest(), resp, nil))
+	})
+}
+
+func TestDeleteInstallationIDFromCache(t *testing.T) {
+	for tName, tCase := range map[string]func(t *testing.T){
+		"ExistingInstallationShouldOnlyDeleteMatchingAppOwnerRepo": func(t *testing.T) {
+			for _, installation := range []GitHubAppInstallation{
+				{AppID: 1234, Owner: "owner", Repo: "repo", InstallationID: 1},
+				{AppID: 1234, Owner: "owner", Repo: "other-repo", InstallationID: 2},
+				{AppID: 5678, Owner: "owner", Repo: "repo", InstallationID: 3},
+			} {
+				require.NoError(t, installation.Upsert(t.Context()))
+			}
+
+			require.NoError(t, deleteInstallationIDFromCache(t.Context(), 1234, "owner", "repo"))
+
+			id, err := getInstallationIDFromCache(t.Context(), 1234, "owner", "repo")
+			require.NoError(t, err)
+			assert.Zero(t, id)
+			id, err = getInstallationIDFromCache(t.Context(), 1234, "owner", "other-repo")
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, id)
+			id, err = getInstallationIDFromCache(t.Context(), 5678, "owner", "repo")
+			require.NoError(t, err)
+			assert.EqualValues(t, 3, id)
+		},
+		"MissingInstallationShouldNoop": func(t *testing.T) {
+			assert.NoError(t, deleteInstallationIDFromCache(t.Context(), 1234, "owner", "repo"))
+		},
+		"EmptyOwnerShouldError": func(t *testing.T) {
+			assert.Error(t, deleteInstallationIDFromCache(t.Context(), 1234, "", "repo"))
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			_, err := evergreen.GetEnvironment().DB().Collection(GitHubAppCollection).DeleteMany(t.Context(), bson.M{})
+			require.NoError(t, err)
+
+			tCase(t)
+		})
+	}
+}
+
+func TestForgetInstallationIDIfNotInstalled(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		err             error
+		expectForgotten bool
+	}{
+		"NotInstalledErrorShouldDeleteCachedID": {
+			err:             errors.Wrap(ErrGitHubAppNotInstalled, "creating installation token"),
+			expectForgotten: true,
+		},
+		"OtherErrorShouldKeepCachedID": {
+			err: errors.New("rate limited"),
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			_, err := evergreen.GetEnvironment().DB().Collection(GitHubAppCollection).DeleteMany(t.Context(), bson.M{})
+			require.NoError(t, err)
+			installation := GitHubAppInstallation{AppID: 1234, Owner: "owner", Repo: "repo", InstallationID: 5678}
+			require.NoError(t, installation.Upsert(t.Context()))
+
+			forgetInstallationIDIfNotInstalled(t.Context(), installation.AppID, installation.Owner, installation.Repo, tCase.err)
+
+			id, err := getInstallationIDFromCache(t.Context(), installation.AppID, installation.Owner, installation.Repo)
+			require.NoError(t, err)
+			if tCase.expectForgotten {
+				assert.Zero(t, id)
+			} else {
+				assert.Equal(t, installation.InstallationID, id)
+			}
+		})
+	}
 }
