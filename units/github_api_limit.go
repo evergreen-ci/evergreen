@@ -180,11 +180,11 @@ func (j *githubAPILimitJob) logRecoveryAppRateLimit(ctx context.Context) {
 		if handleRecoveryAppNotInstalled(ctx, recoveryAppAuth, pRef.Owner, pRef.Repo, err) {
 			continue
 		}
-		checkedOwners[pRef.Owner] = true
 		if err != nil {
 			j.AddError(errors.Wrapf(err, "checking GitHub recovery app API rate limit for owner '%s'", pRef.Owner))
 			continue
 		}
+		checkedOwners[pRef.Owner] = true
 
 		rateLimitInfo := getRateLimitInfo(limit)
 		msg := message.Fields{
