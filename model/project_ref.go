@@ -3702,9 +3702,15 @@ func ValidateTriggerDefinition(ctx context.Context, definition patch.PatchTrigge
 		return definition, errors.Errorf("invalid status: %s", definition.Status)
 	}
 
-	if slices.ContainsFunc(definition.RequiredLabels, func(l string) bool { return strings.TrimSpace(l) == "" }) {
-		return definition, errors.New("required labels cannot be blank")
+	var requiredLabels []string
+	for _, label := range definition.RequiredLabels {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			return definition, errors.New("required labels cannot be blank")
+		}
+		requiredLabels = append(requiredLabels, label)
 	}
+	definition.RequiredLabels = requiredLabels
 
 	// ChildProject should be saved using its ID, in case the user used the project's Identifier
 	definition.ChildProject = childProjectId

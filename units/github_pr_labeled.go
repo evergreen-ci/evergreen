@@ -127,6 +127,9 @@ func addLabelTriggeredChildPatches(ctx context.Context, env evergreen.Environmen
 	if err != nil {
 		return err
 	}
+	if parentStatus == evergreen.VersionAborted {
+		return nil
+	}
 
 	var definitions []patch.PatchTriggerDefinition
 	for _, def := range defs {
@@ -229,16 +232,6 @@ func findParentPatch(ctx context.Context, patchID string) (*patch.Patch, string,
 	if p == nil {
 		return nil, "", errors.Errorf("patch '%s' not found", patchID)
 	}
-	if !p.IsFinished() {
-		return p, "", nil
-	}
-	hasUnfinishedTasks, err := task.HasActivatedUnfinishedTasksForVersion(ctx, p.Version)
-	if err != nil {
-		return nil, "", errors.Wrapf(err, "checking for unfinished tasks in version '%s'", p.Version)
-	}
-	if hasUnfinishedTasks {
-		return p, "", nil
-	}
 	v, err := model.VersionFindOneId(ctx, p.Version)
 	if err != nil {
 		return nil, "", errors.Wrapf(err, "finding version '%s'", p.Version)
@@ -248,6 +241,16 @@ func findParentPatch(ctx context.Context, patchID string) (*patch.Patch, string,
 	}
 	if v.Aborted {
 		return p, evergreen.VersionAborted, nil
+	}
+	if !p.IsFinished() {
+		return p, "", nil
+	}
+	hasUnfinishedTasks, err := task.HasActivatedUnfinishedTasksForVersion(ctx, p.Version)
+	if err != nil {
+		return nil, "", errors.Wrapf(err, "checking for unfinished tasks in version '%s'", p.Version)
+	}
+	if hasUnfinishedTasks {
+		return p, "", nil
 	}
 	return p, p.Status, nil
 }

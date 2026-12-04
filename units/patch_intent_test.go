@@ -3745,6 +3745,7 @@ tasks:
 		{name: "FinishedParentWithMatchingStatusRunsChildImmediately", aliasStatus: model.AllStatuses, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: model.AllStatuses, expectFinalized: true},
 		{name: "FinishedParentWithNonMatchingStatusSkipsAlias", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionFailed, labels: []string{"e2e"}},
 		{name: "AbortedParentSkipsAlias", aliasStatus: model.AllStatuses, parentStatus: evergreen.VersionFailed, aborted: true, labels: []string{"e2e"}},
+		{name: "AbortedParentSkipsAliasWithoutWaitOnStatus", parentStatus: evergreen.VersionFailed, aborted: true, labels: []string{"e2e"}},
 		{name: "FinishedParentWithNewTasksWaitsOnParentOutcome", aliasStatus: evergreen.VersionSucceeded, parentStatus: evergreen.VersionSucceeded, hasUnfinishedTask: true, labels: []string{"e2e"}, expectChild: true, expectedWaitOn: evergreen.VersionSucceeded},
 		{name: "FailedChildPatchErrorsAndRemovesAliasAndChild", parentStatus: evergreen.VersionStarted, childPatchAlias: "nonexistent-alias", labels: []string{"e2e"}, expectErr: true},
 	} {
