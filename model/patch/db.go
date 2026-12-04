@@ -711,9 +711,6 @@ func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.T
 	// boundaries to match what's returned from the aggregation.
 	start = start.Truncate(time.Millisecond)
 	end = end.Truncate(time.Millisecond)
-	if !start.Before(end) {
-		return nil, errors.New("start time must be before end time")
-	}
 	if periods < 1 || end.Sub(start) < time.Duration(periods)*time.Millisecond {
 		return nil, errors.Errorf("can't split the time range into %d periods", periods)
 	}
