@@ -357,6 +357,9 @@ func (j *githubStatusRefreshJob) sendBuildStatuses(ctx context.Context) {
 			})
 			continue
 		}
+		if !j.patch.GithubPatchData.ShouldSendVariantStatus(b.BuildVariant) {
+			continue
+		}
 		status.Context = fmt.Sprintf("%s/%s", thirdparty.GithubStatusDefaultContext, b.BuildVariant)
 		status.URL = b.GetURL(j.urlBase)
 

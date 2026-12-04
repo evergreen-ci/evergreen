@@ -224,6 +224,39 @@ func (s *GithubSuite) TestHasNewerGithubIntent() {
 	s.False(hasNewer)
 }
 
+func (s *GithubSuite) TestHasGithubIntentForHead() {
+	intent := &githubIntent{
+		DocumentID:   utility.RandomString(),
+		BaseRepoName: s.baseRepo,
+		PRNumber:     s.pr,
+		HeadHash:     s.hash,
+		IntentType:   GithubIntentType,
+		Processed:    true,
+		CreatedAt:    time.Now().Add(-time.Minute),
+	}
+	s.Require().NoError(db.Insert(s.T().Context(), IntentCollection, intent))
+
+	hasIntent, err := HasGithubIntentForHead(s.T().Context(), s.baseRepo, s.pr, s.hash, time.Now().Add(-time.Hour))
+	s.NoError(err)
+	s.True(hasIntent)
+
+	// The only intent for this head is older than the given time.
+	hasIntent, err = HasGithubIntentForHead(s.T().Context(), s.baseRepo, s.pr, s.hash, time.Now())
+	s.NoError(err)
+	s.False(hasIntent)
+
+	// Intents for other heads, PRs, and repos do not count.
+	hasIntent, err = HasGithubIntentForHead(s.T().Context(), s.baseRepo, s.pr, "otherhash", time.Time{})
+	s.NoError(err)
+	s.False(hasIntent)
+	hasIntent, err = HasGithubIntentForHead(s.T().Context(), s.baseRepo, s.pr+1, s.hash, time.Time{})
+	s.NoError(err)
+	s.False(hasIntent)
+	hasIntent, err = HasGithubIntentForHead(s.T().Context(), "mongodb/mongo", s.pr, s.hash, time.Time{})
+	s.NoError(err)
+	s.False(hasIntent)
+}
+
 func (s *GithubSuite) TestSetProcessed() {
 	intent, err := NewGithubIntent(s.T().Context(), "1", "", "", "", "", testutil.NewGithubPR(s.pr, s.baseRepo, s.baseHash, s.headRepo, s.hash, s.user, s.title))
 	s.NoError(err)

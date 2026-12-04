@@ -3210,6 +3210,65 @@ func TestCreateGitHubMergeSubscriptionTargetsMergeGroupForChildPatches(t *testin
 	assert.ElementsMatch(t, childIDs, foundChildIDs)
 }
 
+func TestCreateGitHubSubscriptionsOnlyNotifiesForRequiredVariants(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		requiredContexts []string
+		notifiedVariants []string
+		ignoredVariants  []string
+	}{
+		"NoRequiredContextsShouldNotifyForEveryVariant": {
+			notifiedVariants: []string{"ubuntu", "windows"},
+		},
+		"RequiredVariantsShouldOnlyNotifyForThoseVariants": {
+			requiredContexts: []string{"evergreen", "evergreen/ubuntu", "evergreen/rhel.8"},
+			notifiedVariants: []string{"ubuntu", "rhel.8"},
+			ignoredVariants:  []string{"windows", "rhel88", "ubuntu-arm"},
+		},
+		"OnlyDefaultContextShouldNotNotifyForAnyVariant": {
+			requiredContexts: []string{"evergreen"},
+			ignoredVariants:  []string{"ubuntu", "windows"},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx := t.Context()
+			require.NoError(t, db.ClearCollections(event.SubscriptionsCollection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(event.SubscriptionsCollection))
+			})
+
+			patchID := mgobson.NewObjectId()
+			p := &patch.Patch{
+				Id: patchID,
+				GithubPatchData: thirdparty.GithubPatch{
+					BaseOwner:              "owner",
+					BaseRepo:               "repo",
+					PRNumber:               1,
+					HeadHash:               "head-hash",
+					RequiredStatusContexts: tCase.requiredContexts,
+				},
+			}
+			j := &patchIntentProcessor{PatchID: patchID}
+			require.NoError(t, j.createGitHubSubscriptions(ctx, p))
+
+			buildSubsForVariant := func(variant string) []event.Subscription {
+				subs, err := event.FindSubscriptionsByAttributes(ctx, event.ResourceTypeBuild, event.Attributes{
+					Object:       []string{event.ObjectBuild},
+					InVersion:    []string{patchID.Hex()},
+					BuildVariant: []string{variant},
+				})
+				require.NoError(t, err)
+				return subs
+			}
+			for _, variant := range tCase.notifiedVariants {
+				assert.Len(t, buildSubsForVariant(variant), 1, variant)
+			}
+			for _, variant := range tCase.ignoredVariants {
+				assert.Empty(t, buildSubsForVariant(variant), variant)
+			}
+		})
+	}
+}
+
 func TestIsUserAuthorized(t *testing.T) {
 	t.Run("ForkPRExternalCollaboratorPermissionChecksBaseRepository", func(t *testing.T) {
 		originalGitHubUserInOrganization := githubUserInOrganization

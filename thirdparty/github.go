@@ -185,6 +185,32 @@ type GithubPatch struct {
 	// the patchId to copy the definitions for for the next patch the pr creates
 	RepeatPatchIdNextPatch string   `bson:"repeat_patch_id_next_patch"`
 	Labels                 []string `bson:"labels,omitempty"`
+	// RequiredStatusContexts are the Evergreen status contexts the base branch
+	// requires, always including the default context. It's empty if they
+	// weren't looked up, in which case every variant status is sent.
+	RequiredStatusContexts []string `bson:"required_status_contexts,omitempty"`
+}
+
+// RequiredVariants returns the build variants whose statuses the base branch
+// requires, and whether the required statuses were recorded at all.
+func (p GithubPatch) RequiredVariants() ([]string, bool) {
+	if len(p.RequiredStatusContexts) == 0 {
+		return nil, false
+	}
+	var variants []string
+	for _, statusContext := range p.RequiredStatusContexts {
+		if variant, ok := strings.CutPrefix(statusContext, GithubStatusDefaultContext+"/"); ok {
+			variants = append(variants, variant)
+		}
+	}
+	return variants, true
+}
+
+// ShouldSendVariantStatus returns whether a status should be sent to the PR
+// for the given build variant.
+func (p GithubPatch) ShouldSendVariantStatus(variant string) bool {
+	variants, recorded := p.RequiredVariants()
+	return !recorded || slices.Contains(variants, variant)
 }
 
 // GithubMergeGroup stores patch data for patches created from GitHub merge groups
@@ -1980,6 +2006,9 @@ func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string) (
 		defer resp.Body.Close()
 		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
 	}
+	if errors.Is(err, github.ErrBranchNotProtected) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, errors.Wrap(err, "can't get branch protection rules")
 	}
@@ -1999,11 +2028,7 @@ func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string) (
 // strings. This may return duplicate rules.
 func GetEvergreenRulesetRules(ctx context.Context, owner, repo, branch string) ([]string, error) {
 	rules, err := GetRulesetRules(ctx, owner, repo, branch)
-	if err != nil {
-		return nil, err
-	}
-
-	return getRulesWithEvergreenPrefix(rules), nil
+	return getRulesWithEvergreenPrefix(rules), err
 }
 
 // GetRulesetRules returns all active rules from rulesets that apply to a branch
@@ -2035,13 +2060,8 @@ func GetRulesetRules(ctx context.Context, owner, repo, branch string) ([]string,
 		return nil, errors.Wrap(err, "getting rules for branch")
 	}
 
-	requiredStatusChecks := rules.RequiredStatusChecks
-	if requiredStatusChecks == nil {
-		return nil, nil
-	}
-
 	checks := []string{}
-	for _, statusCheck := range requiredStatusChecks {
+	for _, statusCheck := range rules.RequiredStatusChecks {
 		if statusCheck == nil {
 			continue
 		}
@@ -2051,6 +2071,11 @@ func GetRulesetRules(ctx context.Context, owner, repo, branch string) ([]string,
 			}
 			checks = append(checks, check.Context)
 		}
+	}
+	// The endpoint is paginated, so rules past the first page are missing.
+	// The partial checks are still returned for callers that can use them.
+	if resp.NextPage != 0 {
+		return checks, errors.New("rules for branch span more than one page")
 	}
 	return checks, nil
 }

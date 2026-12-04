@@ -216,7 +216,7 @@ func PromoteVarsToRepo(ctx context.Context, projectIdentifier string, varNames [
 // SaveProjectSettingsForSection saves the given UI page section and logs it for the given user. If isRepo is true, uses
 // RepoRef related functions and collection instead of ProjectRef.
 func SaveProjectSettingsForSection(ctx context.Context, projectId string, changes *restModel.APIProjectSettings,
-	section model.ProjectPageSection, isRepo bool, userId string) (*restModel.APIProjectSettings, error) {
+	section model.ProjectPageSection, isRepo bool, u *user.DBUser) (*restModel.APIProjectSettings, error) {
 	before, err := model.GetProjectSettingsById(ctx, projectId, isRepo)
 	if err != nil {
 		return nil, errors.Wrap(err, "getting before project settings event")
@@ -423,7 +423,7 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 		if err != nil {
 			return nil, errors.Wrap(err, "unredacting subscriptions")
 		}
-		if err = SaveSubscriptions(ctx, projectId, unredactedSubscriptions, true); err != nil {
+		if err = SaveSubscriptions(ctx, u, projectId, unredactedSubscriptions, true); err != nil {
 			return nil, errors.Wrapf(err, "saving subscriptions for project '%s'", projectId)
 		}
 		modified = true
@@ -518,7 +518,7 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 		if err != nil {
 			catcher.Wrapf(err, "getting after project settings event")
 		} else {
-			catcher.Add(model.LogProjectModified(ctx, projectId, userId, before, after))
+			catcher.Add(model.LogProjectModified(ctx, projectId, u.Username(), before, after))
 			after.Vars = *after.Vars.RedactPrivateVars() // ensure that we're not returning private variables back to the UI
 			after.GitHubAppAuth = *after.GitHubAppAuth.RedactPrivateKey()
 			res, err = restModel.DbProjectSettingsToRestModel(ctx, *after)
@@ -551,7 +551,7 @@ func SaveProjectSettingsForSection(ctx context.Context, projectId string, change
 		!utility.FromBoolTPtr(mergedBeforeRef.DebugSpawnHostsDisabled)
 
 	if debugSpawnHostsJustDisabled {
-		terminateDebugHostsForProject(ctx, projectId, userId)
+		terminateDebugHostsForProject(ctx, projectId, u.Username())
 	}
 
 	return &res, errors.Wrapf(catcher.Resolve(), "saving section '%s'", section)

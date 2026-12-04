@@ -1106,6 +1106,39 @@ func TestNewModuleSourceCacheRequestsTheModulePlan(t *testing.T) {
 	assert.Equal(t, filepath.Join(conf.WorkDir, "src", "module1"), sc.projectDir())
 }
 
+// TestNewModuleSourceCacheProjectDirMatchesTheCloneDirectory asserts the save/restore directory is where the clone actually put the module.
+func TestNewModuleSourceCacheProjectDirMatchesTheCloneDirectory(t *testing.T) {
+	const moduleSHA = "0123456789abcdef0123456789abcdef01234567"
+	module := &model.Module{Name: "module1"}
+	c := &gitFetchProject{Directory: "src"}
+
+	t.Run("AbsoluteModulePathEmbeddingTheWorkDir", func(t *testing.T) {
+		conf := sourceCacheTestConfig()
+		// The fixture's "/data/mci" workdir is not an absolute path on Windows (no
+		// volume letter), so embed one that is absolute on the platform running the test.
+		conf.WorkDir = t.TempDir()
+		// The module prefix expands ${workdir}, so the expanded path embeds the task working directory.
+		conf.ModulePaths = map[string]string{"module1": filepath.Join(conf.WorkDir, "src")}
+		opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: filepath.ToSlash(filepath.Join(conf.ModulePaths[module.Name], module.Name))}
+
+		sc, reason := newModuleSourceCache(t.Context(), sourceCacheTestComm(), conf, c, module, nil, opts, moduleSHA, "linux")
+		require.NotNil(t, sc, reason)
+
+		// The clone's shell resolves its target against the Jasper working directory, where an absolute target wins.
+		require.True(t, filepath.IsAbs(opts.dir))
+		assert.Equal(t, opts.dir, sc.projectDir())
+	})
+	t.Run("RelativeModulePathJoinsTheProjectDirectory", func(t *testing.T) {
+		conf := sourceCacheTestConfig()
+		conf.ModulePaths = map[string]string{"module1": "hello"}
+		opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: filepath.ToSlash(filepath.Join(conf.ModulePaths[module.Name], module.Name))}
+
+		sc, reason := newModuleSourceCache(t.Context(), sourceCacheTestComm(), conf, c, module, nil, opts, moduleSHA, "linux")
+		require.NotNil(t, sc, reason)
+		assert.Equal(t, filepath.Join(conf.WorkDir, "src", "hello", "module1"), sc.projectDir())
+	})
+}
+
 func TestBuildModulePostRestoreCommand(t *testing.T) {
 	c := &gitFetchProject{Directory: "src"}
 	opts := cloneOpts{owner: "module-org", repo: "module-repo", dir: "module1", token: projectGitHubToken}
