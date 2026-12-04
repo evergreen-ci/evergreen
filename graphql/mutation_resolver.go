@@ -40,13 +40,19 @@ import (
 )
 
 // BbCreateTicket is the resolver for the bbCreateTicket field.
-func (r *mutationResolver) BbCreateTicket(ctx context.Context, taskID string, execution *int) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, execution)
+func (r *mutationResolver) BbCreateTicket(ctx context.Context, taskID *string, execution *int, opts *BbCreateTicketInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &BbCreateTicketInput{TaskID: *taskID, Execution: *execution}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	username := mustHaveUser(ctx).Username()
-	httpStatus, err := data.BbFileTicket(ctx, taskID, *execution, username)
+	httpStatus, err := data.BbFileTicket(ctx, opts.TaskID, opts.Execution, username)
 	if err != nil {
 		return false, mapHTTPStatusToGqlError(ctx, httpStatus, err)
 	}
@@ -54,88 +60,117 @@ func (r *mutationResolver) BbCreateTicket(ctx context.Context, taskID string, ex
 }
 
 // AddAnnotationIssue is the resolver for the addAnnotationIssue field.
-func (r *mutationResolver) AddAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue restModel.APIIssueLink, isIssue bool) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, utility.ToIntPtr(execution))
+func (r *mutationResolver) AddAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *restModel.APIIssueLink, isIssue *bool, opts *AddAnnotationIssueInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &AddAnnotationIssueInput{TaskID: *taskID, Execution: *execution, Issue: apiIssue, IsIssue: *isIssue}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	usr := mustHaveUser(ctx)
-	issue := restModel.APIIssueLinkToService(apiIssue)
+	issue := restModel.APIIssueLinkToService(*opts.Issue)
 	if err := util.CheckURL(issue.URL); err != nil {
 		return false, InputValidationError.Send(ctx, fmt.Sprintf("issue does not have valid URL: %s", err.Error()))
 	}
-	if isIssue {
-		if err := task.AddIssueToAnnotation(ctx, taskID, execution, *issue, usr.Username()); err != nil {
+	if opts.IsIssue {
+		if err := task.AddIssueToAnnotation(ctx, opts.TaskID, opts.Execution, *issue, usr.Username()); err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("adding issue: %s", err.Error()))
 		}
 		return true, nil
 	}
 
-	if err := annotations.AddSuspectedIssueToAnnotation(ctx, taskID, execution, *issue, usr.Username()); err != nil {
+	if err := annotations.AddSuspectedIssueToAnnotation(ctx, opts.TaskID, opts.Execution, *issue, usr.Username()); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("adding suspected issue: %s", err.Error()))
 	}
 	return true, nil
 }
 
 // EditAnnotationNote is the resolver for the editAnnotationNote field.
-func (r *mutationResolver) EditAnnotationNote(ctx context.Context, taskID string, execution int, originalMessage string, newMessage string) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, utility.ToIntPtr(execution))
+func (r *mutationResolver) EditAnnotationNote(ctx context.Context, taskID *string, execution *int, originalMessage *string, newMessage *string, opts *EditAnnotationNoteInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || originalMessage == nil || newMessage == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &EditAnnotationNoteInput{TaskID: *taskID, Execution: *execution, OriginalMessage: *originalMessage, NewMessage: *newMessage}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	usr := mustHaveUser(ctx)
-	if err := annotations.UpdateAnnotationNote(ctx, taskID, execution, originalMessage, newMessage, usr.Username()); err != nil {
+	if err := annotations.UpdateAnnotationNote(ctx, opts.TaskID, opts.Execution, opts.OriginalMessage, opts.NewMessage, usr.Username()); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("updating note: %s", err.Error()))
 	}
 	return true, nil
 }
 
 // MoveAnnotationIssue is the resolver for the moveAnnotationIssue field.
-func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue restModel.APIIssueLink, isIssue bool) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, utility.ToIntPtr(execution))
+func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *restModel.APIIssueLink, isIssue *bool, opts *MoveAnnotationIssueInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &MoveAnnotationIssueInput{TaskID: *taskID, Execution: *execution, IssueKey: utility.FromStringPtr(apiIssue.IssueKey), IsIssue: *isIssue}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	usr := mustHaveUser(ctx)
-	issueKey := utility.FromStringPtr(apiIssue.IssueKey)
-	if err := task.MoveAnnotationIssueByKey(ctx, taskID, execution, issueKey, isIssue, usr.Username()); err != nil {
+	if err := task.MoveAnnotationIssueByKey(ctx, opts.TaskID, opts.Execution, opts.IssueKey, opts.IsIssue, usr.Username()); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("moving annotation issue: %s", err.Error()))
 	}
 	return true, nil
 }
 
 // RemoveAnnotationIssue is the resolver for the removeAnnotationIssue field.
-func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue restModel.APIIssueLink, isIssue bool) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, utility.ToIntPtr(execution))
+func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *restModel.APIIssueLink, isIssue *bool, opts *RemoveAnnotationIssueInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &RemoveAnnotationIssueInput{TaskID: *taskID, Execution: *execution, Issue: apiIssue, IsIssue: *isIssue}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
-	issue := restModel.APIIssueLinkToService(apiIssue)
-	if isIssue {
-		if err := task.RemoveIssueFromAnnotation(ctx, taskID, execution, *issue); err != nil {
+	issue := restModel.APIIssueLinkToService(*opts.Issue)
+	if opts.IsIssue {
+		if err := task.RemoveIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, *issue); err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting issue: %s", err.Error()))
 		}
 		return true, nil
 	}
 
-	if err := annotations.RemoveSuspectedIssueFromAnnotation(ctx, taskID, execution, *issue); err != nil {
+	if err := annotations.RemoveSuspectedIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, *issue); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting suspected issue: %s", err.Error()))
 	}
 	return true, nil
 }
 
 // SetAnnotationMetadataLinks is the resolver for the setAnnotationMetadataLinks field.
-func (r *mutationResolver) SetAnnotationMetadataLinks(ctx context.Context, taskID string, execution int, metadataLinks []*restModel.APIMetadataLink) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, utility.ToIntPtr(execution))
+func (r *mutationResolver) SetAnnotationMetadataLinks(ctx context.Context, taskID *string, execution *int, metadataLinks []*restModel.APIMetadataLink, opts *SetAnnotationMetadataLinksInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || metadataLinks == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &SetAnnotationMetadataLinksInput{TaskID: *taskID, Execution: *execution, MetadataLinks: metadataLinks}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	usr := mustHaveUser(ctx)
-	modelMetadataLinks := restModel.APIMetadataLinksToService(metadataLinks)
+	modelMetadataLinks := restModel.APIMetadataLinksToService(opts.MetadataLinks)
 	if err := annotations.ValidateMetadataLinks(modelMetadataLinks...); err != nil {
 		return false, InputValidationError.Send(ctx, fmt.Sprintf("invalid metadata link: %s", err.Error()))
 	}
-	if err := annotations.SetAnnotationMetadataLinks(ctx, taskID, execution, usr.Username(), modelMetadataLinks...); err != nil {
+	if err := annotations.SetAnnotationMetadataLinks(ctx, opts.TaskID, opts.Execution, usr.Username(), modelMetadataLinks...); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("setting metadata link: %s", err.Error()))
 	}
 	return true, nil
