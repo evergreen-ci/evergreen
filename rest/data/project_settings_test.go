@@ -373,7 +373,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 						},
 					},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.Error(t, err)
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "validating external links")
@@ -389,7 +389,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 						},
 					},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.Error(t, err)
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "validating external links")
@@ -405,7 +405,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 						},
 					},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.Error(t, err)
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "validating external links")
@@ -421,7 +421,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 						},
 					},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.Error(t, err)
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "validating external links")
