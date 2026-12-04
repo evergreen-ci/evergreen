@@ -103,7 +103,7 @@ func (r *projectResolver) MergeQueueStats(ctx context.Context, obj *restModel.AP
 		return nil, InputValidationError.Send(ctx, fmt.Sprintf("days must be between 1 and %d", maxDays))
 	}
 	projectID := utility.FromStringPtr(obj.Id)
-	stats, err := getMergeQueueStats(ctx, projectID, days)
+	stats, err := patch.GetCachedDailyMergeQueueStats(ctx, projectID, days)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting merge queue stats for project '%s': %s", projectID, err.Error()))
 	}

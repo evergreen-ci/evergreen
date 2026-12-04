@@ -1225,3 +1225,58 @@ func TestGetMergeQueueStatsSplitsIntoPeriods(t *testing.T) {
 		assert.Equal(t, expected[i], dayStats.MergeQueueStats, "period %d", i)
 	}
 }
+
+func TestGetCachedDailyMergeQueueStats(t *testing.T) {
+	require.NoError(t, db.ClearCollections(Collection))
+	clearCache := func() {
+		mergeQueueStatsCache.Delete(t.Context(), "my-project-1")
+		mergeQueueStatsCache.Delete(t.Context(), "my-project-7")
+	}
+	clearCache()
+	t.Cleanup(func() {
+		require.NoError(t, db.ClearCollections(Collection))
+		clearCache()
+	})
+
+	insertSucceededPatch := func() {
+		require.NoError(t, db.Insert(t.Context(), Collection, Patch{
+			Id:         bson.NewObjectId(),
+			Project:    "my-project",
+			Alias:      evergreen.CommitQueueAlias,
+			Status:     evergreen.VersionSucceeded,
+			CreateTime: time.Now().Add(-time.Hour),
+		}))
+	}
+	lastDaySucceeded := func(stats []*MergeQueueStatsPeriod) int {
+		require.NotEmpty(t, stats)
+		return stats[len(stats)-1].Succeeded
+	}
+
+	insertSucceededPatch()
+	first, err := GetCachedDailyMergeQueueStats(t.Context(), "my-project", 1)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	assert.Equal(t, 1, lastDaySucceeded(first))
+
+	insertSucceededPatch()
+
+	t.Run("ReturnsCachedStats", func(t *testing.T) {
+		stats, err := GetCachedDailyMergeQueueStats(t.Context(), "my-project", 1)
+		require.NoError(t, err)
+		assert.Equal(t, first, stats)
+	})
+
+	t.Run("CachesEachNumberOfDaysSeparately", func(t *testing.T) {
+		stats, err := GetCachedDailyMergeQueueStats(t.Context(), "my-project", 7)
+		require.NoError(t, err)
+		require.Len(t, stats, 7)
+		assert.Equal(t, 2, lastDaySucceeded(stats))
+	})
+
+	t.Run("RecomputesAfterCacheCleared", func(t *testing.T) {
+		clearCache()
+		stats, err := GetCachedDailyMergeQueueStats(t.Context(), "my-project", 1)
+		require.NoError(t, err)
+		assert.Equal(t, 2, lastDaySucceeded(stats))
+	})
+}

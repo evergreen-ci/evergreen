@@ -36,13 +36,11 @@ import (
 	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
-	"github.com/evergreen-ci/utility/ttlcache"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/sync/singleflight"
 )
 
 const defaultTaskQuarantinedTestsSampleLimit = 50
@@ -1863,46 +1861,4 @@ func getTasksByVersionOptions(ctx context.Context, v *model.Version, f TaskFilte
 		opts.BaseVersionID = baseVersion.Id
 	}
 	return opts, nil
-}
-
-const (
-	mergeQueueStatsCacheTTL = time.Minute
-	mergeQueueStatsTimeout  = 30 * time.Second
-)
-
-var (
-	mergeQueueStatsCache = ttlcache.WithOtel(ttlcache.NewInMemory[[]*patch.MergeQueueStatsPeriod](), "merge-queue-stats")
-	mergeQueueStatsGroup singleflight.Group
-)
-
-// getMergeQueueStats returns the project's merge queue stats for each of the
-// last days 24 hour periods, oldest first. The result is the same for every
-// viewer, so it's cached briefly to avoid rerunning the aggregation on every
-// page load.
-func getMergeQueueStats(ctx context.Context, projectID string, days int) ([]*patch.MergeQueueStatsPeriod, error) {
-	key := fmt.Sprintf("%s-%d", projectID, days)
-	if stats, ok := mergeQueueStatsCache.Get(ctx, key, 0); ok {
-		return stats, nil
-	}
-	res, err, _ := mergeQueueStatsGroup.Do(key, func() (any, error) {
-		// Concurrent callers share this result, so one caller canceling
-		// shouldn't fail the rest.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeQueueStatsTimeout)
-		defer cancel()
-		end := time.Now()
-		periods, err := patch.GetMergeQueueStats(ctx, projectID, end.Add(-time.Duration(days)*24*time.Hour), end, days)
-		if err != nil {
-			return nil, err
-		}
-		stats := make([]*patch.MergeQueueStatsPeriod, 0, len(periods))
-		for i := range periods {
-			stats = append(stats, &periods[i])
-		}
-		mergeQueueStatsCache.Put(ctx, key, stats, end.Add(mergeQueueStatsCacheTTL))
-		return stats, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return res.([]*patch.MergeQueueStatsPeriod), nil
 }

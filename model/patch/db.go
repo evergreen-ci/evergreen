@@ -2,6 +2,7 @@ package patch
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/utility"
+	"github.com/evergreen-ci/utility/ttlcache"
 	"github.com/mongodb/anser/bsonutil"
 	adb "github.com/mongodb/anser/db"
 	"github.com/mongodb/grip"
@@ -19,6 +21,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.opentelemetry.io/otel/attribute"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -776,6 +779,48 @@ func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.T
 		}
 	}
 	return stats, nil
+}
+
+const (
+	mergeQueueStatsCacheTTL = time.Minute
+	mergeQueueStatsTimeout  = 30 * time.Second
+)
+
+var (
+	mergeQueueStatsCache = ttlcache.WithOtel(ttlcache.NewInMemory[[]*MergeQueueStatsPeriod](), "merge-queue-stats")
+	mergeQueueStatsGroup singleflight.Group
+)
+
+// GetCachedDailyMergeQueueStats returns the project's merge queue stats for
+// each of the last days 24 hour periods, oldest first. The result is the same
+// for every viewer, so it's cached briefly to avoid rerunning the aggregation
+// on every page load.
+func GetCachedDailyMergeQueueStats(ctx context.Context, projectID string, days int) ([]*MergeQueueStatsPeriod, error) {
+	key := fmt.Sprintf("%s-%d", projectID, days)
+	if stats, ok := mergeQueueStatsCache.Get(ctx, key, 0); ok {
+		return stats, nil
+	}
+	res, err, _ := mergeQueueStatsGroup.Do(key, func() (any, error) {
+		// Concurrent callers share this result, so one caller canceling
+		// shouldn't fail the rest.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeQueueStatsTimeout)
+		defer cancel()
+		end := time.Now()
+		periods, err := GetMergeQueueStats(ctx, projectID, end.Add(-time.Duration(days)*24*time.Hour), end, days)
+		if err != nil {
+			return nil, err
+		}
+		stats := make([]*MergeQueueStatsPeriod, 0, len(periods))
+		for i := range periods {
+			stats = append(stats, &periods[i])
+		}
+		mergeQueueStatsCache.Put(ctx, key, stats, end.Add(mergeQueueStatsCacheTTL))
+		return stats, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.([]*MergeQueueStatsPeriod), nil
 }
 
 // determineInvalidatedByUpstream determines if a merge queue patch was invalidated due to

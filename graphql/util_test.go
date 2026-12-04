@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	gqlgen "github.com/99designs/gqlgen/graphql"
 	"github.com/evergreen-ci/evergreen"
@@ -736,60 +735,5 @@ func TestVerifyPublicKey(t *testing.T) {
 	t.Run("RejectsExpansionSyntaxInComment", func(t *testing.T) {
 		err := verifyPublicKey(t.Context(), PublicKeyInput{Name: "key", Key: fmt.Sprintf("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF8G5JYHL886OKVr2uzi1a9Cc5I2KdJCRc0sNjA7398C ${%s}", evergreen.GithubAppPrivateKey)})
 		require.Error(t, err)
-	})
-}
-
-func TestGetMergeQueueStats(t *testing.T) {
-	require.NoError(t, db.ClearCollections(patch.Collection))
-	clearCache := func() {
-		mergeQueueStatsCache.Delete(t.Context(), "my-project-1")
-		mergeQueueStatsCache.Delete(t.Context(), "my-project-7")
-	}
-	clearCache()
-	t.Cleanup(func() {
-		require.NoError(t, db.ClearCollections(patch.Collection))
-		clearCache()
-	})
-
-	insertSucceededPatch := func() {
-		require.NoError(t, db.Insert(t.Context(), patch.Collection, patch.Patch{
-			Id:         mgobson.NewObjectId(),
-			Project:    "my-project",
-			Alias:      evergreen.CommitQueueAlias,
-			Status:     evergreen.VersionSucceeded,
-			CreateTime: time.Now().Add(-time.Hour),
-		}))
-	}
-	lastDaySucceeded := func(stats []*patch.MergeQueueStatsPeriod) int {
-		require.NotEmpty(t, stats)
-		return stats[len(stats)-1].Succeeded
-	}
-
-	insertSucceededPatch()
-	first, err := getMergeQueueStats(t.Context(), "my-project", 1)
-	require.NoError(t, err)
-	require.Len(t, first, 1)
-	assert.Equal(t, 1, lastDaySucceeded(first))
-
-	insertSucceededPatch()
-
-	t.Run("ReturnsCachedStats", func(t *testing.T) {
-		stats, err := getMergeQueueStats(t.Context(), "my-project", 1)
-		require.NoError(t, err)
-		assert.Equal(t, first, stats)
-	})
-
-	t.Run("CachesEachNumberOfDaysSeparately", func(t *testing.T) {
-		stats, err := getMergeQueueStats(t.Context(), "my-project", 7)
-		require.NoError(t, err)
-		require.Len(t, stats, 7)
-		assert.Equal(t, 2, lastDaySucceeded(stats))
-	})
-
-	t.Run("RecomputesAfterCacheCleared", func(t *testing.T) {
-		clearCache()
-		stats, err := getMergeQueueStats(t.Context(), "my-project", 1)
-		require.NoError(t, err)
-		assert.Equal(t, 2, lastDaySucceeded(stats))
 	})
 }
