@@ -652,6 +652,13 @@ func refreshFinishedVersionCosts(ctx context.Context, versionID string) error {
 	return errors.Wrapf(v.UpdateAggregateTaskCosts(ctx), "aggregating task costs for finished version '%s'", versionID)
 }
 
+// RefreshFinishedVersionCosts recalculates the version's costs if the version has already finished. Call it
+// after changing the cost of one of the version's tasks, which a version that already finished aggregated
+// without the change.
+func RefreshFinishedVersionCosts(ctx context.Context, versionID string) error {
+	return refreshFinishedVersionCosts(ctx, versionID)
+}
+
 // TrackVersionS3CostForTask emits an OTel span for this task's S3 cost and
 // usage. If the version has already finished, it also recalculates the
 // version's costs to include this task's S3 cost and usage. source should be

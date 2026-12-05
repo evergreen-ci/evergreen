@@ -125,6 +125,7 @@ func AttachHandler(app *gimlet.APIApp, opts HandlerOpts) {
 	app.AddRoute("/task/{task_id}/mark_git_ref_not_found").Version(2).Patch().Wrap(requireTask, rateLimit).RouteHandler(makeMarkMergeQueueGitRefNotFound())
 	app.AddRoute("/task/{task_id}/virtual_tasks/complete").Version(2).Post().Wrap(requireUserOrTaskAuthOnly, rateLimit).RouteHandler(makeCompleteVirtualTasks(env))
 	app.AddRoute("/task/{task_id}/virtual_tasks/prepare").Version(2).Post().Wrap(requireUserOrTaskAuthOnly, rateLimit).RouteHandler(makePrepareVirtualTasks(env))
+	app.AddRoute("/task/{task_id}/engflow_cost").Version(2).Post().Wrap(requireUserOrTaskAuthOnly, rateLimit).RouteHandler(makeReportTaskEngFlowCost())
 
 	// REST v2 API Routes
 	app.AddRoute("/").Version(2).Get().Wrap(requireUser, rateLimit).RouteHandler(makePlaceHolder())

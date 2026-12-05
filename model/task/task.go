@@ -2299,8 +2299,10 @@ func (t *Task) markEnd(ctx context.Context, finishTime time.Time, detail *apimod
 	}
 	// A push-completed task's cost comes from the producer since it never ran on an Evergreen host.
 	// Gate on the push-completed condition so the estimate can never double-count on top of host runtime costs.
+	setEngFlowCost := false
 	if md := detail.ExternalExecutionMetadata; md != nil && t.IsVirtual && t.CompletedBy != "" {
 		t.TaskCost.AdjustedEngFlowCost = md.EstimatedCostUSD
+		setEngFlowCost = true
 	}
 
 	// record that the task has finished, in memory and in the db
@@ -2334,6 +2336,12 @@ func (t *Task) markEnd(ctx context.Context, finishTime time.Time, detail *apimod
 		setFields[ActivatedTimeKey] = t.ActivatedTime
 	}
 	taskCostSetFields(TaskCostKey, t.TaskCost, setFields)
+	if setEngFlowCost {
+		// Only a push-completed virtual task's estimate is written here. A host task reports its own
+		// EngFlow cost through SetEngFlowCost, possibly after this in-memory copy of the task was
+		// loaded, so writing the copy's value would overwrite that report with a stale zero.
+		setFields[bsonutil.GetDottedKeyName(TaskCostKey, cost.AdjustedEngFlowCostKey)] = t.TaskCost.AdjustedEngFlowCost
+	}
 	return UpdateOne(ctx, query, bson.M{"$set": setFields})
 }
 
@@ -4723,8 +4731,9 @@ func (t *Task) UpdateTaskCost(ctx context.Context) {
 	t.calculateEBSThroughputCost(ctx, financeConfig, d)
 }
 
-// taskCostSetFields populates m with dotted-path $set entries for the EC2, EBS, and EngFlow cost fields under prefix.
-// S3 cost fields are intentionally excluded — they are owned by SaveS3Usage.
+// taskCostSetFields populates m with dotted-path $set entries for the EC2 and EBS cost fields under prefix.
+// S3 cost fields are intentionally excluded — they are owned by SaveS3Usage. So is the EngFlow cost: a host
+// task reports it through SetEngFlowCost at any time, so writing an in-memory copy's value could wipe it.
 func taskCostSetFields(prefix string, c cost.Cost, m bson.M) {
 	m[bsonutil.GetDottedKeyName(prefix, cost.OnDemandEC2CostKey)] = c.OnDemandEC2Cost
 	m[bsonutil.GetDottedKeyName(prefix, cost.AdjustedEC2CostKey)] = c.AdjustedEC2Cost
@@ -4732,12 +4741,29 @@ func taskCostSetFields(prefix string, c cost.Cost, m bson.M) {
 	m[bsonutil.GetDottedKeyName(prefix, cost.AdjustedEBSThroughputCostKey)] = c.AdjustedEBSThroughputCost
 	m[bsonutil.GetDottedKeyName(prefix, cost.OnDemandEBSStorageCostKey)] = c.OnDemandEBSStorageCost
 	m[bsonutil.GetDottedKeyName(prefix, cost.AdjustedEBSStorageCostKey)] = c.AdjustedEBSStorageCost
-	m[bsonutil.GetDottedKeyName(prefix, cost.AdjustedEngFlowCostKey)] = c.AdjustedEngFlowCost
 }
 
 // calculateRuntimeCost sets the EC2 cost fields on TaskCost based on the task's runtime and distro pricing.
 func (t *Task) calculateRuntimeCost(financeConfig evergreen.CostConfig, costData distro.CostData) {
+	// The EngFlow cost is reported by the task itself, so it is not part of the runtime cost. Keep it
+	// on the in-memory copy when the runtime cost is recalculated; markEnd does not write it to the database.
+	engFlowCost := t.TaskCost.AdjustedEngFlowCost
 	t.TaskCost = CalculateTaskCost(t.TimeTaken.Seconds(), costData, financeConfig)
+	t.TaskCost.AdjustedEngFlowCost = engFlowCost
+}
+
+// SetEngFlowCost overwrites the EngFlow cost of the task's current execution. Only the EngFlow cost
+// field is written, so the task's other cost fields are untouched, and it can be called while the
+// task is running or after it finished.
+func (t *Task) SetEngFlowCost(ctx context.Context, engFlowCost float64) error {
+	update := bson.M{"$set": bson.M{
+		bsonutil.GetDottedKeyName(TaskCostKey, cost.AdjustedEngFlowCostKey): engFlowCost,
+	}}
+	if err := UpdateOne(ctx, t.currentExecutionQuery(false), update); err != nil {
+		return errors.Wrapf(err, "setting EngFlow cost of task '%s' execution %d", t.Id, t.Execution)
+	}
+	t.TaskCost.AdjustedEngFlowCost = engFlowCost
+	return nil
 }
 
 // bucketExpirationLookup resolves the S3 lifecycle expiration days for a given bucket and file key.
