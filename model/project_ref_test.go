@@ -4575,3 +4575,26 @@ func TestValidateIdentifier(t *testing.T) {
 		assert.NoError(t, ref.ValidateIdentifier(t.Context()), "identifier %q should be accepted", identifier)
 	}
 }
+
+func TestValidateTriggerDefinitionRequiredLabels(t *testing.T) {
+	require.NoError(t, db.ClearCollections(ProjectRefCollection))
+	require.NoError(t, (&ProjectRef{Id: "child", Identifier: "child"}).Insert(t.Context()))
+	makeDefinition := func(labels ...string) patch.PatchTriggerDefinition {
+		return patch.PatchTriggerDefinition{
+			Alias:          "e2e",
+			ChildProject:   "child",
+			RequiredLabels: labels,
+			TaskSpecifiers: []patch.TaskSpecifier{{TaskRegex: ".*", VariantRegex: ".*"}},
+		}
+	}
+
+	t.Run("SurroundingSpacesAreTrimmed", func(t *testing.T) {
+		def, err := ValidateTriggerDefinition(t.Context(), makeDefinition(" e2e ", "full"), "parent")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"e2e", "full"}, def.RequiredLabels)
+	})
+	t.Run("BlankLabelShouldError", func(t *testing.T) {
+		_, err := ValidateTriggerDefinition(t.Context(), makeDefinition("e2e", "  "), "parent")
+		assert.Error(t, err)
+	})
+}

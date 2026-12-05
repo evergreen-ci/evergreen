@@ -47,6 +47,9 @@ type ServiceFlags struct {
 	// GitHubStatusResyncEnabled lets Evergreen resend GitHub statuses that
 	// failed to send.
 	GitHubStatusResyncEnabled bool `bson:"github_status_resync_enabled" json:"github_status_resync_enabled"`
+	// GitHubWebhookRedeliveryEnabled lets Evergreen redeliver PR webhooks
+	// that GitHub failed to deliver.
+	GitHubWebhookRedeliveryEnabled bool `bson:"github_webhook_redelivery_enabled" json:"github_webhook_redelivery_enabled"`
 	// GitHubRequiredStatusesOnlyEnabled makes new PR patches only send
 	// variant statuses that the repo's base branch requires.
 	GitHubRequiredStatusesOnlyEnabled bool `bson:"github_required_statuses_only_enabled" json:"github_required_statuses_only_enabled"`
@@ -131,6 +134,7 @@ func (c *ServiceFlags) Set(ctx context.Context) error {
 			retryFailedLogMoveEnabledKey:            c.RetryFailedLogMoveEnabled,
 			projectTranslationCacheEnabledKey:       c.ProjectTranslationCacheEnabled,
 			githubStatusResyncEnabledKey:            c.GitHubStatusResyncEnabled,
+			githubWebhookRedeliveryEnabledKey:       c.GitHubWebhookRedeliveryEnabled,
 			githubRequiredStatusesOnlyEnabledKey:    c.GitHubRequiredStatusesOnlyEnabled,
 			secondaryReadsDisabledKey:               c.SecondaryReadsDisabled,
 			apiRateLimiterDisabledKey:               c.APIRateLimiterDisabled,

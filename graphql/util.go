@@ -1382,8 +1382,10 @@ func hasAnnotationPermission(ctx context.Context, obj *restModel.APITask, requir
 	return isPatchAuthorForTask(ctx, obj)
 }
 
-func annotationPermissionHelper(ctx context.Context, taskID string, execution *int) error {
-	t, err := getTask(ctx, taskID, execution, "")
+const missingAnnotationOptsMessage = "opts is required"
+
+func annotationPermissionHelper(ctx context.Context, taskID string, execution int) error {
+	t, err := getTask(ctx, taskID, utility.ToIntPtr(execution), "")
 	if err != nil {
 		return err
 	}
@@ -1805,11 +1807,8 @@ func redactParameters(ctx context.Context, projectId string, parameters []patch.
 			Key:   utility.ToStringPtr(param.Key),
 			Value: utility.ToStringPtr(param.Value),
 		}
-		for _, pattern := range redactKeys {
-			if strings.Contains(strings.ToLower(param.Key), pattern) {
-				redactedParam.Value = utility.ToStringPtr(evergreen.RedactedValue)
-				break
-			}
+		if evergreen.MatchesRedactKeys(param.Key, redactKeys) {
+			redactedParam.Value = utility.ToStringPtr(evergreen.RedactedValue)
 		}
 		if projVars != nil {
 			for varKey, varValue := range projVars.Vars {

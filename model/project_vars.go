@@ -832,6 +832,23 @@ func (projectVars *ProjectVars) RedactPrivateVars() *ProjectVars {
 	return res
 }
 
+// SecretVars returns the non-empty variables that are hidden in task logs: the
+// private variables and the variables whose lowercased names contain any of
+// the redact key patterns. The result maps variable names to values so that
+// redacted text can name the variable that was hidden.
+func (projectVars *ProjectVars) SecretVars(redactKeys []string) map[string]string {
+	secrets := map[string]string{}
+	for k, v := range projectVars.Vars {
+		if v == "" {
+			continue
+		}
+		if projectVars.PrivateVars[k] || evergreen.MatchesRedactKeys(k, redactKeys) {
+			secrets[k] = v
+		}
+	}
+	return secrets
+}
+
 // MergeWithRepoVars merges the project and repo variables
 func (projectVars *ProjectVars) MergeWithRepoVars(repoVars *ProjectVars) {
 	if projectVars.Vars == nil {
