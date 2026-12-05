@@ -314,6 +314,10 @@ func prCheckoutCommit(conf *internal.TaskConfig) string {
 	case evergreen.GithubPRRequester:
 		return conf.GithubPatchData.HeadHash
 	case evergreen.GithubMergeRequester:
+		// A third-party merge queue tests on a PR, which has no merge group.
+		if conf.GithubPatchData.IsMergeQueueTestPR() {
+			return conf.GithubPatchData.HeadHash
+		}
 		return conf.GithubMergeData.HeadSHA
 	}
 	return ""
@@ -363,7 +367,7 @@ func prFetchMode(conf *internal.TaskConfig) string {
 	if commitToTest == "" {
 		return ""
 	}
-	if conf.Task.Requester == evergreen.GithubMergeRequester {
+	if conf.Task.Requester == evergreen.GithubMergeRequester && !conf.GithubPatchData.IsMergeQueueTestPR() {
 		return prFetchModeMergeBranch
 	}
 	return prFetchModeForHash(commitToTest)

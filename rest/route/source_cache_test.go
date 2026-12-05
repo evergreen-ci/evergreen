@@ -509,6 +509,31 @@ func TestSourceCachePlanStackedPRsKeyOnDistinctHeads(t *testing.T) {
 	assert.NotEqual(t, basePlan.saveKey.Key, upstackPlan.saveKey.Key)
 }
 
+// TestSourceCachePRRevisionMergeQueueTestPR verifies that a merge queue task which
+// tests on a PR keys its artifact on the PR head, which is what the agent checks out.
+func TestSourceCachePRRevisionMergeQueueTestPR(t *testing.T) {
+	require.NoError(t, db.ClearCollections(patch.Collection))
+
+	const versionID = "5bedc62ee4055d31f0340b1d"
+	p := patch.Patch{
+		Id: mgobson.ObjectIdHex(versionID),
+		GithubPatchData: thirdparty.GithubPatch{
+			Author:     "trunk-io[bot]",
+			HeadBranch: "trunk-merge/pr-42/0d4f0f6a",
+			HeadHash:   sourceCachePRHeadHash,
+		},
+	}
+	require.NoError(t, p.Insert(t.Context()))
+
+	revision, err := sourceCachePRRevision(t.Context(), &task.Task{
+		Id:        sourceCacheTaskID,
+		Requester: evergreen.GithubMergeRequester,
+		Version:   versionID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, sourceCachePRHeadHash, revision)
+}
+
 // TestSourceCachePlanParentCheckoutKeysOnTheParentHead verifies that a task checked
 // out from a parent PR keys its artifact on the parent head. Its git.get_project
 // checks out the parent's ref and its tree is exactly the parent's tree, so the

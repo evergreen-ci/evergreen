@@ -428,6 +428,9 @@ func sourceCachePRRevision(ctx context.Context, t *task.Task) (string, error) {
 	case evergreen.GithubPRRequester:
 		return p.GithubPatchData.HeadHash, nil
 	case evergreen.GithubMergeRequester:
+		if p.GithubPatchData.IsMergeQueueTestPR() {
+			return p.GithubPatchData.HeadHash, nil
+		}
 		return p.GithubMergeData.HeadSHA, nil
 	}
 	return "", nil

@@ -554,9 +554,21 @@ func TestGetRequester(t *testing.T) {
 	}
 	require.NoError(t, p3.Insert(t.Context()))
 
+	p4 := Patch{
+		Id:    bson.NewObjectId(),
+		Alias: evergreen.GithubPRAlias,
+		GithubPatchData: thirdparty.GithubPatch{
+			HeadOwner:  "me",
+			Author:     "trunk-io[bot]",
+			HeadBranch: "trunk-merge/pr-42/0d4f0f6a",
+		},
+	}
+	require.NoError(t, p4.Insert(t.Context()))
+
 	require.Equal(t, evergreen.GithubPRRequester, p1.GetRequester())
 	require.Equal(t, evergreen.GithubMergeRequester, p2.GetRequester())
 	require.Equal(t, evergreen.PatchVersionRequester, p3.GetRequester())
+	require.Equal(t, evergreen.GithubMergeRequester, p4.GetRequester())
 }
 
 func TestIsPendingGithubPRAuthorization(t *testing.T) {

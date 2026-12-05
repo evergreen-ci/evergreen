@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,6 +217,59 @@ func TestProjectOrUserPatchesRequestersOption(t *testing.T) {
 		})
 	}
 }
+func TestProjectOrUserPatchesRequestersMergeQueueTestPR(t *testing.T) {
+	require.NoError(t, db.ClearCollections(Collection))
+	require.NoError(t, db.EnsureIndex(Collection, mongo.IndexModel{Keys: ProjectCreateTimeIndex}))
+
+	ghPRPatch := Patch{
+		Id:          bson.NewObjectId(),
+		Project:     "evergreen",
+		Description: "GH PR Patch",
+		GithubPatchData: thirdparty.GithubPatch{
+			HeadOwner:  "me",
+			Author:     "octocat",
+			HeadBranch: "trunk-merge/pr-42/0d4f0f6a",
+		},
+	}
+	require.NoError(t, ghPRPatch.Insert(t.Context()))
+	mergeQueueTestPRPatch := Patch{
+		Id:          bson.NewObjectId(),
+		Project:     "evergreen",
+		Description: "Merge Queue Test PR Patch",
+		GithubPatchData: thirdparty.GithubPatch{
+			HeadOwner:  "me",
+			Author:     "trunk-io[bot]",
+			HeadBranch: "trunk-merge/pr-42/0d4f0f6a",
+		},
+	}
+	require.NoError(t, mergeQueueTestPRPatch.Insert(t.Context()))
+	require.Equal(t, evergreen.GithubPRRequester, ghPRPatch.GetRequester())
+	require.Equal(t, evergreen.GithubMergeRequester, mergeQueueTestPRPatch.GetRequester())
+
+	for requesters, description := range map[string]string{
+		// The merge queue requester alone is filtered without the requester expression.
+		evergreen.GithubMergeRequester:                                         mergeQueueTestPRPatch.Description,
+		evergreen.GithubMergeRequester + "," + evergreen.PatchVersionRequester: mergeQueueTestPRPatch.Description,
+		evergreen.GithubPRRequester:                                            ghPRPatch.Description,
+	} {
+		t.Run(requesters, func(t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Project:    utility.ToStringPtr("evergreen"),
+				Requesters: strings.Split(requesters, ","),
+				CountLimit: 10000,
+			}
+			patches, err := ProjectOrUserPatchesPage(t.Context(), opts)
+			require.NoError(t, err)
+			require.Len(t, patches, 1)
+			assert.Equal(t, description, patches[0].Description)
+
+			count, err := ProjectOrUserPatchesCount(t.Context(), opts)
+			require.NoError(t, err)
+			assert.Equal(t, 1, count)
+		})
+	}
+}
+
 func TestProjectOrUserPatchesCombined(t *testing.T) {
 	assert.NoError(t, db.ClearCollections(Collection))
 	assert.NoError(t, db.EnsureIndex(Collection, mongo.IndexModel{Keys: ProjectCreateTimeIndex}))
