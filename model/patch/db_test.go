@@ -248,9 +248,9 @@ func TestProjectOrUserPatchesRequestersMergeQueueTestPR(t *testing.T) {
 
 	for requesters, description := range map[string]string{
 		// The merge queue requester alone is filtered without the requester expression.
-		evergreen.GithubMergeRequester: mergeQueueTestPRPatch.Description,
+		evergreen.GithubMergeRequester:                                         mergeQueueTestPRPatch.Description,
 		evergreen.GithubMergeRequester + "," + evergreen.PatchVersionRequester: mergeQueueTestPRPatch.Description,
-		evergreen.GithubPRRequester: ghPRPatch.Description,
+		evergreen.GithubPRRequester:                                            ghPRPatch.Description,
 	} {
 		t.Run(requesters, func(t *testing.T) {
 			opts := ProjectOrUserPatchesOptions{
