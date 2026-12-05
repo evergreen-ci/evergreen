@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"regexp"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -81,7 +82,9 @@ var (
 	TriggerInfoChildrenCompletedTimeKey = bsonutil.MustHaveTag(TriggerInfo{}, "ChildrenCompletedTime")
 
 	// BSON fields for thirdparty.Github
-	githubPatchHeadOwnerKey = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "HeadOwner")
+	githubPatchHeadOwnerKey  = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "HeadOwner")
+	githubPatchHeadBranchKey = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "HeadBranch")
+	githubPatchAuthorKey     = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "Author")
 
 	// BSON fields for thirdparty.GithubMergeGroup
 	githubMergeGroupOrgKey                   = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "Org")
@@ -179,6 +182,25 @@ type ProjectOrUserPatchesOptions struct {
 var requesterExpression = bson.M{
 	"$switch": bson.M{
 		"branches": []bson.M{
+			// Should match implementation of IsGithubPRPatch() and
+			// GithubPatch.IsMergeQueueTestPR().
+			{
+				"case": bson.M{
+					"$and": []bson.M{
+						{"$ifNull": []any{"$" + githubPatchDataKey, false}},
+						{"$ne": []string{"$" + bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchHeadOwnerKey), ""}},
+						{"$eq": []string{"$" + bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchAuthorKey), thirdparty.TrunkGitHubAppLogin}},
+						{"$eq": []any{
+							bson.M{"$indexOfCP": []any{
+								bson.M{"$ifNull": []any{"$" + bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchHeadBranchKey), ""}},
+								thirdparty.TrunkMergeQueueTestBranchPrefix,
+							}},
+							0,
+						}},
+					},
+				},
+				"then": evergreen.GithubMergeRequester,
+			},
 			// Should match implementation of IsGithubPRPatch().
 			{
 				"case": bson.M{
@@ -250,7 +272,8 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 	}
 	onlyMergeQueue := len(patchRequesters) == 1 && patchRequesters[0] == evergreen.GithubMergeRequester
 
-	// This filter matches the logic in IsMergeQueuePatch() and results in significantly fewer documents being retrieved from the db.
+	// This filter matches the logic in IsMergeQueuePatch() and GithubPatch.IsMergeQueueTestPR(), and results in
+	// significantly fewer documents being retrieved from the db.
 	if onlyMergeQueue {
 		match["$or"] = []bson.M{
 			{
@@ -260,6 +283,16 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 				},
 			},
 			{AliasKey: evergreen.CommitQueueAlias},
+			{
+				bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchHeadOwnerKey): bson.M{
+					"$exists": true,
+					"$ne":     "",
+				},
+				bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchAuthorKey): thirdparty.TrunkGitHubAppLogin,
+				bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchHeadBranchKey): bson.M{
+					"$regex": "^" + regexp.QuoteMeta(thirdparty.TrunkMergeQueueTestBranchPrefix),
+				},
+			},
 		}
 	}
 
