@@ -22,6 +22,8 @@ Every accepted PR must also:
 - Explain why the change is needed.
 - Include tests.
 - Have a human-readable description that follows the [pull request template](https://github.com/evergreen-ci/evergreen/blob/main/.github/pull_request_template.md).
+- Have a Jira ticket whose description explains the context and reasoning behind the change. A ticket created from the PR starts as a copy of the PR description, so update it.
+- Link any tickets that depend on this change to the PR's Jira ticket.
 - Have an author who answers review questions. We close PRs after 2 weeks without a response.
 - Follow up work: if the change is needed for downstream work, link the ticket in which the change will be used.
 
