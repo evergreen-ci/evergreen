@@ -239,7 +239,7 @@ func (j *githubWebhookRedeliveryJob) redeliverIfUntested(ctx context.Context, ap
 	if intent != nil && (intent.Processed || isIntentInFlight(ctx, j.env.RemoteQueue(), patch.GithubIntentType, intent.ID(), intent.CreatedAt, time.Now())) {
 		return nil
 	}
-	current, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, pr.GetNumber())
+	current, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, pr.GetNumber(), appAuth)
 	if err != nil {
 		return errors.Wrap(err, "getting PR")
 	}
