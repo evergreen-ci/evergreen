@@ -191,6 +191,13 @@ type GithubPatch struct {
 	RequiredStatusContexts []string `bson:"required_status_contexts,omitempty"`
 }
 
+// IsPR returns whether this holds a GitHub PR's data. Use it, rather than the
+// requester, to decide whether a patch checks out a PR head or sends statuses
+// to a PR.
+func (p GithubPatch) IsPR() bool {
+	return p.HeadOwner != ""
+}
+
 // RequiredVariants returns the build variants whose statuses the base branch
 // requires, and whether the required statuses were recorded at all.
 func (p GithubPatch) RequiredVariants() ([]string, bool) {
@@ -269,6 +276,13 @@ type GithubMergeGroup struct {
 	// the ref was already invalidated and deleted because the failure in this case is
 	// not the task's fault).
 	InvalidatedByUpstream bool `bson:"invalidated_by_upstream,omitempty"`
+}
+
+// IsMergeGroup returns whether this holds a GitHub merge group's data. Use it,
+// rather than the requester, to decide whether a patch checks out a merge
+// group.
+func (g GithubMergeGroup) IsMergeGroup() bool {
+	return g.HeadSHA != ""
 }
 
 const (
