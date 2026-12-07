@@ -399,9 +399,10 @@ type ComplexityRoot struct {
 	}
 
 	CommitQueueParams struct {
-		Enabled     func(childComplexity int) int
-		MergeMethod func(childComplexity int) int
-		Message     func(childComplexity int) int
+		Enabled      func(childComplexity int) int
+		MergeMethod  func(childComplexity int) int
+		Message      func(childComplexity int) int
+		TrunkEnabled func(childComplexity int) int
 	}
 
 	ContainerIsolationSettings struct {
@@ -1589,9 +1590,10 @@ type ComplexityRoot struct {
 	}
 
 	RepoCommitQueueParams struct {
-		Enabled     func(childComplexity int) int
-		MergeMethod func(childComplexity int) int
-		Message     func(childComplexity int) int
+		Enabled      func(childComplexity int) int
+		MergeMethod  func(childComplexity int) int
+		Message      func(childComplexity int) int
+		TrunkEnabled func(childComplexity int) int
 	}
 
 	RepoPermissions struct {
@@ -4234,6 +4236,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.CommitQueueParams.Message(childComplexity), true
+	case "CommitQueueParams.trunkEnabled":
+		if e.complexity.CommitQueueParams.TrunkEnabled == nil {
+			break
+		}
+
+		return e.complexity.CommitQueueParams.TrunkEnabled(childComplexity), true
 
 	case "ContainerIsolationSettings.cpus":
 		if e.complexity.ContainerIsolationSettings.CPUs == nil {
@@ -9627,6 +9635,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.RepoCommitQueueParams.Message(childComplexity), true
+	case "RepoCommitQueueParams.trunkEnabled":
+		if e.complexity.RepoCommitQueueParams.TrunkEnabled == nil {
+			break
+		}
+
+		return e.complexity.RepoCommitQueueParams.TrunkEnabled(childComplexity), true
 
 	case "RepoPermissions.edit":
 		if e.complexity.RepoPermissions.Edit == nil {
@@ -25311,6 +25325,35 @@ func (ec *executionContext) fieldContext_CommitQueueParams_message(_ context.Con
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CommitQueueParams_trunkEnabled(ctx context.Context, field graphql.CollectedField, obj *model.APICommitQueueParams) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_CommitQueueParams_trunkEnabled,
+		func(ctx context.Context) (any, error) {
+			return obj.TrunkEnabled, nil
+		},
+		nil,
+		ec.marshalOBoolean2ᚖbool,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_CommitQueueParams_trunkEnabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CommitQueueParams",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
 		},
 	}
 	return fc, nil
@@ -48752,6 +48795,8 @@ func (ec *executionContext) fieldContext_Project_commitQueue(_ context.Context, 
 				return ec.fieldContext_CommitQueueParams_mergeMethod(ctx, field)
 			case "message":
 				return ec.fieldContext_CommitQueueParams_message(ctx, field)
+			case "trunkEnabled":
+				return ec.fieldContext_CommitQueueParams_trunkEnabled(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type CommitQueueParams", field.Name)
 		},
@@ -57354,6 +57399,35 @@ func (ec *executionContext) fieldContext_RepoCommitQueueParams_message(_ context
 	return fc, nil
 }
 
+func (ec *executionContext) _RepoCommitQueueParams_trunkEnabled(ctx context.Context, field graphql.CollectedField, obj *model.APICommitQueueParams) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RepoCommitQueueParams_trunkEnabled,
+		func(ctx context.Context) (any, error) {
+			return obj.TrunkEnabled, nil
+		},
+		nil,
+		ec.marshalNBoolean2ᚖbool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RepoCommitQueueParams_trunkEnabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RepoCommitQueueParams",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _RepoPermissions_repoId(ctx context.Context, field graphql.CollectedField, obj *RepoPermissions) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -57595,6 +57669,8 @@ func (ec *executionContext) fieldContext_RepoRef_commitQueue(_ context.Context, 
 				return ec.fieldContext_RepoCommitQueueParams_mergeMethod(ctx, field)
 			case "message":
 				return ec.fieldContext_RepoCommitQueueParams_message(ctx, field)
+			case "trunkEnabled":
+				return ec.fieldContext_RepoCommitQueueParams_trunkEnabled(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RepoCommitQueueParams", field.Name)
 		},
@@ -85396,7 +85472,7 @@ func (ec *executionContext) unmarshalInputCommitQueueParamsInput(ctx context.Con
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"enabled", "mergeMethod", "message"}
+	fieldsInOrder := [...]string{"enabled", "mergeMethod", "message", "trunkEnabled"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -85424,6 +85500,13 @@ func (ec *executionContext) unmarshalInputCommitQueueParamsInput(ctx context.Con
 				return it, err
 			}
 			it.Message = data
+		case "trunkEnabled":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("trunkEnabled"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TrunkEnabled = data
 		}
 	}
 
@@ -97445,6 +97528,8 @@ func (ec *executionContext) _CommitQueueParams(ctx context.Context, sel ast.Sele
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "trunkEnabled":
+			out.Values[i] = ec._CommitQueueParams_trunkEnabled(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -107891,6 +107976,11 @@ func (ec *executionContext) _RepoCommitQueueParams(ctx context.Context, sel ast.
 			}
 		case "message":
 			out.Values[i] = ec._RepoCommitQueueParams_message(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "trunkEnabled":
+			out.Values[i] = ec._RepoCommitQueueParams_trunkEnabled(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}

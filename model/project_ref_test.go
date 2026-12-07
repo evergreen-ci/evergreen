@@ -110,7 +110,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 		PatchTriggerAliases: []patch.PatchTriggerDefinition{
 			{Alias: "global patch trigger"},
 		},
-		CommitQueue:       CommitQueueParams{Enabled: utility.TruePtr()},
+		CommitQueue:       CommitQueueParams{Enabled: utility.TruePtr(), TrunkEnabled: utility.TruePtr()},
 		WorkstationConfig: WorkstationConfig{SetupCommands: []WorkstationSetupCommand{{Command: "my-command"}}},
 		TestSelection: TestSelectionSettings{
 			MainlineDefaultEnabled: utility.TruePtr(),
@@ -149,6 +149,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 
 	assert.True(t, mergedProject.CommitQueue.IsEnabled())
 	assert.Equal(t, "using repo commit queue", mergedProject.CommitQueue.Message)
+	assert.True(t, utility.FromBoolPtr(mergedProject.CommitQueue.TrunkEnabled))
 
 	assert.True(t, mergedProject.WorkstationConfig.ShouldGitClone())
 	assert.Len(t, mergedProject.WorkstationConfig.SetupCommands, 1)

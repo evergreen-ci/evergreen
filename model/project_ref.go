@@ -449,6 +449,9 @@ type CommitQueueParams struct {
 	Enabled     *bool  `bson:"enabled" json:"enabled" yaml:"enabled"`
 	MergeMethod string `bson:"merge_method" json:"merge_method" yaml:"merge_method"`
 	Message     string `bson:"message,omitempty" json:"message,omitempty" yaml:"message"`
+	// TrunkEnabled indicates that the project uses the Trunk merge queue, so
+	// PRs that Trunk opens to test queued PRs run as merge queue tasks.
+	TrunkEnabled *bool `bson:"trunk_enabled,omitempty" json:"trunk_enabled,omitempty" yaml:"trunk_enabled,omitempty"`
 }
 
 // RepositoryErrorDetails indicates whether or not there is an invalid revision and if there is one,
