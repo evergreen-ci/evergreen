@@ -36,6 +36,19 @@ post:
       display_name: (Evergreen smoke test agent logs)
 
 #######################################
+#              Modules                #
+#######################################
+modules:
+  # The DevProd MCP router queries Evergreen's GraphQL API, so Evergreen CI checks that schema changes don't break or
+  # deprecate anything it uses.
+  - name: devprod-mcp-router
+    owner: 10gen
+    repo: devprod-mcp-router
+    branch: main
+    auto_update: true
+    clone_depth: 1
+
+#######################################
 #         YAML Templates              #
 #######################################
 variables:
@@ -764,6 +777,16 @@ tasks:
     commands:
       - func: get-project-and-modules
       - func: verify-gqlgen
+  - name: check-mcp-router-compat
+    commands:
+      - func: get-project-and-modules
+      - command: subprocess.exec
+        params:
+          working_dir: evergreen
+          binary: bash
+          args: ["scripts/check-mcp-router-compat.sh"]
+          # This runs the router's code, so pass it only the Go toolchain and no credentials.
+          include_expansions_in_env: ["GOROOT", "GOTOOLCHAIN"]
   - name: lint-markdown
     commands:
       - func: get-project-and-modules
@@ -991,6 +1014,18 @@ buildvariants:
       - ubuntu2204-small
     tasks:
       - name: lint-markdown
+
+  # This is a required check, so it has no paths filter: a filtered-out variant would never report its status.
+  - name: mcp-router-compat
+    display_name: MCP Router Compatibility
+    expansions:
+      <<: *go-toolchain
+    modules:
+      - devprod-mcp-router
+    run_on:
+      - ubuntu2204-small
+    tasks:
+      - name: check-mcp-router-compat
 
   - name: lint
     display_name: Lint

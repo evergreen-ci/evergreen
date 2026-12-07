@@ -70,6 +70,10 @@ if there are multiple changes on the same day.
 Do not suddenly remove or delete GraphQL fields. Fields should be marked for removal by adding a `@deprecated` 
 directive to them. Deprecated fields can be removed once a 14-day grace period has elapsed.
 
+The `check-mcp-router-compat` self-test fails if a change removes, changes, or deprecates a GraphQL field, argument,
+input field, or enum value that the DevProd MCP router (`10gen/devprod-mcp-router`) uses. Coordinate with the router team
+so they stop using it first. Run `scripts/check-mcp-router-compat.sh` locally with `ROUTER_DIR` set to a router checkout.
+
 ### Swag Annotations (REST v2)
 
 REST v2 routes are documented with swag annotations; CI verifies formatting (`verify-swaggo-fmt`) and
