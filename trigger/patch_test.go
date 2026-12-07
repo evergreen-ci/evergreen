@@ -389,7 +389,7 @@ func (s *patchSuite) TestPatchFamilyOutcomeWithAbortedPatch() {
 	t.data = &eventData
 	t.patch = &p
 
-	suppressable, err := t.isNotificationSuppressableForAbort(s.ctx, &subscription)
+	suppressable, err := t.isNotificationSuppressableForAbort(s.ctx)
 	s.Require().NoError(err)
 	s.True(suppressable)
 
@@ -441,7 +441,7 @@ func (s *patchSuite) TestPatchFamilyOutcomeWithAbortedGitHubMergePatch() {
 	t.data = &eventData
 	t.patch = &p
 
-	suppressable, err := t.isNotificationSuppressableForAbort(s.ctx, &subscription)
+	suppressable, err := t.isNotificationSuppressableForAbort(s.ctx)
 	s.Require().NoError(err)
 	s.False(suppressable)
 
@@ -449,6 +449,65 @@ func (s *patchSuite) TestPatchFamilyOutcomeWithAbortedGitHubMergePatch() {
 	s.NoError(err)
 	s.NotNil(n)
 	s.NotNil(n, "should create notification for aborted GitHub merge queue patch because the subscriber is the merge queue status check")
+}
+
+func (s *patchSuite) TestPatchFamilyOutcomeWithAbortedMergeQueueTestPRPatch() {
+	patchID := mgobson.NewObjectId()
+	eventData := event.PatchEventData{
+		Status: evergreen.VersionFailed,
+		Author: evergreen.GithubPatchUser,
+	}
+	e := event.EventLogEntry{
+		ResourceType: event.ResourceTypePatch,
+		EventType:    event.PatchChildrenCompletion,
+		ResourceId:   patchID.Hex(),
+		Data:         &eventData,
+	}
+
+	p := patch.Patch{
+		Id:     patchID,
+		Status: evergreen.VersionFailed,
+		GithubPatchData: thirdparty.GithubPatch{
+			PRNumber:         448,
+			BaseOwner:        "evergreen-ci",
+			BaseRepo:         "evergreen",
+			HeadOwner:        "evergreen-ci",
+			HeadHash:         "776f608b5b12cd27b8d931c8ee4ca0c13f857299",
+			MergeQueueTestPR: true,
+		},
+	}
+	s.Require().NoError(p.Insert(s.ctx))
+
+	// Fail-fast aborts the rest of the run, so the version ends up aborted.
+	v := model.Version{
+		Id:        patchID.Hex(),
+		Status:    evergreen.VersionFailed,
+		Requester: evergreen.GithubMergeRequester,
+		Aborted:   true,
+	}
+	s.Require().NoError(v.Insert(s.ctx))
+
+	subscriber := event.Subscriber{
+		Type: event.GithubPullRequestSubscriberType,
+		Target: &event.GithubPullRequestSubscriber{
+			Owner:    "evergreen-ci",
+			Repo:     "evergreen",
+			PRNumber: 448,
+			Ref:      "776f608b5b12cd27b8d931c8ee4ca0c13f857299",
+		},
+	}
+	subscription := event.NewSubscriptionByID(event.ResourceTypePatch, event.TriggerFamilyOutcome, e.ResourceId, subscriber)
+	s.Require().NoError(subscription.Upsert(s.ctx))
+
+	t := makePatchTriggers().(*patchTriggers)
+	t.event = &e
+	t.data = &eventData
+	t.patch = &p
+	t.uiConfig = s.t.uiConfig
+
+	n, err := t.patchFamilyOutcome(s.ctx, &subscription)
+	s.NoError(err)
+	s.NotNil(n, "should report the failure to the PR even though the merge queue run was aborted")
 }
 
 func (s *patchSuite) TestGenerateRecordsPatchIDForGitHubStatusNotifications() {
