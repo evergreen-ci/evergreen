@@ -403,6 +403,10 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 		if next != nil {
 			return next
 		}
+		// Returning work from a different group can trigger teardown on this host.
+		if d.waitForReplacement(ctx, queue, timing) || ctx.Err() != nil {
+			return nil
+		}
 	}
 	span := trace.SpanFromContext(ctx)
 	settings := evergreen.GetEnvironment().Settings()
@@ -448,8 +452,7 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 				RecordDispatchSkip(ctx)
 				continue
 			}
-			claimed := d.tryClaimTask(ctx, queue, item, nil, false, timing)
-			if claimed == nil {
+			if !d.tryReserveStandaloneTask(ctx, queue, item, timing) {
 				RecordDispatchSkip(ctx)
 				continue
 			}
@@ -546,7 +549,7 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 				)
 				continue
 			}
-			return claimed
+			return d.tryClaimTask(ctx, queue, item, nil, false, timing)
 		}
 
 		groupID := compositeGroupID(item.Group, item.BuildVariant, item.Project, item.Version)
@@ -575,13 +578,26 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 	return nil
 }
 
-// tryClaimTask records a dispatch against the current snapshot only.
-func (d *basicCachedDAGDispatcherImpl) tryClaimTask(ctx context.Context, queue *dagDispatchQueue, item *TaskQueueItem, unit *schedulableUnit, lastInGroup bool, timing *dispatchLockTiming) *TaskQueueItem {
+// tryReserveStandaloneTask keeps other requests on this snapshot from repeating the eligibility checks.
+func (d *basicCachedDAGDispatcherImpl) tryReserveStandaloneTask(ctx context.Context, queue *dagDispatchQueue, item *TaskQueueItem, timing *dispatchLockTiming) bool {
 	defer timing.lock(&d.mu)()
 	if ctx.Err() != nil || queue != d.dagDispatchQueue || item.IsDispatched {
+		return false
+	}
+	item.IsDispatched = true
+	return true
+}
+
+// tryClaimTask records a task that passed eligibility checks. Standalone tasks must already be reserved.
+func (d *basicCachedDAGDispatcherImpl) tryClaimTask(ctx context.Context, queue *dagDispatchQueue, item *TaskQueueItem, unit *schedulableUnit, lastInGroup bool, timing *dispatchLockTiming) *TaskQueueItem {
+	defer timing.lock(&d.mu)()
+	if ctx.Err() != nil || queue != d.dagDispatchQueue {
 		return nil
 	}
-	if unit != nil && queue.taskGroups[unit.id] != unit {
+	if unit == nil && !item.IsDispatched {
+		return nil
+	}
+	if unit != nil && (item.IsDispatched || queue.taskGroups[unit.id] != unit) {
 		return nil
 	}
 
@@ -807,10 +823,6 @@ func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, qu
 			continue
 		}
 
-		claimed := d.tryClaimTask(ctx, queue, item, unit, item == unit.tasks[len(unit.tasks)-1], timing)
-		if claimed == nil {
-			return nil
-		}
 		if opts.settings != nil {
 			shouldContinue, shouldReturn := checkMaxConcurrentLargeParserProjectTasks(ctx, opts.settings, nextTaskFromDB, opts.numLargeParserProjectTasks)
 			if shouldReturn {
@@ -820,7 +832,7 @@ func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, qu
 				continue
 			}
 		}
-		return claimed
+		return d.tryClaimTask(ctx, queue, item, unit, item == unit.tasks[len(unit.tasks)-1], timing)
 	}
 	return nil
 }
