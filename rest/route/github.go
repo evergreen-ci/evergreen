@@ -1261,6 +1261,11 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 		return nil
 	}
 
+	// Only PR comments override existing patches. A comment would start a new
+	// merge queue run, possibly with fewer tasks.
+	if overrideExisting && projectRef.CommitQueue.IsMergeQueueTestPR(pr.GetUser().GetLogin(), pr.Head.GetRef()) {
+		return gh.sc.AddCommentToPR(ctx, baseOwnerRepo[0], baseOwnerRepo[1], pr.GetNumber(), "PR comments can't start patches on merge queue test PRs.")
+	}
 	if sender != nil {
 		authorized, err := gh.authorizeGitHubUser(ctx, baseOwnerRepo[0], baseOwnerRepo[1], pr.GetNumber(), sender)
 		if !authorized {

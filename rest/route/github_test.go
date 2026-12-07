@@ -1027,6 +1027,40 @@ func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
 	})
 }
 
+func TestAddIntentForPRRejectsCommentsOnMergeQueueTestPRs(t *testing.T) {
+	require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection))
+	owner := "evergreen-ci"
+	repoName := "evergreen"
+	fullName := owner + "/" + repoName
+	baseBranch := "main"
+	headBranch := thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a"
+	prNum := 42
+	headSHA := "abc123"
+	prUser := thirdparty.TrunkGitHubAppLogin
+	require.NoError(t, (&model.ProjectRef{
+		Id: "test-project", Owner: owner, Repo: repoName, Branch: baseBranch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
+		CommitQueue: model.CommitQueueParams{TrunkEnabled: utility.TruePtr()},
+	}).Insert(t.Context()))
+	pr := &github.PullRequest{
+		Number: &prNum,
+		User:   &github.User{Login: &prUser},
+		Base:   &github.PullRequestBranch{Ref: &baseBranch, Repo: &github.Repository{FullName: &fullName, Name: &repoName}, User: &github.User{Login: &owner}},
+		Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &headBranch},
+	}
+	gh := &githubHookApi{
+		sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
+		settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
+		isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+			return true, nil
+		},
+	}
+
+	require.NoError(t, gh.AddIntentForPR(t.Context(), pr, prUser, patch.AllCallers, "", &github.User{Login: utility.ToStringPtr("member")}, true))
+	count, err := db.Count(t.Context(), patch.IntentCollection, bson.M{})
+	require.NoError(t, err)
+	assert.Zero(t, count)
+}
+
 func TestGitHubWebhookLag(t *testing.T) {
 	receivedAt := time.Now()
 	sentAt := receivedAt.Add(-30 * time.Second)
