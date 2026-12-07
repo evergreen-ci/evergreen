@@ -55,10 +55,13 @@ type Config struct {
 type ResolverRoot interface {
 	AdminSettings() AdminSettingsResolver
 	Annotation() AnnotationResolver
+	BootstrapSettings() BootstrapSettingsResolver
 	ContainerIsolationSettings() ContainerIsolationSettingsResolver
 	ContainerPool() ContainerPoolResolver
 	Cost() CostResolver
+	DispatcherSettings() DispatcherSettingsResolver
 	Distro() DistroResolver
+	FinderSettings() FinderSettingsResolver
 	Host() HostResolver
 	HostAllocatorSettings() HostAllocatorSettingsResolver
 	Image() ImageResolver
@@ -2558,6 +2561,11 @@ type AdminSettingsResolver interface {
 type AnnotationResolver interface {
 	WebhookConfigured(ctx context.Context, obj *model.APITaskAnnotation) (bool, error)
 }
+type BootstrapSettingsResolver interface {
+	Communication(ctx context.Context, obj *distro.BootstrapSettings) (string, error)
+
+	Method(ctx context.Context, obj *distro.BootstrapSettings) (string, error)
+}
 type ContainerIsolationSettingsResolver interface {
 	Image(ctx context.Context, obj *distro.ContainerIsolationSettings) (string, error)
 }
@@ -2567,11 +2575,17 @@ type ContainerPoolResolver interface {
 type CostResolver interface {
 	Total(ctx context.Context, obj *cost.Cost) (*float64, error)
 }
+type DispatcherSettingsResolver interface {
+	Version(ctx context.Context, obj *distro.DispatcherSettings) (string, error)
+}
 type DistroResolver interface {
 	AvailableRegions(ctx context.Context, obj *distro.Distro) ([]string, error)
 	BootstrapMethod(ctx context.Context, obj *distro.Distro) (string, error)
 
 	ProviderSettingsList(ctx context.Context, obj *distro.Distro) ([]map[string]any, error)
+}
+type FinderSettingsResolver interface {
+	Version(ctx context.Context, obj *distro.FinderSettings) (string, error)
 }
 type HostResolver interface {
 	Ami(ctx context.Context, obj *host.Host) (*string, error)
@@ -2591,6 +2605,8 @@ type HostResolver interface {
 }
 type HostAllocatorSettingsResolver interface {
 	AcceptableHostIdleTime(ctx context.Context, obj *distro.HostAllocatorSettings) (model.APIDuration, error)
+
+	Version(ctx context.Context, obj *distro.HostAllocatorSettings) (string, error)
 }
 type ImageResolver interface {
 	Distros(ctx context.Context, obj *model.APIImage) ([]*distro.Distro, error)
@@ -2719,6 +2735,7 @@ type PlannerSettingsResolver interface {
 	MergeQueueTargetTime(ctx context.Context, obj *distro.PlannerSettings) (model.APIDuration, error)
 
 	TargetTime(ctx context.Context, obj *distro.PlannerSettings) (model.APIDuration, error)
+	Version(ctx context.Context, obj *distro.PlannerSettings) (string, error)
 }
 type ProjectResolver interface {
 	Commits(ctx context.Context, obj *model.APIProjectRef, options ProjectCommitsOptions) (*ProjectCommits, error)
@@ -23286,7 +23303,7 @@ func (ec *executionContext) _BootstrapSettings_communication(ctx context.Context
 		field,
 		ec.fieldContext_BootstrapSettings_communication,
 		func(ctx context.Context) (any, error) {
-			return obj.Communication, nil
+			return ec.resolvers.BootstrapSettings().Communication(ctx, obj)
 		},
 		nil,
 		ec.marshalNCommunicationMethod2string,
@@ -23299,8 +23316,8 @@ func (ec *executionContext) fieldContext_BootstrapSettings_communication(_ conte
 	fc = &graphql.FieldContext{
 		Object:     "BootstrapSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type CommunicationMethod does not have child fields")
 		},
@@ -23449,7 +23466,7 @@ func (ec *executionContext) _BootstrapSettings_method(ctx context.Context, field
 		field,
 		ec.fieldContext_BootstrapSettings_method,
 		func(ctx context.Context) (any, error) {
-			return obj.Method, nil
+			return ec.resolvers.BootstrapSettings().Method(ctx, obj)
 		},
 		nil,
 		ec.marshalNBootstrapMethod2string,
@@ -23462,8 +23479,8 @@ func (ec *executionContext) fieldContext_BootstrapSettings_method(_ context.Cont
 	fc = &graphql.FieldContext{
 		Object:     "BootstrapSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type BootstrapMethod does not have child fields")
 		},
@@ -26452,7 +26469,7 @@ func (ec *executionContext) _DispatcherSettings_version(ctx context.Context, fie
 		field,
 		ec.fieldContext_DispatcherSettings_version,
 		func(ctx context.Context) (any, error) {
-			return obj.Version, nil
+			return ec.resolvers.DispatcherSettings().Version(ctx, obj)
 		},
 		nil,
 		ec.marshalNDispatcherVersion2string,
@@ -26465,8 +26482,8 @@ func (ec *executionContext) fieldContext_DispatcherSettings_version(_ context.Co
 	fc = &graphql.FieldContext{
 		Object:     "DispatcherSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type DispatcherVersion does not have child fields")
 		},
@@ -28915,7 +28932,7 @@ func (ec *executionContext) _FinderSettings_version(ctx context.Context, field g
 		field,
 		ec.fieldContext_FinderSettings_version,
 		func(ctx context.Context) (any, error) {
-			return obj.Version, nil
+			return ec.resolvers.FinderSettings().Version(ctx, obj)
 		},
 		nil,
 		ec.marshalNFinderVersion2string,
@@ -28928,8 +28945,8 @@ func (ec *executionContext) fieldContext_FinderSettings_version(_ context.Contex
 	fc = &graphql.FieldContext{
 		Object:     "FinderSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type FinderVersion does not have child fields")
 		},
@@ -32622,7 +32639,7 @@ func (ec *executionContext) _HostAllocatorSettings_version(ctx context.Context, 
 		field,
 		ec.fieldContext_HostAllocatorSettings_version,
 		func(ctx context.Context) (any, error) {
-			return obj.Version, nil
+			return ec.resolvers.HostAllocatorSettings().Version(ctx, obj)
 		},
 		nil,
 		ec.marshalNHostAllocatorVersion2string,
@@ -32635,8 +32652,8 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_version(_ context
 	fc = &graphql.FieldContext{
 		Object:     "HostAllocatorSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type HostAllocatorVersion does not have child fields")
 		},
@@ -48461,7 +48478,7 @@ func (ec *executionContext) _PlannerSettings_version(ctx context.Context, field 
 		field,
 		ec.fieldContext_PlannerSettings_version,
 		func(ctx context.Context) (any, error) {
-			return obj.Version, nil
+			return ec.resolvers.PlannerSettings().Version(ctx, obj)
 		},
 		nil,
 		ec.marshalNPlannerVersion2string,
@@ -48474,8 +48491,8 @@ func (ec *executionContext) fieldContext_PlannerSettings_version(_ context.Conte
 	fc = &graphql.FieldContext{
 		Object:     "PlannerSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type PlannerVersion does not have child fields")
 		},
@@ -96895,62 +96912,124 @@ func (ec *executionContext) _BootstrapSettings(ctx context.Context, sel ast.Sele
 		case "clientDir":
 			out.Values[i] = ec._BootstrapSettings_clientDir(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "communication":
-			out.Values[i] = ec._BootstrapSettings_communication(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._BootstrapSettings_communication(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "containerIsolation":
 			out.Values[i] = ec._BootstrapSettings_containerIsolation(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "env":
 			out.Values[i] = ec._BootstrapSettings_env(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "jasperBinaryDir":
 			out.Values[i] = ec._BootstrapSettings_jasperBinaryDir(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "jasperCredentialsPath":
 			out.Values[i] = ec._BootstrapSettings_jasperCredentialsPath(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "method":
-			out.Values[i] = ec._BootstrapSettings_method(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._BootstrapSettings_method(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "preconditionScripts":
 			out.Values[i] = ec._BootstrapSettings_preconditionScripts(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "resourceLimits":
 			out.Values[i] = ec._BootstrapSettings_resourceLimits(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "rootDir":
 			out.Values[i] = ec._BootstrapSettings_rootDir(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "serviceUser":
 			out.Values[i] = ec._BootstrapSettings_serviceUser(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "shellPath":
 			out.Values[i] = ec._BootstrapSettings_shellPath(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
@@ -98079,10 +98158,41 @@ func (ec *executionContext) _DispatcherSettings(ctx context.Context, sel ast.Sel
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("DispatcherSettings")
 		case "version":
-			out.Values[i] = ec._DispatcherSettings_version(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._DispatcherSettings_version(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -99092,10 +99202,41 @@ func (ec *executionContext) _FinderSettings(ctx context.Context, sel ast.Selecti
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("FinderSettings")
 		case "version":
-			out.Values[i] = ec._FinderSettings_version(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._FinderSettings_version(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -100467,10 +100608,41 @@ func (ec *executionContext) _HostAllocatorSettings(ctx context.Context, sel ast.
 				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "version":
-			out.Values[i] = ec._HostAllocatorSettings_version(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				atomic.AddUint32(&out.Invalids, 1)
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._HostAllocatorSettings_version(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -105203,10 +105375,41 @@ func (ec *executionContext) _PlannerSettings(ctx context.Context, sel ast.Select
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "version":
-			out.Values[i] = ec._PlannerSettings_version(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				atomic.AddUint32(&out.Invalids, 1)
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._PlannerSettings_version(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}

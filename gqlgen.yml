@@ -118,6 +118,11 @@ models:
         value: github.com/evergreen-ci/evergreen/model/distro.BootstrapMethodUserData
   BootstrapSettings:
     model: github.com/evergreen-ci/evergreen/model/distro.BootstrapSettings
+    fields:
+      communication:
+        resolver: true
+      method:
+        resolver: true
   BootstrapSettingsInput:
     model: github.com/evergreen-ci/evergreen/model/distro.BootstrapSettings
   BucketConfig:
@@ -211,6 +216,9 @@ models:
     model: github.com/evergreen-ci/evergreen/rest/model.APIDiagnosticsConfig
   DispatcherSettings:
     model: github.com/evergreen-ci/evergreen/model/distro.DispatcherSettings
+    fields:
+      version:
+        resolver: true
   DispatcherSettingsInput:
     model: github.com/evergreen-ci/evergreen/model/distro.DispatcherSettings
   DispatcherVersion:
@@ -271,6 +279,9 @@ models:
     model: github.com/evergreen-ci/evergreen/model/patch.FileDiff
   FinderSettings:
     model: github.com/evergreen-ci/evergreen/model/distro.FinderSettings
+    fields:
+      version:
+        resolver: true
   FinderSettingsInput:
     model: github.com/evergreen-ci/evergreen/model/distro.FinderSettings
   FinderVersion:
@@ -351,6 +362,9 @@ models:
     model: github.com/evergreen-ci/evergreen/rest/model.APIHourlyPatchTaskOverride
   HostAllocatorSettings:
     model: github.com/evergreen-ci/evergreen/model/distro.HostAllocatorSettings
+    fields:
+      version:
+        resolver: true
   HostAllocatorSettingsInput:
     model: github.com/evergreen-ci/evergreen/model/distro.HostAllocatorSettings
   HostAllocatorVersion:
@@ -645,6 +659,8 @@ models:
     fields:
       groupVersions:
         fieldName: "ShouldGroupVersions"
+      version:
+        resolver: true
   PlannerSettingsInput:
     model: github.com/evergreen-ci/evergreen/model/distro.PlannerSettings
   PlannerVersion:
