@@ -1704,6 +1704,16 @@ func updateVersionStatus(ctx context.Context, v *Version) (versionStatus string,
 
 	if statusChanged {
 		event.LogVersionStateChangeEvent(ctx, v.Id, versionStatus)
+		if evergreen.IsFinishedVersionStatus(versionStatus) && !evergreen.IsPatchRequester(v.Requester) {
+			traceContext, err := getVersionCtxForTracing(ctx, v, v.Identifier, nil)
+			if err != nil {
+				grip.Error(ctx, errors.Wrapf(err, "getting completion trace context for version '%s'", v.Id))
+			} else {
+				// Start a root span so completion is sampled independently of the caller.
+				_, span := tracer.Start(traceContext, "version-completion", trace.WithNewRoot())
+				span.End()
+			}
+		}
 	}
 
 	return versionStatus, statusChanged, nil
@@ -1799,7 +1809,7 @@ func UpdateBuildAndVersionStatusForTask(ctx context.Context, t *task.Task) error
 		return errors.Errorf("no version '%s' found for task '%s'", t.Version, t.Id)
 	}
 
-	newVersionStatus, versionStatusChanged, err := updateVersionStatus(ctx, taskVersion)
+	newVersionStatus, _, err := updateVersionStatus(ctx, taskVersion)
 	if err != nil {
 		return errors.Wrapf(err, "updating version '%s' status", taskVersion.Id)
 	}
@@ -1808,19 +1818,6 @@ func UpdateBuildAndVersionStatusForTask(ctx context.Context, t *task.Task) error
 		if err = checkUpdateBuildPRStatusPending(ctx, taskBuild); err != nil {
 			return errors.Wrapf(err, "updating build '%s' PR status", taskBuild.Id)
 		}
-	}
-
-	if versionStatusChanged && evergreen.IsFinishedVersionStatus(newVersionStatus) && !evergreen.IsPatchRequester(taskVersion.Requester) {
-		// only add tracing for versions, patches need to wait for child patches
-		traceContext, err := getVersionCtxForTracing(ctx, taskVersion, t.Project, nil)
-		if err != nil {
-			return errors.Wrap(err, "getting context for tracing")
-		}
-		// use a new root span so that it logs it every time instead of only logging a small sample set as an http call span
-		_, span := tracer.Start(traceContext, "version-completion", trace.WithNewRoot())
-		defer span.End()
-
-		return nil
 	}
 
 	if evergreen.IsPatchRequester(taskVersion.Requester) {
