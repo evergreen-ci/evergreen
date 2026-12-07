@@ -122,6 +122,10 @@ func (j *githubPRLabeledJob) Run(ctx context.Context) {
 // addLabelTriggeredChildPatches starts child patches for the GitHub PR trigger
 // aliases that match the PR labels and haven't already run for the patch.
 func addLabelTriggeredChildPatches(ctx context.Context, env evergreen.Environment, p *patch.Patch, projectRef *model.ProjectRef, prLabels []string) error {
+	// Merge queue runs don't have child patches.
+	if p.GithubPatchData.MergeQueueTestPR {
+		return nil
+	}
 	defs := projectRef.LabelGatedGithubPRTriggerAliases(prLabels)
 	if len(defs) == 0 {
 		return nil

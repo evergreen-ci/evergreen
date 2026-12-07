@@ -1271,9 +1271,11 @@ func PopulateExpansions(ctx context.Context, t *task.Task, h *host.Host, knownHo
 			expansions.Put("github_author", p.GithubPatchData.Author)
 			expansions.Put("github_commit", p.GithubPatchData.HeadHash)
 		}
-		if p.IsMergeQueuePatch() {
+		if evergreen.IsGithubMergeQueueRequester(v.Requester) {
 			expansions.Put("is_commit_queue", "true")
 			expansions.Put("is_merge_queue", "true")
+		}
+		if p.IsMergeQueuePatch() {
 			// this looks like "gh-readonly-queue/main/pr-515-9cd8a2532bcddf58369aa82eb66ba88e2323c056"
 			expansions.Put("github_head_branch", p.GithubMergeData.HeadBranch)
 		}

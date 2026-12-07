@@ -4029,6 +4029,18 @@ func TestProjectCanDispatchTask(t *testing.T) {
 		canDispatch, _ := ProjectCanDispatchTask(&pRef, &tsk)
 		assert.True(t, canDispatch)
 	})
+	t.Run("ReturnsTrueWithDisabledHiddenProjectForMergeQueueTestPRTask", func(t *testing.T) {
+		pRef := ProjectRef{
+			Enabled: false,
+			Hidden:  utility.TruePtr(),
+		}
+		tsk := task.Task{
+			Id:        "id",
+			Requester: evergreen.GithubMergeRequester,
+		}
+		canDispatch, _ := ProjectCanDispatchTask(&pRef, &tsk)
+		assert.True(t, canDispatch)
+	})
 	t.Run("ReturnsFalseWithDispatchingDisabledForPatchTask", func(t *testing.T) {
 		pRef := ProjectRef{
 			Enabled:             true,

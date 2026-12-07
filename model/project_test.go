@@ -654,6 +654,8 @@ func TestPopulateExpansions(t *testing.T) {
 	expansions, err = PopulateExpansions(t.Context(), taskDoc, &h, "")
 	require.NoError(err)
 	assert.Equal("github_merge_queue", expansions.Get("requester"))
+	assert.Equal("true", expansions.Get("is_commit_queue"))
+	assert.Equal("true", expansions.Get("is_merge_queue"))
 	assert.Equal("43", expansions.Get("github_pr_number"))
 	assert.Equal("test_branch", expansions.Get("github_pr_head_branch"))
 	assert.Equal("main", expansions.Get("github_pr_base_branch"))

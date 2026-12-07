@@ -81,7 +81,8 @@ var (
 	TriggerInfoChildrenCompletedTimeKey = bsonutil.MustHaveTag(TriggerInfo{}, "ChildrenCompletedTime")
 
 	// BSON fields for thirdparty.Github
-	githubPatchHeadOwnerKey = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "HeadOwner")
+	githubPatchHeadOwnerKey        = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "HeadOwner")
+	githubPatchMergeQueueTestPRKey = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "MergeQueueTestPR")
 
 	// BSON fields for thirdparty.GithubMergeGroup
 	githubMergeGroupOrgKey                   = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "Org")
@@ -179,6 +180,11 @@ type ProjectOrUserPatchesOptions struct {
 var requesterExpression = bson.M{
 	"$switch": bson.M{
 		"branches": []bson.M{
+			// Should match the MergeQueueTestPR check in GetRequester().
+			{
+				"case": bson.M{"$eq": []any{"$" + bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchMergeQueueTestPRKey), true}},
+				"then": evergreen.GithubMergeRequester,
+			},
 			// Should match implementation of IsGithubPRPatch().
 			{
 				"case": bson.M{
@@ -250,7 +256,8 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 	}
 	onlyMergeQueue := len(patchRequesters) == 1 && patchRequesters[0] == evergreen.GithubMergeRequester
 
-	// This filter matches the logic in IsMergeQueuePatch() and results in significantly fewer documents being retrieved from the db.
+	// This filter matches the merge queue cases in GetRequester() and results in significantly fewer documents being
+	// retrieved from the db.
 	if onlyMergeQueue {
 		match["$or"] = []bson.M{
 			{
@@ -260,6 +267,7 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 				},
 			},
 			{AliasKey: evergreen.CommitQueueAlias},
+			{bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchMergeQueueTestPRKey): true},
 		}
 	}
 

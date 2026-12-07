@@ -772,3 +772,30 @@ func TestGithubAppSlugForUser(t *testing.T) {
 		})
 	}
 }
+
+func TestIsTrunkMergeQueueTestPR(t *testing.T) {
+	for name, test := range map[string]struct {
+		author     string
+		headBranch string
+		expected   bool
+	}{
+		"TrunkTestPRIsMergeQueueTestPR": {
+			author:     TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+			expected:   true,
+		},
+		"TrunkAuthorOnOtherBranchIsNotMergeQueueTestPR": {
+			author:     TrunkGitHubAppLogin,
+			headBranch: "trunk-upgrade",
+		},
+		"OtherAuthorOnTrunkBranchIsNotMergeQueueTestPR": {
+			author:     "octocat",
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+		"EmptyIsNotMergeQueueTestPR": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, test.expected, IsTrunkMergeQueueTestPR(test.author, test.headBranch))
+		})
+	}
+}

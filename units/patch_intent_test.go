@@ -2477,6 +2477,53 @@ tasks:
 	s.Empty(dbPatch.Triggers.ChildPatches)
 }
 
+func TestSetGithubPRProjectSettings(t *testing.T) {
+	trunkPR := thirdparty.GithubPatch{
+		PRNumber:   2,
+		HeadOwner:  "evergreen-ci",
+		HeadBranch: thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a",
+		Author:     thirdparty.TrunkGitHubAppLogin,
+	}
+	otherPR := thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat", HeadBranch: "feature", Author: "octocat"}
+	for tName, tCase := range map[string]struct {
+		trunkEnabled             *bool
+		githubPatchData          thirdparty.GithubPatch
+		expectedMergeQueueTestPR bool
+	}{
+		"TrunkEnabledAndTrunkPRIsMergeQueueTestPRWithoutChildPatches": {
+			trunkEnabled:             utility.TruePtr(),
+			githubPatchData:          trunkPR,
+			expectedMergeQueueTestPR: true,
+		},
+		"TrunkDisabledAndTrunkPRIsNotMergeQueueTestPR": {
+			trunkEnabled:    utility.FalsePtr(),
+			githubPatchData: trunkPR,
+		},
+		"TrunkUnsetAndTrunkPRIsNotMergeQueueTestPR": {
+			githubPatchData: trunkPR,
+		},
+		"TrunkEnabledAndOtherPRIsNotMergeQueueTestPR": {
+			trunkEnabled:    utility.TruePtr(),
+			githubPatchData: otherPR,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			patchDoc := &patch.Patch{GithubPatchData: tCase.githubPatchData}
+			pRef := &model.ProjectRef{
+				CommitQueue:            model.CommitQueueParams{TrunkEnabled: tCase.trunkEnabled},
+				GithubPRTriggerAliases: []string{"child"},
+			}
+			setGithubPRProjectSettings(patchDoc, pRef)
+			assert.Equal(t, tCase.expectedMergeQueueTestPR, patchDoc.GithubPatchData.MergeQueueTestPR)
+			if tCase.expectedMergeQueueTestPR {
+				assert.Empty(t, patchDoc.Triggers.Aliases)
+			} else {
+				assert.Equal(t, []string{"child"}, patchDoc.Triggers.Aliases)
+			}
+		})
+	}
+}
+
 func TestSetGitHubPatchingError(t *testing.T) {
 	for tName, tCase := range map[string]struct {
 		err      error

@@ -454,6 +454,12 @@ type CommitQueueParams struct {
 	TrunkEnabled *bool `bson:"trunk_enabled,omitempty" json:"trunk_enabled,omitempty" yaml:"trunk_enabled,omitempty"`
 }
 
+// IsMergeQueueTestPR returns whether a PR with the given author and head branch
+// was opened by a merge queue the project uses, so it runs as a merge queue run.
+func (p CommitQueueParams) IsMergeQueueTestPR(author, headBranch string) bool {
+	return utility.FromBoolPtr(p.TrunkEnabled) && thirdparty.IsTrunkMergeQueueTestPR(author, headBranch)
+}
+
 // RepositoryErrorDetails indicates whether or not there is an invalid revision and if there is one,
 // what the guessed merge base revision is.
 type RepositoryErrorDetails struct {
@@ -3830,11 +3836,12 @@ var lookupRepoStep = bson.M{"$lookup": bson.M{
 // dispatched based on the project ref's settings and optionally includes a
 // particular reason that the task can or cannot be dispatched.
 func ProjectCanDispatchTask(pRef *ProjectRef, t *task.Task) (canDispatch bool, reason string) {
-	// GitHub PR tasks are still allowed to run for disabled hidden projects.
 	if !pRef.Enabled {
 		// GitHub PR tasks are still allowed to run for disabled hidden
-		// projects.
-		if t.Requester == evergreen.GithubPRRequester && pRef.IsHidden() {
+		// projects. Only PRs can create patches in hidden projects, so a
+		// merge queue requester here means a PR from a third-party merge
+		// queue.
+		if evergreen.IsGitHubPatchRequester(t.Requester) && pRef.IsHidden() {
 			reason = "GitHub PRs are allowed to run tasks for disabled hidden projects"
 		} else {
 			return false, "project is disabled"

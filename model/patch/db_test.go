@@ -90,11 +90,11 @@ func TestProjectOrUserPatchesRequestersOption(t *testing.T) {
 
 			patches, err := ProjectOrUserPatchesPage(ctx, opts)
 			assert.NoError(t, err)
-			require.Len(t, patches, 3)
+			require.Len(t, patches, 4)
 
 			count, err := ProjectOrUserPatchesCount(ctx, opts)
 			assert.NoError(t, err)
-			assert.Equal(t, 3, count)
+			assert.Equal(t, 4, count)
 		},
 		"GithubPRRequester": func(ctx context.Context, t *testing.T) {
 			opts := ProjectOrUserPatchesOptions{
@@ -119,12 +119,11 @@ func TestProjectOrUserPatchesRequestersOption(t *testing.T) {
 			}
 			patches, err := ProjectOrUserPatchesPage(ctx, opts)
 			assert.NoError(t, err)
-			require.Len(t, patches, 1)
-			assert.Equal(t, "GH Merge Patch", patches[0].Description)
+			assert.ElementsMatch(t, []string{"GH Merge Patch", "Trunk Merge Queue Test PR Patch"}, patchDescriptions(patches))
 
 			count, err := ProjectOrUserPatchesCount(ctx, opts)
 			assert.NoError(t, err)
-			assert.Equal(t, 1, count)
+			assert.Equal(t, 2, count)
 		},
 		"PatchVersionRequester": func(ctx context.Context, t *testing.T) {
 			opts := ProjectOrUserPatchesOptions{
@@ -149,13 +148,11 @@ func TestProjectOrUserPatchesRequestersOption(t *testing.T) {
 			}
 			patches, err := ProjectOrUserPatchesPage(ctx, opts)
 			assert.NoError(t, err)
-			require.Len(t, patches, 2)
-			assert.Equal(t, "GH Merge Patch", patches[0].Description)
-			assert.Equal(t, "Patch Request Patch", patches[1].Description)
+			assert.ElementsMatch(t, []string{"GH Merge Patch", "Trunk Merge Queue Test PR Patch", "Patch Request Patch"}, patchDescriptions(patches))
 
 			count, err := ProjectOrUserPatchesCount(ctx, opts)
 			assert.NoError(t, err)
-			assert.Equal(t, 2, count)
+			assert.Equal(t, 3, count)
 		},
 		"NoRequestersList": func(ctx context.Context, t *testing.T) {
 			opts := ProjectOrUserPatchesOptions{
@@ -164,11 +161,11 @@ func TestProjectOrUserPatchesRequestersOption(t *testing.T) {
 			}
 			patches, err := ProjectOrUserPatchesPage(ctx, opts)
 			assert.NoError(t, err)
-			require.Len(t, patches, 3)
+			require.Len(t, patches, 4)
 
 			count, err := ProjectOrUserPatchesCount(ctx, opts)
 			assert.NoError(t, err)
-			assert.Equal(t, 3, count)
+			assert.Equal(t, 4, count)
 
 			opts = ProjectOrUserPatchesOptions{
 				Project:    utility.ToStringPtr("evergreen"),
@@ -177,11 +174,11 @@ func TestProjectOrUserPatchesRequestersOption(t *testing.T) {
 			}
 			patches, err = ProjectOrUserPatchesPage(ctx, opts)
 			assert.NoError(t, err)
-			require.Len(t, patches, 3)
+			require.Len(t, patches, 4)
 
 			count, err = ProjectOrUserPatchesCount(ctx, opts)
 			assert.NoError(t, err)
-			assert.Equal(t, 3, count)
+			assert.Equal(t, 4, count)
 		},
 	} {
 		t.Run(tName, func(t *testing.T) {
@@ -212,10 +209,33 @@ func TestProjectOrUserPatchesRequestersOption(t *testing.T) {
 				Description: "Patch Request Patch", // patch_request requester
 			}
 			assert.NoError(t, patchRequestPatch.Insert(t.Context()))
+			trunkPatch := Patch{
+				Id:          bson.NewObjectId(),
+				Project:     "evergreen",
+				Description: "Trunk Merge Queue Test PR Patch",
+				GithubPatchData: thirdparty.GithubPatch{
+					PRNumber:         2,
+					HeadOwner:        "me",
+					HeadRepo:         "evergreen",
+					HeadBranch:       "trunk-merge/pr-1/0d4f0f6a",
+					Author:           thirdparty.TrunkGitHubAppLogin,
+					MergeQueueTestPR: true,
+				},
+			}
+			assert.NoError(t, trunkPatch.Insert(t.Context()))
 			tCase(ctx, t)
 		})
 	}
 }
+
+func patchDescriptions(patches []Patch) []string {
+	descriptions := make([]string, 0, len(patches))
+	for _, p := range patches {
+		descriptions = append(descriptions, p.Description)
+	}
+	return descriptions
+}
+
 func TestProjectOrUserPatchesCombined(t *testing.T) {
 	assert.NoError(t, db.ClearCollections(Collection))
 	assert.NoError(t, db.EnsureIndex(Collection, mongo.IndexModel{Keys: ProjectCreateTimeIndex}))

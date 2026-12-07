@@ -196,6 +196,10 @@ type GithubPatch struct {
 	// requires, always including the default context. It's empty if they
 	// weren't looked up, in which case every variant status is sent.
 	RequiredStatusContexts []string `bson:"required_status_contexts,omitempty"`
+	// MergeQueueTestPR is whether the PR was opened by a third-party merge
+	// queue to test queued changes and the project treats it as a merge queue
+	// run. It's decided when the patch is created.
+	MergeQueueTestPR bool `bson:"merge_queue_test_pr,omitempty"`
 }
 
 // IsPR returns whether this holds a GitHub PR's data. Use it, rather than the
@@ -228,6 +232,22 @@ func (p GithubPatch) RequiredVariants() ([]string, bool) {
 func (p GithubPatch) ShouldSendVariantStatus(variant string) bool {
 	variants, recorded := p.RequiredVariants()
 	return !recorded || slices.Contains(variants, variant)
+}
+
+const (
+	// TrunkGitHubAppLogin is the GitHub login of the Trunk merge queue's
+	// GitHub App.
+	TrunkGitHubAppLogin = "trunk-io[bot]"
+	// TrunkMergeQueueTestBranchPrefix prefixes the head branch of the PRs that
+	// the Trunk merge queue opens to test queued PRs.
+	TrunkMergeQueueTestBranchPrefix = "trunk-merge/"
+)
+
+// IsTrunkMergeQueueTestPR returns whether a PR with the given author and head
+// branch was opened by the Trunk merge queue to test queued changes before it
+// merges them.
+func IsTrunkMergeQueueTestPR(author, headBranch string) bool {
+	return author == TrunkGitHubAppLogin && strings.HasPrefix(headBranch, TrunkMergeQueueTestBranchPrefix)
 }
 
 // GithubMergeGroup stores patch data for patches created from GitHub merge groups

@@ -482,7 +482,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 	event.LogPatchStateChangeEvent(ctx, patchDoc.Id.Hex(), patchDoc.Status)
 
 	if canFinalize && j.intent.ShouldFinalizePatch() {
-		if _, err = model.FinalizePatch(ctx, patchDoc, j.intent.RequesterIdentity(), nil); err != nil {
+		if _, err = model.FinalizePatch(ctx, patchDoc, j.finalizeRequester(patchDoc), nil); err != nil {
 			if strings.Contains(err.Error(), thirdparty.Github502Error) {
 				j.gitHubError = GitHubInternalError
 			}
@@ -538,6 +538,17 @@ func (j *patchIntentProcessor) validatePatchedProject(ctx context.Context, patch
 
 	j.gitHubError = ProjectFailsValidation
 	return errors.Wrap(catcher.Resolve(), "invalid patched project config")
+}
+
+// finalizeRequester returns the requester to finalize the patch with. A
+// GitHub PR patch's requester depends on the project's settings, which were
+// recorded on the patch when it was built, so it comes from the patch rather
+// than the intent.
+func (j *patchIntentProcessor) finalizeRequester(patchDoc *patch.Patch) string {
+	if j.IntentType == patch.GithubIntentType {
+		return patchDoc.GetRequester()
+	}
+	return j.intent.RequesterIdentity()
 }
 
 // setGitHubPatchingError sets the GitHub error message and returns it if
@@ -1218,9 +1229,7 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 	if err = projectRef.MergeWithVersionControlledConfig(ctx, ""); err != nil {
 		return false, err
 	}
-	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 {
-		patchDoc.Triggers = patch.TriggerInfo{Aliases: triggerAliases}
-	}
+	setGithubPRProjectSettings(patchDoc, projectRef)
 
 	isMember, err := j.isUserAuthorized(ctx, patchDoc, mustBeMemberOfOrg)
 	if err != nil {
@@ -1310,6 +1319,20 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 	}
 
 	return isMember, nil
+}
+
+// setGithubPRProjectSettings sets the parts of a GitHub PR patch that depend
+// on the project's settings.
+func setGithubPRProjectSettings(patchDoc *patch.Patch, projectRef *model.ProjectRef) {
+	patchDoc.GithubPatchData.MergeQueueTestPR = projectRef.CommitQueue.IsMergeQueueTestPR(patchDoc.GithubPatchData.Author, patchDoc.GithubPatchData.HeadBranch)
+	// Merge queue runs don't have child patches, which would run as ordinary
+	// PR patches against the same PR.
+	if patchDoc.GithubPatchData.MergeQueueTestPR {
+		return
+	}
+	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 {
+		patchDoc.Triggers = patch.TriggerInfo{Aliases: triggerAliases}
+	}
 }
 
 // getChangedFilenamesForLargePRs attempts to populate the patch with the list
