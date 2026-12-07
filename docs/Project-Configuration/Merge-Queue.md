@@ -116,6 +116,41 @@ the behavior once they're in the merge queue.
 The temporary branch gets deleted only after the PR is merged, or if the PR
 fails the check or is removed from the queue.
 
+## Trunk Merge Queue
+
+Evergreen also recognizes the [Trunk merge queue](https://docs.trunk.io/merge-queue)
+in its default Draft PR mode. Trunk tests a queued PR by pushing a
+`trunk-merge/pr-<number>/<id>` branch and opening a draft PR from it, so the
+project must have PR testing enabled. The Trunk merge queue also has to be
+turned on in the project's merge queue settings.
+
+Evergreen tests that draft PR like any other PR, with these differences:
+
+- Its version, builds, and tasks get the `github_merge_queue` requester
+  instead of `github_pr`, so merge queue settings apply: `allowed_requesters`,
+  `${requester}`, `${is_merge_queue}`, and the merge queue GitHub token
+  permission group.
+- It still posts PR statuses and check runs and keeps the `${github_pr_*}`
+  expansions.
+- Its tasks come from the PR alias, not the merge queue alias. Tasks that
+  should only run in the merge queue need to be in the PR alias with
+  `allowed_requesters` set to `github_merge_queue`.
+- Its tasks can't be restarted or rescheduled, and `evergreen retry` and
+  `evergreen patch` PR comments don't work on it.
+- GitHub PR trigger aliases don't run for it.
+
+Anyone who can push to a `trunk-merge/*` branch can change the code that runs
+with merge queue treatment, and Trunk's docs have those branches excluded from
+branch protection. This is intentional, but it means:
+
+- The merge queue GitHub token permission group applies, and requesters
+  without a permission group get all permissions. If you restrict the GitHub
+  token permissions for PRs, also set them for the merge queue.
+- [ec2.assume_role](Project-Commands#assumerole-aws-setup) uses an external ID
+  that includes the requester (`[project_id]-github_merge_request`), so any
+  role that trusts the merge queue external ID can also be assumed by Trunk
+  test PRs.
+
 ## Merge Queue Settings
 
 GitHub's merge queue docs and UI hints can be confusing. The descriptions of the
