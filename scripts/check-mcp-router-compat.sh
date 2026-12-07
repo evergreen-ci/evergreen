@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
 
-# This script checks that Evergreen's GraphQL schema still works for the DevProd MCP router (10gen/devprod-mcp-router).
-# It regenerates the router's GraphQL client from this checkout's schema, then builds the router and runs its Evergreen
-# backend tests. It fails if the schema removes, changes, or deprecates anything the router's operations use.
-#
-# Run it from the root of the Evergreen checkout. In CI, the router is cloned as the devprod-mcp-router module. To run it
-# locally against another clone, set ROUTER_DIR. The router's generated client is rewritten in place, so discard that
-# change afterwards (git -C "$ROUTER_DIR" checkout .).
+# Checks that this checkout's GraphQL schema doesn't break or deprecate anything the DevProd MCP router uses. Set
+# ROUTER_DIR to run it against a local router clone; this rewrites the router's generated client.
 set -o errexit
 set -o nounset
 set -o pipefail
