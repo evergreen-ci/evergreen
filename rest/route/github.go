@@ -1119,7 +1119,7 @@ func shouldSkipCIForGraphite(ctx context.Context, owner, repo string, prNumber i
 }
 
 func (gh *githubHookApi) createPRPatch(ctx context.Context, owner, repo, calledBy, alias, commenter string, prNumber int) error {
-	pr, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, prNumber)
+	pr, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, prNumber, nil)
 	if err != nil {
 		return errors.Wrapf(err, "getting PR for repo '%s:%s', PR #%d", owner, repo, prNumber)
 	}

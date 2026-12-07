@@ -41,6 +41,17 @@ func validateOwner(appID int64, owner string) error {
 	return nil
 }
 
+// deleteInstallationIDFromCache deletes the cached installation ID for the
+// GitHub app and owner/repo from the database.
+func deleteInstallationIDFromCache(ctx context.Context, appID int64, owner, repo string) error {
+	if err := validateOwner(appID, owner); err != nil {
+		return err
+	}
+
+	_, err := evergreen.GetEnvironment().DB().Collection(GitHubAppCollection).DeleteOne(ctx, byAppOwnerRepo(appID, owner, repo))
+	return errors.Wrapf(err, "deleting cached installation ID for '%s/%s'", owner, repo)
+}
+
 // getInstallationID returns the cached installation ID for GitHub app from the database.
 func getInstallationIDFromCache(ctx context.Context, app int64, owner, repo string) (int64, error) {
 	if err := validateOwner(app, owner); err != nil {

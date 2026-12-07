@@ -164,7 +164,7 @@ func NewGithubMergeIntent(ctx context.Context, msgDeliveryID string, caller stri
 			if date := author.GetDate(); !date.Time.IsZero() {
 				intent.HeadCommitDate = date.Time
 			} else {
-				commit, err := thirdparty.GetCommitEvent(ctx, mg.GetOrg().GetLogin(), mg.GetRepo().GetName(), mg.GetMergeGroup().GetHeadSHA())
+				commit, err := thirdparty.GetCommitEvent(ctx, mg.GetOrg().GetLogin(), mg.GetRepo().GetName(), mg.GetMergeGroup().GetHeadSHA(), nil)
 				grip.Warning(ctx, message.WrapError(err, message.Fields{
 					"message": "failed to fetch commit from GitHub API",
 					"msg_id":  msgDeliveryID,
