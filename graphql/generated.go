@@ -60,6 +60,7 @@ type ResolverRoot interface {
 	Cost() CostResolver
 	Distro() DistroResolver
 	Host() HostResolver
+	HostAllocatorSettings() HostAllocatorSettingsResolver
 	Image() ImageResolver
 	IssueLink() IssueLinkResolver
 	JiraNotificationsConfig() JiraNotificationsConfigResolver
@@ -67,6 +68,7 @@ type ResolverRoot interface {
 	Patch() PatchResolver
 	Patches() PatchesResolver
 	Permissions() PermissionsResolver
+	PlannerSettings() PlannerSettingsResolver
 	Project() ProjectResolver
 	ProjectLite() ProjectLiteResolver
 	ProjectSettings() ProjectSettingsResolver
@@ -497,14 +499,14 @@ type ComplexityRoot struct {
 		FinderSettings        func(childComplexity int) int
 		HomeVolumeSettings    func(childComplexity int) int
 		HostAllocatorSettings func(childComplexity int) int
-		IcecreamSettings      func(childComplexity int) int
+		IceCreamSettings      func(childComplexity int) int
+		Id                    func(childComplexity int) int
 		ImageID               func(childComplexity int) int
 		IsCluster             func(childComplexity int) int
 		IsIaCManaged          func(childComplexity int) int
 		IsVirtualWorkstation  func(childComplexity int) int
 		IsWindows             func(childComplexity int) int
 		Mountpoints           func(childComplexity int) int
-		Name                  func(childComplexity int) int
 		Note                  func(childComplexity int) int
 		PlannerSettings       func(childComplexity int) int
 		Provider              func(childComplexity int) int
@@ -514,9 +516,9 @@ type ComplexityRoot struct {
 		Setup                 func(childComplexity int) int
 		SetupAsSudo           func(childComplexity int) int
 		SingleTaskDistro      func(childComplexity int) int
+		SpawnAllowed          func(childComplexity int) int
 		TaskHostOverrides     func(childComplexity int) int
 		User                  func(childComplexity int) int
-		UserSpawnAllowed      func(childComplexity int) int
 		ValidProjects         func(childComplexity int) int
 		WarningNote           func(childComplexity int) int
 		WorkDir               func(childComplexity int) int
@@ -1297,12 +1299,12 @@ type ComplexityRoot struct {
 		CommitQueueFactor         func(childComplexity int) int
 		ExpectedRuntimeFactor     func(childComplexity int) int
 		GenerateTaskFactor        func(childComplexity int) int
-		GroupVersions             func(childComplexity int) int
 		MainlineTimeInQueueFactor func(childComplexity int) int
 		MergeQueueTargetTime      func(childComplexity int) int
 		NumDependentsFactor       func(childComplexity int) int
 		PatchFactor               func(childComplexity int) int
 		PatchTimeInQueueFactor    func(childComplexity int) int
+		ShouldGroupVersions       func(childComplexity int) int
 		TargetTime                func(childComplexity int) int
 		Version                   func(childComplexity int) int
 	}
@@ -2557,7 +2559,7 @@ type AnnotationResolver interface {
 	WebhookConfigured(ctx context.Context, obj *model.APITaskAnnotation) (bool, error)
 }
 type ContainerIsolationSettingsResolver interface {
-	Image(ctx context.Context, obj *model.APIContainerIsolationSettings) (string, error)
+	Image(ctx context.Context, obj *distro.ContainerIsolationSettings) (string, error)
 }
 type ContainerPoolResolver interface {
 	Port(ctx context.Context, obj *model.APIContainerPool) (int, error)
@@ -2566,17 +2568,14 @@ type CostResolver interface {
 	Total(ctx context.Context, obj *cost.Cost) (*float64, error)
 }
 type DistroResolver interface {
-	AvailableRegions(ctx context.Context, obj *model.APIDistro) ([]string, error)
-	BootstrapMethod(ctx context.Context, obj *model.APIDistro) (string, error)
+	AvailableRegions(ctx context.Context, obj *distro.Distro) ([]string, error)
+	BootstrapMethod(ctx context.Context, obj *distro.Distro) (string, error)
 
-	IsWindows(ctx context.Context, obj *model.APIDistro) (bool, error)
-
-	ProviderSettingsList(ctx context.Context, obj *model.APIDistro) ([]map[string]any, error)
+	ProviderSettingsList(ctx context.Context, obj *distro.Distro) ([]map[string]any, error)
 }
 type HostResolver interface {
 	Ami(ctx context.Context, obj *host.Host) (*string, error)
 
-	Distro(ctx context.Context, obj *host.Host) (*model.APIDistro, error)
 	DistroID(ctx context.Context, obj *host.Host) (*string, error)
 	Elapsed(ctx context.Context, obj *host.Host) (*time.Time, error)
 	Events(ctx context.Context, obj *host.Host, opts HostEventsInput) (*HostEvents, error)
@@ -2590,8 +2589,11 @@ type HostResolver interface {
 
 	Volumes(ctx context.Context, obj *host.Host) ([]*host.Volume, error)
 }
+type HostAllocatorSettingsResolver interface {
+	AcceptableHostIdleTime(ctx context.Context, obj *distro.HostAllocatorSettings) (model.APIDuration, error)
+}
 type ImageResolver interface {
-	Distros(ctx context.Context, obj *model.APIImage) ([]*model.APIDistro, error)
+	Distros(ctx context.Context, obj *model.APIImage) ([]*distro.Distro, error)
 	Events(ctx context.Context, obj *model.APIImage, limit int, page int) (*ImageEventsPayload, error)
 	Files(ctx context.Context, obj *model.APIImage, opts thirdparty.FileFilterOptions) (*ImageFilesPayload, error)
 
@@ -2713,6 +2715,11 @@ type PermissionsResolver interface {
 	ProjectPermissions(ctx context.Context, obj *Permissions, options ProjectPermissionsOptions) (*ProjectPermissions, error)
 	RepoPermissions(ctx context.Context, obj *Permissions, options RepoPermissionsOptions) (*RepoPermissions, error)
 }
+type PlannerSettingsResolver interface {
+	MergeQueueTargetTime(ctx context.Context, obj *distro.PlannerSettings) (model.APIDuration, error)
+
+	TargetTime(ctx context.Context, obj *distro.PlannerSettings) (model.APIDuration, error)
+}
 type ProjectResolver interface {
 	Commits(ctx context.Context, obj *model.APIProjectRef, options ProjectCommitsOptions) (*ProjectCommits, error)
 
@@ -2750,9 +2757,9 @@ type QueryResolver interface {
 	InstanceTypes(ctx context.Context) ([]string, error)
 	SpruceConfig(ctx context.Context) (*model.APIAdminSettings, error)
 	SubnetAvailabilityZones(ctx context.Context) ([]string, error)
-	Distro(ctx context.Context, distroID string) (*model.APIDistro, error)
+	Distro(ctx context.Context, distroID string) (*distro.Distro, error)
 	DistroEvents(ctx context.Context, opts DistroEventsInput) (*DistroEventsPayload, error)
-	Distros(ctx context.Context, onlySpawnable bool) ([]*model.APIDistro, error)
+	Distros(ctx context.Context, onlySpawnable bool) ([]*distro.Distro, error)
 	DistroTaskQueue(ctx context.Context, distroID string) ([]*model.APITaskQueueItem, error)
 	Host(ctx context.Context, hostID string) (*host.Host, error)
 	Hosts(ctx context.Context, hostID *string, distroID *string, currentTaskID *string, statuses []string, startedBy *string, sortBy *HostSortBy, sortDir *SortDirection, page *int, limit *int) (*HostsResponse, error)
@@ -2960,18 +2967,18 @@ type ContainerPoolInputResolver interface {
 	Port(ctx context.Context, obj *model.APIContainerPool, data int) error
 }
 type DistroInputResolver interface {
-	ProviderSettingsList(ctx context.Context, obj *model.APIDistro, data []map[string]any) error
+	ProviderSettingsList(ctx context.Context, obj *distro.Distro, data []map[string]any) error
 }
 type HostAllocatorSettingsInputResolver interface {
-	AcceptableHostIdleTime(ctx context.Context, obj *model.APIHostAllocatorSettings, data int) error
+	AcceptableHostIdleTime(ctx context.Context, obj *distro.HostAllocatorSettings, data int) error
 }
 type JiraNotificationsConfigInputResolver interface {
 	CustomFields(ctx context.Context, obj *model.APIJIRANotificationsConfig, data []*JiraNotificationsProjectEntryInput) error
 }
 type PlannerSettingsInputResolver interface {
-	MergeQueueTargetTime(ctx context.Context, obj *model.APIPlannerSettings, data *int) error
+	MergeQueueTargetTime(ctx context.Context, obj *distro.PlannerSettings, data *int) error
 
-	TargetTime(ctx context.Context, obj *model.APIPlannerSettings, data int) error
+	TargetTime(ctx context.Context, obj *distro.PlannerSettings, data int) error
 }
 type ProjectSettingsInputResolver interface {
 	ProjectID(ctx context.Context, obj *model.APIProjectSettings, data string) error
@@ -4584,11 +4591,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.Distro.HostAllocatorSettings(childComplexity), true
 	case "Distro.iceCreamSettings":
-		if e.complexity.Distro.IcecreamSettings == nil {
+		if e.complexity.Distro.IceCreamSettings == nil {
 			break
 		}
 
-		return e.complexity.Distro.IcecreamSettings(childComplexity), true
+		return e.complexity.Distro.IceCreamSettings(childComplexity), true
+	case "Distro.id", "Distro.name":
+		if e.complexity.Distro.Id == nil {
+			break
+		}
+
+		return e.complexity.Distro.Id(childComplexity), true
 	case "Distro.imageId":
 		if e.complexity.Distro.ImageID == nil {
 			break
@@ -4625,12 +4638,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Distro.Mountpoints(childComplexity), true
-	case "Distro.id", "Distro.name":
-		if e.complexity.Distro.Name == nil {
-			break
-		}
-
-		return e.complexity.Distro.Name(childComplexity), true
 	case "Distro.note":
 		if e.complexity.Distro.Note == nil {
 			break
@@ -4685,6 +4692,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Distro.SingleTaskDistro(childComplexity), true
+	case "Distro.userSpawnAllowed":
+		if e.complexity.Distro.SpawnAllowed == nil {
+			break
+		}
+
+		return e.complexity.Distro.SpawnAllowed(childComplexity), true
 	case "Distro.taskHostOverrides":
 		if e.complexity.Distro.TaskHostOverrides == nil {
 			break
@@ -4697,12 +4710,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Distro.User(childComplexity), true
-	case "Distro.userSpawnAllowed":
-		if e.complexity.Distro.UserSpawnAllowed == nil {
-			break
-		}
-
-		return e.complexity.Distro.UserSpawnAllowed(childComplexity), true
 	case "Distro.validProjects":
 		if e.complexity.Distro.ValidProjects == nil {
 			break
@@ -8088,12 +8095,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PlannerSettings.GenerateTaskFactor(childComplexity), true
-	case "PlannerSettings.groupVersions":
-		if e.complexity.PlannerSettings.GroupVersions == nil {
-			break
-		}
-
-		return e.complexity.PlannerSettings.GroupVersions(childComplexity), true
 	case "PlannerSettings.mainlineTimeInQueueFactor":
 		if e.complexity.PlannerSettings.MainlineTimeInQueueFactor == nil {
 			break
@@ -8124,6 +8125,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PlannerSettings.PatchTimeInQueueFactor(childComplexity), true
+	case "PlannerSettings.groupVersions":
+		if e.complexity.PlannerSettings.ShouldGroupVersions == nil {
+			break
+		}
+
+		return e.complexity.PlannerSettings.ShouldGroupVersions(childComplexity), true
 	case "PlannerSettings.targetTime":
 		if e.complexity.PlannerSettings.TargetTime == nil {
 			break
@@ -23243,7 +23250,7 @@ func (ec *executionContext) fieldContext_BetaFeatures_spruceWaterfallEnabled(_ c
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_clientDir(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_clientDir(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23253,7 +23260,7 @@ func (ec *executionContext) _BootstrapSettings_clientDir(ctx context.Context, fi
 			return obj.ClientDir, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -23272,7 +23279,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_clientDir(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_communication(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_communication(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23282,7 +23289,7 @@ func (ec *executionContext) _BootstrapSettings_communication(ctx context.Context
 			return obj.Communication, nil
 		},
 		nil,
-		ec.marshalNCommunicationMethod2ᚖstring,
+		ec.marshalNCommunicationMethod2string,
 		true,
 		true,
 	)
@@ -23301,7 +23308,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_communication(_ conte
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_containerIsolation(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_containerIsolation(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23311,7 +23318,7 @@ func (ec *executionContext) _BootstrapSettings_containerIsolation(ctx context.Co
 			return obj.ContainerIsolation, nil
 		},
 		nil,
-		ec.marshalNContainerIsolationSettings2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerIsolationSettings,
+		ec.marshalNContainerIsolationSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐContainerIsolationSettings,
 		true,
 		true,
 	)
@@ -23342,7 +23349,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_containerIsolation(_ 
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_env(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_env(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23352,7 +23359,7 @@ func (ec *executionContext) _BootstrapSettings_env(ctx context.Context, field gr
 			return obj.Env, nil
 		},
 		nil,
-		ec.marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVarᚄ,
+		ec.marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVarᚄ,
 		true,
 		true,
 	)
@@ -23377,7 +23384,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_env(_ context.Context
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_jasperBinaryDir(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_jasperBinaryDir(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23387,7 +23394,7 @@ func (ec *executionContext) _BootstrapSettings_jasperBinaryDir(ctx context.Conte
 			return obj.JasperBinaryDir, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -23406,7 +23413,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_jasperBinaryDir(_ con
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_jasperCredentialsPath(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_jasperCredentialsPath(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23416,7 +23423,7 @@ func (ec *executionContext) _BootstrapSettings_jasperCredentialsPath(ctx context
 			return obj.JasperCredentialsPath, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -23435,7 +23442,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_jasperCredentialsPath
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_method(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_method(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23445,7 +23452,7 @@ func (ec *executionContext) _BootstrapSettings_method(ctx context.Context, field
 			return obj.Method, nil
 		},
 		nil,
-		ec.marshalNBootstrapMethod2ᚖstring,
+		ec.marshalNBootstrapMethod2string,
 		true,
 		true,
 	)
@@ -23464,7 +23471,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_method(_ context.Cont
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_preconditionScripts(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_preconditionScripts(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23474,7 +23481,7 @@ func (ec *executionContext) _BootstrapSettings_preconditionScripts(ctx context.C
 			return obj.PreconditionScripts, nil
 		},
 		nil,
-		ec.marshalNPreconditionScript2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScriptᚄ,
+		ec.marshalNPreconditionScript2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScriptᚄ,
 		true,
 		true,
 	)
@@ -23499,7 +23506,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_preconditionScripts(_
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_resourceLimits(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_resourceLimits(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23509,7 +23516,7 @@ func (ec *executionContext) _BootstrapSettings_resourceLimits(ctx context.Contex
 			return obj.ResourceLimits, nil
 		},
 		nil,
-		ec.marshalNResourceLimits2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIResourceLimits,
+		ec.marshalNResourceLimits2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐResourceLimits,
 		true,
 		true,
 	)
@@ -23540,7 +23547,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_resourceLimits(_ cont
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_rootDir(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_rootDir(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23550,7 +23557,7 @@ func (ec *executionContext) _BootstrapSettings_rootDir(ctx context.Context, fiel
 			return obj.RootDir, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -23569,7 +23576,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_rootDir(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_serviceUser(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_serviceUser(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23579,7 +23586,7 @@ func (ec *executionContext) _BootstrapSettings_serviceUser(ctx context.Context, 
 			return obj.ServiceUser, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -23598,7 +23605,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_serviceUser(_ context
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_shellPath(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_shellPath(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -23608,7 +23615,7 @@ func (ec *executionContext) _BootstrapSettings_shellPath(ctx context.Context, fi
 			return obj.ShellPath, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -25316,7 +25323,7 @@ func (ec *executionContext) fieldContext_CommitQueueParams_message(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _ContainerIsolationSettings_enabled(ctx context.Context, field graphql.CollectedField, obj *model.APIContainerIsolationSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _ContainerIsolationSettings_enabled(ctx context.Context, field graphql.CollectedField, obj *distro.ContainerIsolationSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25345,7 +25352,7 @@ func (ec *executionContext) fieldContext_ContainerIsolationSettings_enabled(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _ContainerIsolationSettings_image(ctx context.Context, field graphql.CollectedField, obj *model.APIContainerIsolationSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _ContainerIsolationSettings_image(ctx context.Context, field graphql.CollectedField, obj *distro.ContainerIsolationSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25374,7 +25381,7 @@ func (ec *executionContext) fieldContext_ContainerIsolationSettings_image(_ cont
 	return fc, nil
 }
 
-func (ec *executionContext) _ContainerIsolationSettings_memoryMb(ctx context.Context, field graphql.CollectedField, obj *model.APIContainerIsolationSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _ContainerIsolationSettings_memoryMb(ctx context.Context, field graphql.CollectedField, obj *distro.ContainerIsolationSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25403,7 +25410,7 @@ func (ec *executionContext) fieldContext_ContainerIsolationSettings_memoryMb(_ c
 	return fc, nil
 }
 
-func (ec *executionContext) _ContainerIsolationSettings_cpus(ctx context.Context, field graphql.CollectedField, obj *model.APIContainerIsolationSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _ContainerIsolationSettings_cpus(ctx context.Context, field graphql.CollectedField, obj *distro.ContainerIsolationSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25432,7 +25439,7 @@ func (ec *executionContext) fieldContext_ContainerIsolationSettings_cpus(_ conte
 	return fc, nil
 }
 
-func (ec *executionContext) _ContainerIsolationSettings_requireIsolation(ctx context.Context, field graphql.CollectedField, obj *model.APIContainerIsolationSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _ContainerIsolationSettings_requireIsolation(ctx context.Context, field graphql.CollectedField, obj *distro.ContainerIsolationSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26090,7 +26097,7 @@ func (ec *executionContext) fieldContext_CostConfig_hiddenCostProjects(_ context
 	return fc, nil
 }
 
-func (ec *executionContext) _CostData_onDemandRate(ctx context.Context, field graphql.CollectedField, obj *model.APICostData) (ret graphql.Marshaler) {
+func (ec *executionContext) _CostData_onDemandRate(ctx context.Context, field graphql.CollectedField, obj *distro.CostData) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26119,7 +26126,7 @@ func (ec *executionContext) fieldContext_CostData_onDemandRate(_ context.Context
 	return fc, nil
 }
 
-func (ec *executionContext) _CostData_savingsPlanRate(ctx context.Context, field graphql.CollectedField, obj *model.APICostData) (ret graphql.Marshaler) {
+func (ec *executionContext) _CostData_savingsPlanRate(ctx context.Context, field graphql.CollectedField, obj *distro.CostData) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26438,7 +26445,7 @@ func (ec *executionContext) fieldContext_DiagnosticsConfig_s3Prefix(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _DispatcherSettings_version(ctx context.Context, field graphql.CollectedField, obj *model.APIDispatcherSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _DispatcherSettings_version(ctx context.Context, field graphql.CollectedField, obj *distro.DispatcherSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26448,7 +26455,7 @@ func (ec *executionContext) _DispatcherSettings_version(ctx context.Context, fie
 			return obj.Version, nil
 		},
 		nil,
-		ec.marshalNDispatcherVersion2ᚖstring,
+		ec.marshalNDispatcherVersion2string,
 		true,
 		true,
 	)
@@ -26467,17 +26474,17 @@ func (ec *executionContext) fieldContext_DispatcherSettings_version(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_id(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_id(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_Distro_id,
 		func(ctx context.Context) (any, error) {
-			return obj.Name, nil
+			return obj.Id, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26496,7 +26503,7 @@ func (ec *executionContext) fieldContext_Distro_id(_ context.Context, field grap
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_adminOnly(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_adminOnly(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26525,7 +26532,7 @@ func (ec *executionContext) fieldContext_Distro_adminOnly(_ context.Context, fie
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_aliases(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_aliases(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26554,7 +26561,7 @@ func (ec *executionContext) fieldContext_Distro_aliases(_ context.Context, field
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_arch(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_arch(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26564,7 +26571,7 @@ func (ec *executionContext) _Distro_arch(ctx context.Context, field graphql.Coll
 			return obj.Arch, nil
 		},
 		nil,
-		ec.marshalNArch2ᚖstring,
+		ec.marshalNArch2string,
 		true,
 		true,
 	)
@@ -26583,7 +26590,7 @@ func (ec *executionContext) fieldContext_Distro_arch(_ context.Context, field gr
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_authorizedKeysFile(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_authorizedKeysFile(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26593,7 +26600,7 @@ func (ec *executionContext) _Distro_authorizedKeysFile(ctx context.Context, fiel
 			return obj.AuthorizedKeysFile, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26612,7 +26619,7 @@ func (ec *executionContext) fieldContext_Distro_authorizedKeysFile(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_availableRegions(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_availableRegions(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26641,7 +26648,7 @@ func (ec *executionContext) fieldContext_Distro_availableRegions(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_bootstrapMethod(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_bootstrapMethod(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26670,7 +26677,7 @@ func (ec *executionContext) fieldContext_Distro_bootstrapMethod(_ context.Contex
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_bootstrapSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_bootstrapSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26680,7 +26687,7 @@ func (ec *executionContext) _Distro_bootstrapSettings(ctx context.Context, field
 			return obj.BootstrapSettings, nil
 		},
 		nil,
-		ec.marshalNBootstrapSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIBootstrapSettings,
+		ec.marshalNBootstrapSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐBootstrapSettings,
 		true,
 		true,
 	)
@@ -26725,7 +26732,7 @@ func (ec *executionContext) fieldContext_Distro_bootstrapSettings(_ context.Cont
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_containerPool(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_containerPool(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26735,7 +26742,7 @@ func (ec *executionContext) _Distro_containerPool(ctx context.Context, field gra
 			return obj.ContainerPool, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26754,7 +26761,7 @@ func (ec *executionContext) fieldContext_Distro_containerPool(_ context.Context,
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_disabled(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_disabled(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26783,7 +26790,7 @@ func (ec *executionContext) fieldContext_Distro_disabled(_ context.Context, fiel
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_disableShallowClone(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_disableShallowClone(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26812,7 +26819,7 @@ func (ec *executionContext) fieldContext_Distro_disableShallowClone(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_dispatcherSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_dispatcherSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26822,7 +26829,7 @@ func (ec *executionContext) _Distro_dispatcherSettings(ctx context.Context, fiel
 			return obj.DispatcherSettings, nil
 		},
 		nil,
-		ec.marshalNDispatcherSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDispatcherSettings,
+		ec.marshalNDispatcherSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDispatcherSettings,
 		true,
 		true,
 	)
@@ -26845,7 +26852,7 @@ func (ec *executionContext) fieldContext_Distro_dispatcherSettings(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_execUser(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_execUser(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26855,7 +26862,7 @@ func (ec *executionContext) _Distro_execUser(ctx context.Context, field graphql.
 			return obj.ExecUser, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26874,7 +26881,7 @@ func (ec *executionContext) fieldContext_Distro_execUser(_ context.Context, fiel
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_expansions(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_expansions(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26884,7 +26891,7 @@ func (ec *executionContext) _Distro_expansions(ctx context.Context, field graphq
 			return obj.Expansions, nil
 		},
 		nil,
-		ec.marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansionᚄ,
+		ec.marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansionᚄ,
 		true,
 		true,
 	)
@@ -26909,7 +26916,7 @@ func (ec *executionContext) fieldContext_Distro_expansions(_ context.Context, fi
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_finderSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_finderSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26919,7 +26926,7 @@ func (ec *executionContext) _Distro_finderSettings(ctx context.Context, field gr
 			return obj.FinderSettings, nil
 		},
 		nil,
-		ec.marshalNFinderSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIFinderSettings,
+		ec.marshalNFinderSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐFinderSettings,
 		true,
 		true,
 	)
@@ -26942,7 +26949,7 @@ func (ec *executionContext) fieldContext_Distro_finderSettings(_ context.Context
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_homeVolumeSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_homeVolumeSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26952,7 +26959,7 @@ func (ec *executionContext) _Distro_homeVolumeSettings(ctx context.Context, fiel
 			return obj.HomeVolumeSettings, nil
 		},
 		nil,
-		ec.marshalNHomeVolumeSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHomeVolumeSettings,
+		ec.marshalNHomeVolumeSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHomeVolumeSettings,
 		true,
 		true,
 	)
@@ -26975,7 +26982,7 @@ func (ec *executionContext) fieldContext_Distro_homeVolumeSettings(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_hostAllocatorSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_hostAllocatorSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26985,7 +26992,7 @@ func (ec *executionContext) _Distro_hostAllocatorSettings(ctx context.Context, f
 			return obj.HostAllocatorSettings, nil
 		},
 		nil,
-		ec.marshalNHostAllocatorSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHostAllocatorSettings,
+		ec.marshalNHostAllocatorSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHostAllocatorSettings,
 		true,
 		true,
 	)
@@ -27024,17 +27031,17 @@ func (ec *executionContext) fieldContext_Distro_hostAllocatorSettings(_ context.
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_iceCreamSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_iceCreamSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_Distro_iceCreamSettings,
 		func(ctx context.Context) (any, error) {
-			return obj.IcecreamSettings, nil
+			return obj.IceCreamSettings, nil
 		},
 		nil,
-		ec.marshalNIceCreamSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIceCreamSettings,
+		ec.marshalNIceCreamSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐIceCreamSettings,
 		true,
 		true,
 	)
@@ -27059,7 +27066,7 @@ func (ec *executionContext) fieldContext_Distro_iceCreamSettings(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_imageId(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_imageId(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27069,7 +27076,7 @@ func (ec *executionContext) _Distro_imageId(ctx context.Context, field graphql.C
 			return obj.ImageID, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27088,7 +27095,7 @@ func (ec *executionContext) fieldContext_Distro_imageId(_ context.Context, field
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_isCluster(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_isCluster(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27117,7 +27124,7 @@ func (ec *executionContext) fieldContext_Distro_isCluster(_ context.Context, fie
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_isIaCManaged(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_isIaCManaged(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27146,14 +27153,14 @@ func (ec *executionContext) fieldContext_Distro_isIaCManaged(_ context.Context, 
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_isWindows(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_isWindows(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_Distro_isWindows,
 		func(ctx context.Context) (any, error) {
-			return ec.resolvers.Distro().IsWindows(ctx, obj)
+			return obj.IsWindows(), nil
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -27167,7 +27174,7 @@ func (ec *executionContext) fieldContext_Distro_isWindows(_ context.Context, fie
 		Object:     "Distro",
 		Field:      field,
 		IsMethod:   true,
-		IsResolver: true,
+		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Boolean does not have child fields")
 		},
@@ -27175,7 +27182,7 @@ func (ec *executionContext) fieldContext_Distro_isWindows(_ context.Context, fie
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_isVirtualWorkStation(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_isVirtualWorkStation(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27204,7 +27211,7 @@ func (ec *executionContext) fieldContext_Distro_isVirtualWorkStation(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_mountpoints(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_mountpoints(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27233,17 +27240,17 @@ func (ec *executionContext) fieldContext_Distro_mountpoints(_ context.Context, f
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_name(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_name(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_Distro_name,
 		func(ctx context.Context) (any, error) {
-			return obj.Name, nil
+			return obj.Id, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27262,7 +27269,7 @@ func (ec *executionContext) fieldContext_Distro_name(_ context.Context, field gr
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_note(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_note(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27272,7 +27279,7 @@ func (ec *executionContext) _Distro_note(ctx context.Context, field graphql.Coll
 			return obj.Note, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27291,7 +27298,7 @@ func (ec *executionContext) fieldContext_Distro_note(_ context.Context, field gr
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_plannerSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_plannerSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27301,7 +27308,7 @@ func (ec *executionContext) _Distro_plannerSettings(ctx context.Context, field g
 			return obj.PlannerSettings, nil
 		},
 		nil,
-		ec.marshalNPlannerSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPlannerSettings,
+		ec.marshalNPlannerSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPlannerSettings,
 		true,
 		true,
 	)
@@ -27344,7 +27351,7 @@ func (ec *executionContext) fieldContext_Distro_plannerSettings(_ context.Contex
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_provider(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_provider(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27354,7 +27361,7 @@ func (ec *executionContext) _Distro_provider(ctx context.Context, field graphql.
 			return obj.Provider, nil
 		},
 		nil,
-		ec.marshalNProvider2ᚖstring,
+		ec.marshalNProvider2string,
 		true,
 		true,
 	)
@@ -27373,7 +27380,7 @@ func (ec *executionContext) fieldContext_Distro_provider(_ context.Context, fiel
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_providerAccount(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_providerAccount(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27383,7 +27390,7 @@ func (ec *executionContext) _Distro_providerAccount(ctx context.Context, field g
 			return obj.ProviderAccount, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27402,7 +27409,7 @@ func (ec *executionContext) fieldContext_Distro_providerAccount(_ context.Contex
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_providerSettingsList(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_providerSettingsList(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27431,7 +27438,7 @@ func (ec *executionContext) fieldContext_Distro_providerSettingsList(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_setup(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_setup(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27441,7 +27448,7 @@ func (ec *executionContext) _Distro_setup(ctx context.Context, field graphql.Col
 			return obj.Setup, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27460,7 +27467,7 @@ func (ec *executionContext) fieldContext_Distro_setup(_ context.Context, field g
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_setupAsSudo(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_setupAsSudo(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27489,7 +27496,7 @@ func (ec *executionContext) fieldContext_Distro_setupAsSudo(_ context.Context, f
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_singleTaskDistro(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_singleTaskDistro(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27518,7 +27525,7 @@ func (ec *executionContext) fieldContext_Distro_singleTaskDistro(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_sshOptions(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_sshOptions(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27547,7 +27554,7 @@ func (ec *executionContext) fieldContext_Distro_sshOptions(_ context.Context, fi
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_taskHostOverrides(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_taskHostOverrides(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27557,7 +27564,7 @@ func (ec *executionContext) _Distro_taskHostOverrides(ctx context.Context, field
 			return obj.TaskHostOverrides, nil
 		},
 		nil,
-		ec.marshalOTaskHostOverrides2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskHostOverrides,
+		ec.marshalOTaskHostOverrides2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐTaskHostOverrides,
 		true,
 		false,
 	)
@@ -27588,7 +27595,7 @@ func (ec *executionContext) fieldContext_Distro_taskHostOverrides(_ context.Cont
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_user(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_user(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27598,7 +27605,7 @@ func (ec *executionContext) _Distro_user(ctx context.Context, field graphql.Coll
 			return obj.User, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27617,14 +27624,14 @@ func (ec *executionContext) fieldContext_Distro_user(_ context.Context, field gr
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_userSpawnAllowed(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_userSpawnAllowed(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_Distro_userSpawnAllowed,
 		func(ctx context.Context) (any, error) {
-			return obj.UserSpawnAllowed, nil
+			return obj.SpawnAllowed, nil
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -27646,7 +27653,7 @@ func (ec *executionContext) fieldContext_Distro_userSpawnAllowed(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_validProjects(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_validProjects(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27656,7 +27663,7 @@ func (ec *executionContext) _Distro_validProjects(ctx context.Context, field gra
 			return obj.ValidProjects, nil
 		},
 		nil,
-		ec.marshalNString2ᚕᚖstringᚄ,
+		ec.marshalNString2ᚕstringᚄ,
 		true,
 		true,
 	)
@@ -27675,7 +27682,7 @@ func (ec *executionContext) fieldContext_Distro_validProjects(_ context.Context,
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_warningNote(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_warningNote(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27685,7 +27692,7 @@ func (ec *executionContext) _Distro_warningNote(ctx context.Context, field graph
 			return obj.WarningNote, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27704,7 +27711,7 @@ func (ec *executionContext) fieldContext_Distro_warningNote(_ context.Context, f
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_workDir(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_workDir(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27714,7 +27721,7 @@ func (ec *executionContext) _Distro_workDir(ctx context.Context, field graphql.C
 			return obj.WorkDir, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27733,7 +27740,7 @@ func (ec *executionContext) fieldContext_Distro_workDir(_ context.Context, field
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_costData(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_costData(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27743,7 +27750,7 @@ func (ec *executionContext) _Distro_costData(ctx context.Context, field graphql.
 			return obj.CostData, nil
 		},
 		nil,
-		ec.marshalOCostData2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPICostData,
+		ec.marshalOCostData2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐCostData,
 		true,
 		false,
 	)
@@ -28257,7 +28264,7 @@ func (ec *executionContext) fieldContext_EC2Key_secret(_ context.Context, field 
 	return fc, nil
 }
 
-func (ec *executionContext) _EnvVar_key(ctx context.Context, field graphql.CollectedField, obj *model.APIEnvVar) (ret graphql.Marshaler) {
+func (ec *executionContext) _EnvVar_key(ctx context.Context, field graphql.CollectedField, obj *distro.EnvVar) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -28267,7 +28274,7 @@ func (ec *executionContext) _EnvVar_key(ctx context.Context, field graphql.Colle
 			return obj.Key, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -28286,7 +28293,7 @@ func (ec *executionContext) fieldContext_EnvVar_key(_ context.Context, field gra
 	return fc, nil
 }
 
-func (ec *executionContext) _EnvVar_value(ctx context.Context, field graphql.CollectedField, obj *model.APIEnvVar) (ret graphql.Marshaler) {
+func (ec *executionContext) _EnvVar_value(ctx context.Context, field graphql.CollectedField, obj *distro.EnvVar) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -28296,7 +28303,7 @@ func (ec *executionContext) _EnvVar_value(ctx context.Context, field graphql.Col
 			return obj.Value, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -28315,7 +28322,7 @@ func (ec *executionContext) fieldContext_EnvVar_value(_ context.Context, field g
 	return fc, nil
 }
 
-func (ec *executionContext) _Expansion_key(ctx context.Context, field graphql.CollectedField, obj *model.APIExpansion) (ret graphql.Marshaler) {
+func (ec *executionContext) _Expansion_key(ctx context.Context, field graphql.CollectedField, obj *distro.Expansion) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -28325,7 +28332,7 @@ func (ec *executionContext) _Expansion_key(ctx context.Context, field graphql.Co
 			return obj.Key, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -28344,7 +28351,7 @@ func (ec *executionContext) fieldContext_Expansion_key(_ context.Context, field 
 	return fc, nil
 }
 
-func (ec *executionContext) _Expansion_value(ctx context.Context, field graphql.CollectedField, obj *model.APIExpansion) (ret graphql.Marshaler) {
+func (ec *executionContext) _Expansion_value(ctx context.Context, field graphql.CollectedField, obj *distro.Expansion) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -28354,7 +28361,7 @@ func (ec *executionContext) _Expansion_value(ctx context.Context, field graphql.
 			return obj.Value, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -28901,7 +28908,7 @@ func (ec *executionContext) fieldContext_FileDiff_fileName(_ context.Context, fi
 	return fc, nil
 }
 
-func (ec *executionContext) _FinderSettings_version(ctx context.Context, field graphql.CollectedField, obj *model.APIFinderSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _FinderSettings_version(ctx context.Context, field graphql.CollectedField, obj *distro.FinderSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -28911,7 +28918,7 @@ func (ec *executionContext) _FinderSettings_version(ctx context.Context, field g
 			return obj.Version, nil
 		},
 		nil,
-		ec.marshalNFinderVersion2ᚖstring,
+		ec.marshalNFinderVersion2string,
 		true,
 		true,
 	)
@@ -31314,7 +31321,7 @@ func (ec *executionContext) fieldContext_GroupedTaskStatusCount_variant(_ contex
 	return fc, nil
 }
 
-func (ec *executionContext) _HomeVolumeSettings_formatCommand(ctx context.Context, field graphql.CollectedField, obj *model.APIHomeVolumeSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HomeVolumeSettings_formatCommand(ctx context.Context, field graphql.CollectedField, obj *distro.HomeVolumeSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -31324,7 +31331,7 @@ func (ec *executionContext) _HomeVolumeSettings_formatCommand(ctx context.Contex
 			return obj.FormatCommand, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -31495,10 +31502,10 @@ func (ec *executionContext) _Host_distro(ctx context.Context, field graphql.Coll
 		field,
 		ec.fieldContext_Host_distro,
 		func(ctx context.Context) (any, error) {
-			return ec.resolvers.Host().Distro(ctx, obj)
+			return obj.Distro, nil
 		},
 		nil,
-		ec.marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro,
+		ec.marshalODistro2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro,
 		true,
 		false,
 	)
@@ -31508,8 +31515,8 @@ func (ec *executionContext) fieldContext_Host_distro(_ context.Context, field gr
 	fc = &graphql.FieldContext{
 		Object:     "Host",
 		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
+		IsMethod:   false,
+		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			switch field.Name {
 			case "id":
@@ -32376,14 +32383,14 @@ func (ec *executionContext) fieldContext_Host_volumes(_ context.Context, field g
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_acceptableHostIdleTime(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_acceptableHostIdleTime(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_HostAllocatorSettings_acceptableHostIdleTime,
 		func(ctx context.Context) (any, error) {
-			return obj.AcceptableHostIdleTime, nil
+			return ec.resolvers.HostAllocatorSettings().AcceptableHostIdleTime(ctx, obj)
 		},
 		nil,
 		ec.marshalNDuration2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDuration,
@@ -32396,8 +32403,8 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_acceptableHostIdl
 	fc = &graphql.FieldContext{
 		Object:     "HostAllocatorSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Duration does not have child fields")
 		},
@@ -32405,7 +32412,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_acceptableHostIdl
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_autoTuneMaximumHosts(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_autoTuneMaximumHosts(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -32434,7 +32441,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_autoTuneMaximumHo
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_feedbackRule(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_feedbackRule(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -32444,7 +32451,7 @@ func (ec *executionContext) _HostAllocatorSettings_feedbackRule(ctx context.Cont
 			return obj.FeedbackRule, nil
 		},
 		nil,
-		ec.marshalNFeedbackRule2ᚖstring,
+		ec.marshalNFeedbackRule2string,
 		true,
 		true,
 	)
@@ -32463,7 +32470,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_feedbackRule(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_futureHostFraction(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_futureHostFraction(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -32492,7 +32499,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_futureHostFractio
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_hostsOverallocatedRule(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_hostsOverallocatedRule(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -32502,7 +32509,7 @@ func (ec *executionContext) _HostAllocatorSettings_hostsOverallocatedRule(ctx co
 			return obj.HostsOverallocatedRule, nil
 		},
 		nil,
-		ec.marshalNOverallocatedRule2ᚖstring,
+		ec.marshalNOverallocatedRule2string,
 		true,
 		true,
 	)
@@ -32521,7 +32528,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_hostsOverallocate
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_maximumHosts(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_maximumHosts(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -32550,7 +32557,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_maximumHosts(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_minimumHosts(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_minimumHosts(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -32579,7 +32586,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_minimumHosts(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_roundingRule(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_roundingRule(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -32589,7 +32596,7 @@ func (ec *executionContext) _HostAllocatorSettings_roundingRule(ctx context.Cont
 			return obj.RoundingRule, nil
 		},
 		nil,
-		ec.marshalNRoundingRule2ᚖstring,
+		ec.marshalNRoundingRule2string,
 		true,
 		true,
 	)
@@ -32608,7 +32615,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_roundingRule(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_version(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_version(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -32618,7 +32625,7 @@ func (ec *executionContext) _HostAllocatorSettings_version(ctx context.Context, 
 			return obj.Version, nil
 		},
 		nil,
-		ec.marshalNHostAllocatorVersion2ᚖstring,
+		ec.marshalNHostAllocatorVersion2string,
 		true,
 		true,
 	)
@@ -33878,7 +33885,7 @@ func (ec *executionContext) fieldContext_HourlyPatchTaskOverride_maxHourlyPatchT
 	return fc, nil
 }
 
-func (ec *executionContext) _IceCreamSettings_configPath(ctx context.Context, field graphql.CollectedField, obj *model.APIIceCreamSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _IceCreamSettings_configPath(ctx context.Context, field graphql.CollectedField, obj *distro.IceCreamSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -33888,7 +33895,7 @@ func (ec *executionContext) _IceCreamSettings_configPath(ctx context.Context, fi
 			return obj.ConfigPath, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -33907,7 +33914,7 @@ func (ec *executionContext) fieldContext_IceCreamSettings_configPath(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _IceCreamSettings_schedulerHost(ctx context.Context, field graphql.CollectedField, obj *model.APIIceCreamSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _IceCreamSettings_schedulerHost(ctx context.Context, field graphql.CollectedField, obj *distro.IceCreamSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -33917,7 +33924,7 @@ func (ec *executionContext) _IceCreamSettings_schedulerHost(ctx context.Context,
 			return obj.SchedulerHost, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -34004,7 +34011,7 @@ func (ec *executionContext) _Image_distros(ctx context.Context, field graphql.Co
 			return ec.resolvers.Image().Distros(ctx, obj)
 		},
 		nil,
-		ec.marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistroᚄ,
+		ec.marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistroᚄ,
 		true,
 		true,
 	)
@@ -48157,7 +48164,7 @@ func (ec *executionContext) fieldContext_PersistentDNSConfig_domain(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_commitQueueFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_commitQueueFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -48186,7 +48193,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_commitQueueFactor(_ con
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_expectedRuntimeFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_expectedRuntimeFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -48215,7 +48222,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_expectedRuntimeFactor(_
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_generateTaskFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_generateTaskFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -48244,7 +48251,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_generateTaskFactor(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_numDependentsFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_numDependentsFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -48273,14 +48280,14 @@ func (ec *executionContext) fieldContext_PlannerSettings_numDependentsFactor(_ c
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_groupVersions(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_groupVersions(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_PlannerSettings_groupVersions,
 		func(ctx context.Context) (any, error) {
-			return obj.GroupVersions, nil
+			return obj.ShouldGroupVersions(), nil
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -48293,7 +48300,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_groupVersions(_ context
 	fc = &graphql.FieldContext{
 		Object:     "PlannerSettings",
 		Field:      field,
-		IsMethod:   false,
+		IsMethod:   true,
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Boolean does not have child fields")
@@ -48302,7 +48309,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_groupVersions(_ context
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_mainlineTimeInQueueFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_mainlineTimeInQueueFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -48331,14 +48338,14 @@ func (ec *executionContext) fieldContext_PlannerSettings_mainlineTimeInQueueFact
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_mergeQueueTargetTime(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_mergeQueueTargetTime(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_PlannerSettings_mergeQueueTargetTime,
 		func(ctx context.Context) (any, error) {
-			return obj.MergeQueueTargetTime, nil
+			return ec.resolvers.PlannerSettings().MergeQueueTargetTime(ctx, obj)
 		},
 		nil,
 		ec.marshalNDuration2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDuration,
@@ -48351,8 +48358,8 @@ func (ec *executionContext) fieldContext_PlannerSettings_mergeQueueTargetTime(_ 
 	fc = &graphql.FieldContext{
 		Object:     "PlannerSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Duration does not have child fields")
 		},
@@ -48360,7 +48367,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_mergeQueueTargetTime(_ 
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_patchFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_patchFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -48389,7 +48396,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_patchFactor(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_patchTimeInQueueFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_patchTimeInQueueFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -48418,14 +48425,14 @@ func (ec *executionContext) fieldContext_PlannerSettings_patchTimeInQueueFactor(
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_targetTime(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_targetTime(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_PlannerSettings_targetTime,
 		func(ctx context.Context) (any, error) {
-			return obj.TargetTime, nil
+			return ec.resolvers.PlannerSettings().TargetTime(ctx, obj)
 		},
 		nil,
 		ec.marshalNDuration2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDuration,
@@ -48438,8 +48445,8 @@ func (ec *executionContext) fieldContext_PlannerSettings_targetTime(_ context.Co
 	fc = &graphql.FieldContext{
 		Object:     "PlannerSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Duration does not have child fields")
 		},
@@ -48447,7 +48454,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_targetTime(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_version(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_version(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -48457,7 +48464,7 @@ func (ec *executionContext) _PlannerSettings_version(ctx context.Context, field 
 			return obj.Version, nil
 		},
 		nil,
-		ec.marshalNPlannerVersion2ᚖstring,
+		ec.marshalNPlannerVersion2string,
 		true,
 		true,
 	)
@@ -48476,7 +48483,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_version(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _PreconditionScript_path(ctx context.Context, field graphql.CollectedField, obj *model.APIPreconditionScript) (ret graphql.Marshaler) {
+func (ec *executionContext) _PreconditionScript_path(ctx context.Context, field graphql.CollectedField, obj *distro.PreconditionScript) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -48486,7 +48493,7 @@ func (ec *executionContext) _PreconditionScript_path(ctx context.Context, field 
 			return obj.Path, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -48505,7 +48512,7 @@ func (ec *executionContext) fieldContext_PreconditionScript_path(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _PreconditionScript_script(ctx context.Context, field graphql.CollectedField, obj *model.APIPreconditionScript) (ret graphql.Marshaler) {
+func (ec *executionContext) _PreconditionScript_script(ctx context.Context, field graphql.CollectedField, obj *distro.PreconditionScript) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -48515,7 +48522,7 @@ func (ec *executionContext) _PreconditionScript_script(ctx context.Context, fiel
 			return obj.Script, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -54117,7 +54124,7 @@ func (ec *executionContext) _Query_distro(ctx context.Context, field graphql.Col
 			return ec.resolvers.Query().Distro(ctx, fc.Args["distroId"].(string))
 		},
 		nil,
-		ec.marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro,
+		ec.marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro,
 		true,
 		false,
 	)
@@ -54289,7 +54296,7 @@ func (ec *executionContext) _Query_distros(ctx context.Context, field graphql.Co
 			return ec.resolvers.Query().Distros(ctx, fc.Args["onlySpawnable"].(bool))
 		},
 		nil,
-		ec.marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistroᚄ,
+		ec.marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistroᚄ,
 		true,
 		true,
 	)
@@ -59741,7 +59748,7 @@ func (ec *executionContext) fieldContext_RepotrackerError_mergeBaseRevision(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _ResourceLimits_lockedMemoryKb(ctx context.Context, field graphql.CollectedField, obj *model.APIResourceLimits) (ret graphql.Marshaler) {
+func (ec *executionContext) _ResourceLimits_lockedMemoryKb(ctx context.Context, field graphql.CollectedField, obj *distro.ResourceLimits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -59770,7 +59777,7 @@ func (ec *executionContext) fieldContext_ResourceLimits_lockedMemoryKb(_ context
 	return fc, nil
 }
 
-func (ec *executionContext) _ResourceLimits_numFiles(ctx context.Context, field graphql.CollectedField, obj *model.APIResourceLimits) (ret graphql.Marshaler) {
+func (ec *executionContext) _ResourceLimits_numFiles(ctx context.Context, field graphql.CollectedField, obj *distro.ResourceLimits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -59799,7 +59806,7 @@ func (ec *executionContext) fieldContext_ResourceLimits_numFiles(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _ResourceLimits_numProcesses(ctx context.Context, field graphql.CollectedField, obj *model.APIResourceLimits) (ret graphql.Marshaler) {
+func (ec *executionContext) _ResourceLimits_numProcesses(ctx context.Context, field graphql.CollectedField, obj *distro.ResourceLimits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -59828,7 +59835,7 @@ func (ec *executionContext) fieldContext_ResourceLimits_numProcesses(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _ResourceLimits_numTasks(ctx context.Context, field graphql.CollectedField, obj *model.APIResourceLimits) (ret graphql.Marshaler) {
+func (ec *executionContext) _ResourceLimits_numTasks(ctx context.Context, field graphql.CollectedField, obj *distro.ResourceLimits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -59857,7 +59864,7 @@ func (ec *executionContext) fieldContext_ResourceLimits_numTasks(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _ResourceLimits_virtualMemoryKb(ctx context.Context, field graphql.CollectedField, obj *model.APIResourceLimits) (ret graphql.Marshaler) {
+func (ec *executionContext) _ResourceLimits_virtualMemoryKb(ctx context.Context, field graphql.CollectedField, obj *distro.ResourceLimits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -60645,7 +60652,7 @@ func (ec *executionContext) _SaveDistroPayload_distro(ctx context.Context, field
 			return obj.Distro, nil
 		},
 		nil,
-		ec.marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro,
+		ec.marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro,
 		true,
 		true,
 	)
@@ -71545,7 +71552,7 @@ func (ec *executionContext) fieldContext_TaskHistoryPagination_oldestTaskOrder(_
 	return fc, nil
 }
 
-func (ec *executionContext) _TaskHostOverrides_doNotAssignPublicIpv4Address(ctx context.Context, field graphql.CollectedField, obj *model.APITaskHostOverrides) (ret graphql.Marshaler) {
+func (ec *executionContext) _TaskHostOverrides_doNotAssignPublicIpv4Address(ctx context.Context, field graphql.CollectedField, obj *distro.TaskHostOverrides) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -71574,7 +71581,7 @@ func (ec *executionContext) fieldContext_TaskHostOverrides_doNotAssignPublicIpv4
 	return fc, nil
 }
 
-func (ec *executionContext) _TaskHostOverrides_iamInstanceProfileArn(ctx context.Context, field graphql.CollectedField, obj *model.APITaskHostOverrides) (ret graphql.Marshaler) {
+func (ec *executionContext) _TaskHostOverrides_iamInstanceProfileArn(ctx context.Context, field graphql.CollectedField, obj *distro.TaskHostOverrides) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -71584,7 +71591,7 @@ func (ec *executionContext) _TaskHostOverrides_iamInstanceProfileArn(ctx context
 			return obj.IAMInstanceProfileARN, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -71603,7 +71610,7 @@ func (ec *executionContext) fieldContext_TaskHostOverrides_iamInstanceProfileArn
 	return fc, nil
 }
 
-func (ec *executionContext) _TaskHostOverrides_providerAccount(ctx context.Context, field graphql.CollectedField, obj *model.APITaskHostOverrides) (ret graphql.Marshaler) {
+func (ec *executionContext) _TaskHostOverrides_providerAccount(ctx context.Context, field graphql.CollectedField, obj *distro.TaskHostOverrides) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -71613,7 +71620,7 @@ func (ec *executionContext) _TaskHostOverrides_providerAccount(ctx context.Conte
 			return obj.ProviderAccount, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -71632,7 +71639,7 @@ func (ec *executionContext) fieldContext_TaskHostOverrides_providerAccount(_ con
 	return fc, nil
 }
 
-func (ec *executionContext) _TaskHostOverrides_securityGroupIds(ctx context.Context, field graphql.CollectedField, obj *model.APITaskHostOverrides) (ret graphql.Marshaler) {
+func (ec *executionContext) _TaskHostOverrides_securityGroupIds(ctx context.Context, field graphql.CollectedField, obj *distro.TaskHostOverrides) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -71661,7 +71668,7 @@ func (ec *executionContext) fieldContext_TaskHostOverrides_securityGroupIds(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _TaskHostOverrides_subnetId(ctx context.Context, field graphql.CollectedField, obj *model.APITaskHostOverrides) (ret graphql.Marshaler) {
+func (ec *executionContext) _TaskHostOverrides_subnetId(ctx context.Context, field graphql.CollectedField, obj *distro.TaskHostOverrides) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -71671,7 +71678,7 @@ func (ec *executionContext) _TaskHostOverrides_subnetId(ctx context.Context, fie
 			return obj.SubnetID, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -84911,8 +84918,8 @@ func (ec *executionContext) unmarshalInputBetaFeaturesInput(ctx context.Context,
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputBootstrapSettingsInput(ctx context.Context, obj any) (model.APIBootstrapSettings, error) {
-	var it model.APIBootstrapSettings
+func (ec *executionContext) unmarshalInputBootstrapSettingsInput(ctx context.Context, obj any) (distro.BootstrapSettings, error) {
+	var it distro.BootstrapSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -84927,84 +84934,84 @@ func (ec *executionContext) unmarshalInputBootstrapSettingsInput(ctx context.Con
 		switch k {
 		case "clientDir":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("clientDir"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ClientDir = data
 		case "communication":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("communication"))
-			data, err := ec.unmarshalNCommunicationMethod2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNCommunicationMethod2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Communication = data
 		case "containerIsolation":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("containerIsolation"))
-			data, err := ec.unmarshalOContainerIsolationSettingsInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerIsolationSettings(ctx, v)
+			data, err := ec.unmarshalNContainerIsolationSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐContainerIsolationSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ContainerIsolation = data
 		case "env":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("env"))
-			data, err := ec.unmarshalNEnvVarInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVarᚄ(ctx, v)
+			data, err := ec.unmarshalNEnvVarInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVarᚄ(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Env = data
 		case "jasperBinaryDir":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("jasperBinaryDir"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.JasperBinaryDir = data
 		case "jasperCredentialsPath":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("jasperCredentialsPath"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.JasperCredentialsPath = data
 		case "method":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("method"))
-			data, err := ec.unmarshalNBootstrapMethod2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNBootstrapMethod2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Method = data
 		case "preconditionScripts":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("preconditionScripts"))
-			data, err := ec.unmarshalNPreconditionScriptInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScriptᚄ(ctx, v)
+			data, err := ec.unmarshalNPreconditionScriptInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScriptᚄ(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.PreconditionScripts = data
 		case "resourceLimits":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("resourceLimits"))
-			data, err := ec.unmarshalNResourceLimitsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIResourceLimits(ctx, v)
+			data, err := ec.unmarshalNResourceLimitsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐResourceLimits(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ResourceLimits = data
 		case "rootDir":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("rootDir"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.RootDir = data
 		case "serviceUser":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("serviceUser"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ServiceUser = data
 		case "shellPath":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("shellPath"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -85430,8 +85437,8 @@ func (ec *executionContext) unmarshalInputCommitQueueParamsInput(ctx context.Con
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputContainerIsolationSettingsInput(ctx context.Context, obj any) (model.APIContainerIsolationSettings, error) {
-	var it model.APIContainerIsolationSettings
+func (ec *executionContext) unmarshalInputContainerIsolationSettingsInput(ctx context.Context, obj any) (distro.ContainerIsolationSettings, error) {
+	var it distro.ContainerIsolationSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -85453,7 +85460,7 @@ func (ec *executionContext) unmarshalInputContainerIsolationSettingsInput(ctx co
 			it.Enabled = data
 		case "image":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("image"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -85724,8 +85731,8 @@ func (ec *executionContext) unmarshalInputCostConfigInput(ctx context.Context, o
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputCostDataInput(ctx context.Context, obj any) (model.APICostData, error) {
-	var it model.APICostData
+func (ec *executionContext) unmarshalInputCostDataInput(ctx context.Context, obj any) (distro.CostData, error) {
+	var it distro.CostData
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -86173,8 +86180,8 @@ func (ec *executionContext) unmarshalInputDiagnosticsConfigInput(ctx context.Con
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputDispatcherSettingsInput(ctx context.Context, obj any) (model.APIDispatcherSettings, error) {
-	var it model.APIDispatcherSettings
+func (ec *executionContext) unmarshalInputDispatcherSettingsInput(ctx context.Context, obj any) (distro.DispatcherSettings, error) {
+	var it distro.DispatcherSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -86189,7 +86196,7 @@ func (ec *executionContext) unmarshalInputDispatcherSettingsInput(ctx context.Co
 		switch k {
 		case "version":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("version"))
-			data, err := ec.unmarshalNDispatcherVersion2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNDispatcherVersion2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -86295,8 +86302,8 @@ func (ec *executionContext) unmarshalInputDistroEventsInput(ctx context.Context,
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj any) (model.APIDistro, error) {
-	var it model.APIDistro
+func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj any) (distro.Distro, error) {
+	var it distro.Distro
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -86329,28 +86336,28 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			it.Aliases = data
 		case "arch":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("arch"))
-			data, err := ec.unmarshalNArch2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNArch2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Arch = data
 		case "authorizedKeysFile":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("authorizedKeysFile"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.AuthorizedKeysFile = data
 		case "bootstrapSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("bootstrapSettings"))
-			data, err := ec.unmarshalNBootstrapSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIBootstrapSettings(ctx, v)
+			data, err := ec.unmarshalNBootstrapSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐBootstrapSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.BootstrapSettings = data
 		case "containerPool":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("containerPool"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -86371,63 +86378,63 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			it.DisableShallowClone = data
 		case "dispatcherSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("dispatcherSettings"))
-			data, err := ec.unmarshalNDispatcherSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDispatcherSettings(ctx, v)
+			data, err := ec.unmarshalNDispatcherSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDispatcherSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.DispatcherSettings = data
 		case "execUser":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execUser"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ExecUser = data
 		case "expansions":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("expansions"))
-			data, err := ec.unmarshalNExpansionInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansionᚄ(ctx, v)
+			data, err := ec.unmarshalNExpansionInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansionᚄ(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Expansions = data
 		case "finderSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("finderSettings"))
-			data, err := ec.unmarshalNFinderSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIFinderSettings(ctx, v)
+			data, err := ec.unmarshalNFinderSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐFinderSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.FinderSettings = data
 		case "homeVolumeSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("homeVolumeSettings"))
-			data, err := ec.unmarshalNHomeVolumeSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHomeVolumeSettings(ctx, v)
+			data, err := ec.unmarshalNHomeVolumeSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHomeVolumeSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.HomeVolumeSettings = data
 		case "hostAllocatorSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("hostAllocatorSettings"))
-			data, err := ec.unmarshalNHostAllocatorSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHostAllocatorSettings(ctx, v)
+			data, err := ec.unmarshalNHostAllocatorSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHostAllocatorSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.HostAllocatorSettings = data
 		case "iceCreamSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("iceCreamSettings"))
-			data, err := ec.unmarshalNIceCreamSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIceCreamSettings(ctx, v)
+			data, err := ec.unmarshalNIceCreamSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐIceCreamSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
-			it.IcecreamSettings = data
+			it.IceCreamSettings = data
 		case "costData":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("costData"))
-			data, err := ec.unmarshalOCostDataInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPICostData(ctx, v)
+			data, err := ec.unmarshalOCostDataInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐCostData(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.CostData = data
 		case "imageId":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("imageId"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -86462,16 +86469,16 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			it.Mountpoints = data
 		case "name":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("name"))
-			directive0 := func(ctx context.Context) (any, error) { return ec.unmarshalNString2ᚖstring(ctx, v) }
+			directive0 := func(ctx context.Context) (any, error) { return ec.unmarshalNString2string(ctx, v) }
 
 			directive1 := func(ctx context.Context) (any, error) {
 				access, err := ec.unmarshalNDistroSettingsAccess2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐDistroSettingsAccess(ctx, "EDIT")
 				if err != nil {
-					var zeroVal *string
+					var zeroVal string
 					return zeroVal, err
 				}
 				if ec.directives.RequireDistroAccess == nil {
-					var zeroVal *string
+					var zeroVal string
 					return zeroVal, errors.New("directive requireDistroAccess is not implemented")
 				}
 				return ec.directives.RequireDistroAccess(ctx, obj, directive0, access)
@@ -86481,38 +86488,36 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			if err != nil {
 				return it, graphql.ErrorOnPath(ctx, err)
 			}
-			if data, ok := tmp.(*string); ok {
-				it.Name = data
-			} else if tmp == nil {
-				it.Name = nil
+			if data, ok := tmp.(string); ok {
+				it.Id = data
 			} else {
-				err := fmt.Errorf(`unexpected type %T from directive, should be *string`, tmp)
+				err := fmt.Errorf(`unexpected type %T from directive, should be string`, tmp)
 				return it, graphql.ErrorOnPath(ctx, err)
 			}
 		case "note":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("note"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Note = data
 		case "plannerSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("plannerSettings"))
-			data, err := ec.unmarshalNPlannerSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPlannerSettings(ctx, v)
+			data, err := ec.unmarshalNPlannerSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPlannerSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.PlannerSettings = data
 		case "provider":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("provider"))
-			data, err := ec.unmarshalNProvider2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNProvider2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Provider = data
 		case "providerAccount":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("providerAccount"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -86528,7 +86533,7 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			}
 		case "setup":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("setup"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -86556,14 +86561,14 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			it.SSHOptions = data
 		case "taskHostOverrides":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskHostOverrides"))
-			data, err := ec.unmarshalOTaskHostOverridesInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskHostOverrides(ctx, v)
+			data, err := ec.unmarshalOTaskHostOverridesInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐTaskHostOverrides(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.TaskHostOverrides = data
 		case "user":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("user"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -86574,24 +86579,24 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			if err != nil {
 				return it, err
 			}
-			it.UserSpawnAllowed = data
+			it.SpawnAllowed = data
 		case "validProjects":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("validProjects"))
-			data, err := ec.unmarshalNString2ᚕᚖstringᚄ(ctx, v)
+			data, err := ec.unmarshalNString2ᚕstringᚄ(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ValidProjects = data
 		case "warningNote":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("warningNote"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.WarningNote = data
 		case "workDir":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("workDir"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -86908,8 +86913,8 @@ func (ec *executionContext) unmarshalInputEditSpawnHostInput(ctx context.Context
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputEnvVarInput(ctx context.Context, obj any) (model.APIEnvVar, error) {
-	var it model.APIEnvVar
+func (ec *executionContext) unmarshalInputEnvVarInput(ctx context.Context, obj any) (distro.EnvVar, error) {
+	var it distro.EnvVar
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -86924,14 +86929,14 @@ func (ec *executionContext) unmarshalInputEnvVarInput(ctx context.Context, obj a
 		switch k {
 		case "key":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("key"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Key = data
 		case "value":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("value"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -86942,8 +86947,8 @@ func (ec *executionContext) unmarshalInputEnvVarInput(ctx context.Context, obj a
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputExpansionInput(ctx context.Context, obj any) (model.APIExpansion, error) {
-	var it model.APIExpansion
+func (ec *executionContext) unmarshalInputExpansionInput(ctx context.Context, obj any) (distro.Expansion, error) {
+	var it distro.Expansion
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -86958,14 +86963,14 @@ func (ec *executionContext) unmarshalInputExpansionInput(ctx context.Context, ob
 		switch k {
 		case "key":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("key"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Key = data
 		case "value":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("value"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -87044,8 +87049,8 @@ func (ec *executionContext) unmarshalInputFWSConfigInput(ctx context.Context, ob
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputFinderSettingsInput(ctx context.Context, obj any) (model.APIFinderSettings, error) {
-	var it model.APIFinderSettings
+func (ec *executionContext) unmarshalInputFinderSettingsInput(ctx context.Context, obj any) (distro.FinderSettings, error) {
+	var it distro.FinderSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -87060,7 +87065,7 @@ func (ec *executionContext) unmarshalInputFinderSettingsInput(ctx context.Contex
 		switch k {
 		case "version":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("version"))
-			data, err := ec.unmarshalNFinderVersion2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNFinderVersion2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -87481,8 +87486,8 @@ func (ec *executionContext) unmarshalInputGraphiteConfigInput(ctx context.Contex
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputHomeVolumeSettingsInput(ctx context.Context, obj any) (model.APIHomeVolumeSettings, error) {
-	var it model.APIHomeVolumeSettings
+func (ec *executionContext) unmarshalInputHomeVolumeSettingsInput(ctx context.Context, obj any) (distro.HomeVolumeSettings, error) {
+	var it distro.HomeVolumeSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -87497,7 +87502,7 @@ func (ec *executionContext) unmarshalInputHomeVolumeSettingsInput(ctx context.Co
 		switch k {
 		case "formatCommand":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("formatCommand"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -87508,8 +87513,8 @@ func (ec *executionContext) unmarshalInputHomeVolumeSettingsInput(ctx context.Co
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputHostAllocatorSettingsInput(ctx context.Context, obj any) (model.APIHostAllocatorSettings, error) {
-	var it model.APIHostAllocatorSettings
+func (ec *executionContext) unmarshalInputHostAllocatorSettingsInput(ctx context.Context, obj any) (distro.HostAllocatorSettings, error) {
+	var it distro.HostAllocatorSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -87540,7 +87545,7 @@ func (ec *executionContext) unmarshalInputHostAllocatorSettingsInput(ctx context
 			it.AutoTuneMaximumHosts = data
 		case "feedbackRule":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("feedbackRule"))
-			data, err := ec.unmarshalNFeedbackRule2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNFeedbackRule2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -87554,7 +87559,7 @@ func (ec *executionContext) unmarshalInputHostAllocatorSettingsInput(ctx context
 			it.FutureHostFraction = data
 		case "hostsOverallocatedRule":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("hostsOverallocatedRule"))
-			data, err := ec.unmarshalNOverallocatedRule2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNOverallocatedRule2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -87575,14 +87580,14 @@ func (ec *executionContext) unmarshalInputHostAllocatorSettingsInput(ctx context
 			it.MinimumHosts = data
 		case "roundingRule":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("roundingRule"))
-			data, err := ec.unmarshalNRoundingRule2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNRoundingRule2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.RoundingRule = data
 		case "version":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("version"))
-			data, err := ec.unmarshalNHostAllocatorVersion2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNHostAllocatorVersion2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -87788,8 +87793,8 @@ func (ec *executionContext) unmarshalInputHourlyPatchTaskOverrideInput(ctx conte
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputIceCreamSettingsInput(ctx context.Context, obj any) (model.APIIceCreamSettings, error) {
-	var it model.APIIceCreamSettings
+func (ec *executionContext) unmarshalInputIceCreamSettingsInput(ctx context.Context, obj any) (distro.IceCreamSettings, error) {
+	var it distro.IceCreamSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -87804,14 +87809,14 @@ func (ec *executionContext) unmarshalInputIceCreamSettingsInput(ctx context.Cont
 		switch k {
 		case "configPath":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("configPath"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ConfigPath = data
 		case "schedulerHost":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("schedulerHost"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -89662,8 +89667,8 @@ func (ec *executionContext) unmarshalInputPersistentDNSConfigInput(ctx context.C
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputPlannerSettingsInput(ctx context.Context, obj any) (model.APIPlannerSettings, error) {
-	var it model.APIPlannerSettings
+func (ec *executionContext) unmarshalInputPlannerSettingsInput(ctx context.Context, obj any) (distro.PlannerSettings, error) {
+	var it distro.PlannerSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -89699,7 +89704,7 @@ func (ec *executionContext) unmarshalInputPlannerSettingsInput(ctx context.Conte
 			it.GenerateTaskFactor = data
 		case "groupVersions":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("groupVersions"))
-			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			data, err := ec.unmarshalNBoolean2ᚖbool(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -89752,7 +89757,7 @@ func (ec *executionContext) unmarshalInputPlannerSettingsInput(ctx context.Conte
 			}
 		case "version":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("version"))
-			data, err := ec.unmarshalNPlannerVersion2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNPlannerVersion2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -89763,8 +89768,8 @@ func (ec *executionContext) unmarshalInputPlannerSettingsInput(ctx context.Conte
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputPreconditionScriptInput(ctx context.Context, obj any) (model.APIPreconditionScript, error) {
-	var it model.APIPreconditionScript
+func (ec *executionContext) unmarshalInputPreconditionScriptInput(ctx context.Context, obj any) (distro.PreconditionScript, error) {
+	var it distro.PreconditionScript
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -89779,14 +89784,14 @@ func (ec *executionContext) unmarshalInputPreconditionScriptInput(ctx context.Co
 		switch k {
 		case "path":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("path"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Path = data
 		case "script":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("script"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -91778,8 +91783,8 @@ func (ec *executionContext) unmarshalInputRepotrackerConfigInput(ctx context.Con
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputResourceLimitsInput(ctx context.Context, obj any) (model.APIResourceLimits, error) {
-	var it model.APIResourceLimits
+func (ec *executionContext) unmarshalInputResourceLimitsInput(ctx context.Context, obj any) (distro.ResourceLimits, error) {
+	var it distro.ResourceLimits
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -92353,7 +92358,7 @@ func (ec *executionContext) unmarshalInputSaveDistroInput(ctx context.Context, o
 		switch k {
 		case "distro":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("distro"))
-			data, err := ec.unmarshalNDistroInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro(ctx, v)
+			data, err := ec.unmarshalNDistroInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -93834,8 +93839,8 @@ func (ec *executionContext) unmarshalInputTaskHistoryOpts(ctx context.Context, o
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputTaskHostOverridesInput(ctx context.Context, obj any) (model.APITaskHostOverrides, error) {
-	var it model.APITaskHostOverrides
+func (ec *executionContext) unmarshalInputTaskHostOverridesInput(ctx context.Context, obj any) (distro.TaskHostOverrides, error) {
+	var it distro.TaskHostOverrides
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -93857,14 +93862,14 @@ func (ec *executionContext) unmarshalInputTaskHostOverridesInput(ctx context.Con
 			it.DoNotAssignPublicIPv4Address = data
 		case "iamInstanceProfileArn":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("iamInstanceProfileArn"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.IAMInstanceProfileARN = data
 		case "providerAccount":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("providerAccount"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -93878,7 +93883,7 @@ func (ec *executionContext) unmarshalInputTaskHostOverridesInput(ctx context.Con
 			it.SecurityGroupIDs = data
 		case "subnetId":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("subnetId"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -96878,7 +96883,7 @@ func (ec *executionContext) _BetaFeatures(ctx context.Context, sel ast.Selection
 
 var bootstrapSettingsImplementors = []string{"BootstrapSettings"}
 
-func (ec *executionContext) _BootstrapSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIBootstrapSettings) graphql.Marshaler {
+func (ec *executionContext) _BootstrapSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.BootstrapSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, bootstrapSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -97470,7 +97475,7 @@ func (ec *executionContext) _CommitQueueParams(ctx context.Context, sel ast.Sele
 
 var containerIsolationSettingsImplementors = []string{"ContainerIsolationSettings"}
 
-func (ec *executionContext) _ContainerIsolationSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIContainerIsolationSettings) graphql.Marshaler {
+func (ec *executionContext) _ContainerIsolationSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.ContainerIsolationSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, containerIsolationSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -97815,7 +97820,7 @@ func (ec *executionContext) _CostConfig(ctx context.Context, sel ast.SelectionSe
 
 var costDataImplementors = []string{"CostData"}
 
-func (ec *executionContext) _CostData(ctx context.Context, sel ast.SelectionSet, obj *model.APICostData) graphql.Marshaler {
+func (ec *executionContext) _CostData(ctx context.Context, sel ast.SelectionSet, obj *distro.CostData) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, costDataImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -98064,7 +98069,7 @@ func (ec *executionContext) _DiagnosticsConfig(ctx context.Context, sel ast.Sele
 
 var dispatcherSettingsImplementors = []string{"DispatcherSettings"}
 
-func (ec *executionContext) _DispatcherSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIDispatcherSettings) graphql.Marshaler {
+func (ec *executionContext) _DispatcherSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.DispatcherSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, dispatcherSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -98103,7 +98108,7 @@ func (ec *executionContext) _DispatcherSettings(ctx context.Context, sel ast.Sel
 
 var distroImplementors = []string{"Distro"}
 
-func (ec *executionContext) _Distro(ctx context.Context, sel ast.SelectionSet, obj *model.APIDistro) graphql.Marshaler {
+func (ec *executionContext) _Distro(ctx context.Context, sel ast.SelectionSet, obj *distro.Distro) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, distroImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -98280,41 +98285,10 @@ func (ec *executionContext) _Distro(ctx context.Context, sel ast.SelectionSet, o
 				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "isWindows":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Distro_isWindows(ctx, field, obj)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
+			out.Values[i] = ec._Distro_isWindows(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
 			}
-
-			if field.Deferrable != nil {
-				dfs, ok := deferred[field.Deferrable.Label]
-				di := 0
-				if ok {
-					dfs.AddField(field)
-					di = len(dfs.Values) - 1
-				} else {
-					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
-					deferred[field.Deferrable.Label] = dfs
-				}
-				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
-					return innerFunc(ctx, dfs)
-				})
-
-				// don't run the out.Concurrently() call below
-				out.Values[i] = graphql.Null
-				continue
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "isVirtualWorkStation":
 			out.Values[i] = ec._Distro_isVirtualWorkStation(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -98729,7 +98703,7 @@ func (ec *executionContext) _EC2Key(ctx context.Context, sel ast.SelectionSet, o
 
 var envVarImplementors = []string{"EnvVar"}
 
-func (ec *executionContext) _EnvVar(ctx context.Context, sel ast.SelectionSet, obj *model.APIEnvVar) graphql.Marshaler {
+func (ec *executionContext) _EnvVar(ctx context.Context, sel ast.SelectionSet, obj *distro.EnvVar) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, envVarImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -98773,7 +98747,7 @@ func (ec *executionContext) _EnvVar(ctx context.Context, sel ast.SelectionSet, o
 
 var expansionImplementors = []string{"Expansion"}
 
-func (ec *executionContext) _Expansion(ctx context.Context, sel ast.SelectionSet, obj *model.APIExpansion) graphql.Marshaler {
+func (ec *executionContext) _Expansion(ctx context.Context, sel ast.SelectionSet, obj *distro.Expansion) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, expansionImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -99108,7 +99082,7 @@ func (ec *executionContext) _FileDiff(ctx context.Context, sel ast.SelectionSet,
 
 var finderSettingsImplementors = []string{"FinderSettings"}
 
-func (ec *executionContext) _FinderSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIFinderSettings) graphql.Marshaler {
+func (ec *executionContext) _FinderSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.FinderSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, finderSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -99966,7 +99940,7 @@ func (ec *executionContext) _GroupedTaskStatusCount(ctx context.Context, sel ast
 
 var homeVolumeSettingsImplementors = []string{"HomeVolumeSettings"}
 
-func (ec *executionContext) _HomeVolumeSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIHomeVolumeSettings) graphql.Marshaler {
+func (ec *executionContext) _HomeVolumeSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.HomeVolumeSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, homeVolumeSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -100059,38 +100033,7 @@ func (ec *executionContext) _Host(ctx context.Context, sel ast.SelectionSet, obj
 		case "displayName":
 			out.Values[i] = ec._Host_displayName(ctx, field, obj)
 		case "distro":
-			field := field
-
-			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Host_distro(ctx, field, obj)
-				return res
-			}
-
-			if field.Deferrable != nil {
-				dfs, ok := deferred[field.Deferrable.Label]
-				di := 0
-				if ok {
-					dfs.AddField(field)
-					di = len(dfs.Values) - 1
-				} else {
-					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
-					deferred[field.Deferrable.Label] = dfs
-				}
-				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
-					return innerFunc(ctx, dfs)
-				})
-
-				// don't run the out.Concurrently() call below
-				out.Values[i] = graphql.Null
-				continue
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			out.Values[i] = ec._Host_distro(ctx, field, obj)
 		case "distroId":
 			field := field
 
@@ -100443,7 +100386,7 @@ func (ec *executionContext) _Host(ctx context.Context, sel ast.SelectionSet, obj
 
 var hostAllocatorSettingsImplementors = []string{"HostAllocatorSettings"}
 
-func (ec *executionContext) _HostAllocatorSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIHostAllocatorSettings) graphql.Marshaler {
+func (ec *executionContext) _HostAllocatorSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.HostAllocatorSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, hostAllocatorSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -100453,49 +100396,80 @@ func (ec *executionContext) _HostAllocatorSettings(ctx context.Context, sel ast.
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("HostAllocatorSettings")
 		case "acceptableHostIdleTime":
-			out.Values[i] = ec._HostAllocatorSettings_acceptableHostIdleTime(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._HostAllocatorSettings_acceptableHostIdleTime(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "autoTuneMaximumHosts":
 			out.Values[i] = ec._HostAllocatorSettings_autoTuneMaximumHosts(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "feedbackRule":
 			out.Values[i] = ec._HostAllocatorSettings_feedbackRule(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "futureHostFraction":
 			out.Values[i] = ec._HostAllocatorSettings_futureHostFraction(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "hostsOverallocatedRule":
 			out.Values[i] = ec._HostAllocatorSettings_hostsOverallocatedRule(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "maximumHosts":
 			out.Values[i] = ec._HostAllocatorSettings_maximumHosts(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "minimumHosts":
 			out.Values[i] = ec._HostAllocatorSettings_minimumHosts(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "roundingRule":
 			out.Values[i] = ec._HostAllocatorSettings_roundingRule(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "version":
 			out.Values[i] = ec._HostAllocatorSettings_version(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
@@ -100910,7 +100884,7 @@ func (ec *executionContext) _HourlyPatchTaskOverride(ctx context.Context, sel as
 
 var iceCreamSettingsImplementors = []string{"IceCreamSettings"}
 
-func (ec *executionContext) _IceCreamSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIIceCreamSettings) graphql.Marshaler {
+func (ec *executionContext) _IceCreamSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.IceCreamSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, iceCreamSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -105107,7 +105081,7 @@ func (ec *executionContext) _PersistentDNSConfig(ctx context.Context, sel ast.Se
 
 var plannerSettingsImplementors = []string{"PlannerSettings"}
 
-func (ec *executionContext) _PlannerSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIPlannerSettings) graphql.Marshaler {
+func (ec *executionContext) _PlannerSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.PlannerSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, plannerSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -105119,57 +105093,119 @@ func (ec *executionContext) _PlannerSettings(ctx context.Context, sel ast.Select
 		case "commitQueueFactor":
 			out.Values[i] = ec._PlannerSettings_commitQueueFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "expectedRuntimeFactor":
 			out.Values[i] = ec._PlannerSettings_expectedRuntimeFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "generateTaskFactor":
 			out.Values[i] = ec._PlannerSettings_generateTaskFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "numDependentsFactor":
 			out.Values[i] = ec._PlannerSettings_numDependentsFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "groupVersions":
 			out.Values[i] = ec._PlannerSettings_groupVersions(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "mainlineTimeInQueueFactor":
 			out.Values[i] = ec._PlannerSettings_mainlineTimeInQueueFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "mergeQueueTargetTime":
-			out.Values[i] = ec._PlannerSettings_mergeQueueTargetTime(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._PlannerSettings_mergeQueueTargetTime(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "patchFactor":
 			out.Values[i] = ec._PlannerSettings_patchFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "patchTimeInQueueFactor":
 			out.Values[i] = ec._PlannerSettings_patchTimeInQueueFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "targetTime":
-			out.Values[i] = ec._PlannerSettings_targetTime(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._PlannerSettings_targetTime(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "version":
 			out.Values[i] = ec._PlannerSettings_version(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
@@ -105196,7 +105232,7 @@ func (ec *executionContext) _PlannerSettings(ctx context.Context, sel ast.Select
 
 var preconditionScriptImplementors = []string{"PreconditionScript"}
 
-func (ec *executionContext) _PreconditionScript(ctx context.Context, sel ast.SelectionSet, obj *model.APIPreconditionScript) graphql.Marshaler {
+func (ec *executionContext) _PreconditionScript(ctx context.Context, sel ast.SelectionSet, obj *distro.PreconditionScript) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, preconditionScriptImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -108674,7 +108710,7 @@ func (ec *executionContext) _RepotrackerError(ctx context.Context, sel ast.Selec
 
 var resourceLimitsImplementors = []string{"ResourceLimits"}
 
-func (ec *executionContext) _ResourceLimits(ctx context.Context, sel ast.SelectionSet, obj *model.APIResourceLimits) graphql.Marshaler {
+func (ec *executionContext) _ResourceLimits(ctx context.Context, sel ast.SelectionSet, obj *distro.ResourceLimits) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, resourceLimitsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -112806,7 +112842,7 @@ func (ec *executionContext) _TaskHistoryPagination(ctx context.Context, sel ast.
 
 var taskHostOverridesImplementors = []string{"TaskHostOverrides"}
 
-func (ec *executionContext) _TaskHostOverrides(ctx context.Context, sel ast.SelectionSet, obj *model.APITaskHostOverrides) graphql.Marshaler {
+func (ec *executionContext) _TaskHostOverrides(ctx context.Context, sel ast.SelectionSet, obj *distro.TaskHostOverrides) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, taskHostOverridesImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -117500,21 +117536,15 @@ func (ec *executionContext) unmarshalNAmboyRetryConfigInput2githubᚗcomᚋeverg
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNArch2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNArch2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNArch2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNArch2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNArch2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNArch2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNArch2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNArch2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -117524,7 +117554,7 @@ func (ec *executionContext) marshalNArch2ᚖstring(ctx context.Context, sel ast.
 }
 
 var (
-	unmarshalNArch2ᚖstring = map[string]string{
+	unmarshalNArch2string = map[string]string{
 		"LINUX_64_BIT":     evergreen.ArchLinuxAmd64,
 		"LINUX_ARM_64_BIT": evergreen.ArchLinuxArm64,
 		"LINUX_PPC_64_BIT": evergreen.ArchLinuxPpc64le,
@@ -117533,7 +117563,7 @@ var (
 		"OSX_ARM_64_BIT":   evergreen.ArchDarwinArm64,
 		"WINDOWS_64_BIT":   evergreen.ArchWindowsAmd64,
 	}
-	marshalNArch2ᚖstring = map[string]string{
+	marshalNArch2string = map[string]string{
 		evergreen.ArchLinuxAmd64:   "LINUX_64_BIT",
 		evergreen.ArchLinuxArm64:   "LINUX_ARM_64_BIT",
 		evergreen.ArchLinuxPpc64le: "LINUX_PPC_64_BIT",
@@ -117724,21 +117754,15 @@ func (ec *executionContext) marshalNBoolean2ᚖbool(ctx context.Context, sel ast
 	return res
 }
 
-func (ec *executionContext) unmarshalNBootstrapMethod2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNBootstrapMethod2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNBootstrapMethod2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNBootstrapMethod2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNBootstrapMethod2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNBootstrapMethod2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNBootstrapMethod2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNBootstrapMethod2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -117748,23 +117772,23 @@ func (ec *executionContext) marshalNBootstrapMethod2ᚖstring(ctx context.Contex
 }
 
 var (
-	unmarshalNBootstrapMethod2ᚖstring = map[string]string{
+	unmarshalNBootstrapMethod2string = map[string]string{
 		"LEGACY_SSH": distro.BootstrapMethodLegacySSH,
 		"SSH":        distro.BootstrapMethodSSH,
 		"USER_DATA":  distro.BootstrapMethodUserData,
 	}
-	marshalNBootstrapMethod2ᚖstring = map[string]string{
+	marshalNBootstrapMethod2string = map[string]string{
 		distro.BootstrapMethodLegacySSH: "LEGACY_SSH",
 		distro.BootstrapMethodSSH:       "SSH",
 		distro.BootstrapMethodUserData:  "USER_DATA",
 	}
 )
 
-func (ec *executionContext) marshalNBootstrapSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIBootstrapSettings(ctx context.Context, sel ast.SelectionSet, v model.APIBootstrapSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNBootstrapSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐBootstrapSettings(ctx context.Context, sel ast.SelectionSet, v distro.BootstrapSettings) graphql.Marshaler {
 	return ec._BootstrapSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNBootstrapSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIBootstrapSettings(ctx context.Context, v any) (model.APIBootstrapSettings, error) {
+func (ec *executionContext) unmarshalNBootstrapSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐBootstrapSettings(ctx context.Context, v any) (distro.BootstrapSettings, error) {
 	res, err := ec.unmarshalInputBootstrapSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -117864,21 +117888,15 @@ func (ec *executionContext) marshalNCommitQueueParams2githubᚗcomᚋevergreen�
 	return ec._CommitQueueParams(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNCommunicationMethod2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNCommunicationMethod2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNCommunicationMethod2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNCommunicationMethod2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNCommunicationMethod2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNCommunicationMethod2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNCommunicationMethod2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNCommunicationMethod2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -117888,26 +117906,25 @@ func (ec *executionContext) marshalNCommunicationMethod2ᚖstring(ctx context.Co
 }
 
 var (
-	unmarshalNCommunicationMethod2ᚖstring = map[string]string{
+	unmarshalNCommunicationMethod2string = map[string]string{
 		"LEGACY_SSH": distro.CommunicationMethodLegacySSH,
 		"SSH":        distro.CommunicationMethodSSH,
 		"RPC":        distro.CommunicationMethodRPC,
 	}
-	marshalNCommunicationMethod2ᚖstring = map[string]string{
+	marshalNCommunicationMethod2string = map[string]string{
 		distro.CommunicationMethodLegacySSH: "LEGACY_SSH",
 		distro.CommunicationMethodSSH:       "SSH",
 		distro.CommunicationMethodRPC:       "RPC",
 	}
 )
 
-func (ec *executionContext) marshalNContainerIsolationSettings2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerIsolationSettings(ctx context.Context, sel ast.SelectionSet, v *model.APIContainerIsolationSettings) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._ContainerIsolationSettings(ctx, sel, v)
+func (ec *executionContext) marshalNContainerIsolationSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐContainerIsolationSettings(ctx context.Context, sel ast.SelectionSet, v distro.ContainerIsolationSettings) graphql.Marshaler {
+	return ec._ContainerIsolationSettings(ctx, sel, &v)
+}
+
+func (ec *executionContext) unmarshalNContainerIsolationSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐContainerIsolationSettings(ctx context.Context, v any) (distro.ContainerIsolationSettings, error) {
+	res, err := ec.unmarshalInputContainerIsolationSettingsInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalNContainerPool2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerPool(ctx context.Context, sel ast.SelectionSet, v model.APIContainerPool) graphql.Marshaler {
@@ -118047,30 +118064,24 @@ func (ec *executionContext) marshalNDependency2ᚖgithubᚗcomᚋevergreenᚑci�
 	return ec._Dependency(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalNDispatcherSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDispatcherSettings(ctx context.Context, sel ast.SelectionSet, v model.APIDispatcherSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNDispatcherSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDispatcherSettings(ctx context.Context, sel ast.SelectionSet, v distro.DispatcherSettings) graphql.Marshaler {
 	return ec._DispatcherSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNDispatcherSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDispatcherSettings(ctx context.Context, v any) (model.APIDispatcherSettings, error) {
+func (ec *executionContext) unmarshalNDispatcherSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDispatcherSettings(ctx context.Context, v any) (distro.DispatcherSettings, error) {
 	res, err := ec.unmarshalInputDispatcherSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNDispatcherVersion2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNDispatcherVersion2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNDispatcherVersion2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNDispatcherVersion2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNDispatcherVersion2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNDispatcherVersion2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNDispatcherVersion2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNDispatcherVersion2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -118080,10 +118091,10 @@ func (ec *executionContext) marshalNDispatcherVersion2ᚖstring(ctx context.Cont
 }
 
 var (
-	unmarshalNDispatcherVersion2ᚖstring = map[string]string{
+	unmarshalNDispatcherVersion2string = map[string]string{
 		"REVISED_WITH_DEPENDENCIES": evergreen.DispatcherVersionRevisedWithDependencies,
 	}
-	marshalNDispatcherVersion2ᚖstring = map[string]string{
+	marshalNDispatcherVersion2string = map[string]string{
 		evergreen.DispatcherVersionRevisedWithDependencies: "REVISED_WITH_DEPENDENCIES",
 	}
 )
@@ -118108,7 +118119,7 @@ func (ec *executionContext) unmarshalNDisplayTask2ᚖgithubᚗcomᚋevergreenᚑ
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistroᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.APIDistro) graphql.Marshaler {
+func (ec *executionContext) marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistroᚄ(ctx context.Context, sel ast.SelectionSet, v []*distro.Distro) graphql.Marshaler {
 	ret := make(graphql.Array, len(v))
 	var wg sync.WaitGroup
 	isLen1 := len(v) == 1
@@ -118132,7 +118143,7 @@ func (ec *executionContext) marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑci�
 			if !isLen1 {
 				defer wg.Done()
 			}
-			ret[i] = ec.marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro(ctx, sel, v[i])
+			ret[i] = ec.marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx, sel, v[i])
 		}
 		if isLen1 {
 			f(i)
@@ -118152,7 +118163,7 @@ func (ec *executionContext) marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑci�
 	return ret
 }
 
-func (ec *executionContext) marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro(ctx context.Context, sel ast.SelectionSet, v *model.APIDistro) graphql.Marshaler {
+func (ec *executionContext) marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx context.Context, sel ast.SelectionSet, v *distro.Distro) graphql.Marshaler {
 	if v == nil {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -118235,7 +118246,7 @@ func (ec *executionContext) marshalNDistroEventsPayload2ᚖgithubᚗcomᚋevergr
 	return ec._DistroEventsPayload(ctx, sel, v)
 }
 
-func (ec *executionContext) unmarshalNDistroInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro(ctx context.Context, v any) (*model.APIDistro, error) {
+func (ec *executionContext) unmarshalNDistroInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx context.Context, v any) (*distro.Distro, error) {
 	res, err := ec.unmarshalInputDistroInput(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
@@ -118295,11 +118306,11 @@ func (ec *executionContext) marshalNDuration2githubᚗcomᚋevergreenᚑciᚋeve
 	return res
 }
 
-func (ec *executionContext) marshalNEnvVar2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVar(ctx context.Context, sel ast.SelectionSet, v model.APIEnvVar) graphql.Marshaler {
+func (ec *executionContext) marshalNEnvVar2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVar(ctx context.Context, sel ast.SelectionSet, v distro.EnvVar) graphql.Marshaler {
 	return ec._EnvVar(ctx, sel, &v)
 }
 
-func (ec *executionContext) marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVarᚄ(ctx context.Context, sel ast.SelectionSet, v []model.APIEnvVar) graphql.Marshaler {
+func (ec *executionContext) marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVarᚄ(ctx context.Context, sel ast.SelectionSet, v []distro.EnvVar) graphql.Marshaler {
 	ret := make(graphql.Array, len(v))
 	var wg sync.WaitGroup
 	isLen1 := len(v) == 1
@@ -118323,7 +118334,7 @@ func (ec *executionContext) marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋev
 			if !isLen1 {
 				defer wg.Done()
 			}
-			ret[i] = ec.marshalNEnvVar2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVar(ctx, sel, v[i])
+			ret[i] = ec.marshalNEnvVar2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVar(ctx, sel, v[i])
 		}
 		if isLen1 {
 			f(i)
@@ -118343,19 +118354,19 @@ func (ec *executionContext) marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋev
 	return ret
 }
 
-func (ec *executionContext) unmarshalNEnvVarInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVar(ctx context.Context, v any) (model.APIEnvVar, error) {
+func (ec *executionContext) unmarshalNEnvVarInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVar(ctx context.Context, v any) (distro.EnvVar, error) {
 	res, err := ec.unmarshalInputEnvVarInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNEnvVarInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVarᚄ(ctx context.Context, v any) ([]model.APIEnvVar, error) {
+func (ec *executionContext) unmarshalNEnvVarInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVarᚄ(ctx context.Context, v any) ([]distro.EnvVar, error) {
 	var vSlice []any
 	vSlice = graphql.CoerceList(v)
 	var err error
-	res := make([]model.APIEnvVar, len(vSlice))
+	res := make([]distro.EnvVar, len(vSlice))
 	for i := range vSlice {
 		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
-		res[i], err = ec.unmarshalNEnvVarInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVar(ctx, vSlice[i])
+		res[i], err = ec.unmarshalNEnvVarInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVar(ctx, vSlice[i])
 		if err != nil {
 			return nil, err
 		}
@@ -118391,11 +118402,11 @@ var (
 	}
 )
 
-func (ec *executionContext) marshalNExpansion2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansion(ctx context.Context, sel ast.SelectionSet, v model.APIExpansion) graphql.Marshaler {
+func (ec *executionContext) marshalNExpansion2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansion(ctx context.Context, sel ast.SelectionSet, v distro.Expansion) graphql.Marshaler {
 	return ec._Expansion(ctx, sel, &v)
 }
 
-func (ec *executionContext) marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansionᚄ(ctx context.Context, sel ast.SelectionSet, v []model.APIExpansion) graphql.Marshaler {
+func (ec *executionContext) marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansionᚄ(ctx context.Context, sel ast.SelectionSet, v []distro.Expansion) graphql.Marshaler {
 	ret := make(graphql.Array, len(v))
 	var wg sync.WaitGroup
 	isLen1 := len(v) == 1
@@ -118419,7 +118430,7 @@ func (ec *executionContext) marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑci�
 			if !isLen1 {
 				defer wg.Done()
 			}
-			ret[i] = ec.marshalNExpansion2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansion(ctx, sel, v[i])
+			ret[i] = ec.marshalNExpansion2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansion(ctx, sel, v[i])
 		}
 		if isLen1 {
 			f(i)
@@ -118439,19 +118450,19 @@ func (ec *executionContext) marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑci�
 	return ret
 }
 
-func (ec *executionContext) unmarshalNExpansionInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansion(ctx context.Context, v any) (model.APIExpansion, error) {
+func (ec *executionContext) unmarshalNExpansionInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansion(ctx context.Context, v any) (distro.Expansion, error) {
 	res, err := ec.unmarshalInputExpansionInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNExpansionInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansionᚄ(ctx context.Context, v any) ([]model.APIExpansion, error) {
+func (ec *executionContext) unmarshalNExpansionInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansionᚄ(ctx context.Context, v any) ([]distro.Expansion, error) {
 	var vSlice []any
 	vSlice = graphql.CoerceList(v)
 	var err error
-	res := make([]model.APIExpansion, len(vSlice))
+	res := make([]distro.Expansion, len(vSlice))
 	for i := range vSlice {
 		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
-		res[i], err = ec.unmarshalNExpansionInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansion(ctx, vSlice[i])
+		res[i], err = ec.unmarshalNExpansionInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansion(ctx, vSlice[i])
 		if err != nil {
 			return nil, err
 		}
@@ -118570,6 +118581,36 @@ func (ec *executionContext) marshalNFailingCommand2ᚕgithubᚗcomᚋevergreen�
 	return ret
 }
 
+func (ec *executionContext) unmarshalNFeedbackRule2string(ctx context.Context, v any) (string, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := unmarshalNFeedbackRule2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNFeedbackRule2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(marshalNFeedbackRule2string[v])
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+var (
+	unmarshalNFeedbackRule2string = map[string]string{
+		"WAITS_OVER_THRESH": evergreen.HostAllocatorWaitsOverThreshFeedback,
+		"NO_FEEDBACK":       evergreen.HostAllocatorNoFeedback,
+		"DEFAULT":           evergreen.HostAllocatorUseDefaultFeedback,
+	}
+	marshalNFeedbackRule2string = map[string]string{
+		evergreen.HostAllocatorWaitsOverThreshFeedback: "WAITS_OVER_THRESH",
+		evergreen.HostAllocatorNoFeedback:              "NO_FEEDBACK",
+		evergreen.HostAllocatorUseDefaultFeedback:      "DEFAULT",
+	}
+)
+
 func (ec *executionContext) unmarshalNFeedbackRule2ᚖstring(ctx context.Context, v any) (*string, error) {
 	tmp, err := graphql.UnmarshalString(v)
 	res := unmarshalNFeedbackRule2ᚖstring[tmp]
@@ -118664,14 +118705,46 @@ func (ec *executionContext) marshalNFileDiff2ᚕgithubᚗcomᚋevergreenᚑciᚋ
 	return ret
 }
 
-func (ec *executionContext) marshalNFinderSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIFinderSettings(ctx context.Context, sel ast.SelectionSet, v model.APIFinderSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNFinderSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐFinderSettings(ctx context.Context, sel ast.SelectionSet, v distro.FinderSettings) graphql.Marshaler {
 	return ec._FinderSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNFinderSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIFinderSettings(ctx context.Context, v any) (model.APIFinderSettings, error) {
+func (ec *executionContext) unmarshalNFinderSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐFinderSettings(ctx context.Context, v any) (distro.FinderSettings, error) {
 	res, err := ec.unmarshalInputFinderSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
+
+func (ec *executionContext) unmarshalNFinderVersion2string(ctx context.Context, v any) (string, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := unmarshalNFinderVersion2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNFinderVersion2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(marshalNFinderVersion2string[v])
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+var (
+	unmarshalNFinderVersion2string = map[string]string{
+		"LEGACY":    evergreen.FinderVersionLegacy,
+		"PARALLEL":  evergreen.FinderVersionParallel,
+		"PIPELINE":  evergreen.FinderVersionPipeline,
+		"ALTERNATE": evergreen.FinderVersionAlternate,
+	}
+	marshalNFinderVersion2string = map[string]string{
+		evergreen.FinderVersionLegacy:    "LEGACY",
+		evergreen.FinderVersionParallel:  "PARALLEL",
+		evergreen.FinderVersionPipeline:  "PIPELINE",
+		evergreen.FinderVersionAlternate: "ALTERNATE",
+	}
+)
 
 func (ec *executionContext) unmarshalNFinderVersion2ᚖstring(ctx context.Context, v any) (*string, error) {
 	tmp, err := graphql.UnmarshalString(v)
@@ -118994,11 +119067,11 @@ func (ec *executionContext) marshalNGroupedTaskStatusCount2ᚖgithubᚗcomᚋeve
 	return ec._GroupedTaskStatusCount(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalNHomeVolumeSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHomeVolumeSettings(ctx context.Context, sel ast.SelectionSet, v model.APIHomeVolumeSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNHomeVolumeSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHomeVolumeSettings(ctx context.Context, sel ast.SelectionSet, v distro.HomeVolumeSettings) graphql.Marshaler {
 	return ec._HomeVolumeSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNHomeVolumeSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHomeVolumeSettings(ctx context.Context, v any) (model.APIHomeVolumeSettings, error) {
+func (ec *executionContext) unmarshalNHomeVolumeSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHomeVolumeSettings(ctx context.Context, v any) (distro.HomeVolumeSettings, error) {
 	res, err := ec.unmarshalInputHomeVolumeSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -119071,14 +119144,40 @@ func (ec *executionContext) marshalNHostAccessLevel2githubᚗcomᚋevergreenᚑc
 	return v
 }
 
-func (ec *executionContext) marshalNHostAllocatorSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHostAllocatorSettings(ctx context.Context, sel ast.SelectionSet, v model.APIHostAllocatorSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNHostAllocatorSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHostAllocatorSettings(ctx context.Context, sel ast.SelectionSet, v distro.HostAllocatorSettings) graphql.Marshaler {
 	return ec._HostAllocatorSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNHostAllocatorSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHostAllocatorSettings(ctx context.Context, v any) (model.APIHostAllocatorSettings, error) {
+func (ec *executionContext) unmarshalNHostAllocatorSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHostAllocatorSettings(ctx context.Context, v any) (distro.HostAllocatorSettings, error) {
 	res, err := ec.unmarshalInputHostAllocatorSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
+
+func (ec *executionContext) unmarshalNHostAllocatorVersion2string(ctx context.Context, v any) (string, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := unmarshalNHostAllocatorVersion2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNHostAllocatorVersion2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(marshalNHostAllocatorVersion2string[v])
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+var (
+	unmarshalNHostAllocatorVersion2string = map[string]string{
+		"UTILIZATION": evergreen.HostAllocatorUtilization,
+	}
+	marshalNHostAllocatorVersion2string = map[string]string{
+		evergreen.HostAllocatorUtilization: "UTILIZATION",
+	}
+)
 
 func (ec *executionContext) unmarshalNHostAllocatorVersion2ᚖstring(ctx context.Context, v any) (*string, error) {
 	tmp, err := graphql.UnmarshalString(v)
@@ -119451,11 +119550,11 @@ func (ec *executionContext) marshalNID2ᚖstring(ctx context.Context, sel ast.Se
 	return res
 }
 
-func (ec *executionContext) marshalNIceCreamSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIceCreamSettings(ctx context.Context, sel ast.SelectionSet, v model.APIIceCreamSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNIceCreamSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐIceCreamSettings(ctx context.Context, sel ast.SelectionSet, v distro.IceCreamSettings) graphql.Marshaler {
 	return ec._IceCreamSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNIceCreamSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIceCreamSettings(ctx context.Context, v any) (model.APIIceCreamSettings, error) {
+func (ec *executionContext) unmarshalNIceCreamSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐIceCreamSettings(ctx context.Context, v any) (distro.IceCreamSettings, error) {
 	res, err := ec.unmarshalInputIceCreamSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -120515,6 +120614,36 @@ func (ec *executionContext) unmarshalNOperatingSystemOpts2githubᚗcomᚋevergre
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) unmarshalNOverallocatedRule2string(ctx context.Context, v any) (string, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := unmarshalNOverallocatedRule2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNOverallocatedRule2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(marshalNOverallocatedRule2string[v])
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+var (
+	unmarshalNOverallocatedRule2string = map[string]string{
+		"TERMINATE": evergreen.HostsOverallocatedTerminate,
+		"IGNORE":    evergreen.HostsOverallocatedIgnore,
+		"DEFAULT":   evergreen.HostsOverallocatedUseDefault,
+	}
+	marshalNOverallocatedRule2string = map[string]string{
+		evergreen.HostsOverallocatedTerminate:  "TERMINATE",
+		evergreen.HostsOverallocatedIgnore:     "IGNORE",
+		evergreen.HostsOverallocatedUseDefault: "DEFAULT",
+	}
+)
+
 func (ec *executionContext) unmarshalNOverallocatedRule2ᚖstring(ctx context.Context, v any) (*string, error) {
 	tmp, err := graphql.UnmarshalString(v)
 	res := unmarshalNOverallocatedRule2ᚖstring[tmp]
@@ -120910,30 +121039,24 @@ func (ec *executionContext) unmarshalNPeriodicBuildInput2githubᚗcomᚋevergree
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNPlannerSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPlannerSettings(ctx context.Context, sel ast.SelectionSet, v model.APIPlannerSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNPlannerSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPlannerSettings(ctx context.Context, sel ast.SelectionSet, v distro.PlannerSettings) graphql.Marshaler {
 	return ec._PlannerSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNPlannerSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPlannerSettings(ctx context.Context, v any) (model.APIPlannerSettings, error) {
+func (ec *executionContext) unmarshalNPlannerSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPlannerSettings(ctx context.Context, v any) (distro.PlannerSettings, error) {
 	res, err := ec.unmarshalInputPlannerSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNPlannerVersion2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNPlannerVersion2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNPlannerVersion2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNPlannerVersion2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNPlannerVersion2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNPlannerVersion2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNPlannerVersion2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNPlannerVersion2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -120943,19 +121066,19 @@ func (ec *executionContext) marshalNPlannerVersion2ᚖstring(ctx context.Context
 }
 
 var (
-	unmarshalNPlannerVersion2ᚖstring = map[string]string{
+	unmarshalNPlannerVersion2string = map[string]string{
 		"TUNABLE": evergreen.PlannerVersionTunable,
 	}
-	marshalNPlannerVersion2ᚖstring = map[string]string{
+	marshalNPlannerVersion2string = map[string]string{
 		evergreen.PlannerVersionTunable: "TUNABLE",
 	}
 )
 
-func (ec *executionContext) marshalNPreconditionScript2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScript(ctx context.Context, sel ast.SelectionSet, v model.APIPreconditionScript) graphql.Marshaler {
+func (ec *executionContext) marshalNPreconditionScript2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScript(ctx context.Context, sel ast.SelectionSet, v distro.PreconditionScript) graphql.Marshaler {
 	return ec._PreconditionScript(ctx, sel, &v)
 }
 
-func (ec *executionContext) marshalNPreconditionScript2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScriptᚄ(ctx context.Context, sel ast.SelectionSet, v []model.APIPreconditionScript) graphql.Marshaler {
+func (ec *executionContext) marshalNPreconditionScript2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScriptᚄ(ctx context.Context, sel ast.SelectionSet, v []distro.PreconditionScript) graphql.Marshaler {
 	ret := make(graphql.Array, len(v))
 	var wg sync.WaitGroup
 	isLen1 := len(v) == 1
@@ -120979,7 +121102,7 @@ func (ec *executionContext) marshalNPreconditionScript2ᚕgithubᚗcomᚋevergre
 			if !isLen1 {
 				defer wg.Done()
 			}
-			ret[i] = ec.marshalNPreconditionScript2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScript(ctx, sel, v[i])
+			ret[i] = ec.marshalNPreconditionScript2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScript(ctx, sel, v[i])
 		}
 		if isLen1 {
 			f(i)
@@ -120999,19 +121122,19 @@ func (ec *executionContext) marshalNPreconditionScript2ᚕgithubᚗcomᚋevergre
 	return ret
 }
 
-func (ec *executionContext) unmarshalNPreconditionScriptInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScript(ctx context.Context, v any) (model.APIPreconditionScript, error) {
+func (ec *executionContext) unmarshalNPreconditionScriptInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScript(ctx context.Context, v any) (distro.PreconditionScript, error) {
 	res, err := ec.unmarshalInputPreconditionScriptInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNPreconditionScriptInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScriptᚄ(ctx context.Context, v any) ([]model.APIPreconditionScript, error) {
+func (ec *executionContext) unmarshalNPreconditionScriptInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScriptᚄ(ctx context.Context, v any) ([]distro.PreconditionScript, error) {
 	var vSlice []any
 	vSlice = graphql.CoerceList(v)
 	var err error
-	res := make([]model.APIPreconditionScript, len(vSlice))
+	res := make([]distro.PreconditionScript, len(vSlice))
 	for i := range vSlice {
 		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
-		res[i], err = ec.unmarshalNPreconditionScriptInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScript(ctx, vSlice[i])
+		res[i], err = ec.unmarshalNPreconditionScriptInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScript(ctx, vSlice[i])
 		if err != nil {
 			return nil, err
 		}
@@ -121438,21 +121561,15 @@ func (ec *executionContext) unmarshalNPromoteVarsToRepoInput2githubᚗcomᚋever
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNProvider2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNProvider2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNProvider2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNProvider2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNProvider2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNProvider2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNProvider2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNProvider2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -121462,12 +121579,12 @@ func (ec *executionContext) marshalNProvider2ᚖstring(ctx context.Context, sel 
 }
 
 var (
-	unmarshalNProvider2ᚖstring = map[string]string{
+	unmarshalNProvider2string = map[string]string{
 		"DOCKER":    evergreen.ProviderNameDocker,
 		"EC2_FLEET": evergreen.ProviderNameEc2Fleet,
 		"STATIC":    evergreen.ProviderNameStatic,
 	}
-	marshalNProvider2ᚖstring = map[string]string{
+	marshalNProvider2string = map[string]string{
 		evergreen.ProviderNameDocker:   "DOCKER",
 		evergreen.ProviderNameEc2Fleet: "EC2_FLEET",
 		evergreen.ProviderNameStatic:   "STATIC",
@@ -121662,11 +121779,11 @@ func (ec *executionContext) marshalNRequiredStatus2githubᚗcomᚋevergreenᚑci
 	return v
 }
 
-func (ec *executionContext) marshalNResourceLimits2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIResourceLimits(ctx context.Context, sel ast.SelectionSet, v model.APIResourceLimits) graphql.Marshaler {
+func (ec *executionContext) marshalNResourceLimits2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐResourceLimits(ctx context.Context, sel ast.SelectionSet, v distro.ResourceLimits) graphql.Marshaler {
 	return ec._ResourceLimits(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNResourceLimitsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIResourceLimits(ctx context.Context, v any) (model.APIResourceLimits, error) {
+func (ec *executionContext) unmarshalNResourceLimitsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐResourceLimits(ctx context.Context, v any) (distro.ResourceLimits, error) {
 	res, err := ec.unmarshalInputResourceLimitsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -121689,6 +121806,36 @@ func (ec *executionContext) marshalNRestartAdminTasksPayload2ᚖgithubᚗcomᚋe
 	}
 	return ec._RestartAdminTasksPayload(ctx, sel, v)
 }
+
+func (ec *executionContext) unmarshalNRoundingRule2string(ctx context.Context, v any) (string, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := unmarshalNRoundingRule2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNRoundingRule2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(marshalNRoundingRule2string[v])
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+var (
+	unmarshalNRoundingRule2string = map[string]string{
+		"DOWN":    evergreen.HostAllocatorRoundDown,
+		"UP":      evergreen.HostAllocatorRoundUp,
+		"DEFAULT": evergreen.HostAllocatorRoundDefault,
+	}
+	marshalNRoundingRule2string = map[string]string{
+		evergreen.HostAllocatorRoundDown:    "DOWN",
+		evergreen.HostAllocatorRoundUp:      "UP",
+		evergreen.HostAllocatorRoundDefault: "DEFAULT",
+	}
+)
 
 func (ec *executionContext) unmarshalNRoundingRule2ᚖstring(ctx context.Context, v any) (*string, error) {
 	tmp, err := graphql.UnmarshalString(v)
@@ -124221,14 +124368,6 @@ func (ec *executionContext) unmarshalOCommitQueueParamsInput2githubᚗcomᚋever
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalOContainerIsolationSettingsInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerIsolationSettings(ctx context.Context, v any) (*model.APIContainerIsolationSettings, error) {
-	if v == nil {
-		return nil, nil
-	}
-	res, err := ec.unmarshalInputContainerIsolationSettingsInput(ctx, v)
-	return &res, graphql.ErrorOnPath(ctx, err)
-}
-
 func (ec *executionContext) marshalOContainerPoolsConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerPoolsConfig(ctx context.Context, sel ast.SelectionSet, v *model.APIContainerPoolsConfig) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
@@ -124270,11 +124409,11 @@ func (ec *executionContext) unmarshalOCostConfigInput2ᚖgithubᚗcomᚋevergree
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalOCostData2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPICostData(ctx context.Context, sel ast.SelectionSet, v model.APICostData) graphql.Marshaler {
+func (ec *executionContext) marshalOCostData2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐCostData(ctx context.Context, sel ast.SelectionSet, v distro.CostData) graphql.Marshaler {
 	return ec._CostData(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalOCostDataInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPICostData(ctx context.Context, v any) (model.APICostData, error) {
+func (ec *executionContext) unmarshalOCostDataInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐCostData(ctx context.Context, v any) (distro.CostData, error) {
 	res, err := ec.unmarshalInputCostDataInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -124363,7 +124502,11 @@ func (ec *executionContext) unmarshalODiagnosticsConfigInput2ᚖgithubᚗcomᚋe
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro(ctx context.Context, sel ast.SelectionSet, v *model.APIDistro) graphql.Marshaler {
+func (ec *executionContext) marshalODistro2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx context.Context, sel ast.SelectionSet, v distro.Distro) graphql.Marshaler {
+	return ec._Distro(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx context.Context, sel ast.SelectionSet, v *distro.Distro) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
 	}
@@ -127295,14 +127438,14 @@ func (ec *executionContext) marshalOTaskExecutionStep2ᚕᚖgithubᚗcomᚋeverg
 	return ret
 }
 
-func (ec *executionContext) marshalOTaskHostOverrides2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskHostOverrides(ctx context.Context, sel ast.SelectionSet, v *model.APITaskHostOverrides) graphql.Marshaler {
+func (ec *executionContext) marshalOTaskHostOverrides2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐTaskHostOverrides(ctx context.Context, sel ast.SelectionSet, v *distro.TaskHostOverrides) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
 	}
 	return ec._TaskHostOverrides(ctx, sel, v)
 }
 
-func (ec *executionContext) unmarshalOTaskHostOverridesInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskHostOverrides(ctx context.Context, v any) (*model.APITaskHostOverrides, error) {
+func (ec *executionContext) unmarshalOTaskHostOverridesInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐTaskHostOverrides(ctx context.Context, v any) (*distro.TaskHostOverrides, error) {
 	if v == nil {
 		return nil, nil
 	}

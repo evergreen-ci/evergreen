@@ -156,7 +156,7 @@ input DistroInput {
 input BootstrapSettingsInput {
   clientDir: String!
   communication: CommunicationMethod!
-  containerIsolation: ContainerIsolationSettingsInput
+  containerIsolation: ContainerIsolationSettingsInput!
   env: [EnvVarInput!]!
   jasperBinaryDir: String!
   jasperCredentialsPath: String!

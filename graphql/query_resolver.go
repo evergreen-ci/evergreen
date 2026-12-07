@@ -145,7 +145,7 @@ func (r *queryResolver) SubnetAvailabilityZones(ctx context.Context) ([]string, 
 }
 
 // Distro is the resolver for the distro field.
-func (r *queryResolver) Distro(ctx context.Context, distroID string) (*restModel.APIDistro, error) {
+func (r *queryResolver) Distro(ctx context.Context, distroID string) (*distro.Distro, error) {
 	d, err := distro.FindOneId(ctx, distroID)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching distro '%s': %s", distroID, err.Error()))
@@ -153,10 +153,7 @@ func (r *queryResolver) Distro(ctx context.Context, distroID string) (*restModel
 	if d == nil {
 		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("distro '%s' not found", distroID))
 	}
-
-	apiDistro := restModel.APIDistro{}
-	apiDistro.BuildFromService(*d)
-	return &apiDistro, nil
+	return d, nil
 }
 
 // DistroEvents is the resolver for the distroEvents field.
@@ -189,7 +186,7 @@ func (r *queryResolver) DistroEvents(ctx context.Context, opts DistroEventsInput
 }
 
 // Distros is the resolver for the distros field.
-func (r *queryResolver) Distros(ctx context.Context, onlySpawnable bool) ([]*restModel.APIDistro, error) {
+func (r *queryResolver) Distros(ctx context.Context, onlySpawnable bool) ([]*distro.Distro, error) {
 	usr := mustHaveUser(ctx)
 
 	var distros []distro.Distro
@@ -207,11 +204,11 @@ func (r *queryResolver) Distros(ctx context.Context, onlySpawnable bool) ([]*res
 		distros = d
 	}
 
-	apiDistros, err := r.buildViewableAPIDistros(ctx, usr, distros)
+	viewableDistros, err := r.buildViewableAPIDistros(ctx, usr, distros)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
-	return apiDistros, nil
+	return viewableDistros, nil
 }
 
 // DistroTaskQueue is the resolver for the distroTaskQueue field.
