@@ -328,6 +328,9 @@ func (h *versionRestartHandler) Parse(ctx context.Context, r *http.Request) erro
 
 // Execute calls the data RestartVersion function to restart completed tasks of a version.
 func (h *versionRestartHandler) Run(ctx context.Context) gimlet.Responder {
+	if resp := rejectMergeQueueVersionRestart(ctx, h.versionId); resp != nil {
+		return resp
+	}
 	// RestartAction the version
 	err := dbModel.RestartVersion(ctx, h.versionId, nil, true, MustHaveUser(ctx).Id)
 	if err != nil {
@@ -349,6 +352,22 @@ func (h *versionRestartHandler) Run(ctx context.Context) gimlet.Responder {
 	versionModel := &restModel.APIVersion{}
 	versionModel.BuildFromService(ctx, *foundVersion)
 	return gimlet.NewJSONResponse(versionModel)
+}
+
+// rejectMergeQueueVersionRestart returns an error responder if the version is a
+// merge queue run, whose tasks can't be manually restarted.
+func rejectMergeQueueVersionRestart(ctx context.Context, versionID string) gimlet.Responder {
+	requester, err := dbModel.GetVersionRequester(ctx, versionID)
+	if err != nil {
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting requester for version '%s'", versionID))
+	}
+	if evergreen.IsGithubMergeQueueRequester(requester) {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+			StatusCode: http.StatusBadRequest,
+			Message:    fmt.Sprintf("merge queue patch '%s' cannot be manually restarted", versionID),
+		})
+	}
+	return nil
 }
 
 ////////////////////////////////////////////////////////////////////////

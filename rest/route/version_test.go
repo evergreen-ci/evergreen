@@ -17,6 +17,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/rest/model"
+	"github.com/evergreen-ci/evergreen/testutil"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/stretchr/testify/assert"
@@ -873,4 +874,36 @@ func proofHistoryItemByID(items []versionManifestProofHistoryItem, versionID str
 		}
 	}
 	return nil
+}
+
+func TestRestartRoutesRejectMergeQueueRuns(t *testing.T) {
+	require.NoError(t, db.ClearCollections(serviceModel.VersionCollection, build.Collection, task.Collection))
+	const versionID = "aabbccddeeff001122334455"
+	require.NoError(t, (&serviceModel.Version{Id: versionID, Requester: evergreen.GithubMergeRequester}).Insert(t.Context()))
+	require.NoError(t, (&build.Build{Id: "mq_build", Version: versionID, Requester: evergreen.GithubMergeRequester}).Insert(t.Context()))
+	mqTask := task.Task{Id: "mq_task", Version: versionID, BuildId: "mq_build", Requester: evergreen.GithubMergeRequester, Status: evergreen.TaskFailed}
+	require.NoError(t, mqTask.Insert(t.Context()))
+	ctx := gimlet.AttachUser(t.Context(), &user.DBUser{Id: "user"})
+
+	t.Run("TaskRestartIsRejected", func(t *testing.T) {
+		err := resetTask(ctx, testutil.TestConfig(), mqTask.Id, "user", false, nil)
+		var errResp gimlet.ErrorResponse
+		require.ErrorAs(t, err, &errResp)
+		assert.Equal(t, http.StatusBadRequest, errResp.StatusCode)
+	})
+	for name, handler := range map[string]gimlet.RouteHandler{
+		"BuildRestartIsRejected":   &buildRestartHandler{buildId: "mq_build"},
+		"VersionRestartIsRejected": &versionRestartHandler{versionId: versionID},
+		"PatchRestartIsRejected":   &patchRestartHandler{patchId: versionID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, http.StatusBadRequest, handler.Run(ctx).Status())
+		})
+	}
+
+	dbTask, err := task.FindOneId(t.Context(), mqTask.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbTask)
+	assert.Equal(t, evergreen.TaskFailed, dbTask.Status)
+	assert.Zero(t, dbTask.Execution)
 }

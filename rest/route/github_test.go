@@ -16,6 +16,7 @@ import (
 	"github.com/evergreen-ci/evergreen/mock"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
+	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/rest/data"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/testutil"
@@ -671,6 +672,30 @@ func TestRefreshPatchStatusReturnsJobError(t *testing.T) {
 	err := gh.refreshPatchStatus(ctx, owner, repo, prNumber)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), patchDoc.Id.Hex())
+}
+
+func TestRerunCheckRunRejectsMergeQueueTask(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(task.Collection))
+	t.Cleanup(func() { require.NoError(t, db.ClearCollections(task.Collection)) })
+
+	tsk := task.Task{
+		Id:        "merge_queue_task",
+		Requester: evergreen.GithubMergeRequester,
+		Status:    evergreen.TaskFailed,
+	}
+	require.NoError(t, tsk.Insert(ctx))
+
+	gh := &githubHookApi{}
+	err := gh.rerunCheckRun(ctx, "evergreen-ci", "evergreen", 1234, &github.CheckRun{ExternalID: utility.ToStringPtr(tsk.Id)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "merge queue task")
+
+	dbTask, err := task.FindOneId(ctx, tsk.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbTask)
+	assert.Equal(t, evergreen.TaskFailed, dbTask.Status)
+	assert.False(t, dbTask.ResetWhenFinished)
 }
 
 func TestShouldSkipWebhookPersonalStaging(t *testing.T) {

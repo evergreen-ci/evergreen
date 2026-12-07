@@ -132,6 +132,12 @@ func resetTask(ctx context.Context, settings *evergreen.Settings, taskId, userna
 			Message:    fmt.Sprintf("task '%s' not found", taskId),
 		}
 	}
+	if evergreen.IsGithubMergeQueueRequester(t.Requester) {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusBadRequest,
+			Message:    "merge queue tasks cannot be manually restarted",
+		}
+	}
 	if failedOnly && len(execTaskIDs) > 0 {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
