@@ -8,8 +8,6 @@ AI-assisted PRs are fine. We judge the change and its description, not the tool 
 
 These are the only outside PRs we accept:
 
-<!-- Keep in sync with "Before starting a change" in AGENTS.md. -->
-
 - **Small bug fixes**, unless the PR:
   - Serves only one team's niche use case.
   - Needs a UI follow-up.
@@ -25,6 +23,7 @@ Every accepted PR must also:
 - Include tests.
 - Have a human-readable description that follows the [pull request template](https://github.com/evergreen-ci/evergreen/blob/main/.github/pull_request_template.md).
 - Have an author who answers review questions. We close PRs after 2 weeks without a response.
+- Follow up work: if the change is needed for downstream work, link the ticket in which the change will be used.
 
 ## Filing an Evergreen ticket
 
