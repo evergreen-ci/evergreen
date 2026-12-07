@@ -34,14 +34,7 @@ import (
 )
 
 const (
-	githubActionClosed          = "closed"
 	githubActionCreated         = "created"
-	githubActionOpened          = "opened"
-	githubActionSynchronize     = "synchronize"
-	githubActionReopened        = "reopened"
-	githubActionAutoBaseChange  = "automatic_base_change_succeeded"
-	githubActionLabeled         = "labeled"
-	githubActionUnlabeled       = "unlabeled"
 	githubActionChecksRequested = "checks_requested"
 	githubActionRerequested     = "rerequested"
 	githubActionDestroyed       = "destroyed"
@@ -239,8 +232,15 @@ func githubWebhookLag(event any, receivedAt time.Time) (time.Duration, bool) {
 // are skipped because GitHub may not update the repo's pushed_at for them.
 func webhookSentAt(event any) time.Time {
 	if e, ok := event.(*github.PullRequestEvent); ok {
-		prActions := []string{githubActionOpened, githubActionSynchronize, githubActionReopened, githubActionAutoBaseChange,
-			githubActionClosed, githubActionLabeled, githubActionUnlabeled}
+		prActions := []string{
+			thirdparty.GithubPRActionOpened,
+			thirdparty.GithubPRActionSynchronize,
+			thirdparty.GithubPRActionReopened,
+			thirdparty.GithubPRActionAutoBaseChange,
+			thirdparty.GithubPRActionClosed,
+			thirdparty.GithubPRActionLabeled,
+			thirdparty.GithubPRActionUnlabeled,
+		}
 		if slices.Contains(prActions, e.GetAction()) {
 			return e.GetPullRequest().GetUpdatedAt().Time
 		}
@@ -303,8 +303,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 		}
 
 		action := utility.FromStringPtr(event.Action)
-		needsPatch := action == githubActionOpened || action == githubActionSynchronize ||
-			action == githubActionReopened || action == githubActionAutoBaseChange
+		needsPatch := slices.Contains(thirdparty.GithubPRPatchActions, action)
 		if action == githubActionAutoMergeEnabled {
 			// A PR cannot merge until its latest commit is tested, so recover one whose patch webhook was lost.
 			var err error
@@ -388,7 +387,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 				}))
 				return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "adding patch intent"))
 			}
-		} else if action == githubActionClosed {
+		} else if action == thirdparty.GithubPRActionClosed {
 			grip.Info(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,
@@ -412,7 +411,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 			}
 
 			return gimlet.NewJSONResponse(struct{}{})
-		} else if action == githubActionLabeled {
+		} else if action == thirdparty.GithubPRActionLabeled {
 			grip.Info(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,
@@ -436,7 +435,7 @@ func (gh *githubHookApi) Run(ctx context.Context) gimlet.Responder {
 				}))
 				return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "handling labeled PR event"))
 			}
-		} else if action == githubActionUnlabeled {
+		} else if action == thirdparty.GithubPRActionUnlabeled {
 			grip.Debug(ctx, message.Fields{
 				"source":    "GitHub hook",
 				"msg_id":    gh.msgID,
@@ -757,7 +756,7 @@ func (gh *githubHookApi) AddIntentForGithubMerge(ctx context.Context, mg *github
 	if err != nil {
 		return errors.Wrap(err, "creating GitHub merge intent")
 	}
-	if err := data.AddGithubMergeIntent(ctx, intent, projectID, gh.queue); err != nil {
+	if err := data.AddGitHubIntent(ctx, intent, projectID, gh.queue); err != nil {
 		return errors.Wrap(err, "saving GitHub merge intent")
 	}
 	return nil
@@ -1120,7 +1119,7 @@ func shouldSkipCIForGraphite(ctx context.Context, owner, repo string, prNumber i
 }
 
 func (gh *githubHookApi) createPRPatch(ctx context.Context, owner, repo, calledBy, alias, commenter string, prNumber int) error {
-	pr, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, prNumber)
+	pr, err := thirdparty.GetGithubPullRequest(ctx, owner, repo, prNumber, nil)
 	if err != nil {
 		return errors.Wrapf(err, "getting PR for repo '%s:%s', PR #%d", owner, repo, prNumber)
 	}
@@ -1338,7 +1337,7 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 
 	// If no conflicting patches exist, we can create the patch
 	if len(conflictingPatches) == 0 {
-		return errors.Wrap(data.AddPRPatchIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
+		return errors.Wrap(data.AddGitHubIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
 	}
 
 	// If we don't want to override any existing patches, comment to inform the user and no-op.
@@ -1361,7 +1360,7 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 		return errors.Wrap(err, "overriding other PRs")
 	}
 
-	return errors.Wrap(data.AddPRPatchIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
+	return errors.Wrap(data.AddGitHubIntent(ctx, ghi, projectRef.Id, gh.queue), "saving GitHub patch intent")
 }
 
 // prHeadNeedsPatch returns whether the PR's head commit has no patch and none on the way.
@@ -1388,63 +1387,22 @@ func prHeadNeedsPatch(ctx context.Context, pr *github.PullRequest) (bool, error)
 	return latestPatch == nil || latestPatch.GithubPatchData.HeadHash != headSHA, nil
 }
 
-// handlePRLabeled processes a GitHub PR "labeled" event by finding the existing
-// patch version for the PR's head SHA and injecting tasks from any aliases that
-// are now applicable due to the label. If no finalized patch exists for the SHA,
-// this is a no-op.
+// handlePRLabeled enqueues a job to add the tasks and child patches that the
+// PR's labels apply to the PR's existing patch.
 func (gh *githubHookApi) handlePRLabeled(ctx context.Context, event *github.PullRequestEvent) error {
 	pr := event.GetPullRequest()
 	if pr == nil || pr.Base == nil || pr.Base.Repo == nil || pr.Head == nil {
 		return errors.New("incomplete pull request event")
 	}
 
-	owner := pr.Base.Repo.Owner.GetLogin()
-	repo := pr.Base.Repo.GetName()
-	prNumber := pr.GetNumber()
-	headSHA := pr.Head.GetSHA()
-	baseBranch := pr.Base.GetRef()
-
-	projectRef, err := model.FindOneProjectRefByRepoAndBranchWithPRTesting(ctx, owner, repo, baseBranch, patch.AutomatedCaller)
-	if err != nil {
-		return errors.Wrap(err, "finding project ref")
-	}
-	if projectRef == nil {
-		return nil
-	}
-
-	existingPatch, err := patch.FindFinalizedGithubPRPatchForHeadSHA(ctx, owner, repo, prNumber, headSHA)
-	if err != nil {
-		return errors.Wrap(err, "finding existing patch for head SHA")
-	}
-	if existingPatch == nil {
-		grip.Debug(ctx, message.Fields{
-			"source":    "GitHub hook",
-			"msg_id":    gh.msgID,
-			"message":   "no finalized patch for head SHA, skipping labeled event",
-			"owner":     owner,
-			"repo":      repo,
-			"pr_number": prNumber,
-			"head_sha":  headSHA,
-		})
-		return nil
-	}
-
-	v, err := model.VersionFindOneId(ctx, existingPatch.Version)
-	if err != nil {
-		return errors.Wrapf(err, "finding version '%s'", existingPatch.Version)
-	}
-	if v == nil {
-		return errors.Errorf("version '%s' not found", existingPatch.Version)
-	}
-
-	currentLabels := make([]string, 0, len(pr.Labels))
+	labels := make([]string, 0, len(pr.Labels))
 	for _, l := range pr.Labels {
 		if l.GetName() != "" {
-			currentLabels = append(currentLabels, l.GetName())
+			labels = append(labels, l.GetName())
 		}
 	}
-
-	return model.AddLabelTriggeredTasksForPatch(ctx, gh.settings, existingPatch, v, projectRef, currentLabels)
+	job := units.NewGithubPRLabeledJob(gh.msgID, pr.Base.Repo.Owner.GetLogin(), pr.Base.Repo.GetName(), pr.Base.GetRef(), pr.GetNumber(), pr.Head.GetSHA(), labels)
+	return errors.Wrap(amboy.EnqueueUniqueJob(ctx, gh.queue, job), "enqueueing GitHub PR labeled job")
 }
 
 // overrideOtherPRs aborts the given patches and comments on each patch's PR to inform the user that their patch

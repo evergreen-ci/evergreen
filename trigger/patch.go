@@ -29,8 +29,6 @@ type patchTriggers struct {
 	base
 }
 
-const patchAllOutcomes = "*"
-
 func makePatchTriggers() eventHandler {
 	t := &patchTriggers{}
 	t.base.triggers = map[string]trigger{
@@ -107,17 +105,7 @@ func (t *patchTriggers) patchOutcome(ctx context.Context, sub *event.Subscriptio
 		if !ok {
 			return nil, errors.Errorf("target '%s' had unexpected type %T", sub.Subscriber.Target, sub.Subscriber.Target)
 		}
-		ps := target.ParentStatus
-
-		if !evergreen.IsFinishedVersionStatus(t.data.Status) && ps != patchAllOutcomes {
-			return nil, nil
-		}
-
-		successOutcome := ps == evergreen.VersionSucceeded && t.data.Status == evergreen.VersionSucceeded
-		failureOutcome := (ps == evergreen.VersionFailed) && (t.data.Status == evergreen.VersionFailed)
-		anyOutcome := ps == patchAllOutcomes
-
-		if successOutcome || failureOutcome || anyOutcome {
+		if model.ParentPatchStatusMatches(target.ParentStatus, t.data.Status) {
 			suppressable, err := t.isNotificationSuppressableForAbort(ctx, sub)
 			if err != nil {
 				return nil, errors.Wrapf(err, "getting aborted status for patch '%s'", t.patch.Id.Hex())

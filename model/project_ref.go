@@ -872,6 +872,35 @@ func (p *ProjectRef) GetPatchTriggerAlias(aliasName string) (patch.PatchTriggerD
 	return patch.PatchTriggerDefinition{}, false
 }
 
+// GithubPRTriggerAliasesForLabels returns the GitHub PR trigger aliases that
+// apply to a PR with the given labels. Undefined aliases are kept so that
+// callers report them as errors.
+func (p *ProjectRef) GithubPRTriggerAliasesForLabels(prLabels []string) []string {
+	var aliases []string
+	for _, aliasName := range p.GithubPRTriggerAliases {
+		def, found := p.GetPatchTriggerAlias(aliasName)
+		if found && !requiredLabelsSatisfied(def.RequiredLabels, prLabels) {
+			continue
+		}
+		aliases = append(aliases, aliasName)
+	}
+	return aliases
+}
+
+// LabelGatedGithubPRTriggerAliases returns the GitHub PR trigger aliases that
+// have required labels and match the given PR labels.
+func (p *ProjectRef) LabelGatedGithubPRTriggerAliases(prLabels []string) []patch.PatchTriggerDefinition {
+	var defs []patch.PatchTriggerDefinition
+	for _, aliasName := range p.GithubPRTriggerAliases {
+		def, found := p.GetPatchTriggerAlias(aliasName)
+		if !found || len(def.RequiredLabels) == 0 || !requiredLabelsSatisfied(def.RequiredLabels, prLabels) {
+			continue
+		}
+		defs = append(defs, def)
+	}
+	return defs
+}
+
 // MergeWithProjectConfig looks up the project config with the given project ref id and modifies
 // the project ref scanning for any properties that can be set on both project ref and project parser.
 // Any values that are set at the project config level will be set on the project ref IF they are not set on
@@ -3672,6 +3701,16 @@ func ValidateTriggerDefinition(ctx context.Context, definition patch.PatchTrigge
 	if !slices.Contains(validTriggerStatuses, definition.Status) {
 		return definition, errors.Errorf("invalid status: %s", definition.Status)
 	}
+
+	var requiredLabels []string
+	for _, label := range definition.RequiredLabels {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			return definition, errors.New("required labels cannot be blank")
+		}
+		requiredLabels = append(requiredLabels, label)
+	}
+	definition.RequiredLabels = requiredLabels
 
 	// ChildProject should be saved using its ID, in case the user used the project's Identifier
 	definition.ChildProject = childProjectId

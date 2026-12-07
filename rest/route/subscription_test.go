@@ -240,6 +240,49 @@ func (s *SubscriptionRouteSuite) TestPostUnauthorizedUser() {
 	s.Equal("cannot change subscriptions for anyone other than yourself", respErr.Message)
 }
 
+func (s *SubscriptionRouteSuite) TestPostPersonalWebhookSubscriptionIsRejected() {
+	pRef := dbModel.ProjectRef{
+		Id: "restricted-project",
+	}
+	s.Require().NoError(pRef.Insert(s.T().Context()))
+
+	u := &user.DBUser{
+		Id: "me",
+	}
+	ctx := gimlet.AttachUser(s.T().Context(), u)
+	subscription := model.APISubscription{
+		ResourceType: utility.ToStringPtr(event.ResourceTypeTask),
+		Trigger:      utility.ToStringPtr(event.TriggerOutcome),
+		Owner:        utility.ToStringPtr(u.Id),
+		OwnerType:    utility.ToStringPtr(string(event.OwnerTypePerson)),
+		Selectors: []model.APISelector{
+			{
+				Type: utility.ToStringPtr(event.SelectorProject),
+				Data: utility.ToStringPtr(pRef.Id),
+			},
+		},
+		Subscriber: model.APISubscriber{
+			Type: utility.ToStringPtr(event.EvergreenWebhookSubscriberType),
+			Target: model.APIWebhookSubscriber{
+				URL:    utility.ToStringPtr("https://example.com"),
+				Secret: utility.ToStringPtr("webhook_secret"),
+			},
+		},
+	}
+	jsonBody, err := json.Marshal([]model.APISubscription{subscription})
+	s.Require().NoError(err)
+	request, err := http.NewRequest(http.MethodPost, "/subscriptions", bytes.NewBuffer(jsonBody))
+	s.Require().NoError(err)
+	s.Require().NoError(s.postHandler.Parse(ctx, request))
+
+	resp := s.postHandler.Run(ctx)
+	s.Equal(http.StatusBadRequest, resp.Status())
+
+	dbSubscriptions, err := event.FindSubscriptionsByOwner(s.T().Context(), u.Id, event.OwnerTypePerson)
+	s.NoError(err)
+	s.Empty(dbSubscriptions)
+}
+
 func (s *SubscriptionRouteSuite) TestGet() {
 	ctx := context.Background()
 	ctx = gimlet.AttachUser(ctx, &user.DBUser{Id: "me"})

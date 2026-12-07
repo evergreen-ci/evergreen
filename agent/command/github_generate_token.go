@@ -138,7 +138,7 @@ func permissionsToString(permissions *github.InstallationPermissions) string {
 	var p []string
 	for i := 0; i < val.NumField(); i++ {
 		field := val.Field(i)
-		if field.Kind() != reflect.Ptr || field.Elem().Kind() != reflect.String {
+		if field.Kind() != reflect.Pointer || field.Elem().Kind() != reflect.String {
 			continue
 		}
 

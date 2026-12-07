@@ -536,7 +536,7 @@ func Unmarshal(in []byte, out any) (err error) {
 	defer handleErr(&err)
 	v := reflect.ValueOf(out)
 	switch v.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		fallthrough
 	case reflect.Map:
 		d := newDecoder(in)
@@ -561,7 +561,7 @@ func (raw Raw) Unmarshal(out any) (err error) {
 	defer handleErr(&err)
 	v := reflect.ValueOf(out)
 	switch v.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		v = v.Elem()
 		fallthrough
 	case reflect.Map:

@@ -133,6 +133,7 @@ input PatchTriggerAliasInput {
   parentAsModule: String
   status: String
   downstreamRevision: String
+  requiredLabels: [String!]
   taskSpecifiers: [TaskSpecifierInput!]!
 }
 
@@ -274,6 +275,7 @@ type Project {
   identifier: String!
   isFavorite: Boolean!
   manualPrTestingEnabled: Boolean
+  mergeQueueStats(days: Int! = 7): [MergeQueueStats!]!
   notifyOnBuildFailure: Boolean
   oldestAllowedMergeBase: String!
   owner: String!

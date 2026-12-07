@@ -7,6 +7,7 @@ import (
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
@@ -30,6 +31,7 @@ type mergeQueueCompletionMetricsFallbackJob struct {
 }
 
 // NewMergeQueueCompletionMetricsFallbackJob creates a job to emit completion metrics for merge queue patches that missed the GitHub destroyed webhook.
+// It only runs if the GitHub recovery app is configured, and skips patches whose repo doesn't have it installed.
 func NewMergeQueueCompletionMetricsFallbackJob() amboy.Job {
 	j := &mergeQueueCompletionMetricsFallbackJob{
 		Base: job.Base{
@@ -49,6 +51,19 @@ func (j *mergeQueueCompletionMetricsFallbackJob) Run(ctx context.Context) {
 	defer j.MarkComplete()
 	if j.env == nil {
 		j.env = evergreen.GetEnvironment()
+	}
+
+	recoveryAppAuth, err := getGitHubRecoveryAppAuth(ctx)
+	if err != nil {
+		j.AddError(err)
+		return
+	}
+	if recoveryAppAuth == nil {
+		grip.Info(ctx, message.Fields{
+			"message": "GitHub recovery app is not configured, skipping merge queue completion metrics fallback",
+			"job_id":  j.ID(),
+		})
+		return
 	}
 
 	projectRefs, err := model.FindProjectRefsWithMergeQueueEnabled(ctx)
@@ -73,12 +88,17 @@ func (j *mergeQueueCompletionMetricsFallbackJob) Run(ctx context.Context) {
 			continue
 		}
 		for i := range patches {
-			j.emitCompletionMetricsForPatch(ctx, &patches[i])
+			j.emitCompletionMetricsForPatch(ctx, recoveryAppAuth, &patches[i])
 		}
 	}
 }
 
-func (j *mergeQueueCompletionMetricsFallbackJob) emitCompletionMetricsForPatch(ctx context.Context, p *patch.Patch) {
+func (j *mergeQueueCompletionMetricsFallbackJob) emitCompletionMetricsForPatch(ctx context.Context, recoveryAppAuth *githubapp.GithubAppAuth, p *patch.Patch) {
+	owner, repo := p.GithubMergeData.Org, p.GithubMergeData.Repo
+	if isRecoveryAppKnownNotInstalled(ctx, recoveryAppAuth, owner, repo) {
+		return
+	}
+
 	_, collectiveFinishTime, err := p.GetCollectiveTimes(ctx)
 	if err != nil {
 		grip.Debug(ctx, message.WrapError(err, message.Fields{
@@ -93,8 +113,11 @@ func (j *mergeQueueCompletionMetricsFallbackJob) emitCompletionMetricsForPatch(c
 		return
 	}
 
-	pr, err := p.GithubMergeData.GetPullRequest(ctx)
+	pr, err := p.GithubMergeData.GetPullRequest(ctx, recoveryAppAuth)
 	if err != nil {
+		if handleRecoveryAppNotInstalled(ctx, recoveryAppAuth, owner, repo, err) {
+			return
+		}
 		grip.Debug(ctx, message.WrapError(err, message.Fields{
 			"message":  "could not get GitHub pull request for merge queue patch",
 			"patch_id": p.Id.Hex(),
