@@ -241,4 +241,5 @@ For opening PRs, follow the template in `.github/pull_request_template.md`:
 * Prefix with Jira ticket: `DEVPROD-XXXX: Description of change`
     * Example: `DEVPROD-1234: Add user authentication`
 * Include the Jira ticket in the placeholder on the first line of the description.
+* After opening a PR with DEVPROD-XXXX, make sure to update the description body with the created ticket.
 
