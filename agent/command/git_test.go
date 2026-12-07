@@ -793,7 +793,7 @@ func TestModuleUsesGitHubParentPRCheckout(t *testing.T) {
 }
 
 func TestUsesGitHubParentPRCheckout(t *testing.T) {
-	gh := thirdparty.GithubPatch{PRNumber: 42, HeadHash: "abc123"}
+	gh := thirdparty.GithubPatch{PRNumber: 42, HeadOwner: "octocat", HeadHash: "abc123"}
 	prConf := &internal.TaskConfig{
 		Task:            task.Task{Requester: evergreen.GithubPRRequester},
 		GithubPatchData: gh,
@@ -921,7 +921,7 @@ func TestPRCheckoutCommandsTruncatedHeadHashFallsBackToLegacyRefspec(t *testing.
 	for name, conf := range map[string]*internal.TaskConfig{
 		"direct PR patch": {
 			Task:            task.Task{Requester: evergreen.GithubPRRequester},
-			GithubPatchData: thirdparty.GithubPatch{PRNumber: 9001, HeadHash: "abc123"},
+			GithubPatchData: thirdparty.GithubPatch{PRNumber: 9001, HeadOwner: "octocat", HeadHash: "abc123"},
 		},
 		"parent PR checkout": {
 			Task:                   task.Task{Requester: evergreen.PatchVersionRequester, ParentPatchID: "parent-patch-id"},
@@ -982,12 +982,48 @@ func TestPRFetchMode(t *testing.T) {
 		},
 	}))
 	assert.Equal(t, prFetchModeSHA, prFetchMode(&internal.TaskConfig{
+		GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat", HeadHash: sha},
+	}))
+	assert.Equal(t, prFetchModeSHA, prFetchMode(&internal.TaskConfig{
 		Task:                   task.Task{Requester: evergreen.PatchVersionRequester, ParentPatchID: "parent-patch-id"},
 		GitHubParentPRCheckout: &patch.GitHubParentPRCheckout{PRNumber: 9001, HeadHash: sha, ForSource: true},
 	}))
 	assert.Equal(t, "", prFetchMode(&internal.TaskConfig{
 		Task: task.Task{Requester: evergreen.PatchVersionRequester},
 	}))
+}
+
+func TestGetModuleRevision(t *testing.T) {
+	const moduleGithash = "55ca6286e3e4f4fba5d0448333fa99fc5a404a73"
+	module := &model.Module{Name: "enterprise", Branch: "main"}
+	p := &patch.Patch{Patches: []patch.ModulePatch{{ModuleName: module.Name, Githash: moduleGithash}}}
+
+	for tName, tCase := range map[string]struct {
+		conf             *internal.TaskConfig
+		expectedRevision string
+	}{
+		"MergeGroupUsesModuleBranch": {
+			conf: &internal.TaskConfig{
+				GithubMergeData: thirdparty.GithubMergeGroup{HeadSHA: "d2a90288ad96adca4a7d0122d8d4fd1deb24db11"},
+			},
+			expectedRevision: module.Branch,
+		},
+		"PRUsesModuleGithash": {
+			conf: &internal.TaskConfig{
+				GithubPatchData: thirdparty.GithubPatch{PRNumber: 2, HeadOwner: "evergreen-ci"},
+			},
+			expectedRevision: moduleGithash,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			logger, err := client.NewMock("http://localhost.com").GetLoggerProducer(t.Context(), &tCase.conf.Task, nil)
+			require.NoError(t, err)
+			c := &gitFetchProject{}
+			revision, err := c.getModuleRevision(t.Context(), tCase.conf, logger, p, module)
+			require.NoError(t, err)
+			assert.Equal(t, tCase.expectedRevision, revision)
+		})
+	}
 }
 
 func TestBuildModuleCloneCommandWiki(t *testing.T) {

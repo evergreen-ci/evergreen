@@ -131,6 +131,7 @@ func TestBuildPostRestoreCommand(t *testing.T) {
 		conf := sourceCacheTestConfig()
 		conf.Task.Requester = evergreen.GithubPRRequester
 		conf.GithubPatchData.PRNumber = 9001
+		conf.GithubPatchData.HeadOwner = "some-org"
 		conf.GithubPatchData.HeadHash = prHead
 		return conf
 	}
@@ -386,6 +387,7 @@ func TestPRCheckoutBoundedFetchGitDescribe(t *testing.T) {
 			conf.WorkDir = consumerWorkDir
 			conf.Task.Requester = evergreen.GithubPRRequester
 			conf.GithubPatchData.PRNumber = 9001
+			conf.GithubPatchData.HeadOwner = "some-org"
 			conf.GithubPatchData.HeadHash = prHead
 			taskLogger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
 			require.NoError(t, err)
@@ -427,6 +429,8 @@ func TestPRFetchModeSpanAttribute(t *testing.T) {
 
 	conf := sourceCacheTestConfig()
 	conf.Task.Requester = evergreen.GithubPRRequester
+	conf.GithubPatchData.PRNumber = 9001
+	conf.GithubPatchData.HeadOwner = "some-org"
 	conf.GithubPatchData.HeadHash = strings.Repeat("a", 40)
 	ctx, span := provider.Tracer("test").Start(t.Context(), "git.get_project")
 	setPRFetchModeSpanAttr(ctx, conf, prFetchMinDepth)
@@ -807,6 +811,7 @@ func TestSourceCacheHealsOnlyTheKeyItWrites(t *testing.T) {
 		conf := sourceCacheTestConfig()
 		conf.Task.Requester = evergreen.GithubPRRequester
 		conf.GithubPatchData.PRNumber = 9001
+		conf.GithubPatchData.HeadOwner = "some-org"
 		conf.GithubPatchData.HeadHash = prHead
 		return conf
 	}
