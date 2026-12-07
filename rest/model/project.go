@@ -973,7 +973,7 @@ func recursivelyDefaultBooleans(ctx context.Context, structToSet reflect.Value) 
 		field := structToSet.Field(i)
 
 		// If it's a boolean pointer, set the default recursively.
-		if field.Type() == reflect.PtrTo(falseType) && util.IsFieldUndefined(ctx, field) {
+		if field.Type() == reflect.PointerTo(falseType) && util.IsFieldUndefined(ctx, field) {
 			field.Set(reflect.New(falseType))
 
 		} else if field.Kind() == reflect.Struct {

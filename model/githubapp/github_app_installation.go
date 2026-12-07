@@ -318,7 +318,7 @@ func createCacheID(installationID int64, permissions *github.InstallationPermiss
 	// be concatenated into the cache ID.
 	for i := 0; i < permissionsStructVal.NumField(); i++ {
 		field := permissionsStructVal.Field(i)
-		if field.Kind() != reflect.Ptr ||
+		if field.Kind() != reflect.Pointer ||
 			field.Elem().Kind() != reflect.String ||
 			field.IsNil() {
 			continue
