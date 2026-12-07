@@ -83,7 +83,7 @@ type Patch {
   invalidatedByUpstream: Boolean!
   moduleCodeChanges: [ModuleCodeChange!]!
   parameters: [Parameter!]!
-  patchNumber: Int! @deprecated(reason: "Testing check-mcp-router-compat.")
+  patchNumber: Int!
   patchTriggerAliases: [PatchTriggerAlias!]!
   project: PatchProject
   projectMetadata: Project
