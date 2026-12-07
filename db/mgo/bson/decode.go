@@ -92,7 +92,7 @@ func setterStyle(outt reflect.Type) int {
 		defer setterMutex.Unlock()
 		if outt.Implements(setterIface) {
 			setterStyles[outt] = setterType
-		} else if reflect.PtrTo(outt).Implements(setterIface) {
+		} else if reflect.PointerTo(outt).Implements(setterIface) {
 			setterStyles[outt] = setterAddr
 		} else {
 			setterStyles[outt] = setterNone
@@ -112,7 +112,7 @@ func getSetter(outt reflect.Type, out reflect.Value) Setter {
 			return nil
 		}
 		out = out.Addr()
-	} else if outt.Kind() == reflect.Ptr && out.IsNil() {
+	} else if outt.Kind() == reflect.Pointer && out.IsNil() {
 		out.Set(reflect.New(outt.Elem()))
 	}
 	return out.Interface().(Setter)
@@ -131,7 +131,7 @@ func (d *decoder) readDocTo(out reflect.Value) {
 	outk := outt.Kind()
 
 	for {
-		if outk == reflect.Ptr && out.IsNil() {
+		if outk == reflect.Pointer && out.IsNil() {
 			out.Set(reflect.New(outt.Elem()))
 		}
 		if setter := getSetter(outt, out); setter != nil {
@@ -143,7 +143,7 @@ func (d *decoder) readDocTo(out reflect.Value) {
 			}
 			return
 		}
-		if outk == reflect.Ptr {
+		if outk == reflect.Pointer {
 			out = out.Elem()
 			outt = out.Type()
 			outk = out.Kind()
@@ -505,7 +505,7 @@ func (d *decoder) readElemTo(out reflect.Value, kind byte) (good bool) {
 		outt := out.Type()
 		outk := out.Kind()
 		switch outk {
-		case reflect.Interface, reflect.Ptr, reflect.Struct, reflect.Map:
+		case reflect.Interface, reflect.Pointer, reflect.Struct, reflect.Map:
 			d.readDocTo(out)
 			return true
 		}
@@ -544,7 +544,7 @@ func (d *decoder) readElemTo(out reflect.Value, kind byte) (good bool) {
 			d.dropElem(kind)
 			break
 		}
-		for outt.Kind() == reflect.Ptr {
+		for outt.Kind() == reflect.Pointer {
 			outt = outt.Elem()
 		}
 		switch outt.Kind() {
@@ -646,7 +646,7 @@ func (d *decoder) readElemTo(out reflect.Value, kind byte) (good bool) {
 
 	// Dereference and initialize pointer if necessary.
 	first := true
-	for outk == reflect.Ptr {
+	for outk == reflect.Pointer {
 		if !out.IsNil() {
 			out = out.Elem()
 		} else {
