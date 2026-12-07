@@ -3,6 +3,8 @@ package artifact
 import (
 	"context"
 	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,22 +275,42 @@ func TestLooksAlreadyEscaped(t *testing.T) {
 func TestLazySignURL(t *testing.T) {
 	secret := []byte("test-secret")
 	t.Run("ContainsTokenAndExpiry", func(t *testing.T) {
-		result := lazySignURL("https://evergreen.example.com", "task123", 0, "coverage.html", secret)
+		result := lazySignURL("https://evergreen.example.com", "task123", 0, File{Name: "coverage.html"}, secret)
 		assert.Contains(t, result, "https://evergreen.example.com/rest/v2/tasks/task123/artifact/sign?execution=0&name=coverage.html&token=")
 		assert.Contains(t, result, "&exp=")
 	})
 	t.Run("SpecialCharsInFileName", func(t *testing.T) {
-		result := lazySignURL("https://evergreen.example.com", "task123", 2, "file with spaces & symbols.tar.gz", secret)
+		result := lazySignURL("https://evergreen.example.com", "task123", 2, File{Name: "file with spaces & symbols.tar.gz"}, secret)
 		assert.Contains(t, result, "name=file+with+spaces+%26+symbols.tar.gz")
 		assert.Contains(t, result, "&token=")
 		assert.Contains(t, result, "&exp=")
 	})
 	t.Run("SpecialCharsInTaskID", func(t *testing.T) {
-		result := lazySignURL("https://evergreen.example.com", "task/with/slashes", 1, "report.html", secret)
+		result := lazySignURL("https://evergreen.example.com", "task/with/slashes", 1, File{Name: "report.html"}, secret)
 		assert.Contains(t, result, "tasks/task%2Fwith%2Fslashes/artifact/sign")
 		assert.Contains(t, result, "&token=")
 		assert.Contains(t, result, "&exp=")
 	})
+}
+
+func TestSignURLLifetime(t *testing.T) {
+	t.Run("DefaultsToEagerPresignLifetime", func(t *testing.T) {
+		assert.Equal(t, 24*time.Hour, signURLLifetime(File{Name: "file"}))
+	})
+	t.Run("UsesFilePresignDuration", func(t *testing.T) {
+		assert.Equal(t, 72*time.Hour, signURLLifetime(File{Name: "file", PresignDuration: 72 * time.Hour}))
+	})
+}
+
+func TestLazySignURLExpiry(t *testing.T) {
+	before := time.Now()
+	link := lazySignURL("https://evergreen.example.com", "task123", 0, File{Name: "file", PresignDuration: 48 * time.Hour}, []byte("test-secret"))
+	parsed, err := url.Parse(link)
+	require.NoError(t, err)
+	exp, err := strconv.ParseInt(parsed.Query().Get("exp"), 10, 64)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, exp, before.Add(48*time.Hour).Unix())
+	assert.LessOrEqual(t, exp, time.Now().Add(48*time.Hour).Unix())
 }
 
 func TestStripHiddenFilesLazy(t *testing.T) {
@@ -452,6 +474,67 @@ func TestPresignFileDuration(t *testing.T) {
 	}
 }
 
+func TestPresignFileRegion(t *testing.T) {
+	resolver := func(context.Context, File) (*Credentials, error) {
+		return &Credentials{AWSKey: "AKIAFAKEKEY", AWSSecret: "fake-secret"}, nil
+	}
+
+	for name, testCase := range map[string]struct {
+		region         string
+		expectedRegion string
+	}{
+		"UnsetUsesUSEast1": {
+			expectedRegion: "us-east-1",
+		},
+		"ConfiguredRegionIsUsed": {
+			region:         "us-east-2",
+			expectedRegion: "us-east-2",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			presignedURL, err := PresignFile(t.Context(), File{
+				Name:       "Binaries",
+				Bucket:     "bucket",
+				Region:     testCase.region,
+				FileKey:    "key",
+				Visibility: Signed,
+			}, resolver)
+			require.NoError(t, err)
+
+			parsed, err := url.Parse(presignedURL)
+			require.NoError(t, err)
+			assert.Contains(t, parsed.Query().Get("X-Amz-Credential"), "/"+testCase.expectedRegion+"/s3/")
+			assert.Equal(t, "bucket.s3."+testCase.expectedRegion+".amazonaws.com", parsed.Host)
+		})
+	}
+}
+
+func TestValidateRegion(t *testing.T) {
+	for name, region := range map[string]string{
+		"USEast1IsValid":      "us-east-1",
+		"APSoutheast2IsValid": "ap-southeast-2",
+		"GovCloudIsValid":     "us-gov-west-1",
+		"SovereignIsValid":    "eusc-de-east-1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.NoError(t, validateRegion(region))
+		})
+	}
+	for name, region := range map[string]string{
+		"EmptyErrors":       "",
+		"HostErrors":        "s3.example.com",
+		"PathErrors":        "us-east-2/../evil",
+		"UppercaseErrors":   "US-EAST-2",
+		"MissingNumErrors":  "us-east",
+		"TrailingDotErrors": "us-east-2.",
+		"TooLongErrors":     "us-" + strings.Repeat("a", 40) + "-1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Error(t, validateRegion(region))
+		})
+	}
+}
+
 func TestValidatePresignDuration(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		duration     time.Duration
@@ -496,4 +579,67 @@ func TestPresignFileRoleDurationErrors(t *testing.T) {
 		PresignDuration: time.Hour,
 	}, nil)
 	require.Error(t, err)
+}
+
+func TestCanonicalizeStreamingContentType(t *testing.T) {
+	for name, testCase := range map[string]struct {
+		contentType string
+		allowlist   []string
+		expected    string
+		allowed     bool
+	}{
+		"ExactMatchIsAllowed": {
+			contentType: "text/plain",
+			allowlist:   []string{"application/json", "text/plain", "text/csv"},
+			expected:    "text/plain",
+			allowed:     true,
+		},
+		"MatchIsCaseInsensitive": {
+			contentType: "TEXT/PLAIN",
+			allowlist:   []string{"application/json", "text/plain", "text/csv"},
+			expected:    "text/plain",
+			allowed:     true,
+		},
+		"ParametersArePreserved": {
+			contentType: "text/plain; charset=utf-8",
+			allowlist:   []string{"application/json", "text/plain", "text/csv"},
+			expected:    "text/plain; charset=utf-8",
+			allowed:     true,
+		},
+		"MultiValuedContentTypeIsRejected": {
+			contentType: "text/plain,text/html",
+			allowlist:   []string{"application/json", "text/plain", "text/csv"},
+		},
+		"TypeOutsideAllowlistIsRejected": {
+			contentType: "text/html",
+			allowlist:   []string{"application/json", "text/plain", "text/csv"},
+		},
+		"UnparseableContentTypeIsRejected": {
+			contentType: "text/",
+			allowlist:   []string{"application/json", "text/plain", "text/csv"},
+		},
+		"EmptyContentTypeIsRejected": {
+			allowlist: []string{"application/json", "text/plain", "text/csv"},
+		},
+		"EntryParamsSatisfiedIsAllowed": {
+			contentType: "text/plain; charset=utf-8",
+			allowlist:   []string{"text/plain; charset=utf-8"},
+			expected:    "text/plain; charset=utf-8",
+			allowed:     true,
+		},
+		"EntryParamsUnsatisfiedIsRejected": {
+			contentType: "text/plain; charset=utf-16",
+			allowlist:   []string{"text/plain; charset=utf-8"},
+		},
+		"EntryParamsMissingIsRejected": {
+			contentType: "text/plain",
+			allowlist:   []string{"text/plain; charset=utf-8"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			canonical, ok := CanonicalizeStreamingContentType(testCase.contentType, testCase.allowlist)
+			require.Equal(t, testCase.allowed, ok)
+			require.Equal(t, testCase.expected, canonical)
+		})
+	}
 }

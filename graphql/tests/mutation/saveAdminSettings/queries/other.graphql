@@ -33,6 +33,7 @@ mutation SaveAdminSettingsOther {
           roleARN: "test arn"
         }
         longRetentionProjects: ["project1", "project2"]
+        sourceCacheOptOutProjects: ["project3"]
         logBucketLongRetention: {
           name: "mutation-long-retention-bucket"
           testResultsPrefix: "mutation-long-results"
@@ -78,11 +79,11 @@ mutation SaveAdminSettingsOther {
         traceUrlTemplate: "https://tracing.example.com/trace?trace_id=%s"
       }
       projectCreation: {
-        totalProjectLimit: 100
         repoProjectLimit: 50
         repoExceptions: [{ owner: "test-owner", repo: "test-repo" }]
       }
       githubCheckRun: { checkRunLimit: 10 }
+      githubRecoveryApp: { appId: 1234, privateKey: "recovery-private-key" }
       releaseMode: {
         distroMaxHostsFactor: 1.5
         targetTimeSecondsOverride: 300
@@ -127,6 +128,7 @@ mutation SaveAdminSettingsOther {
         roleARN
       }
       longRetentionProjects
+      sourceCacheOptOutProjects
       logBucketLongRetention {
         name
         testResultsPrefix
@@ -174,7 +176,6 @@ mutation SaveAdminSettingsOther {
       traceUrlTemplate
     }
     projectCreation {
-      totalProjectLimit
       repoProjectLimit
       repoExceptions {
         owner
@@ -183,6 +184,9 @@ mutation SaveAdminSettingsOther {
     }
     githubCheckRun {
       checkRunLimit
+    }
+    githubRecoveryApp {
+      appId
     }
     releaseMode {
       distroMaxHostsFactor

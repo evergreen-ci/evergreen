@@ -13,13 +13,16 @@ import (
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model/build"
 	"github.com/evergreen-ci/evergreen/model/cost"
+	"github.com/evergreen-ci/evergreen/model/manifest"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/s3usage"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/utility"
 	. "github.com/smartystreets/goconvey/convey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.mongodb.org/mongo-driver/bson"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestLastKnownGoodConfig(t *testing.T) {
@@ -208,6 +211,114 @@ func TestGetVersionsWithTaskOptions(t *testing.T) {
 	require.Len(t, versions[1].Builds, 1)
 	require.Len(t, versions[1].Builds[0].Tasks, 1)
 	assert.Equal(t, "t1", versions[1].Builds[0].Tasks[0].Id)
+}
+
+func TestGetVersionsWithOptionsScanLimit(t *testing.T) {
+	require.NoError(t, db.ClearCollections(VersionCollection, build.Collection, task.Collection, ProjectRefCollection))
+	p := ProjectRef{
+		Id:         "my_project",
+		Identifier: "my_ident",
+	}
+	require.NoError(t, p.Insert(t.Context()))
+
+	numVersions := MaxVersionsScannedWithBuilds + 10
+	versions := make([]any, 0, numVersions)
+	for i := 1; i <= numVersions; i++ {
+		versions = append(versions, Version{
+			Id:                  fmt.Sprintf("v%d", i),
+			Identifier:          "my_project",
+			Requester:           evergreen.RepotrackerVersionRequester,
+			RevisionOrderNumber: i,
+		})
+	}
+	require.NoError(t, db.InsertMany(t.Context(), VersionCollection, versions...))
+	for _, versionID := range []string{"v1", fmt.Sprintf("v%d", numVersions)} {
+		b := build.Build{
+			Id:           "b_" + versionID,
+			BuildVariant: "my_bv",
+			Version:      versionID,
+			Activated:    true,
+		}
+		require.NoError(t, b.Insert(t.Context()))
+		tsk := task.Task{
+			Id:          "t_" + versionID,
+			DisplayName: "my_task",
+			BuildId:     b.Id,
+			Version:     versionID,
+			Activated:   true,
+		}
+		require.NoError(t, tsk.Insert(t.Context()))
+	}
+	baseOpts := GetVersionsOptions{
+		Requesters:    []string{evergreen.RepotrackerVersionRequester},
+		IncludeBuilds: true,
+		IncludeTasks:  true,
+		ByTask:        "my_task",
+	}
+
+	t.Run("FullPageWithinLimitSucceeds", func(t *testing.T) {
+		opts := baseOpts
+		opts.Limit = 1
+		res, err := GetVersionsWithOptions(t.Context(), "my_ident", opts)
+		require.NoError(t, err)
+		require.Len(t, res, 1)
+		assert.Equal(t, fmt.Sprintf("v%d", numVersions), res[0].Id)
+	})
+	t.Run("ShortPageWithOlderVersionsReturnsScanLimitError", func(t *testing.T) {
+		opts := baseOpts
+		opts.Limit = 2
+		_, err := GetVersionsWithOptions(t.Context(), "my_ident", opts)
+		assert.ErrorIs(t, err, ErrVersionScanLimitExceeded)
+	})
+	t.Run("ShortPageAtEndOfHistorySucceeds", func(t *testing.T) {
+		opts := baseOpts
+		opts.Limit = 2
+		opts.Start = MaxVersionsScannedWithBuilds + 1
+		res, err := GetVersionsWithOptions(t.Context(), "my_ident", opts)
+		require.NoError(t, err)
+		require.Len(t, res, 1)
+		assert.Equal(t, "v1", res[0].Id)
+	})
+}
+
+func TestGetVersionsWithOptionsSkipWithBuildsPastScanLimit(t *testing.T) {
+	require.NoError(t, db.ClearCollections(VersionCollection, build.Collection, task.Collection, ProjectRefCollection))
+	p := ProjectRef{
+		Id:         "my_project",
+		Identifier: "my_ident",
+	}
+	require.NoError(t, p.Insert(t.Context()))
+
+	numVersions := MaxVersionsScannedWithBuilds + 50
+	versions := make([]any, 0, numVersions)
+	builds := make([]any, 0, numVersions)
+	for i := 1; i <= numVersions; i++ {
+		versions = append(versions, Version{
+			Id:                  fmt.Sprintf("v%d", i),
+			Identifier:          "my_project",
+			Requester:           evergreen.RepotrackerVersionRequester,
+			RevisionOrderNumber: i,
+		})
+		builds = append(builds, build.Build{
+			Id:           fmt.Sprintf("b%d", i),
+			BuildVariant: "my_bv",
+			Version:      fmt.Sprintf("v%d", i),
+			Activated:    true,
+		})
+	}
+	require.NoError(t, db.InsertMany(t.Context(), VersionCollection, versions...))
+	require.NoError(t, db.InsertMany(t.Context(), build.Collection, builds...))
+
+	opts := GetVersionsOptions{
+		Requesters:    []string{evergreen.RepotrackerVersionRequester},
+		IncludeBuilds: true,
+		Skip:          MaxVersionsScannedWithBuilds - 10,
+		Limit:         100,
+	}
+	res, err := GetVersionsWithOptions(t.Context(), "my_ident", opts)
+	require.NoError(t, err)
+	require.Len(t, res, 60)
+	assert.Equal(t, "v60", res[0].Id)
 }
 
 func TestGetVersionsWithOptions(t *testing.T) {
@@ -723,83 +834,132 @@ func TestGetBuildVariants(t *testing.T) {
 
 func TestUpdateAggregateTaskCosts(t *testing.T) {
 	ctx := context.Background()
-	require.NoError(t, db.ClearCollections(VersionCollection, taskCollection, oldTaskCollection))
+	require.NoError(t, db.ClearCollections(VersionCollection, task.Collection, task.OldCollection))
 
 	t.Run("AggregatesTaskAndPredictedCosts", func(t *testing.T) {
 		v := &Version{Id: "v1"}
 		require.NoError(t, v.Insert(ctx))
 
-		// Insert tasks using BSON directly to avoid import cycle
-		require.NoError(t, db.Insert(ctx, taskCollection, bson.M{
-			"_id": "t1", "version": "v1", "display_only": false,
-			"cost": bson.M{"on_demand_ec2_cost": 10.0, "adjusted_ec2_cost": 8.0, "on_demand_s3_artifact_put_cost": 0.05, "on_demand_s3_log_put_cost": 0.02},
-			"predicted_cost": bson.M{
-				"on_demand_ec2_cost": 3.0, "adjusted_ec2_cost": 2.4,
-				"adjusted_s3_artifact_put_cost": 0.10, "adjusted_s3_log_put_cost": 0.04,
+		t1 := task.Task{
+			Id:      "t1",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				OnDemandEC2Cost:           10.0,
+				AdjustedEC2Cost:           8.0,
+				OnDemandS3ArtifactPutCost: 0.05,
+				OnDemandS3LogPutCost:      0.02,
+				AdjustedEngFlowCost:       0.30,
 			},
-			"s3_usage": bson.M{
-				"artifacts": bson.M{"put_requests": 100, "upload_bytes": int64(5000), "count": 10},
-				"logs":      bson.M{"put_requests": 20, "upload_bytes": int64(1000)},
+			PredictedTaskCost: cost.Cost{
+				OnDemandEC2Cost:           3.0,
+				AdjustedEC2Cost:           2.4,
+				AdjustedS3ArtifactPutCost: 0.10,
+				AdjustedS3LogPutCost:      0.04,
 			},
-		}))
-		require.NoError(t, db.Insert(ctx, taskCollection, bson.M{
-			"_id": "t2", "version": "v1", "display_only": false,
-			"cost": bson.M{"on_demand_ec2_cost": 5.0, "adjusted_ec2_cost": 4.0, "on_demand_s3_artifact_put_cost": 0.03, "on_demand_s3_log_put_cost": 0.01},
-			"predicted_cost": bson.M{
-				"on_demand_ec2_cost": 2.0, "adjusted_ec2_cost": 1.6,
-				"adjusted_s3_artifact_put_cost": 0.20, "adjusted_s3_log_put_cost": 0.02,
+		}
+		require.NoError(t, t1.Insert(ctx))
+		t2 := task.Task{
+			Id:      "t2",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				OnDemandEC2Cost:           5.0,
+				AdjustedEC2Cost:           4.0,
+				OnDemandS3ArtifactPutCost: 0.03,
+				OnDemandS3LogPutCost:      0.01,
+				AdjustedEngFlowCost:       0.08,
 			},
-			"s3_usage": bson.M{
-				"artifacts": bson.M{"put_requests": 50, "upload_bytes": int64(3000), "count": 5},
-				"logs":      bson.M{"put_requests": 10, "upload_bytes": int64(500)},
+			PredictedTaskCost: cost.Cost{
+				OnDemandEC2Cost:           2.0,
+				AdjustedEC2Cost:           1.6,
+				AdjustedS3ArtifactPutCost: 0.20,
+				AdjustedS3LogPutCost:      0.02,
 			},
-		}))
+		}
+		require.NoError(t, t2.Insert(ctx))
 
 		err := v.UpdateAggregateTaskCosts(ctx)
 		require.NoError(t, err)
 		assert.InDelta(t, 15.0, v.Cost.OnDemandEC2Cost, 0.01)
 		assert.InDelta(t, 12.0, v.Cost.AdjustedEC2Cost, 0.01)
+		assert.InDelta(t, 0.38, v.Cost.AdjustedEngFlowCost, 0.001)
 		assert.InDelta(t, 5.0, v.PredictedCost.OnDemandEC2Cost, 0.01)
 		assert.InDelta(t, 4.0, v.PredictedCost.AdjustedEC2Cost, 0.01)
+		assert.InDelta(t, 0.30, v.PredictedCost.AdjustedS3ArtifactPutCost, 0.001)
+		assert.InDelta(t, 0.06, v.PredictedCost.AdjustedS3LogPutCost, 0.001)
 	})
 
 	t.Run("ExcludesDisplayOnlyTasks", func(t *testing.T) {
-		require.NoError(t, db.ClearCollections(VersionCollection, taskCollection))
+		require.NoError(t, db.ClearCollections(VersionCollection, task.Collection))
 		v := &Version{Id: "v2"}
 		require.NoError(t, v.Insert(ctx))
 
-		require.NoError(t, db.Insert(ctx, taskCollection, bson.M{
-			"_id": "t1", "version": "v2", "display_only": false,
-			"cost":     bson.M{"on_demand_ec2_cost": 10.0, "adjusted_ec2_cost": 8.0, "on_demand_s3_artifact_put_cost": 0.05},
-			"s3_usage": bson.M{"artifacts": bson.M{"put_requests": 100}},
-		}))
-		require.NoError(t, db.Insert(ctx, taskCollection, bson.M{
-			"_id": "display", "version": "v2", "display_only": true,
-			"cost":     bson.M{"on_demand_ec2_cost": 100.0, "adjusted_ec2_cost": 80.0, "on_demand_s3_artifact_put_cost": 9.99},
-			"s3_usage": bson.M{"artifacts": bson.M{"put_requests": 99999}},
-		}))
+		execTask := task.Task{
+			Id:      "t1",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				OnDemandEC2Cost:           10.0,
+				AdjustedEC2Cost:           8.0,
+				OnDemandS3ArtifactPutCost: 0.05,
+			},
+			S3Usage: s3usage.S3Usage{
+				Artifacts: s3usage.ArtifactMetrics{
+					S3UploadMetrics: s3usage.S3UploadMetrics{
+						PutRequests: 100,
+					},
+				},
+			},
+		}
+		require.NoError(t, execTask.Insert(ctx))
+		displayTask := task.Task{
+			Id:          "display",
+			Version:     v.Id,
+			DisplayOnly: true,
+			TaskCost: cost.Cost{
+				OnDemandEC2Cost:           100.0,
+				AdjustedEC2Cost:           80.0,
+				OnDemandS3ArtifactPutCost: 9.99,
+			},
+			S3Usage: s3usage.S3Usage{
+				Artifacts: s3usage.ArtifactMetrics{
+					S3UploadMetrics: s3usage.S3UploadMetrics{
+						PutRequests: 99999,
+					},
+				},
+			},
+		}
+		require.NoError(t, displayTask.Insert(ctx))
 
 		err := v.UpdateAggregateTaskCosts(ctx)
 		require.NoError(t, err)
 		assert.InDelta(t, 10.0, v.Cost.OnDemandEC2Cost, 0.01)
 		assert.InDelta(t, 8.0, v.Cost.AdjustedEC2Cost, 0.01)
+		assert.InDelta(t, 0.05, v.Cost.OnDemandS3ArtifactPutCost, 0.001)
+		assert.Equal(t, 100, v.S3Usage.Artifacts.PutRequests)
 	})
 
 	t.Run("IncludesOldTaskExecutions", func(t *testing.T) {
-		require.NoError(t, db.ClearCollections(VersionCollection, taskCollection, oldTaskCollection))
+		require.NoError(t, db.ClearCollections(VersionCollection, task.Collection, task.OldCollection))
 		v := &Version{Id: "v3"}
 		require.NoError(t, v.Insert(ctx))
 
-		require.NoError(t, db.Insert(ctx, taskCollection, bson.M{
-			"_id": "t1", "version": "v3", "display_only": false,
-			"cost":     bson.M{"on_demand_ec2_cost": 10.0, "adjusted_ec2_cost": 8.0, "on_demand_s3_log_put_cost": 0.01},
-			"s3_usage": bson.M{"logs": bson.M{"put_requests": 30, "upload_bytes": int64(2000)}},
-		}))
-		require.NoError(t, db.Insert(ctx, oldTaskCollection, bson.M{
-			"_id": "t1_old", "version": "v3", "display_only": false,
-			"cost":     bson.M{"on_demand_ec2_cost": 5.0, "adjusted_ec2_cost": 4.0, "on_demand_s3_log_put_cost": 0.005},
-			"s3_usage": bson.M{"logs": bson.M{"put_requests": 10, "upload_bytes": int64(500)}},
-		}))
+		tsk := task.Task{
+			Id:      "t1",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				OnDemandEC2Cost: 10.0,
+				AdjustedEC2Cost: 8.0,
+			},
+		}
+		require.NoError(t, tsk.Insert(ctx))
+		oldTask := task.Task{
+			Id:      "t1_old",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				OnDemandEC2Cost: 5.0,
+				AdjustedEC2Cost: 4.0,
+			},
+		}
+		require.NoError(t, db.Insert(ctx, task.OldCollection, oldTask))
 
 		err := v.UpdateAggregateTaskCosts(ctx)
 		require.NoError(t, err)
@@ -808,52 +968,77 @@ func TestUpdateAggregateTaskCosts(t *testing.T) {
 	})
 
 	t.Run("TasksWithoutS3DataAreAggregatedSafely", func(t *testing.T) {
-		require.NoError(t, db.ClearCollections(VersionCollection, taskCollection))
+		require.NoError(t, db.ClearCollections(VersionCollection, task.Collection))
 		v := &Version{Id: "v4"}
 		require.NoError(t, v.Insert(ctx))
 
-		require.NoError(t, db.Insert(ctx, taskCollection, bson.M{
-			"_id": "t1", "version": "v4", "display_only": false,
-			"cost": bson.M{"on_demand_ec2_cost": 10.0, "adjusted_ec2_cost": 8.0},
-		}))
-		require.NoError(t, db.Insert(ctx, taskCollection, bson.M{
-			"_id": "t2", "version": "v4", "display_only": false,
-			"cost": bson.M{"on_demand_ec2_cost": 5.0, "adjusted_ec2_cost": 4.0, "on_demand_s3_artifact_put_cost": 0.03},
-			"s3_usage": bson.M{
-				"artifacts": bson.M{"put_requests": 50, "upload_bytes": int64(3000), "count": 5},
+		taskWithoutS3 := task.Task{
+			Id:      "t1",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				OnDemandEC2Cost: 10.0,
+				AdjustedEC2Cost: 8.0,
 			},
-		}))
+		}
+		require.NoError(t, taskWithoutS3.Insert(ctx))
+		taskWithS3 := task.Task{
+			Id:      "t2",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				OnDemandEC2Cost:           5.0,
+				AdjustedEC2Cost:           4.0,
+				OnDemandS3ArtifactPutCost: 0.03,
+			},
+			S3Usage: s3usage.S3Usage{
+				Artifacts: s3usage.ArtifactMetrics{
+					S3UploadMetrics: s3usage.S3UploadMetrics{
+						PutRequests: 50,
+						UploadBytes: 3000,
+					},
+					Count: 5,
+				},
+			},
+		}
+		require.NoError(t, taskWithS3.Insert(ctx))
 
 		err := v.UpdateAggregateTaskCosts(ctx)
 		require.NoError(t, err)
 		assert.InDelta(t, 15.0, v.Cost.OnDemandEC2Cost, 0.01)
+		assert.InDelta(t, 0.03, v.Cost.OnDemandS3ArtifactPutCost, 0.001)
+		assert.Equal(t, 50, v.S3Usage.Artifacts.PutRequests)
+		assert.Equal(t, int64(3000), v.S3Usage.Artifacts.UploadBytes)
+		assert.Equal(t, 5, v.S3Usage.Artifacts.Count)
 	})
 
 	t.Run("AggregatesEBSCosts", func(t *testing.T) {
-		require.NoError(t, db.ClearCollections(VersionCollection, taskCollection))
+		require.NoError(t, db.ClearCollections(VersionCollection, task.Collection))
 		v := &Version{Id: "v5"}
 		require.NoError(t, v.Insert(ctx))
 
-		require.NoError(t, db.Insert(ctx, taskCollection, bson.M{
-			"_id": "t1", "version": "v5", "display_only": false,
-			"cost": bson.M{
-				"on_demand_ec2_cost":            1.0,
-				"on_demand_ebs_throughput_cost": 0.10,
-				"adjusted_ebs_throughput_cost":  0.08,
-				"on_demand_ebs_storage_cost":    0.20,
-				"adjusted_ebs_storage_cost":     0.16,
+		t1 := task.Task{
+			Id:      "t1",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				OnDemandEC2Cost:           1.0,
+				OnDemandEBSThroughputCost: 0.10,
+				AdjustedEBSThroughputCost: 0.08,
+				OnDemandEBSStorageCost:    0.20,
+				AdjustedEBSStorageCost:    0.16,
 			},
-		}))
-		require.NoError(t, db.Insert(ctx, taskCollection, bson.M{
-			"_id": "t2", "version": "v5", "display_only": false,
-			"cost": bson.M{
-				"on_demand_ec2_cost":            1.0,
-				"on_demand_ebs_throughput_cost": 0.05,
-				"adjusted_ebs_throughput_cost":  0.04,
-				"on_demand_ebs_storage_cost":    0.10,
-				"adjusted_ebs_storage_cost":     0.08,
+		}
+		require.NoError(t, t1.Insert(ctx))
+		t2 := task.Task{
+			Id:      "t2",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				OnDemandEC2Cost:           1.0,
+				OnDemandEBSThroughputCost: 0.05,
+				AdjustedEBSThroughputCost: 0.04,
+				OnDemandEBSStorageCost:    0.10,
+				AdjustedEBSStorageCost:    0.08,
 			},
-		}))
+		}
+		require.NoError(t, t2.Insert(ctx))
 
 		err := v.UpdateAggregateTaskCosts(ctx)
 		require.NoError(t, err)
@@ -863,111 +1048,174 @@ func TestUpdateAggregateTaskCosts(t *testing.T) {
 		assert.InDelta(t, 0.24, v.Cost.AdjustedEBSStorageCost, 0.001)
 	})
 
-	t.Run("PreservesActualS3CostsNotInAggregationPipeline", func(t *testing.T) {
-		require.NoError(t, db.ClearCollections(VersionCollection, taskCollection))
-		// Actual S3 costs live only on the version, incremented per task by IncrementVersionS3CostAndUsage.
-		v := &Version{Id: "v6", Cost: cost.Cost{
-			AdjustedS3ArtifactPutCost:     0.42,
-			AdjustedS3ArtifactStorageCost: 4.61,
-			AdjustedS3LogPutCost:          2.07,
-			AdjustedS3LogStorageCost:      0.33,
-			OnDemandS3ArtifactPutCost:     0.50,
-		}}
+	t.Run("AggregatesS3CostsAndUsage", func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(VersionCollection, task.Collection, task.OldCollection))
+		v := &Version{Id: "v6"}
 		require.NoError(t, v.Insert(ctx))
 
-		require.NoError(t, db.Insert(ctx, taskCollection, bson.M{
-			"_id": "t1", "version": "v6", "display_only": false,
-			"cost": bson.M{"adjusted_ec2_cost": 10.0, "adjusted_ebs_storage_cost": 1.0},
-		}))
+		tsk := task.Task{
+			Id:      "t1",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				AdjustedEC2Cost:               10.0,
+				OnDemandS3ArtifactPutCost:     0.50,
+				AdjustedS3ArtifactPutCost:     0.40,
+				OnDemandS3LogPutCost:          0.20,
+				AdjustedS3LogPutCost:          0.15,
+				OnDemandS3ArtifactStorageCost: 3.00,
+				AdjustedS3ArtifactStorageCost: 2.50,
+				OnDemandS3LogStorageCost:      0.30,
+				AdjustedS3LogStorageCost:      0.25,
+			},
+			S3Usage: s3usage.S3Usage{
+				Artifacts: s3usage.ArtifactMetrics{
+					S3UploadMetrics: s3usage.S3UploadMetrics{
+						PutRequests: 100,
+						UploadBytes: 5000,
+					},
+					Count: 10,
+				},
+				Logs: s3usage.LogMetrics{
+					S3UploadMetrics: s3usage.S3UploadMetrics{
+						PutRequests: 20,
+						UploadBytes: 1000,
+					},
+				},
+			},
+		}
+		require.NoError(t, tsk.Insert(ctx))
+		oldTask := task.Task{
+			Id:      "t1_0",
+			Version: v.Id,
+			TaskCost: cost.Cost{
+				OnDemandS3ArtifactPutCost:     0.05,
+				AdjustedS3ArtifactPutCost:     0.04,
+				OnDemandS3LogPutCost:          0.02,
+				AdjustedS3LogPutCost:          0.01,
+				OnDemandS3ArtifactStorageCost: 0.30,
+				AdjustedS3ArtifactStorageCost: 0.20,
+				OnDemandS3LogStorageCost:      0.03,
+				AdjustedS3LogStorageCost:      0.02,
+			},
+			S3Usage: s3usage.S3Usage{
+				Artifacts: s3usage.ArtifactMetrics{
+					S3UploadMetrics: s3usage.S3UploadMetrics{
+						PutRequests: 50,
+						UploadBytes: 3000,
+					},
+					Count: 5,
+				},
+				Logs: s3usage.LogMetrics{
+					S3UploadMetrics: s3usage.S3UploadMetrics{
+						PutRequests: 10,
+						UploadBytes: 500,
+					},
+				},
+			},
+		}
+		require.NoError(t, db.Insert(ctx, task.OldCollection, oldTask))
 
 		require.NoError(t, v.UpdateAggregateTaskCosts(ctx))
-		assert.InDelta(t, 0.42, v.Cost.AdjustedS3ArtifactPutCost, 0.001)
-		assert.InDelta(t, 4.61, v.Cost.AdjustedS3ArtifactStorageCost, 0.001)
-		assert.InDelta(t, 2.07, v.Cost.AdjustedS3LogPutCost, 0.001)
-		assert.InDelta(t, 0.33, v.Cost.AdjustedS3LogStorageCost, 0.001)
-		assert.InDelta(t, 0.50, v.Cost.OnDemandS3ArtifactPutCost, 0.001)
-		// The in-memory total must match what the UI sums: EC2 + EBS + all actual S3 components.
-		assert.InDelta(t, 18.43, v.Cost.AdjustedTotal(), 0.001)
+
+		dbVersion, err := VersionFindOneId(ctx, v.Id)
+		require.NoError(t, err)
+		require.NotNil(t, dbVersion)
+		for _, actual := range []*Version{v, dbVersion} {
+			assert.InDelta(t, 0.55, actual.Cost.OnDemandS3ArtifactPutCost, 0.001)
+			assert.InDelta(t, 0.44, actual.Cost.AdjustedS3ArtifactPutCost, 0.001)
+			assert.InDelta(t, 0.22, actual.Cost.OnDemandS3LogPutCost, 0.001)
+			assert.InDelta(t, 0.16, actual.Cost.AdjustedS3LogPutCost, 0.001)
+			assert.InDelta(t, 3.30, actual.Cost.OnDemandS3ArtifactStorageCost, 0.001)
+			assert.InDelta(t, 2.70, actual.Cost.AdjustedS3ArtifactStorageCost, 0.001)
+			assert.InDelta(t, 0.33, actual.Cost.OnDemandS3LogStorageCost, 0.001)
+			assert.InDelta(t, 0.27, actual.Cost.AdjustedS3LogStorageCost, 0.001)
+			assert.InDelta(t, 13.57, actual.Cost.AdjustedTotal(), 0.001)
+			assert.Equal(t, 150, actual.S3Usage.Artifacts.PutRequests)
+			assert.Equal(t, int64(8000), actual.S3Usage.Artifacts.UploadBytes)
+			assert.Equal(t, 15, actual.S3Usage.Artifacts.Count)
+			assert.Equal(t, 30, actual.S3Usage.Logs.PutRequests)
+			assert.Equal(t, int64(1500), actual.S3Usage.Logs.UploadBytes)
+		}
 	})
 }
 
-func TestIncrementVersionS3CostAndUsage(t *testing.T) {
-	ctx := t.Context()
+func TestTrackVersionS3CostForTask(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		versionStatus           string
+		expectedArtifactPuts    int
+		expectedArtifactPutCost float64
+	}{
+		"FinishedVersionShouldReaggregateS3CostsAndUsage": {
+			versionStatus:           evergreen.VersionSucceeded,
+			expectedArtifactPuts:    100,
+			expectedArtifactPutCost: 0.05,
+		},
+		"UnfinishedVersionShouldNotUpdateVersion": {
+			versionStatus: evergreen.VersionStarted,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx := t.Context()
+			require.NoError(t, db.ClearCollections(VersionCollection, task.Collection, task.OldCollection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(VersionCollection, task.Collection, task.OldCollection))
+			})
 
-	t.Run("WithS3CostAndUsageShouldIncrementVersionFields", func(t *testing.T) {
+			v := &Version{
+				Id:     "v1",
+				Status: tCase.versionStatus,
+			}
+			require.NoError(t, v.Insert(ctx))
+			tsk := task.Task{
+				Id:      "t1",
+				Version: v.Id,
+				TaskCost: cost.Cost{
+					OnDemandS3ArtifactPutCost: 0.05,
+				},
+				S3Usage: s3usage.S3Usage{
+					Artifacts: s3usage.ArtifactMetrics{
+						S3UploadMetrics: s3usage.S3UploadMetrics{
+							PutRequests: 100,
+						},
+					},
+				},
+			}
+			require.NoError(t, tsk.Insert(ctx))
+
+			require.NoError(t, TrackVersionS3CostForTask(ctx, tsk.Id, v.Id, evergreen.TaskSucceeded, tsk.TaskCost, tsk.S3Usage))
+
+			dbVersion, err := VersionFindOneId(ctx, v.Id)
+			require.NoError(t, err)
+			require.NotNil(t, dbVersion)
+			assert.Equal(t, tCase.expectedArtifactPuts, dbVersion.S3Usage.Artifacts.PutRequests)
+			assert.InDelta(t, tCase.expectedArtifactPutCost, dbVersion.Cost.OnDemandS3ArtifactPutCost, 0.001)
+		})
+	}
+
+	t.Run("NonexistentVersionShouldNoop", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(VersionCollection))
-		v := &Version{Id: mgobson.NewObjectId().Hex()}
-		require.NoError(t, v.Insert(ctx))
-
-		taskCost := cost.Cost{
-			OnDemandS3ArtifactPutCost: 0.05,
-			AdjustedS3ArtifactPutCost: 0.035,
-			OnDemandS3LogPutCost:      0.02,
-			AdjustedS3LogPutCost:      0.014,
-		}
-		usage := s3usage.S3Usage{
-			Artifacts: s3usage.ArtifactMetrics{S3UploadMetrics: s3usage.S3UploadMetrics{PutRequests: 100, UploadBytes: 5000}, Count: 10},
-			Logs:      s3usage.LogMetrics{S3UploadMetrics: s3usage.S3UploadMetrics{PutRequests: 20, UploadBytes: 1000}},
-		}
-
-		require.NoError(t, IncrementVersionS3CostAndUsage(ctx, v.Id, taskCost, usage))
-
-		updated, err := VersionFindOneId(ctx, v.Id)
-		require.NoError(t, err)
-		require.NotNil(t, updated)
-		assert.InDelta(t, 0.05, updated.Cost.OnDemandS3ArtifactPutCost, 0.001)
-		assert.InDelta(t, 0.035, updated.Cost.AdjustedS3ArtifactPutCost, 0.001)
-		assert.InDelta(t, 0.02, updated.Cost.OnDemandS3LogPutCost, 0.001)
-		assert.InDelta(t, 0.014, updated.Cost.AdjustedS3LogPutCost, 0.001)
-		assert.Zero(t, updated.Cost.OnDemandEC2Cost)
-		assert.Zero(t, updated.Cost.AdjustedEC2Cost)
-		assert.Equal(t, 100, updated.S3Usage.Artifacts.PutRequests)
-		assert.Equal(t, int64(5000), updated.S3Usage.Artifacts.UploadBytes)
-		assert.Equal(t, 10, updated.S3Usage.Artifacts.Count)
-		assert.Equal(t, 20, updated.S3Usage.Logs.PutRequests)
-		assert.Equal(t, int64(1000), updated.S3Usage.Logs.UploadBytes)
+		assert.NoError(t, TrackVersionS3CostForTask(t.Context(), "t1", "nonexistent", evergreen.TaskSucceeded, cost.Cost{}, s3usage.S3Usage{}))
 	})
+}
 
-	t.Run("MultipleCallsShouldAccumulateS3Fields", func(t *testing.T) {
-		require.NoError(t, db.ClearCollections(VersionCollection))
-		v := &Version{Id: mgobson.NewObjectId().Hex()}
-		require.NoError(t, v.Insert(ctx))
+func TestTrackVersionS3CostForTaskSpanShouldIncludeTaskAndVersionIDs(t *testing.T) {
+	spanRecorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spanRecorder))
+	originalTracer := tracer
+	tracer = tp.Tracer("test")
+	t.Cleanup(func() { tracer = originalTracer })
 
-		first := cost.Cost{OnDemandS3ArtifactPutCost: 0.05}
-		firstUsage := s3usage.S3Usage{
-			Artifacts: s3usage.ArtifactMetrics{S3UploadMetrics: s3usage.S3UploadMetrics{PutRequests: 100, UploadBytes: 5000}, Count: 10},
-		}
-		require.NoError(t, IncrementVersionS3CostAndUsage(ctx, v.Id, first, firstUsage))
+	require.NoError(t, TrackVersionS3CostForTask(t.Context(), "t1", "v1", evergreen.TaskSucceeded, cost.Cost{}, s3usage.S3Usage{}))
 
-		second := cost.Cost{OnDemandS3ArtifactPutCost: 0.03}
-		secondUsage := s3usage.S3Usage{
-			Artifacts: s3usage.ArtifactMetrics{S3UploadMetrics: s3usage.S3UploadMetrics{PutRequests: 50, UploadBytes: 2000}, Count: 5},
-		}
-		require.NoError(t, IncrementVersionS3CostAndUsage(ctx, v.Id, second, secondUsage))
-
-		updated, err := VersionFindOneId(ctx, v.Id)
-		require.NoError(t, err)
-		require.NotNil(t, updated)
-		assert.InDelta(t, 0.08, updated.Cost.OnDemandS3ArtifactPutCost, 0.001)
-		assert.Equal(t, 150, updated.S3Usage.Artifacts.PutRequests)
-		assert.Equal(t, int64(7000), updated.S3Usage.Artifacts.UploadBytes)
-		assert.Equal(t, 15, updated.S3Usage.Artifacts.Count)
-	})
-
-	t.Run("ZeroCostAndUsageShouldSkipDBWrite", func(t *testing.T) {
-		require.NoError(t, db.ClearCollections(VersionCollection))
-		v := &Version{Id: mgobson.NewObjectId().Hex()}
-		require.NoError(t, v.Insert(ctx))
-
-		require.NoError(t, IncrementVersionS3CostAndUsage(ctx, v.Id, cost.Cost{}, s3usage.S3Usage{}))
-
-		// Version should remain at zero — the function short-circuits without touching the DB.
-		updated, err := VersionFindOneId(ctx, v.Id)
-		require.NoError(t, err)
-		require.NotNil(t, updated)
-		assert.Zero(t, updated.Cost.OnDemandS3ArtifactPutCost)
-		assert.Zero(t, updated.S3Usage.Artifacts.PutRequests)
-	})
+	ended := spanRecorder.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, evergreen.S3CostTrackingOtelSpanName, ended[0].Name())
+	attrs := map[string]any{}
+	for _, kv := range ended[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value.AsInterface()
+	}
+	assert.Equal(t, "t1", attrs[evergreen.TaskIDOtelAttribute])
+	assert.Equal(t, "v1", attrs[evergreen.VersionIDOtelAttribute])
 }
 
 func TestGetManifestModuleWiki(t *testing.T) {
@@ -982,4 +1230,288 @@ func TestGetManifestModuleWiki(t *testing.T) {
 	assert.Empty(t, m.Revision)
 	assert.Equal(t, "master", m.Branch)
 	assert.Empty(t, m.URL)
+}
+
+func TestGetManifestModulePinnedRefShouldNotNeedGitHub(t *testing.T) {
+	for name, ref := range map[string]string{
+		"FullSHA":  "cf46076567e4949f9fc68e0634139d4ac495c89b",
+		"ShortSHA": "cf46076",
+	} {
+		t.Run(name, func(t *testing.T) {
+			mod := Module{Name: "m", Owner: "nonexistent-owner", Repo: "nonexistent-repo", Branch: "main", Ref: ref}
+			m, err := getManifestModule(t.Context(), &ProjectRef{}, mod, evergreen.PatchVersionRequester, time.Time{})
+			require.NoError(t, err)
+			require.NotNil(t, m)
+			assert.Equal(t, ref, m.Revision)
+			assert.Equal(t, "https://api.github.com/repos/nonexistent-owner/nonexistent-repo/commits/"+ref, m.URL)
+			assert.Equal(t, manifest.ModuleSelectionPinnedRef, m.SelectionRule)
+		})
+	}
+}
+
+func TestConstructManifestRecordsSelectionRulesAndChangedModules(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(VersionCollection, ProjectRefCollection, ProjectVarsCollection, RepositoryRevisionsHistoryCollection, manifest.Collection, patch.Collection))
+
+	pRef := &ProjectRef{Id: "proj", Identifier: "proj", Owner: "evergreen-ci", Repo: "evergreen", Branch: "main"}
+	require.NoError(t, pRef.Insert(ctx))
+	modules := ModuleList{
+		{Name: "mod_a", Owner: "evergreen-ci", Repo: "mod_a", Branch: "main"},
+		{Name: "mod_b", Owner: "evergreen-ci", Repo: "mod_b", Branch: "main"},
+	}
+
+	firstIngest := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	secondIngest := firstIngest.Add(time.Hour)
+	require.NoError(t, UpsertRepositoryRevision(ctx, "evergreen-ci", "mod_a", "main", "a1", firstIngest))
+	require.NoError(t, UpsertRepositoryRevision(ctx, "evergreen-ci", "mod_b", "main", "b1", firstIngest))
+	require.NoError(t, UpsertRepositoryRevision(ctx, "evergreen-ci", "mod_b", "main", "b2", secondIngest))
+
+	v1 := &Version{
+		Id:                  mgobson.NewObjectId().Hex(),
+		Identifier:          pRef.Id,
+		Revision:            "r1",
+		Requester:           evergreen.RepotrackerVersionRequester,
+		RevisionOrderNumber: 1,
+		IngestTime:          firstIngest,
+	}
+	require.NoError(t, v1.Insert(ctx))
+	m1, err := CreateManifest(ctx, v1, modules, pRef)
+	require.NoError(t, err)
+	require.NotNil(t, m1)
+	t.Run("FirstVersionShouldHaveNoPreviousVersion", func(t *testing.T) {
+		assert.Empty(t, m1.PreviousVersionID)
+		assert.Empty(t, m1.ChangedModules)
+	})
+
+	v2 := &Version{
+		Id:                  mgobson.NewObjectId().Hex(),
+		Identifier:          pRef.Id,
+		Revision:            "r2",
+		Requester:           evergreen.RepotrackerVersionRequester,
+		RevisionOrderNumber: 2,
+		IngestTime:          secondIngest,
+	}
+	require.NoError(t, v2.Insert(ctx))
+	m2, err := CreateManifest(ctx, v2, modules, pRef)
+	require.NoError(t, err)
+	require.NotNil(t, m2)
+	t.Run("MainlineVersionShouldUseLatestIngestedAndDiffAgainstPreviousVersion", func(t *testing.T) {
+		require.Contains(t, m2.Modules, "mod_a")
+		require.Contains(t, m2.Modules, "mod_b")
+		assert.Equal(t, "a1", m2.Modules["mod_a"].Revision)
+		assert.Equal(t, manifest.ModuleSelectionLatestIngested, m2.Modules["mod_a"].SelectionRule)
+		assert.Equal(t, "b2", m2.Modules["mod_b"].Revision)
+		assert.Equal(t, manifest.ModuleSelectionLatestIngested, m2.Modules["mod_b"].SelectionRule)
+		assert.Equal(t, v1.Id, m2.PreviousVersionID)
+		assert.Equal(t, []string{"mod_b"}, m2.ChangedModules)
+
+		dbManifest, err := manifest.FindOne(ctx, manifest.ById(v2.Id))
+		require.NoError(t, err)
+		require.NotNil(t, dbManifest)
+		require.Contains(t, dbManifest.Modules, "mod_b")
+		assert.Equal(t, manifest.ModuleSelectionLatestIngested, dbManifest.Modules["mod_b"].SelectionRule)
+		assert.Equal(t, v1.Id, dbManifest.PreviousVersionID)
+		assert.Equal(t, []string{"mod_b"}, dbManifest.ChangedModules)
+	})
+
+	t.Run("PreviousVersionWithoutManifestShouldFallBackToBaseManifest", func(t *testing.T) {
+		gitTagVersion := &Version{
+			Id:                  mgobson.NewObjectId().Hex(),
+			Identifier:          pRef.Id,
+			Revision:            v2.Revision,
+			Requester:           evergreen.GitTagRequester,
+			RevisionOrderNumber: 3,
+		}
+		require.NoError(t, gitTagVersion.Insert(ctx))
+		v4 := &Version{
+			Id:                  mgobson.NewObjectId().Hex(),
+			Identifier:          pRef.Id,
+			Revision:            "r4",
+			Requester:           evergreen.RepotrackerVersionRequester,
+			RevisionOrderNumber: 4,
+			IngestTime:          secondIngest,
+		}
+		m, err := constructManifest(ctx, v4, pRef, modules)
+		require.NoError(t, err)
+		require.NotNil(t, m)
+		assert.Equal(t, gitTagVersion.Id, m.PreviousVersionID)
+		assert.Empty(t, m.ChangedModules)
+	})
+
+	t.Run("PreviousVersionWithoutAnyManifestShouldSkipComparison", func(t *testing.T) {
+		v5 := &Version{
+			Id:                  mgobson.NewObjectId().Hex(),
+			Identifier:          pRef.Id,
+			Revision:            "r5",
+			Requester:           evergreen.RepotrackerVersionRequester,
+			RevisionOrderNumber: 5,
+			IngestTime:          secondIngest,
+		}
+		require.NoError(t, v5.Insert(ctx))
+		v6 := &Version{
+			Id:                  mgobson.NewObjectId().Hex(),
+			Identifier:          pRef.Id,
+			Revision:            "r6",
+			Requester:           evergreen.RepotrackerVersionRequester,
+			RevisionOrderNumber: 6,
+			IngestTime:          secondIngest,
+		}
+		m, err := constructManifest(ctx, v6, pRef, modules)
+		require.NoError(t, err)
+		require.NotNil(t, m)
+		assert.Empty(t, m.PreviousVersionID)
+		assert.Empty(t, m.ChangedModules)
+	})
+
+	t.Run("PatchShouldInheritFromBaseVersionWithoutChanges", func(t *testing.T) {
+		p := &patch.Patch{Id: mgobson.NewObjectId(), Project: pRef.Id, Githash: v2.Revision}
+		require.NoError(t, p.Insert(ctx))
+		patchVersion := &Version{
+			Id:         p.Id.Hex(),
+			Identifier: pRef.Id,
+			Revision:   v2.Revision,
+			Requester:  evergreen.PatchVersionRequester,
+		}
+		m, err := constructManifest(ctx, patchVersion, pRef, modules)
+		require.NoError(t, err)
+		require.NotNil(t, m)
+		require.Contains(t, m.Modules, "mod_b")
+		assert.Equal(t, "b2", m.Modules["mod_b"].Revision)
+		assert.Equal(t, manifest.ModuleSelectionBaseVersion, m.Modules["mod_b"].SelectionRule)
+		assert.Equal(t, v2.Id, m.PreviousVersionID)
+		assert.Empty(t, m.ChangedModules)
+	})
+}
+
+func TestVersionFindBaseVersion(t *testing.T) {
+	assert.NoError(t, db.ClearCollections(VersionCollection))
+
+	patch0 := Version{
+		Id:                  "v0",
+		Identifier:          "project1",
+		Requester:           evergreen.PatchVersionRequester,
+		Revision:            "ghi",
+		RevisionOrderNumber: 1,
+	}
+	patch1 := Version{
+		Id:                  "v1",
+		Identifier:          "project1",
+		Requester:           evergreen.PatchVersionRequester,
+		Revision:            "abc",
+		RevisionOrderNumber: 2,
+	}
+	mainlineCommit1 := Version{
+		Id:                  "project1_v1",
+		Identifier:          "project1",
+		Requester:           evergreen.RepotrackerVersionRequester,
+		Revision:            "abc",
+		RevisionOrderNumber: 1,
+	}
+	mainlineCommit2 := Version{
+		Id:                  "project1_v2",
+		Identifier:          "project1",
+		Requester:           evergreen.RepotrackerVersionRequester,
+		Revision:            "def",
+		RevisionOrderNumber: 2,
+	}
+	triggerVersion := Version{
+		Id:                  "project1_v3_trigger",
+		Identifier:          "project1",
+		Requester:           evergreen.TriggerRequester,
+		Revision:            "abc",
+		RevisionOrderNumber: 3,
+	}
+	periodicBuild := Version{
+		Id:                  "project1_v4_periodic",
+		Identifier:          "project1",
+		Requester:           evergreen.AdHocRequester,
+		Revision:            "def",
+		RevisionOrderNumber: 4,
+	}
+	triggerVersionWithoutRepotrackerVersion := Version{
+		Id:                  "project1_v5_trigger",
+		Identifier:          "project1",
+		Requester:           evergreen.TriggerRequester,
+		Revision:            "jkl",
+		RevisionOrderNumber: 5,
+	}
+
+	for _, v := range []Version{patch0, patch1, mainlineCommit1, mainlineCommit2, triggerVersion, periodicBuild, triggerVersionWithoutRepotrackerVersion} {
+		require.NoError(t, v.Insert(t.Context()))
+	}
+
+	type testCase struct {
+		versionID  string
+		expectedID string
+	}
+	for groupName, group := range map[string]struct {
+		repotrackerOnly bool
+		testCases       map[string]testCase
+	}{
+		"RepotrackerOnlyFalse": {
+			repotrackerOnly: false,
+			testCases: map[string]testCase{
+				"PatchReturnsMainlineCommitAtBaseRevision": {
+					versionID:  "v1",
+					expectedID: "project1_v1",
+				},
+				"PatchWithoutMainlineCommitAtBaseRevisionReturnsNil": {
+					versionID: "v0",
+				},
+				"MainlineCommitReturnsPreviousMainlineCommit": {
+					versionID:  "project1_v2",
+					expectedID: "project1_v1",
+				},
+				"FirstMainlineCommitReturnsNil": {
+					versionID: "project1_v1",
+				},
+				"TriggerVersionReturnsPreviousVersionByOrder": {
+					versionID:  "project1_v3_trigger",
+					expectedID: "project1_v2",
+				},
+			},
+		},
+		"RepotrackerOnlyTrue": {
+			repotrackerOnly: true,
+			testCases: map[string]testCase{
+				"PatchReturnsRepotrackerCommitAtBaseRevision": {
+					versionID:  "v1",
+					expectedID: "project1_v1",
+				},
+				"RepotrackerCommitReturnsItself": {
+					versionID:  "project1_v2",
+					expectedID: "project1_v2",
+				},
+				"TriggerVersionReturnsRepotrackerCommitAtSameRevision": {
+					versionID:  "project1_v3_trigger",
+					expectedID: "project1_v1",
+				},
+				"PeriodicBuildReturnsRepotrackerCommitAtSameRevision": {
+					versionID:  "project1_v4_periodic",
+					expectedID: "project1_v2",
+				},
+				"TriggerVersionWithNoRepotrackerCommitAtSameRevisionReturnsNil": {
+					versionID: "project1_v5_trigger",
+				},
+			},
+		},
+	} {
+		t.Run(groupName, func(t *testing.T) {
+			for testName, tc := range group.testCases {
+				t.Run(testName, func(t *testing.T) {
+					v, err := VersionFindOneId(t.Context(), tc.versionID)
+					require.NoError(t, err)
+					require.NotNil(t, v)
+					version, err := v.FindBaseVersion(t.Context(), group.repotrackerOnly)
+					require.NoError(t, err)
+					if tc.expectedID == "" {
+						assert.Nil(t, version)
+						return
+					}
+					require.NotNil(t, version)
+					assert.Equal(t, tc.expectedID, version.Id)
+				})
+			}
+		})
+	}
 }

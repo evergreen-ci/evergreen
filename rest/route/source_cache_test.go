@@ -1,6 +1,8 @@
 package route
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/evergreen-ci/evergreen/mock"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/host"
+	"github.com/evergreen-ci/evergreen/model/manifest"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/thirdparty"
@@ -62,11 +65,11 @@ func setupSourceCacheCredentialsHandler(t *testing.T, settings *evergreen.Settin
 }
 
 // insertSourceCacheTask inserts a task and its project ref. An empty owner or repo
-// leaves them unset on the project ref. An empty mode is left unset on the project.
-func insertSourceCacheTask(t *testing.T, requester, versionID, revision, owner, repo string, mode model.SourceCacheMode) {
+// leaves them unset on the project ref.
+func insertSourceCacheTask(t *testing.T, requester, versionID, revision, owner, repo string) {
 	tsk := task.Task{Id: sourceCacheTaskID, Project: sourceCacheProjectID, Requester: requester, Version: versionID, Revision: revision}
 	require.NoError(t, tsk.Insert(t.Context()))
-	pRef := model.ProjectRef{Id: sourceCacheProjectID, Owner: owner, Repo: repo, SourceCacheMode: mode}
+	pRef := model.ProjectRef{Id: sourceCacheProjectID, Owner: owner, Repo: repo}
 	require.NoError(t, pRef.Insert(t.Context()))
 }
 
@@ -86,17 +89,32 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 		revision        string
 		insertPatchDoc  func(t *testing.T, versionID string)
 		owner, repo     string
-		sourceCacheMode model.SourceCacheMode
+		noFlag          bool
 		expectedStatus  int
 		wantRestoreKeys [][2]string
 	}{
 		"UnknownTaskIsNotFound": {
 			expectedStatus: http.StatusNotFound,
 		},
-		"ProjectWithSourceCacheDisabledIsRefused": {
+		"ProjectIsRefusedWhenFleetFlagDisabled": {
 			insertTask: true, owner: "some-org", repo: "some-repo",
-			sourceCacheMode: model.SourceCacheModeDisabled,
-			expectedStatus:  http.StatusConflict,
+			noFlag:         true,
+			expectedStatus: http.StatusConflict,
+		},
+		"OptedOutProjectIsRefusedEvenWithFlag": {
+			insertTask: true, revision: "abc123", owner: "some-org", repo: "some-repo",
+			mutateSettings: func(s *evergreen.Settings) {
+				s.Buckets.SourceCacheOptOutProjects = []string{sourceCacheProjectID}
+			},
+			expectedStatus: http.StatusConflict,
+		},
+		"OptedOutProjectIsRefusedWithoutFlag": {
+			insertTask: true, revision: "abc123", owner: "some-org", repo: "some-repo",
+			mutateSettings: func(s *evergreen.Settings) {
+				s.Buckets.SourceCacheOptOutProjects = []string{sourceCacheProjectID}
+			},
+			noFlag:         true,
+			expectedStatus: http.StatusConflict,
 		},
 		"BucketWithNoRoleIsRefused": {
 			mutateSettings: func(s *evergreen.Settings) { s.Buckets.SourceCacheBucket.RoleARN = "" },
@@ -124,17 +142,6 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 		},
 		"MainlineTaskGetsARestorePlan": {
 			insertTask: true, revision: "abc123", owner: "some-org", repo: "some-repo",
-			expectedStatus:  http.StatusOK,
-			wantRestoreKeys: [][2]string{{"base", "abc123"}},
-		},
-		"WaterfallModeRefusesPatchTask": {
-			insertTask: true, requester: evergreen.GithubPRRequester, revision: "abc123", owner: "some-org", repo: "some-repo",
-			sourceCacheMode: model.SourceCacheModeWaterfall,
-			expectedStatus:  http.StatusConflict,
-		},
-		"WaterfallModeAllowsMainlineTask": {
-			insertTask: true, revision: "abc123", owner: "some-org", repo: "some-repo",
-			sourceCacheMode: model.SourceCacheModeWaterfall,
 			expectedStatus:  http.StatusOK,
 			wantRestoreKeys: [][2]string{{"base", "abc123"}},
 		},
@@ -188,6 +195,13 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 				tCase.mutateSettings(settings)
 			}
 			handler := setupSourceCacheCredentialsHandler(t, settings)
+			if !tCase.noFlag {
+				flags := evergreen.ServiceFlags{SourceCacheAllProjectsEnabled: true}
+				require.NoError(t, flags.Set(t.Context()))
+				t.Cleanup(func() {
+					require.NoError(t, (&evergreen.ServiceFlags{}).Set(context.Background()))
+				})
+			}
 			if tCase.insertTask {
 				requester := tCase.requester
 				if requester == "" {
@@ -197,11 +211,7 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 				if versionID == "" {
 					versionID = "5bedc62ee4055d31f0340b1d"
 				}
-				mode := tCase.sourceCacheMode
-				if mode == "" {
-					mode = model.SourceCacheModeAll
-				}
-				insertSourceCacheTask(t, requester, versionID, tCase.revision, tCase.owner, tCase.repo, mode)
+				insertSourceCacheTask(t, requester, versionID, tCase.revision, tCase.owner, tCase.repo)
 				if tCase.insertPatchDoc != nil {
 					tCase.insertPatchDoc(t, versionID)
 				}
@@ -223,7 +233,7 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 			assert.Equal(t, evergreen.SourceCacheExternalID, creds.ExternalID)
 			require.NotEmpty(t, creds.RestoreKeys)
 			assert.Equal(t, creds.RestoreKeys[0], creds.SaveKey)
-			assert.True(t, strings.HasPrefix(creds.SaveKey.Key, "source_cache/v1/some-org/some-repo/"))
+			assert.True(t, strings.HasPrefix(creds.SaveKey.Key, "source_cache/v1/source_cache_project/some-org/some-repo/"))
 			assert.True(t, strings.HasSuffix(creds.SaveKey.Key, ".tgz"))
 			for i, want := range tCase.wantRestoreKeys {
 				namespace, revision := sourceCachePlanKeyParts(creds.RestoreKeys[i].Key)
@@ -232,6 +242,41 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The key's tenant is the project's own identity, not the self-declared owner/repo
+// an attacker can copy, so one project cannot read or overwrite another's cache.
+func TestSourceCacheKeysAreIsolatedPerProject(t *testing.T) {
+	ctx := t.Context()
+	settings := sourceCacheTestSettings()
+	flags := evergreen.ServiceFlags{SourceCacheAllProjectsEnabled: true}
+	require.NoError(t, flags.Set(ctx))
+	t.Cleanup(func() {
+		require.NoError(t, (&evergreen.ServiceFlags{}).Set(context.Background()))
+	})
+	handler := setupSourceCacheCredentialsHandler(t, settings)
+
+	getSaveKey := func(t *testing.T, projectID, taskID, versionID string) string {
+		tsk := task.Task{Id: taskID, Project: projectID, Requester: evergreen.RepotrackerVersionRequester, Version: versionID, Revision: "abc123"}
+		require.NoError(t, tsk.Insert(ctx))
+		pRef := model.ProjectRef{Id: projectID, Owner: "some-org", Repo: "some-repo"}
+		require.NoError(t, pRef.Insert(ctx))
+
+		request, err := http.NewRequest(http.MethodPost, "/task/"+taskID+"/source_cache/credentials", strings.NewReader(`{}`))
+		require.NoError(t, err)
+		request = gimlet.SetURLVars(request, map[string]string{"task_id": taskID})
+		request.Header.Set(evergreen.HostHeader, sourceCacheHostID)
+		require.NoError(t, handler.Parse(ctx, request))
+		resp := handler.Run(ctx)
+		require.Equal(t, http.StatusOK, resp.Status(), resp.Data())
+		creds, ok := resp.Data().(apimodels.SourceCacheCredentialsResponse)
+		require.True(t, ok)
+		return creds.SaveKey.Key
+	}
+
+	first := getSaveKey(t, "first_project", "first_task", "first_5bedc62ee4055d31f0340b1d")
+	second := getSaveKey(t, "second_project", "second_task", "second_5bedc62ee4055d31f0340b1d")
+	assert.NotEqual(t, first, second)
 }
 
 func TestSourceCacheNamespaceForTask(t *testing.T) {
@@ -342,20 +387,27 @@ func TestSourceCacheSessionPolicy(t *testing.T) {
 
 // sourceCachePlanKeyParts returns the namespace and revision the key's object sits under.
 func sourceCachePlanKeyParts(key string) (namespace, revision string) {
+	// source_cache/v1/<tenant>/<owner>/<repo>/<namespace>/<revision>/<hash>.tgz
 	parts := strings.Split(key, "/")
-	return parts[4], parts[5]
+	return parts[5], parts[6]
 }
 
 func TestSourceCachePlan(t *testing.T) {
 	for tName, tCase := range map[string]struct {
-		requester   string
-		head        string
-		insertPatch bool
-		want        [][2]string
+		requester    string
+		head         string
+		insertPatch  bool
+		want         [][2]string
+		tagTriggered bool
 	}{
 		"MainlineRestoresTheBaseArtifact": {
 			requester: evergreen.RepotrackerVersionRequester,
 			want:      [][2]string{{"base", "abc123"}},
+		},
+		"GitTagBuildIsMarkedTagTriggered": {
+			requester:    evergreen.GitTagRequester,
+			want:         [][2]string{{"base", "abc123"}},
+			tagTriggered: true,
 		},
 		"PullRequestRestoresThePRHeadThenTheBaseArtifact": {
 			requester: evergreen.GithubPRRequester,
@@ -398,6 +450,7 @@ func TestSourceCachePlan(t *testing.T) {
 			// is not the tested revision needs a PR checked out over it.
 			for _, restoreKey := range plan.restoreKeys {
 				assert.Equal(t, restoreKey.Revision != plan.saveKey.Revision, restoreKey.PRCheckout)
+				assert.Equal(t, tCase.tagTriggered, restoreKey.TagTriggered)
 			}
 		})
 	}
@@ -495,4 +548,144 @@ func TestSourceCachePlanParentCheckoutKeysOnTheParentHead(t *testing.T) {
 	// The saved tree is the parent's, so the artifact is keyed on the parent head.
 	_, saveRevision := sourceCachePlanKeyParts(plan.saveKey.Key)
 	assert.Equal(t, parentHead, saveRevision)
+}
+
+const (
+	sourceCacheModuleSHA         = "0123456789abcdef0123456789abcdef01234567"
+	sourceCacheModuleManifestSHA = "fedcba9876543210fedcba9876543210fedcba98"
+)
+
+func insertModuleManifest(t *testing.T, versionID, moduleName, owner, repo, revision string) {
+	mfest := manifest.Manifest{
+		Id:          versionID,
+		ProjectName: sourceCacheProjectID,
+		Modules: map[string]*manifest.Module{
+			moduleName: {Owner: owner, Repo: repo, Revision: revision},
+		},
+	}
+	require.NoError(t, mfest.Insert(t.Context()))
+}
+
+func newModuleSourceCacheCredentialsRequest(t *testing.T, moduleName, revision string) *http.Request {
+	body := fmt.Sprintf(`{"module": %q, "revision": %q, "clone_depth": 50}`, moduleName, revision)
+	request, err := http.NewRequest(http.MethodPost, "/task/"+sourceCacheTaskID+"/source_cache/credentials", strings.NewReader(body))
+	require.NoError(t, err)
+	request = gimlet.SetURLVars(request, map[string]string{"task_id": sourceCacheTaskID})
+	request.Header.Set(evergreen.HostHeader, sourceCacheHostID)
+	return request
+}
+
+func TestModuleSourceCacheCredentialsRun(t *testing.T) {
+	const versionID = "5bedc62ee4055d31f0340b1d"
+	for tName, tCase := range map[string]struct {
+		moduleName          string
+		requester           string
+		requestRevision     string
+		manifestOwner       string
+		manifestRepo        string
+		manifestRevision    string
+		expectedStatus      int
+		wantNamespace       string
+		wantKeyRevision     string
+		wantOwnerAndRepo    string
+		wantRestoreKeyCount int
+		insertPatchDoc      func(t *testing.T, versionID string)
+	}{
+		"ModuleMatchingTheManifestGetsABaseKeyUnderTheManifestRepo": {
+			moduleName: "module1", requestRevision: sourceCacheModuleSHA,
+			manifestOwner: "module-org", manifestRepo: "module-repo", manifestRevision: sourceCacheModuleSHA,
+			expectedStatus:   http.StatusOK,
+			wantNamespace:    "base",
+			wantKeyRevision:  sourceCacheModuleSHA,
+			wantOwnerAndRepo: "module-org/module-repo",
+		},
+		"ModuleRevisionDisagreeingWithTheManifestStillKeysOnTheRequester": {
+			moduleName: "module1", requestRevision: sourceCacheModuleManifestSHA,
+			manifestOwner: "module-org", manifestRepo: "module-repo", manifestRevision: sourceCacheModuleSHA,
+			expectedStatus:   http.StatusOK,
+			wantNamespace:    "base",
+			wantKeyRevision:  sourceCacheModuleManifestSHA,
+			wantOwnerAndRepo: "module-org/module-repo",
+		},
+		"PatchRequesterMatchingTheManifestGetsACLIKeyAndABaseRestoreKey": {
+			moduleName: "module1", requester: evergreen.PatchVersionRequester, requestRevision: sourceCacheModuleSHA,
+			manifestOwner: "module-org", manifestRepo: "module-repo", manifestRevision: sourceCacheModuleSHA,
+			expectedStatus:      http.StatusOK,
+			wantNamespace:       "cli",
+			wantKeyRevision:     sourceCacheModuleSHA,
+			wantOwnerAndRepo:    "module-org/module-repo",
+			wantRestoreKeyCount: 2,
+			insertPatchDoc: func(t *testing.T, versionID string) {
+				patchDoc := patch.Patch{Id: mgobson.ObjectIdHex(versionID)}
+				require.NoError(t, patchDoc.Insert(t.Context()))
+			},
+		},
+		"BranchResolvedRevisionIsRefused": {
+			moduleName: "module1", requestRevision: "main",
+			manifestOwner: "module-org", manifestRepo: "module-repo", manifestRevision: sourceCacheModuleSHA,
+			expectedStatus: http.StatusConflict,
+		},
+		"UppercaseRevisionIsRefused": {
+			moduleName: "module1", requestRevision: "0123456789ABCDEF0123456789ABCDEF01234567",
+			manifestOwner: "module-org", manifestRepo: "module-repo", manifestRevision: sourceCacheModuleSHA,
+			expectedStatus: http.StatusConflict,
+		},
+		"WikiModuleIsRefused": {
+			moduleName: "module1", requestRevision: sourceCacheModuleSHA,
+			manifestOwner: "module-org", manifestRepo: "module-repo.wiki", manifestRevision: sourceCacheModuleSHA,
+			expectedStatus: http.StatusConflict,
+		},
+		"ModuleAbsentFromTheManifestIsRefused": {
+			moduleName: "not-a-module", requestRevision: sourceCacheModuleSHA,
+			manifestOwner: "module-org", manifestRepo: "module-repo", manifestRevision: sourceCacheModuleSHA,
+			expectedStatus: http.StatusConflict,
+		},
+		"ManifestRevisionThatIsNotASHAIsRefused": {
+			moduleName: "module1", requestRevision: sourceCacheModuleSHA,
+			manifestOwner: "module-org", manifestRepo: "module-repo", manifestRevision: "main",
+			expectedStatus: http.StatusConflict,
+		},
+		"ManifestOwnerThatCannotAppearInAPolicyIsRefused": {
+			moduleName: "module1", requestRevision: sourceCacheModuleSHA,
+			manifestOwner: "*", manifestRepo: "module-repo", manifestRevision: sourceCacheModuleSHA,
+			expectedStatus: http.StatusConflict,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(task.Collection, model.ProjectRefCollection, host.Collection, manifest.Collection))
+			handler := setupSourceCacheCredentialsHandler(t, sourceCacheTestSettings())
+			flags := evergreen.ServiceFlags{SourceCacheAllProjectsEnabled: true}
+			require.NoError(t, flags.Set(t.Context()))
+			t.Cleanup(func() {
+				require.NoError(t, (&evergreen.ServiceFlags{}).Set(context.Background()))
+			})
+			requester := tCase.requester
+			if requester == "" {
+				requester = evergreen.RepotrackerVersionRequester
+			}
+			insertSourceCacheTask(t, requester, versionID, "abc123", "some-org", "some-repo")
+			insertModuleManifest(t, versionID, "module1", tCase.manifestOwner, tCase.manifestRepo, tCase.manifestRevision)
+			if tCase.insertPatchDoc != nil {
+				tCase.insertPatchDoc(t, versionID)
+			}
+
+			require.NoError(t, handler.Parse(t.Context(), newModuleSourceCacheCredentialsRequest(t, tCase.moduleName, tCase.requestRevision)))
+			resp := handler.Run(t.Context())
+			require.NotNil(t, resp)
+			require.Equal(t, tCase.expectedStatus, resp.Status(), resp.Data())
+			if tCase.expectedStatus != http.StatusOK {
+				return
+			}
+
+			creds, ok := resp.Data().(apimodels.SourceCacheCredentialsResponse)
+			require.True(t, ok)
+			require.Len(t, creds.RestoreKeys, max(tCase.wantRestoreKeyCount, 1))
+			assert.Equal(t, creds.RestoreKeys[0], creds.SaveKey)
+			namespace, revision := sourceCachePlanKeyParts(creds.RestoreKeys[0].Key)
+			assert.Equal(t, tCase.wantNamespace, namespace)
+			assert.Equal(t, tCase.wantKeyRevision, revision)
+			assert.True(t, strings.HasPrefix(creds.SaveKey.Key, "source_cache/v1/"+sourceCacheProjectID+"/"+tCase.wantOwnerAndRepo+"/"),
+				"the key must be scoped to the task's tenant and the manifest's repo: %s", creds.SaveKey.Key)
+		})
+	}
 }

@@ -467,11 +467,6 @@ func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *pat
 		return nil, nil, errors.Wrap(err, "fetching project options for patch")
 	}
 	opts.cacheEnabled = projectTranslationCacheEnabled(settings)
-	svcFlags, err := evergreen.GetServiceFlags(ctx)
-	if err != nil {
-		return nil, nil, errors.Wrap(err, "getting service flags")
-	}
-	opts.CrossFileYAMLAnchorsEnabled = svcFlags.CrossFileYAMLAnchorsEnabled || p.CrossFileYAMLAnchorsEnabled
 
 	projectFileBytes, err := getPatchedProjectYAML(ctx, projectRef, opts, p)
 	if err != nil {
@@ -548,13 +543,13 @@ func GetPatchedProjectConfig(ctx context.Context, p *patch.Patch) (string, error
 
 	// Parse the config directly instead of going through LoadProjectInto to
 	// avoid paying for project translation, which isn't needed for the config.
-	intermediateProject, decodeErr, err := createIntermediateProject(projectFileBytes, opts.UnmarshalStrict, nil)
+	registry := &anchorRegistry{}
+	intermediateProject, err := createIntermediateProject(projectFileBytes, opts.UnmarshalStrict, registry)
 	if err != nil {
 		return "", errors.Wrapf(err, LoadProjectError)
 	}
-	logDecodeErrorWithOpts(ctx, projectRef.Id, "", "GetPatchedProjectConfig", decodeErr, opts)
 	if len(intermediateProject.Include) > 0 {
-		if err := mergeIncludes(ctx, p.Project, intermediateProject, nil, opts); err != nil {
+		if err := mergeIncludes(ctx, p.Project, intermediateProject, registry, opts); err != nil {
 			return "", errors.Wrap(err, "merging included files")
 		}
 	}
@@ -876,6 +871,13 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 		AuthorEmail:          authorEmail,
 	}
 
+	if err := ValidatePatchModuleRepos(ctx, p, projectRef, project.Modules); err != nil {
+		if IsUntrustedModuleReposError(err) {
+			return nil, gimlet.ErrorResponse{StatusCode: http.StatusBadRequest, Message: err.Error()}
+		}
+		return nil, err
+	}
+
 	manifestCtx, manifestSpan := tracer.Start(ctx, "construct-manifest")
 	mfst, err := constructManifest(manifestCtx, patchVersion, projectRef, project.Modules)
 	manifestSpan.End()
@@ -990,6 +992,7 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 				BuildVariant:     vt.Variant,
 				BuildId:          build.Id,
 				DisplayName:      build.DisplayName,
+				Tags:             build.Tags,
 				ActivationStatus: ActivationStatus{Activated: true},
 			},
 		)
@@ -1102,7 +1105,7 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 	if p.IsParent() {
 		// finalize child patches or subscribe on parent outcome based on parentStatus
 		for _, childPatchId := range p.Triggers.ChildPatches {
-			err = finalizeOrSubscribeChildPatch(ctx, childPatchId, p, requester)
+			err = FinalizeOrSubscribeChildPatch(ctx, childPatchId, p, requester)
 			if err != nil {
 				return nil, errors.Wrap(err, "finalizing child patch")
 			}
@@ -1215,6 +1218,7 @@ func getLoadProjectOptsForPatch(ctx context.Context, p *patch.Patch) (*ProjectRe
 		PatchOpts: &PatchOpts{
 			patch: p,
 		},
+		moduleRepoChecker: newPatchModuleRepoChecker(projectRef, p),
 	}
 
 	autoUpdateRevisions, err := prefetchAutoUpdateModuleRevisions(ctx, p, projectRef, &opts)
@@ -1252,6 +1256,14 @@ func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, proj
 	autoUpdateRevisions := make(map[string]string)
 	for _, module := range projectModulesOnly.Modules {
 		if module.AutoUpdate {
+			owner, repo, err := module.GetOwnerAndRepo()
+			if err != nil {
+				continue
+			}
+			// Patch creation reports modules that use untrusted repos.
+			if err := opts.moduleRepoChecker.check(ctx, module.Name, owner, repo); err != nil {
+				continue
+			}
 			mfstModule, err := getManifestModule(ctx, projectRef, module, evergreen.PatchVersionRequester, p.IngestTime)
 			if err != nil {
 				grip.Warning(ctx, message.WrapError(err, message.Fields{
@@ -1270,7 +1282,9 @@ func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, proj
 	return autoUpdateRevisions, nil
 }
 
-func finalizeOrSubscribeChildPatch(ctx context.Context, childPatchId string, parentPatch *patch.Patch, requester string) error {
+// FinalizeOrSubscribeChildPatch finalizes the child patch, or subscribes it to
+// the parent's outcome if it waits on a parent status.
+func FinalizeOrSubscribeChildPatch(ctx context.Context, childPatchId string, parentPatch *patch.Patch, requester string) error {
 	intent, err := patch.FindIntent(ctx, childPatchId, patch.TriggerIntentType)
 	if err != nil {
 		return errors.Wrap(err, "fetching child patch intent")
@@ -1311,6 +1325,12 @@ func finalizeOrSubscribeChildPatch(ctx context.Context, childPatchId string, par
 		}
 	}
 	return nil
+}
+
+// ParentPatchStatusMatches returns whether a finished parent patch's status
+// matches the status that a child patch waits on.
+func ParentPatchStatusMatches(waitOnStatus, parentStatus string) bool {
+	return evergreen.IsFinishedVersionStatus(parentStatus) && (waitOnStatus == AllStatuses || waitOnStatus == parentStatus)
 }
 
 func SubscribeOnParentOutcome(ctx context.Context, parentStatus string, childPatchId string, parentPatch *patch.Patch, requester string) error {

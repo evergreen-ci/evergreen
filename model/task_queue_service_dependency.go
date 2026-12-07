@@ -455,7 +455,7 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 			}
 			nextTaskFromDB, err := task.FindOneId(ctx, item.Id)
 			if err != nil {
-				grip.WarningWhen(ctx, !errors.Is(context.Canceled, err), message.WrapError(err, message.Fields{
+				grip.WarningWhen(ctx, !errors.Is(err, context.Canceled), message.WrapError(err, message.Fields{
 					"dispatcher": DAGDispatcher,
 					"function":   "FindNextTask",
 					"message":    "problem finding task in db",

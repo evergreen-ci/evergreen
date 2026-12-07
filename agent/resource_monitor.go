@@ -33,6 +33,8 @@ type resourceMonitor struct {
 	peakCPUPercent    float64
 	peakMemoryPercent float64
 
+	loggedCPUError bool
+
 	logger grip.Journaler
 }
 
@@ -66,7 +68,12 @@ func (rm *resourceMonitor) sample(ctx context.Context) {
 	// result because we pass percpu=false.
 	cpuPercents, err := cpu.PercentWithContext(ctx, 200*time.Millisecond, false)
 	if err != nil {
-		rm.logger.Debug(ctx, errors.Wrap(err, "sampling CPU usage"))
+		// CPU sampling always fails on macOS because the agent is built
+		// without CGO, so only log the first failure.
+		if !rm.loggedCPUError {
+			rm.logger.Debug(ctx, errors.Wrap(err, "sampling CPU usage"))
+			rm.loggedCPUError = true
+		}
 	} else if len(cpuPercents) > 0 {
 		rm.recordCPU(cpuPercents[0])
 	} else {

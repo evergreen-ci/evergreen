@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -80,7 +81,7 @@ func NewPatchIntentProcessor(env evergreen.Environment, patchID mgobson.ObjectId
 	j.intent = intent
 	j.env = env
 
-	j.SetID(fmt.Sprintf("%s-%s-%s", patchIntentJobName, j.IntentType, j.IntentID))
+	j.SetID(patchIntentProcessorJobID(j.IntentType, j.IntentID))
 	j.UpdateTimeInfo(amboy.JobTimeInfo{
 		MaxTime: maxPatchIntentJobTime,
 	})
@@ -92,6 +93,10 @@ func NewGitHubPatchIntentProcessor(env evergreen.Environment, patchID mgobson.Ob
 	j := NewPatchIntentProcessor(env, patchID, intent).(*patchIntentProcessor)
 	j.ProjectID = projectID
 	return j
+}
+
+func patchIntentProcessorJobID(intentType, intentID string) string {
+	return fmt.Sprintf("%s-%s-%s", patchIntentJobName, intentType, intentID)
 }
 
 func makePatchIntentProcessor() *patchIntentProcessor {
@@ -241,8 +246,12 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		}
 		catcher.Wrap(err, "building GitHub patch document")
 	case patch.GithubMergeIntentType:
-		if err := j.buildGithubMergeDoc(ctx, patchDoc); err != nil {
+		var shouldCreatePatch bool
+		shouldCreatePatch, err = j.buildGithubMergeDoc(ctx, patchDoc)
+		if err != nil {
 			catcher.Wrap(err, "building GitHub merge queue patch document")
+		} else if !shouldCreatePatch {
+			return nil
 		}
 	case patch.TriggerIntentType:
 		patchedProject, patchedParserProject, err = j.buildTriggerPatchDoc(ctx, patchDoc)
@@ -334,7 +343,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		patchedProjectConfig = patchConfig.PatchedProjectConfig
 	}
 	vErrs := validator.CheckProjectErrors(ctx, patchedProject)
-	vErrs = append(vErrs, validator.CheckProjectMixedValidations(patchedProject).AtLevel(validator.Error)...)
+	vErrs = append(vErrs, validator.CheckProjectMixedValidations(ctx, patchedProject).AtLevel(validator.Error)...)
 	if len(vErrs) != 0 {
 		validationCatcher.Errorf("invalid patched config syntax: %s", validator.ValidationErrorsToString(vErrs))
 	}
@@ -348,6 +357,12 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 	if validationCatcher.HasErrors() {
 		j.gitHubError = ProjectFailsValidation
 		return errors.Wrapf(validationCatcher.Resolve(), "invalid patched project config")
+	}
+	if err = model.ValidatePatchModuleRepos(ctx, patchDoc, pref, patchedProject.Modules); err != nil {
+		if model.IsUntrustedModuleReposError(err) {
+			j.gitHubError = untrustedModuleRepos
+		}
+		return errors.Wrap(err, "validating module repos")
 	}
 	// Don't create patches for github PRs if the only changes are in ignored files.
 	if patchDoc.IsGithubPRPatch() && patchedProject.IgnoresAllFiles(patchDoc.FilesChanged()) {
@@ -382,6 +397,10 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		return errors.Wrap(err, BuildTasksAndVariantsError)
 	}
 
+	if patchDoc.IsGithubPRPatch() {
+		j.setRequiredStatusContexts(ctx, patchDoc)
+	}
+
 	ignoredVariants := j.filterOutIgnoredVariants(ctx, patchDoc, patchedProject)
 	// If all variants were filtered out, send success messages and don't create the patch.
 	if len(patchDoc.VariantsTasks) == 0 && len(ignoredVariants) > 0 {
@@ -394,6 +413,12 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		len(patchDoc.VariantsTasks) == 0 {
 		j.gitHubError = NoTasksOrVariants
 		return errors.New("patch has no build variants or tasks")
+	}
+
+	// Check again right before inserting because another intent for the same merge group may have
+	// created its patch while this one was talking to GitHub.
+	if patchDoc.IsMergeQueuePatch() && j.hasDuplicateMergeQueuePatch(ctx, patchDoc, pref.Id) {
+		return nil
 	}
 
 	// set the patch number based on patch author
@@ -431,7 +456,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 			return errors.Wrapf(err, "inserting patch '%s'", patchDoc.Id.Hex())
 		}
 	}
-	if err = processTriggerAliases(ctx, patchDoc, pref, j.env, patchDoc.Triggers.Aliases); err != nil {
+	if err = processTriggerAliases(ctx, patchDoc, pref, j.env, patchDoc.Triggers.Aliases, j.intent.GetSubmittedBy()); err != nil {
 		if strings.Contains(err.Error(), noChildPatchTasksOrVariants) {
 			j.gitHubError = noChildPatchTasksOrVariants
 		} else if strings.Contains(err.Error(), "not authorized to submit patches on child project") {
@@ -510,16 +535,17 @@ func (j *patchIntentProcessor) setGitHubPatchingError(err error) error {
 		return nil
 	}
 
-	if strings.Contains(err.Error(), model.EmptyConfigurationError) {
-		j.gitHubError = EmptyConfig
-	}
-	if strings.Contains(err.Error(), thirdparty.Github502Error) {
+	switch {
+	// Check for GitHub failures first because a failure to retrieve an
+	// included file is also wrapped as a load project error.
+	case thirdparty.IsGitHubUnavailableError(err):
 		j.gitHubError = GitHubInternalError
-	}
-	if strings.Contains(err.Error(), model.LoadProjectError) ||
-		strings.Contains(err.Error(), model.TranslateProjectConfigError) {
+	case strings.Contains(err.Error(), model.LoadProjectError),
+		strings.Contains(err.Error(), model.TranslateProjectConfigError):
 		// We use the same GitHub error in these cases, because the remedy is the same.
 		j.gitHubError = InvalidConfig
+	case strings.Contains(err.Error(), model.EmptyConfigurationError):
+		j.gitHubError = EmptyConfig
 	}
 	return err
 }
@@ -537,20 +563,37 @@ func (j *patchIntentProcessor) createGitHubSubscriptions(ctx context.Context, p 
 	patchSub := event.NewExpiringPatchOutcomeSubscription(j.PatchID.Hex(), ghSub)
 	catcher.Wrap(patchSub.Upsert(ctx), "inserting patch subscription for GitHub PR")
 	buildSub := event.NewExpiringBuildOutcomeSubscriptionByVersion(j.PatchID.Hex(), ghSub)
-	catcher.Wrap(buildSub.Upsert(ctx), "inserting build subscription for GitHub PR")
-	if p.IsParent() {
-		// add a subscription on each child patch to report its status to github when it's done.
-		for _, childPatch := range p.Triggers.ChildPatches {
-			childGhStatusSub := event.NewGithubStatusAPISubscriber(event.GithubPullRequestSubscriber{
-				Owner:    p.GithubPatchData.BaseOwner,
-				Repo:     p.GithubPatchData.BaseRepo,
-				PRNumber: p.GithubPatchData.PRNumber,
-				Ref:      p.GithubPatchData.HeadHash,
-				ChildId:  childPatch,
-			})
-			patchSub := event.NewExpiringPatchChildOutcomeSubscription(childPatch, childGhStatusSub)
-			catcher.Wrap(patchSub.Upsert(ctx), "inserting child patch subscription for GitHub PR")
+	if variants, filtered := p.GithubPatchData.RequiredVariants(); !filtered || len(variants) > 0 {
+		if filtered {
+			quoted := make([]string, 0, len(variants))
+			for _, variant := range variants {
+				quoted = append(quoted, regexp.QuoteMeta(variant))
+			}
+			buildSub.RegexSelectors = []event.Selector{{
+				Type: event.SelectorBuildVariant,
+				Data: fmt.Sprintf("^(%s)$", strings.Join(quoted, "|")),
+			}}
 		}
+		catcher.Wrap(buildSub.Upsert(ctx), "inserting build subscription for GitHub PR")
+	}
+	catcher.Add(createGitHubChildPatchSubscriptions(ctx, p, p.Triggers.ChildPatches))
+	return catcher.Resolve()
+}
+
+// createGitHubChildPatchSubscriptions subscribes the PR to each child patch's
+// outcome.
+func createGitHubChildPatchSubscriptions(ctx context.Context, p *patch.Patch, childPatchIDs []string) error {
+	catcher := grip.NewBasicCatcher()
+	for _, childPatch := range childPatchIDs {
+		childGhStatusSub := event.NewGithubStatusAPISubscriber(event.GithubPullRequestSubscriber{
+			Owner:    p.GithubPatchData.BaseOwner,
+			Repo:     p.GithubPatchData.BaseRepo,
+			PRNumber: p.GithubPatchData.PRNumber,
+			Ref:      p.GithubPatchData.HeadHash,
+			ChildId:  childPatch,
+		})
+		patchSub := event.NewExpiringPatchChildOutcomeSubscription(childPatch, childGhStatusSub)
+		catcher.Wrap(patchSub.Upsert(ctx), "inserting child patch subscription for GitHub PR")
 	}
 	return catcher.Resolve()
 }
@@ -558,11 +601,12 @@ func (j *patchIntentProcessor) createGitHubSubscriptions(ctx context.Context, p 
 // createGithubMergeSubscription creates a subscription on a commit for the GitHub merge queue.
 func (j *patchIntentProcessor) createGitHubMergeSubscription(ctx context.Context, p *patch.Patch) error {
 	catcher := grip.NewBasicCatcher()
-	ghSub := event.NewGithubMergeAPISubscriber(event.GithubMergeSubscriber{
+	mergeGroupTarget := event.GithubMergeSubscriber{
 		Owner: p.GithubMergeData.Org,
 		Repo:  p.GithubMergeData.Repo,
 		Ref:   p.GithubMergeData.HeadSHA,
-	})
+	}
+	ghSub := event.NewGithubMergeAPISubscriber(mergeGroupTarget)
 
 	patchSub := event.NewExpiringPatchOutcomeSubscription(j.PatchID.Hex(), ghSub)
 	catcher.Wrap(patchSub.Upsert(ctx), "inserting patch subscription for GitHub merge queue")
@@ -572,12 +616,9 @@ func (j *patchIntentProcessor) createGitHubMergeSubscription(ctx context.Context
 	if p.IsParent() {
 		// add a subscription on each child patch to report its status to github when it's done.
 		for _, childPatch := range p.Triggers.ChildPatches {
-			childGhStatusSub := event.NewGithubMergeAPISubscriber(event.GithubMergeSubscriber{
-				Owner:   p.GithubPatchData.BaseOwner,
-				Repo:    p.GithubPatchData.BaseRepo,
-				Ref:     p.GithubPatchData.HeadHash,
-				ChildId: childPatch,
-			})
+			childTarget := mergeGroupTarget
+			childTarget.ChildId = childPatch
+			childGhStatusSub := event.NewGithubMergeAPISubscriber(childTarget)
 			patchSub := event.NewExpiringPatchChildOutcomeSubscription(childPatch, childGhStatusSub)
 			catcher.Wrap(patchSub.Upsert(ctx), "inserting child patch subscription for GitHub MQ")
 		}
@@ -592,7 +633,7 @@ func (j *patchIntentProcessor) createGitHubMergeSubscription(ctx context.Context
 		Caller:    j.Name,
 	}
 
-	rules := j.getEvergreenRulesForStatuses(ctx, p.GithubMergeData.Org, p.GithubMergeData.Repo, p.GithubMergeData.BaseBranch)
+	rules, _ := j.getEvergreenRulesForStatuses(ctx, p.GithubMergeData.Org, p.GithubMergeData.Repo, p.GithubMergeData.BaseBranch)
 	for i, rule := range rules {
 		if i >= 10 {
 			break
@@ -750,17 +791,17 @@ func addDependenciesAndTaskGroups(ctx context.Context, tasks []task.Task, taskDi
 		return nil, errors.Wrap(err, "getting dependencies for activated tasks")
 	}
 	for _, t := range taskDependencies {
-		if utility.StringSliceContains(tasksInProjectVariant, t.DisplayName) && !utility.StringSliceContains(taskDisplayNames, t.DisplayName) {
+		if slices.Contains(tasksInProjectVariant, t.DisplayName) && !slices.Contains(taskDisplayNames, t.DisplayName) {
 			tasksToAdd = append(tasksToAdd, t.DisplayName)
 		}
 	}
 
 	for _, t := range tasks {
 		// Schedule all tasks in a single host task group because they may need to execute together to order to succeed.
-		if utility.StringSliceContains(tasksInProjectVariant, t.TaskGroup) && t.TaskGroup != "" && t.IsPartOfSingleHostTaskGroup() {
+		if slices.Contains(tasksInProjectVariant, t.TaskGroup) && t.TaskGroup != "" && t.IsPartOfSingleHostTaskGroup() {
 			taskGroup := project.FindTaskGroup(t.TaskGroup)
 			for _, t := range taskGroup.Tasks {
-				if !utility.StringSliceContains(taskDisplayNames, t) {
+				if !slices.Contains(taskDisplayNames, t) {
 					tasksToAdd = append(tasksToAdd, t)
 				}
 			}
@@ -855,26 +896,67 @@ func setToPreviousMainlineVersionDefinition(ctx context.Context, patchDoc *patch
 	return nil
 }
 
-func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *model.ProjectRef, env evergreen.Environment, aliasNames []string) error {
-	if len(aliasNames) == 0 {
+func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *model.ProjectRef, env evergreen.Environment, aliasNames []string, submittedBy string) error {
+	definitions := make([]patch.PatchTriggerDefinition, 0, len(aliasNames))
+	for _, aliasName := range aliasNames {
+		alias, found := projectRef.GetPatchTriggerAlias(aliasName)
+		if !found {
+			return errors.Errorf("patch trigger alias '%s' is not defined", aliasName)
+		}
+		definitions = append(definitions, alias)
+	}
+	return processTriggerDefinitions(ctx, p, env, definitions, submittedBy, false)
+}
+
+// triggerAliasGroup identifies the trigger definitions that share a single
+// child patch.
+type triggerAliasGroup struct {
+	project            string
+	status             string
+	parentAsModule     string
+	downstreamRevision string
+}
+
+func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) map[triggerAliasGroup][]patch.PatchTriggerDefinition {
+	groups := make(map[triggerAliasGroup][]patch.PatchTriggerDefinition)
+	for _, def := range definitions {
+		group := triggerAliasGroup{
+			project:            def.ChildProject,
+			status:             def.Status,
+			parentAsModule:     def.ParentAsModule,
+			downstreamRevision: def.DownstreamRevision,
+		}
+		groups[group] = append(groups[group], def)
+	}
+	return groups
+}
+
+// processTriggerDefinitions creates a child patch for each group of trigger
+// definitions that share a child project, parent status, parent module, and
+// downstream revision. Child patches that wait on the parent's status are
+// created in the background unless processChildPatchesNow is set.
+func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergreen.Environment, definitions []patch.PatchTriggerDefinition, submittedBy string, processChildPatchesNow bool) error {
+	if len(definitions) == 0 {
 		return nil
 	}
 
 	ctx, span := tracer.Start(ctx, "process-trigger-aliases", trace.WithAttributes(
 		attribute.String(evergreen.PatchIDOtelAttribute, p.Id.Hex()),
-		attribute.Int("evergreen.patch.num_trigger_aliases", len(aliasNames)),
+		attribute.Int("evergreen.patch.num_trigger_aliases", len(definitions)),
 	))
 	defer span.End()
 
-	type aliasGroup struct {
-		project            string
-		status             string
-		parentAsModule     string
-		downstreamRevision string
-	}
-
+	// The authenticated submitter is checked first; when a patch is created on someone else's behalf, the submitter
+	// and the author can differ, and either having access is sufficient.
+	var submitter *user.DBUser
 	var u *user.DBUser
 	var err error
+	if submittedBy != "" {
+		submitter, err = user.FindOneById(ctx, submittedBy)
+		if err != nil {
+			return errors.Wrap(err, "getting submitting user")
+		}
+	}
 	if p.Author != "" {
 		u, err = user.FindOneById(ctx, p.Author)
 		if err != nil {
@@ -882,32 +964,21 @@ func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *mode
 		}
 	}
 
-	aliasGroups := make(map[aliasGroup][]patch.PatchTriggerDefinition)
-	for _, aliasName := range aliasNames {
-		alias, found := projectRef.GetPatchTriggerAlias(aliasName)
-		if !found {
-			return errors.Errorf("patch trigger alias '%s' is not defined", aliasName)
-		}
-		// group patches on project, status, parentAsModule, and revision
+	for _, alias := range definitions {
 		opts := gimlet.PermissionOpts{
 			Resource:      alias.ChildProject,
 			ResourceType:  evergreen.ProjectResourceType,
 			Permission:    evergreen.PermissionPatches,
 			RequiredLevel: evergreen.PatchSubmit.Value,
 		}
-		if u != nil && !u.HasPermission(ctx, opts) {
-			return errors.Errorf("user '%s' is not authorized to submit patches on child project '%s'", u.Id, alias.ChildProject)
+		if submitter == nil || !submitter.HasPermission(ctx, opts) {
+			if u != nil && !u.HasPermission(ctx, opts) {
+				return errors.Errorf("user '%s' is not authorized to submit patches on child project '%s'", u.Id, alias.ChildProject)
+			}
 		}
-
-		group := aliasGroup{
-			project:            alias.ChildProject,
-			status:             alias.Status,
-			parentAsModule:     alias.ParentAsModule,
-			downstreamRevision: alias.DownstreamRevision,
-		}
-		aliasGroups[group] = append(aliasGroups[group], alias)
 	}
 
+	aliasGroups := groupTriggerDefinitions(definitions)
 	triggerIntents := make([]patch.Intent, 0, len(aliasGroups))
 	for group, definitions := range aliasGroups {
 		triggerIntent := patch.NewTriggerIntent(patch.TriggerIntentOptions{
@@ -955,7 +1026,7 @@ func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *mode
 		}
 
 		job := NewPatchIntentProcessor(env, mgobson.ObjectIdHex(intent.ID()), intent)
-		if triggerIntent.ParentStatus == "" {
+		if triggerIntent.ParentStatus == "" || processChildPatchesNow {
 			// In order to be able to finalize a patch from the CLI,
 			// we need the child patch intents to exist when the parent patch is finalized.
 			job.Run(ctx)
@@ -998,19 +1069,25 @@ func (j *patchIntentProcessor) buildCliPatchDoc(ctx context.Context, patchDoc *p
 		return errors.Errorf("project ref '%s' not found", patchDoc.Project)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-
-	commit, err := thirdparty.GetCommitEvent(ctx, projectRef.Owner,
-		projectRef.Repo, patchDoc.Githash)
-	if err != nil {
-		return errors.Wrapf(err, "finding base revision '%s' for project '%s'",
-			patchDoc.Githash, projectRef.Id)
+	// With `evergreen patch-file`, a user can pass a branch name, tag, or
+	// short hash instead of a full hash. We must normalize this to a full
+	// lowercase hash before storing the patch doc.
+	if thirdparty.IsFullCommitSHA(patchDoc.Githash) {
+		patchDoc.Githash = strings.ToLower(patchDoc.Githash)
+	} else {
+		sha, err := resolveCliPatchBaseRevision(ctx, projectRef, patchDoc.Githash)
+		if err != nil {
+			return err
+		}
+		patchDoc.Githash = sha
 	}
-	// With `evergreen patch-file`, a user can pass a branch name or tag instead of a hash. We
-	// must normalize this to a hash before storing the patch doc.
-	if commit != nil && commit.SHA != nil && patchDoc.Githash != *commit.SHA {
-		patchDoc.Githash = *commit.SHA
+
+	// Store the resolved SHA on the base diff too, so the agent's reset targets
+	// the exact commit even if the branch or tag the user passed moves.
+	for i := range patchDoc.Patches {
+		if patchDoc.Patches[i].ModuleName == "" {
+			patchDoc.Patches[i].Githash = patchDoc.Githash
+		}
 	}
 
 	if len(patchDoc.Patches) > 0 {
@@ -1020,6 +1097,33 @@ func (j *patchIntentProcessor) buildCliPatchDoc(ctx context.Context, patchDoc *p
 	}
 
 	return nil
+}
+
+// resolveCliPatchBaseRevision resolves a base revision that isn't a full commit
+// hash using git so that it doesn't depend on the GitHub API being available.
+// Like the GitHub API, branches take precedence over tags with the same name.
+// It falls back to the GitHub API for revisions git can't resolve, such as
+// short hashes.
+func resolveCliPatchBaseRevision(ctx context.Context, projectRef *model.ProjectRef, revision string) (string, error) {
+	sha, gitErr := thirdparty.GitLsRemote(ctx, projectRef.Owner, projectRef.Repo, "refs/heads/"+revision, "refs/tags/"+revision)
+	if gitErr == nil {
+		return sha, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	commit, err := thirdparty.GetCommitEvent(ctx, projectRef.Owner, projectRef.Repo, revision, nil)
+	if err != nil {
+		catcher := grip.NewBasicCatcher()
+		catcher.Add(gitErr)
+		catcher.Add(err)
+		return "", errors.Wrapf(catcher.Resolve(), "finding base revision '%s' for project '%s'", revision, projectRef.Id)
+	}
+	if commit == nil || commit.SHA == nil {
+		return "", errors.Errorf("base revision '%s' for project '%s' not found", revision, projectRef.Id)
+	}
+	return *commit.SHA, nil
 }
 
 // getModulePatch reads the patch from GridFS, processes it, and
@@ -1083,8 +1187,8 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 			patchDoc.GithubPatchData.BaseBranch)
 	}
 
-	if len(projectRef.GithubPRTriggerAliases) > 0 {
-		patchDoc.Triggers = patch.TriggerInfo{Aliases: projectRef.GithubPRTriggerAliases}
+	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 {
+		patchDoc.Triggers = patch.TriggerInfo{Aliases: triggerAliases}
 	}
 
 	isMember, err := j.isUserAuthorized(ctx, patchDoc, mustBeMemberOfOrg)
@@ -1123,6 +1227,29 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 	patchDoc.Author = j.user.Id
 	patchDoc.Project = projectRef.Id
 	j.ProjectID = projectRef.Id
+
+	// Skip creating a patch for the superseded commit to avoid testing with the
+	// wrong diff; the newer push creates its own intent that builds the correct
+	// patch.
+	isSuperseded, err := patch.HasNewerGithubIntent(ctx,
+		fmt.Sprintf("%s/%s", patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo),
+		patchDoc.GithubPatchData.PRNumber, patchDoc.GithubPatchData.HeadHash, patchDoc.CreateTime)
+	if err != nil {
+		// Fall back to building the patch as before rather than failing PR
+		// testing because the staleness check could not run.
+		grip.Warning(ctx, message.WrapError(err, message.Fields{
+			"message":     "could not check if the PR head has moved, building patch anyway",
+			"job":         j.ID(),
+			"patch_id":    j.PatchID,
+			"pr_number":   patchDoc.GithubPatchData.PRNumber,
+			"intent_type": j.IntentType,
+			"intent_id":   j.IntentID,
+			"source":      "patch intents",
+		}))
+	} else if isSuperseded {
+		j.gitHubError = SupersededByNewerPush
+		return isMember, errors.New("not creating a patch because the pull request has newer commits")
+	}
 
 	patchContent, summaries, err := thirdparty.GetGithubPullRequestDiff(ctx, patchDoc.GithubPatchData)
 	if err != nil {
@@ -1200,7 +1327,9 @@ func (j *patchIntentProcessor) getChangedFilenamesForLargePRs(ctx context.Contex
 	return nil
 }
 
-func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc *patch.Patch) error {
+// buildGithubMergeDoc populates the merge queue patch document. It returns false if the patch should not be
+// created because another patch already exists for the same merge group.
+func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc *patch.Patch) (bool, error) {
 	defer func() {
 		grip.Error(ctx, message.WrapError(j.intent.SetProcessed(ctx), message.Fields{
 			"message":     "could not mark patch intent as processed",
@@ -1221,7 +1350,7 @@ func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc
 		patchDoc.GithubMergeData.HeadSHA,
 		githubHeadPRURL,
 	)
-	baseAttrs = append(baseAttrs, attribute.String(patch.MergeQueueAttrPatchID, patchDoc.Id.Hex()))
+	baseAttrs = append(baseAttrs, attribute.String(patch.MergeQueueAttrPatchID, j.PatchID.Hex()))
 	ctx, span := tracer.Start(ctx, patch.MergeQueuePatchProcessingSpan,
 		trace.WithAttributes(baseAttrs...))
 	defer span.End()
@@ -1229,21 +1358,25 @@ func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc
 	projectRef, err := model.FindOneProjectRefWithCommitQueueByOwnerRepoAndBranch(ctx, patchDoc.GithubMergeData.Org,
 		patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.BaseBranch)
 	if err != nil {
-		return errors.Wrapf(err, "fetching project ref for repo '%s/%s' with branch '%s'",
+		return false, errors.Wrapf(err, "fetching project ref for repo '%s/%s' with branch '%s'",
 			patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.BaseBranch,
 		)
 	}
 	if projectRef == nil {
 		j.gitHubError = mergeQueueDisabled
-		return errors.Errorf("project ref for repo '%s/%s' with branch '%s' and merge queue enabled not found",
+		return false, errors.Errorf("project ref for repo '%s/%s' with branch '%s' and merge queue enabled not found",
 			patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.BaseBranch)
 	}
 
 	span.SetAttributes(attribute.String(patch.MergeQueueAttrProjectID, projectRef.Identifier))
 
+	if j.hasDuplicateMergeQueuePatch(ctx, patchDoc, projectRef.Id) {
+		return false, nil
+	}
+
 	j.user, err = findEvergreenUserForGithubMergeGroup(ctx)
 	if err != nil {
-		return errors.Wrap(err, "finding GitHub merge queue user")
+		return false, errors.Wrap(err, "finding GitHub merge queue user")
 	}
 	patchDoc.Author = j.user.Id
 	patchDoc.Project = projectRef.Id
@@ -1256,10 +1389,50 @@ func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc
 
 	// Get changed files to use for variant filtering.
 	if err = j.getChangedFilesForGithubMerge(ctx, patchDoc); err != nil {
-		return errors.Wrap(err, "getting changed files")
+		return false, errors.Wrap(err, "getting changed files")
 	}
 
-	return nil
+	return true, nil
+}
+
+// hasDuplicateMergeQueuePatch reports whether another patch already exists for this merge queue patch's merge
+// group. The same merge group can arrive more than once, for example when merge queue recovery creates a patch
+// and the delayed GitHub webhook arrives afterwards. A second patch would run every task again and post a
+// competing status for the same commit, so callers should skip it without reporting anything to GitHub.
+func (j *patchIntentProcessor) hasDuplicateMergeQueuePatch(ctx context.Context, patchDoc *patch.Patch, projectID string) bool {
+	// We use the patch intent job's timeout as the grace period because once it has passed, the job that
+	// inserted the patch has been cancelled, so an older unfinalized patch is a leftover and shouldn't block a new one.
+	existingPatchID, err := patch.FindDuplicateMergeQueuePatchID(ctx, projectID, patchDoc.GithubMergeData.Org,
+		patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.HeadSHA, j.PatchID, maxPatchIntentJobTime)
+	if err != nil {
+		grip.Warning(ctx, message.WrapError(err, message.Fields{
+			"message":     "could not check for an existing merge queue patch, creating patch anyway",
+			"job":         j.ID(),
+			"patch_id":    j.PatchID,
+			"project_id":  projectID,
+			"head_sha":    patchDoc.GithubMergeData.HeadSHA,
+			"intent_type": j.IntentType,
+			"intent_id":   j.IntentID,
+			"source":      "patch intents",
+		}))
+		return false
+	}
+	if existingPatchID == "" {
+		return false
+	}
+
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String(patch.MergeQueueAttrDuplicateOfPatchID, existingPatchID))
+	grip.Info(ctx, message.Fields{
+		"message":           "skipping duplicate merge queue patch because one already exists for the merge group",
+		"job":               j.ID(),
+		"patch_id":          j.PatchID,
+		"existing_patch_id": existingPatchID,
+		"project_id":        projectID,
+		"head_sha":          patchDoc.GithubMergeData.HeadSHA,
+		"intent_id":         j.IntentID,
+		"source":            "patch intents",
+	})
+	return true
 }
 
 func (j *patchIntentProcessor) getChangedFilesForGithubMerge(ctx context.Context, patchDoc *patch.Patch) error {
@@ -1603,7 +1776,7 @@ func (j *patchIntentProcessor) sendGitHubErrorStatus(ctx context.Context, patchD
 		j.AddError(update.Error())
 	} else if j.IntentType == patch.GithubMergeIntentType {
 		// For merge queue items, we need to send error statuses for all required checks.
-		rules := j.getEvergreenRulesForStatuses(ctx, patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.BaseBranch)
+		rules, _ := j.getEvergreenRulesForStatuses(ctx, patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.BaseBranch)
 		for _, rule := range rules {
 			update := NewGithubStatusUpdateJobForProcessingError(
 				rule,
@@ -1649,6 +1822,9 @@ func (j *patchIntentProcessor) storeGitHubIntentInfo(ctx context.Context, proces
 // due to path filtering.
 func (j *patchIntentProcessor) sendGitHubSuccessMessageForIgnoredVariants(ctx context.Context, patchDoc *patch.Patch, ignoredVariants []string) {
 	for _, variant := range ignoredVariants {
+		if !patchDoc.GithubPatchData.ShouldSendVariantStatus(variant) {
+			continue
+		}
 		// Create a context that includes the variant name
 		variantContext := fmt.Sprintf("%s/%s", thirdparty.GithubStatusDefaultContext, variant)
 		var update amboy.Job
@@ -1681,7 +1857,10 @@ func (j *patchIntentProcessor) sendGitHubSuccessMessageForIgnoredVariants(ctx co
 // Evergreen rules configured for the given project.
 func (j *patchIntentProcessor) sendGitHubSuccessMessages(ctx context.Context, patchDoc *patch.Patch, projectRef *model.ProjectRef) {
 	owner, repo, branch := j.gitHubStatusRuleTarget(patchDoc, projectRef)
-	rules := j.getEvergreenRulesForStatuses(ctx, owner, repo, branch)
+	rules := patchDoc.GithubPatchData.RequiredStatusContexts
+	if len(rules) == 0 {
+		rules, _ = j.getEvergreenRulesForStatuses(ctx, owner, repo, branch)
+	}
 	for _, rule := range rules {
 		var update amboy.Job
 		if j.IntentType == patch.GithubIntentType {
@@ -1720,9 +1899,10 @@ func (j *patchIntentProcessor) gitHubStatusRuleTarget(patchDoc *patch.Patch, pro
 // getEvergreenRulesForStatuses returns the rules we want to send Evergreen statuses for.
 // If we don't find rules, we'll send the status default context. We log the error but don't
 // return it, because we might have permission to send statuses but not to get the rules.
-func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context, owner, repo, branch string) []string {
-	branchProtectionRules, err := thirdparty.GetEvergreenBranchProtectionRules(ctx, owner, repo, branch)
-	grip.Error(ctx, message.WrapError(err, message.Fields{
+// It also returns whether every lookup succeeded.
+func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context, owner, repo, branch string) ([]string, bool) {
+	branchProtectionRules, bpErr := thirdparty.GetEvergreenBranchProtectionRules(ctx, owner, repo, branch)
+	grip.Error(ctx, message.WrapError(bpErr, message.Fields{
 		"job":      j.ID(),
 		"job_type": j.Type,
 		"message":  "failed to get branch protection rules",
@@ -1732,8 +1912,8 @@ func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context,
 		"patch":    j.PatchID.Hex(),
 	}))
 
-	rulesetRules, err := thirdparty.GetEvergreenRulesetRules(ctx, owner, repo, branch)
-	grip.Error(ctx, message.WrapError(err, message.Fields{
+	rulesetRules, rulesetErr := thirdparty.GetEvergreenRulesetRules(ctx, owner, repo, branch)
+	grip.Error(ctx, message.WrapError(rulesetErr, message.Fields{
 		"job":      j.ID(),
 		"job_type": j.Type,
 		"message":  "failed to get ruleset rules",
@@ -1746,7 +1926,30 @@ func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context,
 	allRules := append([]string{thirdparty.GithubStatusDefaultContext}, branchProtectionRules...)
 	allRules = append(allRules, rulesetRules...)
 
-	return utility.UniqueStrings(allRules)
+	return utility.UniqueStrings(allRules), bpErr == nil && rulesetErr == nil
+}
+
+// setRequiredStatusContexts records the PR's required status contexts so that
+// only those variant statuses are sent. If the lookup fails, it records
+// nothing so that every variant status is still sent.
+func (j *patchIntentProcessor) setRequiredStatusContexts(ctx context.Context, patchDoc *patch.Patch) {
+	flags, err := evergreen.GetServiceFlags(ctx)
+	if err != nil {
+		grip.Error(ctx, message.WrapError(err, message.Fields{
+			"message": "failed to get service flags",
+			"job":     j.ID(),
+			"patch":   j.PatchID.Hex(),
+		}))
+		return
+	}
+	if !flags.GitHubRequiredStatusesOnlyEnabled {
+		return
+	}
+
+	rules, ok := j.getEvergreenRulesForStatuses(ctx, patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo, patchDoc.GithubPatchData.BaseBranch)
+	if ok {
+		patchDoc.GithubPatchData.RequiredStatusContexts = rules
+	}
 }
 
 // filterOutIgnoredVariants checks which variants should be ignored based on

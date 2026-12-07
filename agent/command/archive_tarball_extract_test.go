@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -67,7 +68,29 @@ func TestArchiveTarballExtractExecute(t *testing.T) {
 		"SucceedsAndIsIdempotent": func(ctx context.Context, t *testing.T, cmd *tarballExtract, client *client.Mock, logger client.LoggerProducer, conf *internal.TaskConfig) {
 			require.NoError(t, cmd.Execute(ctx, client, logger, conf))
 
-			checkCommonExtractedArchiveContents(t, cmd.TargetDirectory)
+			var extracted []string
+			require.NoError(t, filepath.WalkDir(cmd.TargetDirectory, func(path string, _ fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				relPath, err := filepath.Rel(cmd.TargetDirectory, path)
+				if err != nil {
+					return err
+				}
+				if relPath != "." {
+					extracted = append(extracted, relPath)
+				}
+				return nil
+			}))
+			assert.ElementsMatch(t, []string{
+				"artifacts",
+				filepath.Join("artifacts", "dir1"),
+				filepath.Join("artifacts", "dir1", "dir2"),
+				filepath.Join("artifacts", "dir1", "dir2", "testfile.txt"),
+			}, extracted)
+			contents, err := os.ReadFile(filepath.Join(cmd.TargetDirectory, "artifacts", "dir1", "dir2", "testfile.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, "test\n", string(contents))
 
 			// Extracting the same archive contents multiple times to the same directory
 			// results results in no error. The command simply ignores duplicate files.

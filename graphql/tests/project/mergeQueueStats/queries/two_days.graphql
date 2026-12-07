@@ -1,0 +1,7 @@
+{
+  project(projectIdentifier: "evergreen") {
+    mergeQueueStats(days: 2) {
+      succeeded
+    }
+  }
+}

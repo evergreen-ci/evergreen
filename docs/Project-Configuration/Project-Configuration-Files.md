@@ -333,7 +333,7 @@ from larger, more powerful machines.
 
 ### Version Controlled Project Settings
 
-Project configurations can version control some select project settings (e.g. aliases, plugins) directly within the yaml
+Project configurations can version control some select project settings (e.g. aliases) directly within the yaml
 rather than on the project page UI, for better accessibility and maintainability. Read more
 [here](Project-and-Distro-Settings#version-control).
 
@@ -352,9 +352,7 @@ file.
 
 [Version-controlled project settings configurations](Project-and-Distro-Settings#version-control) may be defined
 in included files as well as the main config file. Alias lists (e.g. `patch_aliases`, `github_pr_aliases`) are
-combined across all files in include order, with the main config file's entries first. Settings structs
-(`task_annotation_settings`, `build_baron_settings`, `workstation_config`) may only be defined in one file;
-defining them in multiple files is a validation error.
+combined across all files in include order, with the main config file's entries first.
 
 ```yaml
 include:
@@ -363,15 +361,13 @@ include:
     module: module_name
 ```
 
-#### YAML Anchors (Beta)
-
-Cross-file YAML anchor support is in beta. It must be enabled either globally by an Evergreen admin via the **Cross-file YAML anchors** service flag, or per-invocation using the `--cross-file-anchors` flag on `evergreen patch`, `evergreen evaluate`, or `evergreen validate`. The CLI flag is useful for testing your config before the feature is enabled globally for your project.
+#### YAML Anchors
 
 YAML anchors (`&name`) and aliases (`*name`) are supported within a single file and across include files.
 
 An anchor defined in the main config file or in an earlier include file can be referenced as an alias in any later include file. Files are processed in the order they are listed in `include`, so an alias can only refer to an anchor that was defined in a file that appears earlier in the list (or in the main config file).
 
-Note: [version-controlled project settings configurations](Project-and-Distro-Settings#version-control) are not yet supported in combination with YAML anchors; they are not processed when `--yaml-anchors` is enabled.
+Note: [version-controlled project settings configurations](Project-and-Distro-Settings#version-control) are not yet supported in combination with YAML anchors; they are not processed when YAML anchors are enabled.
 
 ```yaml
 # main evergreen.yml — defines an anchor for reuse
@@ -481,8 +477,10 @@ Manifest" will contain details on how the modules were parsed from YAML and
 which git revisions are being used. If no modules have been defined, the
 "Version Manifest" will not appear at all in the Spruce UI.
 
-For mainline commits and [trigger versions](Project-and-Distro-Settings#project-triggers), a new
-manifest will be created that uses the latest revision available for each module.
+For mainline commits and [trigger versions](Project-and-Distro-Settings#project-triggers), each module moves to
+the newest revision Evergreen knows about, unless that's older than what the previous version used, in which case the
+previous revision is kept. A version created by a push level trigger from a module only moves that module to the
+commit that triggered it, and keeps every other module at the revision the previous version used.
 
 For manual patches, GitHub PRs, and periodic builds, by default, the git revisions in the
 version manifest will be inherited from its base version (i.e. the mainline commit version of the patch's base git revision).
@@ -493,12 +491,32 @@ latest revision available for a module. The full hierarchy of how
 module revisions are determined is available in the [git.get_project](Project-Commands/#module-hash-hierarchy)
 docs.
 
+Each module in the manifest records a `selection_rule` explaining how its revision was chosen:
+
+- `pinned_ref`: the module's `ref` set in the YAML.
+- `trigger_commit`: the module commit that fired the push-level [project trigger](Project-and-Distro-Settings#project-triggers)
+  that created the version.
+- `latest_ingested`: the latest module commit Evergreen had received at the time the version was created.
+- `github_fallback`: the newest commit on the module branch according to GitHub. This is used when Evergreen hasn't
+  received a push for the module branch before the version was created, and for patches that use `auto_update`.
+- `base_version`: inherited from the base version's manifest.
+- `carried_forward`: kept from the previous mainline or trigger version's manifest, for example because a different
+  module triggered the version.
+
+The manifest also records `changed_modules`, the modules that were added, removed, or moved to a different commit
+compared to the version in `previous_version_id`. For patches, that's the base version. Otherwise, it's the previous
+version on the waterfall (including trigger, git tag, and periodic build versions), the same one Spruce links to as
+the previous version. If that version doesn't have a manifest yet when this one is created, the comparison is skipped
+and neither field is set, so an empty `changed_modules` only means nothing changed when `previous_version_id` is set.
+
 Module fields support the expansion of variables defined in the [Variables](Project-and-Distro-Settings#variables)
 tab of the Spruce project settings. These fields are expanded at the time of version creation, at which point
 the "Version Manifest" shown in the Spruce UI should show module configurations including the expanded variables.
 
 The modules will only be cloned in the [git.get_project](Project-Commands#gitgetproject) command if the [build variant](Project-Configuration-Files#build-variants)
 is configured to use the module via the module field.
+
+Some private module repo use is restricted. See [private module repos in patches](#private-module-repos-in-patches).
 
 ```yaml
 modules:
@@ -566,6 +584,31 @@ modules:
     repo: mongo.wiki
     prefix: src/wiki
 ```
+
+#### Private module repos in patches
+
+Evergreen clones private module repos with its own GitHub App, which can read many private repos. To prevent patch authors
+from reading repos they don't have access to by declaring them as modules, CLI patches and GitHub PR patches can
+use a private module repo only if one of these is true:
+
+- It's the project's own repo.
+- A recent mainline version of the project declares it as a module.
+- A recent mainline version of another project for the same GitHub repo declares it as a module.
+- The patch is a GitHub PR patch and the PR author can read the repo on GitHub.
+
+Public repos, merge queue patches, and child patches aren't restricted.
+
+A patch that uses any other private module repo fails with an error like this:
+
+```text
+modules 'my-module' (my-org/my-private-repo) use private repos that patches can't use
+```
+
+To fix it, do one of these:
+
+- Add the module to the project's config on a tracked branch
+- Test the change in a GitHub PR instead of a CLI patch. The PR's patch can use the module if the PR author can read
+  its repo.
 
 ### Pre and Post
 
@@ -1055,6 +1098,9 @@ Every task has some expansions available by default:
   project
 - `${build_variant}` is the name of the build variant the task belongs
   to
+- `${config_file_path}` is the path to the project's Evergreen
+  configuration file in its repository. For projects using repo-level
+  settings, this is the repo's configuration file path.
 - `${created_at}` is the time the version was created
 - `${display_task_name}` is the name of the display task that contains the
   running execution task. It is undefined if the task is not part of a display
@@ -1076,7 +1122,9 @@ Every task has some expansions available by default:
   because GitHub combines changes from multiple PRs in the queue.
 - `${github_pr_head_branch}` is the Github PR head branch name
 - `${github_pr_base_branch}` is the Github PR base branch name
-- `${is_commit_queue}` is the string "true" if this is a merge
+- `${is_commit_queue}` is the legacy name for `${is_merge_queue}`. Use
+  `${is_merge_queue}` instead.
+- `${is_merge_queue}` is the string "true" if this is a merge
   queue task
 - `${is_patch}` is "true" if the running task is in a patch build and
   undefined if it is not.
