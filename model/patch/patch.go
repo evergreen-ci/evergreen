@@ -837,6 +837,13 @@ func (p *Patch) IsPendingGithubPRAuthorization() bool {
 	return p.IsGithubPRPatch() && p.Version == ""
 }
 
+// IsLockedMergeQueueRun returns true if the patch runs as a merge queue run, so
+// users can't schedule or modify it. A merge queue test PR that's still waiting
+// for someone to authorize it isn't locked, so it can be authorized.
+func (p *Patch) IsLockedMergeQueueRun() bool {
+	return p.GetRequester() == evergreen.GithubMergeRequester && !p.IsPendingGithubPRAuthorization()
+}
+
 // IsMergeQueuePatch returns true if the the patch is part of GitHub's merge queue.
 func (p *Patch) IsMergeQueuePatch() bool {
 	return p.Alias == evergreen.CommitQueueAlias || p.GithubMergeData.IsMergeGroup()

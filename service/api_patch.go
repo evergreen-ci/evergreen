@@ -294,8 +294,8 @@ func (as *APIServer) updatePatchModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if p.IsMergeQueuePatch() {
-		as.LoggedError(w, r, http.StatusBadRequest, errors.New("can't update modules for commit queue tests"))
+	if p.IsLockedMergeQueueRun() {
+		as.LoggedError(w, r, http.StatusBadRequest, errors.New("can't update modules for merge queue patches"))
 		return
 	}
 
@@ -400,8 +400,8 @@ func (as *APIServer) existingPatchRequest(w http.ResponseWriter, r *http.Request
 		action, desc = data.Action, data.Description
 	}
 
-	if p.IsMergeQueuePatch() {
-		as.LoggedError(w, r, http.StatusBadRequest, errors.New("can't modify a commit queue patch"))
+	if p.IsLockedMergeQueueRun() {
+		as.LoggedError(w, r, http.StatusBadRequest, errors.New("can't modify a merge queue patch"))
 		return
 	}
 	// Canceling a finalized patch only aborts its tasks, which any user who can

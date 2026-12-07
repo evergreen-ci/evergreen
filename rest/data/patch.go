@@ -102,6 +102,12 @@ func SetPatchActivated(ctx context.Context, patchId string, user string, activat
 	if p == nil {
 		return errors.Errorf("could not find patch '%s'", patchId)
 	}
+	if p.IsLockedMergeQueueRun() {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusBadRequest,
+			Message:    "merge queue patches cannot be manually scheduled",
+		}
+	}
 	err = p.SetActivation(ctx, activated)
 	if err != nil {
 		return err
