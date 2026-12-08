@@ -106,7 +106,7 @@ func (t *patchTriggers) patchOutcome(ctx context.Context, sub *event.Subscriptio
 			return nil, errors.Errorf("target '%s' had unexpected type %T", sub.Subscriber.Target, sub.Subscriber.Target)
 		}
 		if model.ParentPatchStatusMatches(target.ParentStatus, t.data.Status) {
-			suppressable, err := t.isNotificationSuppressableForAbort(ctx)
+			suppressable, err := t.isNotificationSuppressableForAbort(ctx, sub)
 			if err != nil {
 				return nil, errors.Wrapf(err, "getting aborted status for patch '%s'", t.patch.Id.Hex())
 			}
@@ -126,9 +126,16 @@ func (t *patchTriggers) patchOutcome(ctx context.Context, sub *event.Subscriptio
 
 // isNotificationSuppressableForAbort checks if a user-owned patch was aborted
 // and allows the notification to be suppressed. Users generally don't want to
-// be informed of the patch completion if it was aborted. Merge queue runs
-// always report, because they abort themselves on the first failure.
-func (t *patchTriggers) isNotificationSuppressableForAbort(ctx context.Context) (bool, error) {
+// be informed of the patch completion if it was aborted. Statuses for the
+// GitHub merge queue and Trunk merge queue test PRs are never suppressed
+// because the merge queue still needs them.
+func (t *patchTriggers) isNotificationSuppressableForAbort(ctx context.Context, sub *event.Subscription) (bool, error) {
+	if sub.Subscriber.Type == event.GithubMergeSubscriberType {
+		return false, nil
+	}
+	if sub.Subscriber.Type == event.GithubPullRequestSubscriberType && t.patch.GithubPatchData.MergeQueueTestPR {
+		return false, nil
+	}
 	versionID := t.patch.Id.Hex()
 	v, err := model.VersionFindOneId(ctx, versionID)
 	if err != nil {
@@ -136,9 +143,6 @@ func (t *patchTriggers) isNotificationSuppressableForAbort(ctx context.Context) 
 	}
 	if v == nil {
 		return false, errors.Errorf("version '%s' not found", versionID)
-	}
-	if evergreen.IsGithubMergeQueueRequester(v.Requester) {
-		return false, nil
 	}
 	return v.Aborted, nil
 }
@@ -373,7 +377,7 @@ func (t *patchTriggers) patchFamilyOutcome(ctx context.Context, sub *event.Subsc
 		return nil, nil
 	}
 
-	suppressable, err := t.isNotificationSuppressableForAbort(ctx)
+	suppressable, err := t.isNotificationSuppressableForAbort(ctx, sub)
 	if err != nil {
 		return nil, errors.Wrapf(err, "getting aborted status for patch '%s'", t.patch.Id.Hex())
 	}

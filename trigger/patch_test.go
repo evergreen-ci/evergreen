@@ -389,7 +389,7 @@ func (s *patchSuite) TestPatchFamilyOutcomeWithAbortedPatch() {
 	t.data = &eventData
 	t.patch = &p
 
-	suppressable, err := t.isNotificationSuppressableForAbort(s.ctx)
+	suppressable, err := t.isNotificationSuppressableForAbort(s.ctx, &subscription)
 	s.Require().NoError(err)
 	s.True(suppressable)
 
@@ -441,14 +441,21 @@ func (s *patchSuite) TestPatchFamilyOutcomeWithAbortedGitHubMergePatch() {
 	t.data = &eventData
 	t.patch = &p
 
-	suppressable, err := t.isNotificationSuppressableForAbort(s.ctx)
+	suppressable, err := t.isNotificationSuppressableForAbort(s.ctx, &subscription)
 	s.Require().NoError(err)
 	s.False(suppressable)
 
 	n, err := t.patchFamilyOutcome(s.ctx, &subscription)
 	s.NoError(err)
-	s.NotNil(n)
 	s.NotNil(n, "should create notification for aborted GitHub merge queue patch because the subscriber is the merge queue status check")
+
+	emailSubscription := event.NewSubscriptionByID(event.ResourceTypePatch, event.TriggerFamilyOutcome, e.ResourceId, event.Subscriber{
+		Type:   event.EmailSubscriberType,
+		Target: "a@domain.invalid",
+	})
+	suppressable, err = t.isNotificationSuppressableForAbort(s.ctx, &emailSubscription)
+	s.Require().NoError(err)
+	s.True(suppressable, "other subscribers on an aborted GitHub merge queue patch should still be suppressed")
 }
 
 func (s *patchSuite) TestPatchFamilyOutcomeWithAbortedMergeQueueTestPRPatch() {
