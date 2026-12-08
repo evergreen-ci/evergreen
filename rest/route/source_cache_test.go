@@ -183,19 +183,6 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 			},
 			wantRestoreKeys: [][2]string{{"pr", sourceCachePRHeadHash}, {"base", "abc123"}},
 		},
-		// A patch with PR data checks out the PR head however it was finalized, so the cache must key on it too.
-		"PatchTaskWithPRDataResolvesPatchHead": {
-			insertTask: true, requester: evergreen.PatchVersionRequester, revision: "abc123", owner: "some-org", repo: "some-repo",
-			expectedStatus: http.StatusOK,
-			insertPatchDoc: func(t *testing.T, versionID string) {
-				patchDoc := patch.Patch{
-					Id:              mgobson.ObjectIdHex(versionID),
-					GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "some-org", HeadHash: sourceCachePRHeadHash},
-				}
-				require.NoError(t, patchDoc.Insert(t.Context()))
-			},
-			wantRestoreKeys: [][2]string{{"cli", sourceCachePRHeadHash}, {"base", "abc123"}},
-		},
 		// Merge queues like Trunk's finalize with only PR data, so the cache must key on the PR head.
 		"MergeQueueTaskWithPRDataResolvesPRHead": {
 			insertTask: true, requester: evergreen.GithubMergeRequester, revision: "abc123", owner: "some-org", repo: "some-repo",

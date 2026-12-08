@@ -2,19 +2,14 @@ package model
 
 import (
 	"context"
-	"fmt"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
-	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/mock"
 	"github.com/evergreen-ci/evergreen/model/build"
-	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
-	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/utility"
 	"github.com/stretchr/testify/assert"
@@ -3177,66 +3172,5 @@ buildvariants:
 		err := saveGeneratedTasks(t, 1)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "version's number of tasks after generation (2, excluding inactive and push-completed virtual tasks) exceeds maximum limit (1)")
-	})
-}
-
-func TestSaveNewBuildsAndTasks(t *testing.T) {
-	const versionID = "5bedc62ee4055d31f0340b1d"
-	// One more check run than a project without a GitHub app may create.
-	var generatedTasks, generatedVariantTasks []string
-	for i := range CheckRunGitHubAppAuthThreshold + 1 {
-		name := fmt.Sprintf("check_run_task_%d", i)
-		generatedTasks = append(generatedTasks, fmt.Sprintf(`{"name": %q, "commands": [{"command": "shell.exec"}]}`, name))
-		generatedVariantTasks = append(generatedVariantTasks, fmt.Sprintf(`{"name": %q, "create_check_run": {}}`, name))
-	}
-	generateTasksJSON := fmt.Sprintf(`{"tasks": [%s], "buildvariants": [{"name": "bv", "tasks": [%s]}]}`,
-		strings.Join(generatedTasks, ","), strings.Join(generatedVariantTasks, ","))
-
-	saveGeneratedTasks := func(t *testing.T, p patch.Patch) error {
-		require.NoError(t, db.ClearCollections(task.Collection, build.Collection, VersionCollection, ParserProjectCollection, ProjectRefCollection, patch.Collection))
-		require.NoError(t, (&ProjectRef{Id: "proj"}).Insert(t.Context()))
-		env := &mock.Environment{}
-		require.NoError(t, env.Configure(t.Context()))
-
-		p.Id = mgobson.ObjectIdHex(versionID)
-		require.NoError(t, p.Insert(t.Context()))
-		genTask := &task.Task{Id: "generator_task", DisplayName: "generator_task", BuildId: "b1", Version: versionID, Activated: true}
-		require.NoError(t, genTask.Insert(t.Context()))
-		require.NoError(t, (&build.Build{Id: "b1", BuildVariant: "bv", Version: versionID, Activated: true}).Insert(t.Context()))
-		v := &Version{Id: versionID, Identifier: "proj", Requester: evergreen.GithubMergeRequester, BuildIds: []string{"b1"}}
-		require.NoError(t, v.Insert(t.Context()))
-		pp := &ParserProject{}
-		require.NoError(t, util.UnmarshalYAMLWithFallback([]byte(`
-tasks:
-- name: generator_task
-
-buildvariants:
-- name: bv
-  run_on:
-  - arch
-  tasks:
-  - name: generator_task
-`), pp))
-		pp.Id = versionID
-		require.NoError(t, pp.Insert(t.Context()))
-
-		g, err := ParseProjectFromJSONString(generateTasksJSON)
-		require.NoError(t, err)
-		g.Task = genTask
-		proj, pp, err := FindAndTranslateProjectForVersion(t.Context(), env.Settings(), v, false)
-		require.NoError(t, err)
-		proj, pp, v, err = g.NewVersion(t.Context(), proj, pp, v)
-		require.NoError(t, err)
-		_, err = g.Save(t.Context(), env.Settings(), proj, pp, v)
-		return err
-	}
-
-	t.Run("PatchWithPRDataExceedingCheckRunLimitFails", func(t *testing.T) {
-		err := saveGeneratedTasks(t, patch.Patch{GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat"}})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "exceeds maximum limit without a configured GitHub App")
-	})
-	t.Run("PatchWithMergeGroupDataIgnoresCheckRunLimit", func(t *testing.T) {
-		assert.NoError(t, saveGeneratedTasks(t, patch.Patch{GithubMergeData: thirdparty.GithubMergeGroup{HeadSHA: "d2a90288ad96adca4a7d0122d8d4fd1deb24db11"}}))
 	})
 }

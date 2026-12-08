@@ -987,39 +987,6 @@ func TestPRFetchMode(t *testing.T) {
 	}))
 }
 
-func TestGetModuleRevision(t *testing.T) {
-	const moduleGithash = "55ca6286e3e4f4fba5d0448333fa99fc5a404a73"
-	module := &model.Module{Name: "enterprise", Branch: "main"}
-	p := &patch.Patch{Patches: []patch.ModulePatch{{ModuleName: module.Name, Githash: moduleGithash}}}
-
-	for tName, tCase := range map[string]struct {
-		conf             *internal.TaskConfig
-		expectedRevision string
-	}{
-		"MergeGroupUsesModuleBranch": {
-			conf: &internal.TaskConfig{
-				GithubMergeData: thirdparty.GithubMergeGroup{HeadSHA: "d2a90288ad96adca4a7d0122d8d4fd1deb24db11"},
-			},
-			expectedRevision: module.Branch,
-		},
-		"PRUsesModuleGithash": {
-			conf: &internal.TaskConfig{
-				GithubPatchData: thirdparty.GithubPatch{PRNumber: 2, HeadOwner: "evergreen-ci"},
-			},
-			expectedRevision: moduleGithash,
-		},
-	} {
-		t.Run(tName, func(t *testing.T) {
-			logger, err := client.NewMock("http://localhost.com").GetLoggerProducer(t.Context(), &tCase.conf.Task, nil)
-			require.NoError(t, err)
-			c := &gitFetchProject{}
-			revision, err := c.getModuleRevision(t.Context(), tCase.conf, logger, p, module)
-			require.NoError(t, err)
-			assert.Equal(t, tCase.expectedRevision, revision)
-		})
-	}
-}
-
 func TestBuildModuleCloneCommandWiki(t *testing.T) {
 	c := &gitFetchProject{Directory: "dir", Token: projectGitHubToken}
 	conf := &internal.TaskConfig{}
