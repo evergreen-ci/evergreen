@@ -111,7 +111,6 @@ func (s *taskDispatchService) ensureQueue(ctx context.Context, distroID string) 
 
 	switch d.DispatcherSettings.Version {
 	case evergreen.DispatcherVersionRevisedWithDependencies:
-		taskQueue.Distro = distroID
 		queue, err := newDistroTaskDAGDispatchService(ctx, taskQueue, s.ttl)
 		if err != nil {
 			return nil, err
