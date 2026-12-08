@@ -295,6 +295,10 @@ models:
     model: github.com/evergreen-ci/evergreen/rest/model.APIGitHubCheckRunConfig
   GitHubCheckRunConfigInput:
     model: github.com/evergreen-ci/evergreen/rest/model.APIGitHubCheckRunConfig
+  GitHubRecoveryAppConfig:
+    model: github.com/evergreen-ci/evergreen/rest/model.APIGitHubRecoveryAppConfig
+  GitHubRecoveryAppConfigInput:
+    model: github.com/evergreen-ci/evergreen/rest/model.APIGitHubRecoveryAppConfig
   GithubCheckSubscriber:
     model: github.com/evergreen-ci/evergreen/rest/model.APIGithubCheckSubscriber
   GitHubDynamicTokenPermissionGroupInput:
@@ -496,6 +500,8 @@ models:
     model: github.com/evergreen-ci/evergreen/apimodels.LogMessage
   MergeQueue:
     model: github.com/evergreen-ci/evergreen/model.MergeQueue
+  MergeQueueStats:
+    model: github.com/evergreen-ci/evergreen/model/patch.MergeQueueStatsPeriod
   MetadataLink:
     model: github.com/evergreen-ci/evergreen/rest/model.APIMetadataLink
   MetadataLinkInput:
@@ -684,8 +690,6 @@ models:
     model: github.com/evergreen-ci/evergreen/rest/model.APIProjectEventSettings
   ProjectHealthView:
     model: github.com/evergreen-ci/evergreen/model.ProjectHealthView
-  SourceCacheMode:
-    model: github.com/evergreen-ci/evergreen/model.SourceCacheMode
   ProjectInput:
     model: github.com/evergreen-ci/evergreen/rest/model.APIProjectRef
   ProjectLite:

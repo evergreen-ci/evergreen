@@ -113,6 +113,17 @@ func CopyDistro(ctx context.Context, u *user.DBUser, opts restModel.CopyDistroOp
 			Message:    fmt.Sprintf("distro '%s' not found", opts.DistroIdToCopy),
 		}
 	}
+	if !u.HasPermission(ctx, gimlet.PermissionOpts{
+		Resource:      opts.DistroIdToCopy,
+		ResourceType:  evergreen.DistroResourceType,
+		Permission:    evergreen.PermissionDistroSettings,
+		RequiredLevel: evergreen.DistroSettingsView.Value,
+	}) {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusForbidden,
+			Message:    fmt.Sprintf("user '%s' does not have permission to view settings for the distro '%s'", u.Username(), opts.DistroIdToCopy),
+		}
+	}
 
 	distroToCopy.Id = opts.NewDistroId
 	distroToCopy.Aliases = nil
@@ -155,7 +166,7 @@ func CreateDistro(ctx context.Context, u *user.DBUser, newDistroId string, singl
 func NewDistro(ctx context.Context, d *distro.Distro, u *user.DBUser) error {
 	settings, err := evergreen.GetConfig(ctx)
 	if err != nil {
-		return errors.Wrap(err, "getting admin settings")
+		return fmt.Errorf("getting admin settings: %w", err)
 	}
 
 	ec2instancereferenceprice.ApplyReferenceCostDataOrWarn(ctx, d)

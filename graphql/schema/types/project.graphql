@@ -133,6 +133,7 @@ input PatchTriggerAliasInput {
   parentAsModule: String
   status: String
   downstreamRevision: String
+  requiredLabels: [String!]
   taskSpecifiers: [TaskSpecifierInput!]!
 }
 
@@ -157,11 +158,15 @@ input TestSelectionSettingsInput {
   allowed: Boolean
   defaultEnabled: Boolean
   mainlineDefaultEnabled: Boolean
+  quarantineJiraTicketsRequired: Boolean
 }
 
 input TaskOwnershipSettingsInput {
   defaultMothraTeam: String
   defaultMothraTeamForBreakingCommit: String
+  generatedTaskValidationPrefix: String
+  trackGeneratedTaskTagValidation: Boolean
+  blockTaskGenerationOnTagValidation: Boolean
 }
 
 input WorkstationSetupCommandInput {
@@ -239,17 +244,6 @@ enum ProjectHealthView {
 }
 
 """
-SourceCacheMode controls whether a project's tasks may use the git source cache.
-OFF disables it, ALL enables it for every build, and WATERFALL enables it only
-for mainline (waterfall/commit) builds.
-"""
-enum SourceCacheMode {
-  OFF
-  ALL
-  WATERFALL
-}
-
-"""
 Project models single repository on GitHub.
 """
 type Project {
@@ -260,10 +254,10 @@ type Project {
   branch: String!
   buildBaronSettings: BuildBaronSettings!
   commitQueue: CommitQueueParams!
+  commits(options: ProjectCommitsOptions!): ProjectCommits!
   deactivatePrevious: Boolean
   debugSpawnHostsDisabled: Boolean
   disabledStatsCache: Boolean
-  sourceCacheMode: SourceCacheMode
   dispatchingDisabled: Boolean
   waterfallDisabled: Boolean
   displayName: String!
@@ -281,6 +275,7 @@ type Project {
   identifier: String!
   isFavorite: Boolean!
   manualPrTestingEnabled: Boolean
+  mergeQueueStats(days: Int! = 7): [MergeQueueStats!]!
   notifyOnBuildFailure: Boolean
   oldestAllowedMergeBase: String!
   owner: String!
@@ -302,10 +297,10 @@ type Project {
   spawnHostScriptPath: String!
   stepbackDisabled: Boolean
   stepbackBisect: Boolean
+  stepbackPushTriggers: Boolean
   taskAnnotationSettings: TaskAnnotationSettings!
   taskOwnership: TaskOwnershipSettings
   testSelection: TestSelectionSettings
-  virtualTasksEnabled: Boolean
   triggers: [TriggerAlias!]
   versionControlEnabled: Boolean
   workstationConfig: WorkstationConfig!
@@ -360,11 +355,15 @@ type TestSelectionSettings {
   allowed: Boolean
   defaultEnabled: Boolean
   mainlineDefaultEnabled: Boolean
+  quarantineJiraTicketsRequired: Boolean
 }
 
 type TaskOwnershipSettings {
   defaultMothraTeam: String
   defaultMothraTeamForBreakingCommit: String
+  generatedTaskValidationPrefix: String
+  trackGeneratedTaskTagValidation: Boolean
+  blockTaskGenerationOnTagValidation: Boolean
 }
 
 """
@@ -408,5 +407,6 @@ type ProjectLite {
   spawnHostScriptPath: String!
   stepbackDisabled: Boolean
   stepbackBisect: Boolean
+  stepbackPushTriggers: Boolean
   versionControlEnabled: Boolean
 }

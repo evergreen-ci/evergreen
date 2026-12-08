@@ -288,25 +288,6 @@ func (c *baseCommunicator) GetProject(ctx context.Context, taskData TaskData) (*
 	return model.GetProjectFromBSON(respBytes)
 }
 
-func (c *baseCommunicator) GetExpansions(ctx context.Context, taskData TaskData) (util.Expansions, error) {
-	e := util.Expansions{}
-	info := requestInfo{
-		method:   http.MethodGet,
-		taskData: &taskData,
-	}
-	info.setTaskPathSuffix("expansions")
-	resp, err := c.retryRequest(ctx, info, nil)
-	if err != nil {
-		return nil, util.RespError(resp, errors.Wrap(err, "getting expansions").Error())
-	}
-
-	err = utility.ReadJSON(resp.Body, &e)
-	if err != nil {
-		return nil, errors.Wrap(err, "reading expansions from response")
-	}
-	return e, nil
-}
-
 func (c *baseCommunicator) GetExpansionsAndVars(ctx context.Context, taskData TaskData) (*apimodels.ExpansionsAndVars, error) {
 	info := requestInfo{
 		method:   http.MethodGet,
@@ -812,6 +793,26 @@ func (c *baseCommunicator) CompleteVirtualTasks(ctx context.Context, td TaskData
 	return &result, nil
 }
 
+func (c *baseCommunicator) PrepareVirtualTasks(ctx context.Context, td TaskData, preparations []apimodels.VirtualTaskPreparation) (*apimodels.PrepareVirtualTasksResponse, error) {
+	info := requestInfo{
+		method:   http.MethodPost,
+		taskData: &td,
+	}
+	info.setTaskPathSuffix("virtual_tasks/prepare")
+	req := apimodels.PrepareVirtualTasksRequest{Tasks: preparations}
+	resp, err := c.retryRequest(ctx, info, &req)
+	if err != nil {
+		return nil, util.RespError(resp, errors.Wrap(err, "preparing virtual tasks").Error())
+	}
+	defer resp.Body.Close()
+
+	var result apimodels.PrepareVirtualTasksResponse
+	if err := utility.ReadJSON(resp.Body, &result); err != nil {
+		return nil, errors.Wrap(err, "reading virtual task preparation response")
+	}
+	return &result, nil
+}
+
 // CreateHost requests a new host be created
 func (c *baseCommunicator) CreateHost(ctx context.Context, td TaskData, options apimodels.CreateHost) ([]string, error) {
 	info := requestInfo{
@@ -889,52 +890,6 @@ func (c *baseCommunicator) StartTask(ctx context.Context, taskData TaskData, tra
 	return nil
 }
 
-func (c *baseCommunicator) ConcludeMerge(ctx context.Context, patchId, status string, td TaskData) error {
-	info := requestInfo{
-		method:   http.MethodPost,
-		path:     fmt.Sprintf("commit_queue/%s/conclude_merge", patchId),
-		taskData: &td,
-	}
-	body := struct {
-		Status string `json:"status"`
-	}{
-		Status: status,
-	}
-	resp, err := c.request(ctx, info, body)
-	if err != nil {
-		return errors.Wrapf(err, "concluding merge for patch '%s'", patchId)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return util.RespErrorf(resp, "concluding merge for patch '%s'", patchId)
-	}
-
-	return nil
-}
-
-func (c *baseCommunicator) GetAdditionalPatches(ctx context.Context, patchId string, td TaskData) ([]string, error) {
-	info := requestInfo{
-		method:   http.MethodGet,
-		path:     fmt.Sprintf("commit_queue/%s/additional", patchId),
-		taskData: &td,
-	}
-	resp, err := c.request(ctx, info, nil)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting additional patches")
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, util.RespError(resp, "getting additional patches")
-	}
-	patches := []string{}
-	if err := utility.ReadJSON(resp.Body, &patches); err != nil {
-		return nil, errors.Wrap(err, "reading patch IDs from response")
-	}
-
-	return patches, nil
-}
-
 func (c *baseCommunicator) CreateInstallationTokenForClone(ctx context.Context, td TaskData, owner, repo string, refresh bool) (string, error) {
 	info := requestInfo{
 		method:   http.MethodGet,
@@ -946,7 +901,7 @@ func (c *baseCommunicator) CreateInstallationTokenForClone(ctx context.Context, 
 	}
 	resp, err := c.retryRequest(ctx, info, nil)
 	if err != nil {
-		return "", errors.Wrapf(err, "creating installation token to clone '%s/%s'", owner, repo)
+		return "", util.RespError(resp, errors.Wrapf(err, "creating installation token to clone '%s/%s'", owner, repo).Error())
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -960,19 +915,19 @@ func (c *baseCommunicator) CreateInstallationTokenForClone(ctx context.Context, 
 	return token.Token, nil
 }
 
-func (c *baseCommunicator) CreateGitHubDynamicAccessToken(ctx context.Context, td TaskData, owner, repo string, permissions *github.InstallationPermissions) (string, *github.InstallationPermissions, error) {
+func (c *baseCommunicator) CreateGitHubDynamicAccessToken(ctx context.Context, td TaskData, owner string, permissions *github.InstallationPermissions) (string, *github.InstallationPermissions, error) {
 	info := requestInfo{
 		method:   http.MethodPost,
-		path:     fmt.Sprintf("task/%s/github_dynamic_access_token/%s/%s", td.ID, owner, repo),
+		path:     fmt.Sprintf("task/%s/github_dynamic_access_token/%s", td.ID, owner),
 		taskData: &td,
 	}
 	resp, err := c.retryRequest(ctx, info, permissions)
 	if err != nil {
-		return "", nil, errors.Wrapf(err, "creating github dynamic access token for '%s/%s'", owner, repo)
+		return "", nil, util.RespError(resp, errors.Wrapf(err, "creating github dynamic access token for '%s'", owner).Error())
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return "", nil, util.RespErrorf(resp, "creating github dynamic access token for '%s/%s'", owner, repo)
+		return "", nil, util.RespErrorf(resp, "creating github dynamic access token for '%s'", owner)
 	}
 	r := apimodels.Token{}
 	if err := utility.ReadJSON(resp.Body, &r); err != nil {
@@ -1092,24 +1047,29 @@ func (c *baseCommunicator) SourceCacheCredentials(ctx context.Context, td TaskDa
 	return &creds, nil
 }
 
-func (c *baseCommunicator) S3Credentials(ctx context.Context, td TaskData, bucket string) (*apimodels.AWSCredentials, error) {
+// ClaimSourceCacheSave claims the save right. It retries only briefly because the claim gates the save, so a slow server must fail the save fast instead of stalling the task.
+func (c *baseCommunicator) ClaimSourceCacheSave(ctx context.Context, td TaskData, request apimodels.SourceCacheCredentialsRequest) (*apimodels.SourceCacheClaimResponse, error) {
+	var claim apimodels.SourceCacheClaimResponse
 	info := requestInfo{
 		method:   http.MethodPost,
 		taskData: &td,
+		retry: &utility.RetryOptions{
+			MaxAttempts: 3,
+			MinDelay:    time.Second,
+			MaxDelay:    5 * time.Second,
+		},
 	}
-	info.setTaskPathSuffix("aws/s3_credentials")
-	resp, err := c.retryRequest(ctx, info, apimodels.S3CredentialsRequest{
-		Bucket: bucket,
-	})
+	info.setTaskPathSuffix("source_cache/claim")
+	resp, err := c.retryRequest(ctx, info, &request)
 	if err != nil {
-		return nil, util.RespError(resp, errors.Wrap(err, "getting s3 credentials").Error())
+		return nil, util.RespError(resp, errors.Wrap(err, "claiming source cache save").Error())
 	}
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, util.RespError(resp, "trouble getting s3 credentials")
+		return nil, util.RespError(resp, "claiming source cache save")
 	}
-	var creds apimodels.AWSCredentials
-	if err := utility.ReadJSON(resp.Body, &creds); err != nil {
-		return nil, errors.Wrap(err, "reading s3 credentials response")
+	if err := utility.ReadJSON(resp.Body, &claim); err != nil {
+		return nil, errors.Wrap(err, "reading source cache claim response")
 	}
-	return &creds, nil
+	return &claim, nil
 }

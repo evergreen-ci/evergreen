@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/99designs/gqlgen/graphql"
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
 	"github.com/evergreen-ci/evergreen/graphql/loaders"
@@ -26,8 +26,8 @@ import (
 )
 
 // BaseVersion is the resolver for the baseVersion field.
-func (r *versionResolver) BaseVersion(ctx context.Context, obj *model.Version) (*model.Version, error) {
-	baseVersion, err := model.FindBaseVersionForVersion(ctx, obj.Id)
+func (r *versionResolver) BaseVersion(ctx context.Context, obj *model.Version, repotrackerOnly *bool) (*model.Version, error) {
+	baseVersion, err := obj.FindBaseVersion(ctx, utility.FromBoolPtr(repotrackerOnly))
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("finding base version for version '%s': %s", obj.Id, err.Error()))
 	}
@@ -42,7 +42,8 @@ func (r *versionResolver) BuildVariants(ctx context.Context, obj *model.Version,
 	if evergreen.IsPatchRequester(obj.Requester) && !utility.FromBoolPtr(obj.Activated) {
 		return nil, nil
 	}
-	groupedBuildVariants, err := generateBuildVariants(ctx, obj.Id, options, obj.Requester, r.sc.GetURL())
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	groupedBuildVariants, err := generateBuildVariants(ctx, obj, options, logURL)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("generating build variants for version '%s': %s", obj.Id, err.Error()))
 	}
@@ -160,13 +161,9 @@ func (r *versionResolver) ExternalLinksForMetadata(ctx context.Context, obj *mod
 	var externalLinks []*ExternalLinkForMetadata
 
 	for _, link := range pRef.ExternalLinks {
-		if utility.StringSliceContains(link.Requesters, obj.Requester) {
-			// Replace {version_id} with the actual version ID.
-			formattedURL := strings.Replace(link.URLTemplate, "{version_id}", obj.Id, -1)
-			// Replace {revision} with the actual revision.
-			formattedURL = strings.Replace(formattedURL, "{revision}", obj.Revision, -1)
+		if slices.Contains(link.Requesters, obj.Requester) {
 			externalLinks = append(externalLinks, &ExternalLinkForMetadata{
-				URL:         formattedURL,
+				URL:         link.FormatURL(obj.Id, obj.Revision),
 				DisplayName: link.DisplayName,
 			})
 		}
@@ -214,6 +211,10 @@ func (r *versionResolver) Manifest(ctx context.Context, obj *model.Version) (*Ma
 		Branch:          m.Branch,
 		IsBase:          m.IsBase,
 		ModuleOverrides: m.ModuleOverrides,
+		ChangedModules:  m.ChangedModules,
+	}
+	if m.PreviousVersionID != "" {
+		versionManifest.PreviousVersionID = utility.ToStringPtr(m.PreviousVersionID)
 	}
 	modules := map[string]any{}
 	for key, module := range m.Modules {
@@ -430,26 +431,14 @@ func (r *versionResolver) Tasks(ctx context.Context, obj *model.Version, options
 		return nil, err
 	}
 	versionID := obj.Id
-	includeNeverActivatedTasks := false
-	if options.IncludeNeverActivatedTasks != nil {
-		includeNeverActivatedTasks = *options.IncludeNeverActivatedTasks
+
+	opts, err := getTasksByVersionOptions(ctx, obj, options)
+	if err != nil {
+		return nil, err
 	}
-	pageParam := 0
-	if options.Page != nil {
-		pageParam = *options.Page
-	}
-	limitParam := 0
-	if options.Limit != nil {
-		limitParam = *options.Limit
-	}
-	variantParam := ""
-	if options.Variant != nil {
-		variantParam = *options.Variant
-	}
-	taskNameParam := ""
-	if options.TaskName != nil {
-		taskNameParam = *options.TaskName
-	}
+	opts.Page = utility.FromIntPtr(options.Page)
+	opts.Limit = utility.FromIntPtr(options.Limit)
+
 	var taskSorts []task.TasksSortOrder
 	if len(options.Sorts) > 0 {
 		taskSorts = []task.TasksSortOrder{}
@@ -477,32 +466,15 @@ func (r *versionResolver) Tasks(ctx context.Context, obj *model.Version, options
 			taskSorts = append(taskSorts, task.TasksSortOrder{Key: key, Order: order})
 		}
 	}
-	baseVersionID := ""
-	baseVersion, err := model.FindBaseVersionForVersion(ctx, versionID)
-	if err != nil {
-		return nil, InternalServerError.Send(ctx, fmt.Sprintf("finding base version for version '%s': %s", versionID, err.Error()))
-	}
-	if baseVersion != nil {
-		baseVersionID = baseVersion.Id
-	}
-	opts := task.GetTasksByVersionOptions{
-		Statuses:     getValidTaskStatusesFilter(options.Statuses),
-		BaseStatuses: getValidTaskStatusesFilter(options.BaseStatuses),
-		Variants:     []string{variantParam},
-		TaskNames:    []string{taskNameParam},
-		Page:         pageParam,
-		Limit:        limitParam,
-		Sorts:        taskSorts,
-		// If the version is mainline, include never-activated tasks regardless of the user's preference.
-		IncludeNeverActivatedTasks: includeNeverActivatedTasks || !evergreen.IsPatchRequester(obj.Requester),
-		BaseVersionID:              baseVersionID,
-	}
+	opts.Sorts = taskSorts
+
 	tasks, count, err := task.GetTasksByVersion(ctx, versionID, opts)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting tasks for version '%s': %s", versionID, err.Error()))
 	}
 
 	var apiTasks []*restModel.APITask
+	var baseTaskIDs []string
 	for _, t := range tasks {
 		apiTask := restModel.APITask{}
 		err := apiTask.BuildFromService(ctx, &t, nil)
@@ -510,6 +482,12 @@ func (r *versionResolver) Tasks(ctx context.Context, obj *model.Version, options
 			return nil, InternalServerError.Send(ctx, fmt.Sprintf("converting task '%s' to APITask: %s", t.Id, err.Error()))
 		}
 		apiTasks = append(apiTasks, &apiTask)
+		if t.BaseTask.Id != "" {
+			baseTaskIDs = append(baseTaskIDs, t.BaseTask.Id)
+		}
+	}
+	if graphql.HasOperationContext(ctx) && collectedFieldPathContains(graphql.GetOperationContext(ctx), graphql.CollectFieldsCtx(ctx, nil), []string{"data", "baseTask"}) {
+		loaders.PreloadTasks(ctx, baseTaskIDs)
 	}
 	versionTasks := VersionTasks{
 		Count: count,
@@ -531,6 +509,20 @@ func (r *versionResolver) TaskStatuses(ctx context.Context, obj *model.Version) 
 func (r *versionResolver) TaskStatusStats(ctx context.Context, obj *model.Version) (*task.TaskStats, error) {
 	includeNeverActivated := !evergreen.IsPatchRequester(obj.Requester)
 	return task.GetTaskStatsByVersion(ctx, obj.Id, includeNeverActivated)
+}
+
+// TriggerModule is the resolver for the triggerModule field.
+func (r *versionResolver) TriggerModule(ctx context.Context, obj *model.Version) (*TriggerModule, error) {
+	if obj.Requester != evergreen.TriggerRequester || obj.TriggerModule == "" {
+		return nil, nil
+	}
+	return &TriggerModule{
+		Branch:   obj.TriggerBranch,
+		Name:     obj.TriggerModule,
+		Owner:    obj.TriggerOwner,
+		Repo:     obj.TriggerRepo,
+		Revision: obj.TriggerSHA,
+	}, nil
 }
 
 // UpstreamProject is the resolver for the upstreamProject field.
@@ -586,7 +578,7 @@ func (r *versionResolver) UpstreamProject(ctx context.Context, obj *model.Versio
 			Revision: upstreamBuild.Revision,
 			Version:  upstreamVersion,
 		}
-	} else if obj.TriggerType == model.ProjectTriggerLevelPush {
+	} else if obj.TriggerType == evergreen.ProjectTriggerLevelPush {
 		projectID = obj.TriggerID
 		upstreamProject = &UpstreamProject{
 			Revision: obj.TriggerSHA,
@@ -609,6 +601,16 @@ func (r *versionResolver) UpstreamProject(ctx context.Context, obj *model.Versio
 	upstreamProject.Project = upstreamProjectRef.Identifier
 	upstreamProject.TriggerID = obj.TriggerID
 	upstreamProject.TriggerType = obj.TriggerType
+
+	// Skip the extra DB lookup unless the query asks for the base version.
+	requestedFields := graphql.CollectAllFields(ctx)
+	if slices.Contains(requestedFields, "baseVersion") {
+		baseVersion, err := obj.FindBaseVersion(ctx, true)
+		if err != nil {
+			return nil, InternalServerError.Send(ctx, fmt.Sprintf("finding repotracker base version for version '%s': %s", obj.Id, err.Error()))
+		}
+		upstreamProject.BaseVersion = baseVersion
+	}
 	return upstreamProject, nil
 }
 
@@ -653,7 +655,7 @@ func (r *versionResolver) WaterfallBuilds(ctx context.Context, obj *model.Versio
 	if ok {
 		// If we can't find the activeVersionIds in the parent query, eagerly continue with this aggregation.
 		activeVersionIds := parentWaterfall.Pagination.ActiveVersionIds
-		if !utility.StringSliceContains(activeVersionIds, obj.Id) {
+		if !slices.Contains(activeVersionIds, obj.Id) {
 			return nil, nil
 		}
 	}

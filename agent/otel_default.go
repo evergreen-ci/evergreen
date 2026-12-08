@@ -5,8 +5,8 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 
-	"github.com/evergreen-ci/utility"
 	"github.com/pkg/errors"
 	"github.com/shirou/gopsutil/v3/process"
 	"go.opentelemetry.io/otel/metric"
@@ -42,13 +42,13 @@ func addProcessMetrics(meter metric.Meter) error {
 				continue
 			}
 			switch {
-			case utility.StringSliceContains(statuses, process.Running):
+			case slices.Contains(statuses, process.Running):
 				running++
-			case utility.StringSliceContains(statuses, process.Sleep):
+			case slices.Contains(statuses, process.Sleep):
 				sleeping++
-			case utility.StringSliceContains(statuses, process.Zombie):
+			case slices.Contains(statuses, process.Zombie):
 				zombie++
-			case utility.StringSliceContains(statuses, process.Stop):
+			case slices.Contains(statuses, process.Stop):
 				stopped++
 			}
 		}

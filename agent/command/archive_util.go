@@ -384,32 +384,6 @@ func tarGzWriter(path string, useParallelGzip bool) (f, gz io.WriteCloser, tarWr
 type archiveContentFile struct {
 	path string
 	info os.FileInfo
-	err  error
-}
-
-// findContentsToArchive finds all files starting from the rootPath with the
-// given inclusion and exclusion patterns.
-func findContentsToArchive(ctx context.Context, rootPath string, includes, excludes []string) (files []archiveContentFile, totalSize int, err error) {
-	out := []archiveContentFile{}
-	catcher := grip.NewBasicCatcher()
-	archiveContents, totalSize, err := findArchiveContents(ctx, rootPath, includes, excludes)
-	if err != nil {
-		return nil, 0, errors.Wrap(err, "getting archive contents")
-	}
-	for _, fn := range archiveContents {
-		if fn.err != nil {
-			catcher.Add(fn.err)
-			continue
-		}
-
-		out = append(out, fn)
-	}
-
-	if catcher.HasErrors() {
-		return nil, 0, catcher.Resolve()
-	}
-
-	return out, totalSize, nil
 }
 
 func anyExcludesMatch(path string, excludes []string) bool {
@@ -506,7 +480,8 @@ func findArchiveContents(ctx context.Context, rootPath string, includes, exclude
 			for _, file := range files {
 				match, err := filepath.Match(filematch, file.Name())
 				if err != nil {
-					archiveContents = append(archiveContents, archiveContentFile{err: err})
+					catcher.Wrapf(err, "matching filter '%s' in directory '%s'", filematch, dir)
+					break
 				}
 				path := filepath.Join(dir, file.Name())
 				if match {
