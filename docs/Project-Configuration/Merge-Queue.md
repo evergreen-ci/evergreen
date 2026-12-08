@@ -127,9 +127,13 @@ turned on in the project's merge queue settings.
 Evergreen tests that draft PR like any other PR, with these differences:
 
 - Its version, builds, and tasks get the `github_merge_queue` requester
-  instead of `github_pr`, so merge queue settings apply: `allowed_requesters`,
-  `${requester}`, `${is_merge_queue}`, and the merge queue GitHub token
-  permission group.
+  instead of `github_pr`, so they run like merge queue tasks: they get
+  merge queue scheduling priority and the version stops at the first
+  failed task.
+- Tasks and variants with `allowed_requesters` run as they would in the
+  merge queue. A task limited to `github_pr` won't run.
+- `${requester}` is `github_merge_queue` and `${is_merge_queue}` is
+  `"true"`.
 - It still posts PR statuses and check runs and keeps the `${github_pr_*}`
   expansions.
 - Its tasks come from the PR alias, not the merge queue alias. Tasks that
