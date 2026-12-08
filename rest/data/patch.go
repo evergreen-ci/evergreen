@@ -102,6 +102,9 @@ func SetPatchActivated(ctx context.Context, patchId string, user string, activat
 	if p == nil {
 		return errors.Errorf("could not find patch '%s'", patchId)
 	}
+	if err := model.CheckMergeQueueActivation(p.GetRequester(), activated); err != nil {
+		return err
+	}
 	err = p.SetActivation(ctx, activated)
 	if err != nil {
 		return err

@@ -90,6 +90,9 @@ func (p *patchChangeStatusHandler) Run(ctx context.Context) gimlet.Responder {
 				Message:    fmt.Sprintf("user '%s' is not authorized to change activation of patch '%s'", user.Username(), p.patchId),
 			})
 		}
+		if err := dbModel.CheckMergeQueueActivation(utility.FromStringPtr(foundPatch.Requester), *p.Activated); err != nil {
+			return gimlet.MakeJSONErrorResponder(err)
+		}
 	}
 
 	if p.Priority != nil {
