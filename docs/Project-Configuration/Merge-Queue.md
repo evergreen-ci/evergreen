@@ -123,7 +123,8 @@ in its default Draft PR mode. Trunk tests a queued PR by pushing a
 `trunk-merge/pr-<number>/<id>` branch and opening a draft PR from it, so the
 project must have automated PR testing enabled. PR comments can't start
 patches on these PRs, so manual PR testing isn't enough. The Trunk merge queue
-also has to be turned on in the project's merge queue settings.
+also has to be turned on in the project's merge queue settings. This setting
+only applies to branch projects, not to PRs on untracked branches.
 
 The Trunk GitHub App also has to be authorized to run PR patches, like other
 bot PR authors: it must be installed in the GitHub organization that Evergreen
