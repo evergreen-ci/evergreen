@@ -51,7 +51,7 @@ const (
 	gitHashLength = 40 // A git hash contains 40 characters.
 )
 
-func (r *Resolver) buildViewableAPIDistros(ctx context.Context, usr *user.DBUser, distros []distro.Distro) ([]*restModel.APIDistro, error) {
+func (r *Resolver) buildViewableAPIDistros(ctx context.Context, usr *user.DBUser, distros []distro.Distro) ([]*distro.Distro, error) {
 	viewableDistroIDs, err := usr.GetViewableDistroSettings(ctx, evergreen.GetEnvironment().RoleManager())
 	if err != nil {
 		return nil, errors.Wrapf(err, "getting viewable distros for user '%s'", usr.Username())
@@ -66,7 +66,7 @@ func (r *Resolver) buildViewableAPIDistros(ctx context.Context, usr *user.DBUser
 	}
 
 	userHasDistroCreatePermission := usr.HasDistroCreatePermission(ctx)
-	apiDistros := make([]*restModel.APIDistro, 0, len(distros))
+	result := make([]*distro.Distro, 0, len(distros))
 	for _, d := range distros {
 		if viewableDistros != nil {
 			if _, ok := viewableDistros[d.Id]; !ok {
@@ -77,11 +77,9 @@ func (r *Resolver) buildViewableAPIDistros(ctx context.Context, usr *user.DBUser
 			continue
 		}
 
-		apiDistro := &restModel.APIDistro{}
-		apiDistro.BuildFromService(d)
-		apiDistros = append(apiDistros, apiDistro)
+		result = append(result, &d)
 	}
-	return apiDistros, nil
+	return result, nil
 }
 
 // getGroupedFiles returns the files of a Task inside a GroupedFile struct
