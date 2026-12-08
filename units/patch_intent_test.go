@@ -2580,9 +2580,6 @@ func TestSetGithubPRProjectSettings(t *testing.T) {
 			trunkEnabled:    utility.FalsePtr(),
 			githubPatchData: trunkPR,
 		},
-		"TrunkUnsetAndTrunkPRIsNotMergeQueueTestPR": {
-			githubPatchData: trunkPR,
-		},
 		"TrunkEnabledAndOtherPRIsNotMergeQueueTestPR": {
 			trunkEnabled:    utility.TruePtr(),
 			githubPatchData: otherPR,

@@ -585,24 +585,6 @@ func TestGetRequester(t *testing.T) {
 	assert.True(t, trunkPatch.IsMergeQueuePatch())
 }
 
-func TestMergeQueueHeadBranch(t *testing.T) {
-	mergeGroupPatch := Patch{
-		Alias:           evergreen.CommitQueueAlias,
-		GithubMergeData: thirdparty.GithubMergeGroup{HeadSHA: "1234567", HeadBranch: "gh-readonly-queue/main/pr-1-1234567"},
-	}
-	assert.Equal(t, "gh-readonly-queue/main/pr-1-1234567", mergeGroupPatch.MergeQueueHeadBranch())
-
-	trunkPatch := Patch{
-		GithubPatchData: thirdparty.GithubPatch{
-			HeadOwner:        "me",
-			HeadBranch:       "trunk-merge/pr-1/0d4f0f6a",
-			Author:           thirdparty.TrunkGitHubAppLogin,
-			MergeQueueTestPR: true,
-		},
-	}
-	assert.Equal(t, "trunk-merge/pr-1/0d4f0f6a", trunkPatch.MergeQueueHeadBranch())
-}
-
 func TestPRCheckoutCommit(t *testing.T) {
 	const (
 		parentHead = "7a45fe6ea28f5969d885bc913e551b8b3c4f09d1"

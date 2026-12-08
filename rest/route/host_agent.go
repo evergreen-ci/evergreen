@@ -491,7 +491,7 @@ func assignNextAvailableTask(ctx context.Context, env evergreen.Environment, num
 
 		isDisabled := projectRef.IsDispatchingDisabled()
 		// hidden projects can only run PR tasks
-		if !projectRef.Enabled && (!evergreen.IsGitHubPatchRequester(queueItem.Requester) || !projectRef.IsHidden()) {
+		if !projectRef.Enabled && (queueItem.Requester != evergreen.GithubPRRequester || !projectRef.IsHidden()) {
 			isDisabled = true
 		}
 

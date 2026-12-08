@@ -20,6 +20,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
@@ -3042,6 +3043,50 @@ func TestValidateEnabledRepotracker(t *testing.T) {
 	assert.NoError(p4.ValidateEnabledRepotracker())
 }
 
+func TestIsMergeQueueTestPR(t *testing.T) {
+	trunkEnabled := &ProjectRef{CommitQueue: CommitQueueParams{TrunkEnabled: utility.TruePtr()}}
+	for name, test := range map[string]struct {
+		pRef       *ProjectRef
+		author     string
+		headBranch string
+		expected   bool
+	}{
+		"TrunkTestPRIsMergeQueueTestPR": {
+			pRef:       trunkEnabled,
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+			expected:   true,
+		},
+		"TrunkAuthorOnOtherBranchIsNotMergeQueueTestPR": {
+			pRef:       trunkEnabled,
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-upgrade",
+		},
+		"OtherAuthorOnTrunkBranchIsNotMergeQueueTestPR": {
+			pRef:       trunkEnabled,
+			author:     "octocat",
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+		"EmptyIsNotMergeQueueTestPR": {
+			pRef: trunkEnabled,
+		},
+		"TrunkDisabledIsNotMergeQueueTestPR": {
+			pRef:       &ProjectRef{},
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+		"HiddenProjectIsNotMergeQueueTestPR": {
+			pRef:       &ProjectRef{Hidden: utility.TruePtr(), CommitQueue: CommitQueueParams{TrunkEnabled: utility.TruePtr()}},
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, test.expected, test.pRef.IsMergeQueueTestPR(test.author, test.headBranch))
+		})
+	}
+}
+
 func TestCanEnableCommitQueue(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -4025,18 +4070,6 @@ func TestProjectCanDispatchTask(t *testing.T) {
 		tsk := task.Task{
 			Id:        "id",
 			Requester: evergreen.GithubPRRequester,
-		}
-		canDispatch, _ := ProjectCanDispatchTask(&pRef, &tsk)
-		assert.True(t, canDispatch)
-	})
-	t.Run("ReturnsTrueWithDisabledHiddenProjectForMergeQueueTestPRTask", func(t *testing.T) {
-		pRef := ProjectRef{
-			Enabled: false,
-			Hidden:  utility.TruePtr(),
-		}
-		tsk := task.Task{
-			Id:        "id",
-			Requester: evergreen.GithubMergeRequester,
 		}
 		canDispatch, _ := ProjectCanDispatchTask(&pRef, &tsk)
 		assert.True(t, canDispatch)

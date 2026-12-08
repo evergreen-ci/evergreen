@@ -242,12 +242,6 @@ const (
 	TrunkMergeQueueTestBranchPrefix = "trunk-merge/"
 )
 
-// IsTrunkMergeQueueTestPR returns whether the PR was opened by the Trunk
-// merge queue.
-func IsTrunkMergeQueueTestPR(author, headBranch string) bool {
-	return author == TrunkGitHubAppLogin && strings.HasPrefix(headBranch, TrunkMergeQueueTestBranchPrefix)
-}
-
 // GithubMergeGroup stores patch data for patches created from GitHub merge groups
 type GithubMergeGroup struct {
 	Org        string `bson:"org"`

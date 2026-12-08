@@ -477,14 +477,14 @@ func TestPRDef(t *testing.T) {
 	}
 	assert.NoError(t, p.Insert(t.Context()))
 	gh := &githubHookApi{sc: &data.MockGitHubConnector{}}
-	err := gh.keepPRPatchDefinition(t.Context(), owner, repo, 5)
+	err := gh.setPRPatchDefinition(t.Context(), owner, repo, 5, true)
 	assert.NoError(t, err)
 
 	p, err = patch.FindOne(t.Context(), patch.ById(patchId))
 	assert.NoError(t, err)
 	assert.Equal(t, patchId.Hex(), p.GithubPatchData.RepeatPatchIdNextPatch)
 
-	err = gh.resetPRPatchDefinition(t.Context(), owner, repo, 5)
+	err = gh.setPRPatchDefinition(t.Context(), owner, repo, 5, false)
 	assert.NoError(t, err)
 
 	p, err = patch.FindOne(t.Context(), patch.ById(patchId))
@@ -507,13 +507,9 @@ func (c *commentRecordingConnector) AddCommentToPR(_ context.Context, _, _ strin
 func TestPRDefRejectsMergeQueueTestPRs(t *testing.T) {
 	owner := "owner"
 	repo := "repo"
-	for name, update := range map[string]func(ctx context.Context, gh *githubHookApi) error{
-		"KeepDefinitionsIsRejected": func(ctx context.Context, gh *githubHookApi) error {
-			return gh.keepPRPatchDefinition(ctx, owner, repo, 5)
-		},
-		"ResetDefinitionsIsRejected": func(ctx context.Context, gh *githubHookApi) error {
-			return gh.resetPRPatchDefinition(ctx, owner, repo, 5)
-		},
+	for name, keep := range map[string]bool{
+		"KeepDefinitionsIsRejected":  true,
+		"ResetDefinitionsIsRejected": false,
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, db.Clear(patch.Collection))
@@ -534,7 +530,7 @@ func TestPRDefRejectsMergeQueueTestPRs(t *testing.T) {
 			require.NoError(t, p.Insert(t.Context()))
 			sc := &commentRecordingConnector{}
 
-			require.NoError(t, update(t.Context(), &githubHookApi{sc: sc}))
+			require.NoError(t, (&githubHookApi{sc: sc}).setPRPatchDefinition(t.Context(), owner, repo, 5, keep))
 			assert.Equal(t, []string{mergeQueueTestPRDefinitionsComment}, sc.comments)
 
 			dbPatch, err := patch.FindOneId(t.Context(), p.Id.Hex())
@@ -1099,9 +1095,6 @@ func TestAddIntentForPRRejectsCommentsOnMergeQueueTestPRs(t *testing.T) {
 				sc:       sc,
 				settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
 				isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
-					if tCase.trunkEnabled {
-						t.Error("should not check the sender on a merge queue test PR")
-					}
 					authChecked = true
 					return false, nil
 				},

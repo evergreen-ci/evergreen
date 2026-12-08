@@ -1323,7 +1323,7 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 // setGithubPRProjectSettings sets the parts of a GitHub PR patch that depend
 // on the project's settings.
 func setGithubPRProjectSettings(patchDoc *patch.Patch, projectRef *model.ProjectRef) {
-	patchDoc.GithubPatchData.MergeQueueTestPR = projectRef.CommitQueue.IsMergeQueueTestPR(patchDoc.GithubPatchData.Author, patchDoc.GithubPatchData.HeadBranch)
+	patchDoc.GithubPatchData.MergeQueueTestPR = projectRef.IsMergeQueueTestPR(patchDoc.GithubPatchData.Author, patchDoc.GithubPatchData.HeadBranch)
 	// Trunk merge queue PRs skip child patches, which would run as ordinary,
 	// restartable patches.
 	if patchDoc.GithubPatchData.MergeQueueTestPR {

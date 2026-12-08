@@ -844,14 +844,6 @@ func (p *Patch) IsMergeQueuePatch() bool {
 	return p.Alias == evergreen.CommitQueueAlias || p.GithubMergeData.IsMergeGroup() || p.GithubPatchData.MergeQueueTestPR
 }
 
-// MergeQueueHeadBranch returns the branch that the merge queue is testing.
-func (p *Patch) MergeQueueHeadBranch() string {
-	if p.GithubPatchData.MergeQueueTestPR {
-		return p.GithubPatchData.HeadBranch
-	}
-	return p.GithubMergeData.HeadBranch
-}
-
 func (p *Patch) IsChild() bool {
 	return p.Triggers.ParentPatch != ""
 }
@@ -1065,9 +1057,10 @@ func (p *Patch) SetIsReconfigured(ctx context.Context, isReconfigured bool) erro
 }
 
 func (p *Patch) GetRequester() string {
-	// Trunk merge queue test PRs are also PR patches, but run as merge queue
-	// items.
-	if p.IsGithubPRPatch() && !p.GithubPatchData.MergeQueueTestPR {
+	if p.GithubPatchData.MergeQueueTestPR {
+		return evergreen.GithubMergeRequester
+	}
+	if p.IsGithubPRPatch() {
 		return evergreen.GithubPRRequester
 	}
 	if p.IsMergeQueuePatch() {
