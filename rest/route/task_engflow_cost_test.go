@@ -38,7 +38,7 @@ func TestReportTaskEngFlowCost(t *testing.T) {
 				RateUSDPerWorkerHour: 0.125,
 			})
 			require.Equal(t, http.StatusOK, resp.Status())
-			assert.Equal(t, apimodels.ReportEngFlowCostResponse{Outcome: apimodels.VirtualTaskCompletionOutcomeSuccess}, resp.Data())
+			assert.Equal(t, apimodels.ReportEngFlowCostResponse{}, resp.Data())
 			assert.Equal(t, 1.25, engFlowCost(ctx, t, hostTaskID))
 		},
 		"ReportOverwritesInsteadOfAdding": func(ctx context.Context, t *testing.T, env evergreen.Environment) {
@@ -68,8 +68,7 @@ func TestReportTaskEngFlowCost(t *testing.T) {
 			require.Equal(t, http.StatusOK, resp.Status())
 			data, ok := resp.Data().(apimodels.ReportEngFlowCostResponse)
 			require.True(t, ok)
-			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeSuccess, data.Outcome)
-			assert.Equal(t, "completion is for execution 1 but the task is on execution 2", data.Reason)
+			assert.Equal(t, "report is for execution 1 but the task is on execution 2", data.Reason)
 			assert.Zero(t, engFlowCost(ctx, t, hostTaskID))
 		},
 		"InvalidCostsAreRejected": func(ctx context.Context, t *testing.T, env evergreen.Environment) {
@@ -138,7 +137,6 @@ func TestReportTaskEngFlowCost(t *testing.T) {
 			require.Equal(t, http.StatusOK, resp.Status())
 			data, ok := resp.Data().(apimodels.ReportEngFlowCostResponse)
 			require.True(t, ok)
-			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeSuccess, data.Outcome)
 			assert.Equal(t, "the task is no longer on execution 2", data.Reason)
 			assert.Zero(t, engFlowCost(ctx, t, hostTaskID))
 		},

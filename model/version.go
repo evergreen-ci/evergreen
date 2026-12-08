@@ -638,10 +638,10 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 	return nil
 }
 
-// refreshFinishedVersionCosts recalculates the version's costs if the version
-// has already finished, so that S3 usage reported after the version finished is
-// included (e.g. for teardown group).
-func refreshFinishedVersionCosts(ctx context.Context, versionID string) error {
+// RefreshFinishedVersionCosts recalculates the version's costs if the version
+// has already finished, so that a task cost reported after the version finished
+// is included (e.g. S3 usage for teardown group, or EngFlow cost).
+func RefreshFinishedVersionCosts(ctx context.Context, versionID string) error {
 	v, err := VersionFindOne(ctx, VersionById(versionID).WithFields(VersionIdKey, VersionStatusKey))
 	if err != nil {
 		return errors.Wrapf(err, "finding version '%s'", versionID)
@@ -650,13 +650,6 @@ func refreshFinishedVersionCosts(ctx context.Context, versionID string) error {
 		return nil
 	}
 	return errors.Wrapf(v.UpdateAggregateTaskCosts(ctx), "aggregating task costs for finished version '%s'", versionID)
-}
-
-// RefreshFinishedVersionCosts recalculates the version's costs if the version has already finished. Call it
-// after changing the cost of one of the version's tasks, which a version that already finished aggregated
-// without the change.
-func RefreshFinishedVersionCosts(ctx context.Context, versionID string) error {
-	return refreshFinishedVersionCosts(ctx, versionID)
 }
 
 // TrackVersionS3CostForTask emits an OTel span for this task's S3 cost and
@@ -709,7 +702,7 @@ func TrackVersionS3CostForTask(ctx context.Context, taskID, versionID, source st
 		))
 	span.End()
 
-	return refreshFinishedVersionCosts(ctx, versionID)
+	return RefreshFinishedVersionCosts(ctx, versionID)
 }
 
 // GetHighestTaskExecution returns the highest execution number of all tasks in the version.

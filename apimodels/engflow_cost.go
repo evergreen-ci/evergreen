@@ -15,9 +15,8 @@ type ReportEngFlowCostRequest struct {
 	RateUSDPerWorkerHour float64 `json:"rate_usd_per_worker_hour"`
 }
 
-// ReportEngFlowCostResponse is the outcome of reporting a task's EngFlow cost.
+// ReportEngFlowCostResponse is the response to reporting a task's EngFlow cost.
 type ReportEngFlowCostResponse struct {
-	Outcome string `json:"outcome"`
 	// Reason is set when the report was a no-op.
 	Reason string `json:"reason,omitempty"`
 }

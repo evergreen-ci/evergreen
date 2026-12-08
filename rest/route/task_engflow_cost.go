@@ -88,7 +88,7 @@ func (h *reportTaskEngFlowCostHandler) Run(ctx context.Context) gimlet.Responder
 	}
 
 	if h.body.Execution != t.Execution {
-		return h.ignored(ctx, t, fmt.Sprintf("completion is for execution %d but the task is on execution %d", h.body.Execution, t.Execution))
+		return h.ignored(ctx, t, fmt.Sprintf("report is for execution %d but the task is on execution %d", h.body.Execution, t.Execution))
 	}
 	return h.report(ctx, t)
 }
@@ -144,7 +144,7 @@ func (h *reportTaskEngFlowCostHandler) report(ctx context.Context, t *task.Task)
 		"rate_usd_per_worker_hour": h.body.RateUSDPerWorkerHour,
 		"engflow_invocation_ids":   h.body.EngFlowInvocationIDs,
 	})
-	return gimlet.NewJSONResponse(apimodels.ReportEngFlowCostResponse{Outcome: apimodels.VirtualTaskCompletionOutcomeSuccess})
+	return gimlet.NewJSONResponse(apimodels.ReportEngFlowCostResponse{})
 }
 
 // ignored answers a report that changed nothing because the task is not on the execution it is for.
@@ -155,10 +155,7 @@ func (h *reportTaskEngFlowCostHandler) ignored(ctx context.Context, t *task.Task
 		"reported_execution": h.body.Execution,
 		"reason":             reason,
 	})
-	return gimlet.NewJSONResponse(apimodels.ReportEngFlowCostResponse{
-		Outcome: apimodels.VirtualTaskCompletionOutcomeSuccess,
-		Reason:  reason,
-	})
+	return gimlet.NewJSONResponse(apimodels.ReportEngFlowCostResponse{Reason: reason})
 }
 
 // validEngFlowAmount reports whether v is a finite amount from 0 up to limit.
