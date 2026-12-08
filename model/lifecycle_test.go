@@ -579,7 +579,7 @@ func TestModifyVersionScheduling(t *testing.T) {
 		status, err := ModifyVersion(ctx, *v, user.DBUser{Id: "testuser"}, modification)
 		assert.Error(t, err)
 		assert.Equal(t, http.StatusBadRequest, status)
-		assert.Contains(t, err.Error(), "merge queue patches cannot be manually scheduled")
+		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually scheduled")
 	})
 
 	t.Run("PreventMergeQueueDeactivation", func(t *testing.T) {
@@ -620,7 +620,7 @@ func TestModifyVersionScheduling(t *testing.T) {
 		status, err := ModifyVersion(ctx, *v, user.DBUser{Id: "testuser"}, modification)
 		assert.Error(t, err)
 		assert.Equal(t, http.StatusBadRequest, status)
-		assert.Contains(t, err.Error(), "merge queue patches cannot be manually scheduled")
+		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually unscheduled")
 	})
 
 	t.Run("AllowNonMQScheduling", func(t *testing.T) {

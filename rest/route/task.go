@@ -372,6 +372,11 @@ func (tep *taskExecutionPatchHandler) Parse(ctx context.Context, r *http.Request
 // Execute sets the Activated and Priority field of the given task and returns
 // an updated version of the task.
 func (tep *taskExecutionPatchHandler) Run(ctx context.Context) gimlet.Responder {
+	if tep.Activated != nil {
+		if err := dbModel.CheckMergeQueueActivation(tep.task.Requester, *tep.Activated); err != nil {
+			return gimlet.MakeJSONErrorResponder(err)
+		}
+	}
 	if tep.Priority != nil {
 		priority := *tep.Priority
 		if priority > evergreen.MaxTaskPriority {

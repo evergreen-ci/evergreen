@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/evergreen-ci/evergreen"
@@ -36,8 +37,8 @@ func ModifyVersion(ctx context.Context, version Version, user user.DBUser, modif
 			return http.StatusInternalServerError, errors.Wrap(err, "restarting patch")
 		}
 	case evergreen.SetActiveAction:
-		if version.Requester == evergreen.GithubMergeRequester {
-			return http.StatusBadRequest, errors.New("merge queue patches cannot be manually scheduled")
+		if err := CheckMergeQueueActivation(version.Requester, modifications.Active); err != nil {
+			return http.StatusBadRequest, err
 		}
 		if err := SetVersionActivation(ctx, version.Id, modifications.Active, user.Id); err != nil {
 			return http.StatusInternalServerError, errors.Wrap(err, "activating patch")
@@ -73,4 +74,20 @@ func ModifyVersion(ctx context.Context, version Version, user user.DBUser, modif
 		return http.StatusBadRequest, errors.Errorf("unrecognized action '%s'", modifications.Action)
 	}
 	return 0, nil
+}
+
+// CheckMergeQueueActivation returns a 400 error if the requester is the merge
+// queue, since merge queue tasks can't be manually scheduled or unscheduled.
+func CheckMergeQueueActivation(requester string, active bool) error {
+	if !evergreen.IsGithubMergeQueueRequester(requester) {
+		return nil
+	}
+	action := "unscheduled"
+	if active {
+		action = "scheduled"
+	}
+	return gimlet.ErrorResponse{
+		StatusCode: http.StatusBadRequest,
+		Message:    fmt.Sprintf("merge queue tasks cannot be manually %s", action),
+	}
 }

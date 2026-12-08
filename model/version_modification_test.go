@@ -70,6 +70,7 @@ func TestModifyVersionRestart(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Zero(t, statusCode)
 	})
+
 }
 
 func TestModifyVersionSetActive(t *testing.T) {
@@ -93,7 +94,7 @@ func TestModifyVersionSetActive(t *testing.T) {
 		})
 		assert.Error(t, err)
 		assert.Equal(t, http.StatusBadRequest, statusCode)
-		assert.Contains(t, err.Error(), "merge queue patches cannot be manually scheduled")
+		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually scheduled")
 	})
 
 	t.Run("SetActiveAllowsNonMergeQueueVersion", func(t *testing.T) {

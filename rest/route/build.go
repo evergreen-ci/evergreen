@@ -169,6 +169,11 @@ func (b *buildChangeStatusHandler) Run(ctx context.Context) gimlet.Responder {
 			Message:    fmt.Sprintf("build '%s' not found", b.buildId),
 		})
 	}
+	if b.Activated != nil {
+		if err := serviceModel.CheckMergeQueueActivation(foundBuild.Requester, *b.Activated); err != nil {
+			return gimlet.MakeJSONErrorResponder(err)
+		}
+	}
 
 	if b.Priority != nil {
 		priority := *b.Priority
