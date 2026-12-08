@@ -359,8 +359,18 @@ func (d *basicCachedDAGDispatcherImpl) FindNextTask(ctx context.Context, spec Ta
 	}
 	for ctx.Err() == nil {
 		queue := d.currentQueue(timing)
-		if next := d.findNextTask(ctx, queue, spec, amiUpdatedTime, timing); next != nil {
+		next, refreshDone := d.findNextTask(ctx, queue, spec, amiUpdatedTime, timing)
+		if next != nil {
 			return next
+		}
+		// Retry the lookup even if the refresh failed and the queue stayed current.
+		if refreshDone != nil {
+			select {
+			case <-refreshDone:
+				continue
+			case <-ctx.Done():
+				return nil
+			}
 		}
 		if !d.waitForReplacement(ctx, queue, timing) {
 			break
@@ -395,16 +405,17 @@ func (d *basicCachedDAGDispatcherImpl) waitForReplacement(ctx context.Context, q
 	}
 }
 
-func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *dagDispatchQueue, spec TaskSpec, amiUpdatedTime time.Time, timing *dispatchLockTiming) *TaskQueueItem {
-	if spec.Group != "" {
+func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *dagDispatchQueue, spec TaskSpec, amiUpdatedTime time.Time, timing *dispatchLockTiming) (*TaskQueueItem, <-chan struct{}) {
+	waitForRefresh := spec.Group != ""
+	if waitForRefresh {
 		groupID := compositeGroupID(spec.Group, spec.BuildVariant, spec.Project, spec.Version)
-		next, _ := d.findTaskGroupTask(ctx, queue, groupID, taskGroupDispatchOptions{}, timing)
+		next, _, _ := d.findTaskGroupTask(ctx, queue, groupID, taskGroupDispatchOptions{}, timing)
 		if next != nil {
-			return next
+			return next, nil
 		}
 		// Returning work from a different group can trigger teardown on this host.
 		if d.waitForReplacement(ctx, queue, timing) || ctx.Err() != nil {
-			return nil
+			return nil, nil
 		}
 	}
 	span := trace.SpanFromContext(ctx)
@@ -420,15 +431,19 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 	}
 
 	dependencyCaches := make(map[string]task.Task)
-	groupOptions := taskGroupDispatchOptions{settings: settings, numLargeParserProjectTasks: numLargeParserProjectTasks}
+	groupOptions := taskGroupDispatchOptions{
+		settings:                   settings,
+		numLargeParserProjectTasks: numLargeParserProjectTasks,
+		waitForRefresh:             waitForRefresh,
+	}
 	checkedGroups := make(map[string]struct{})
 	for _, node := range queue.sorted {
 		if ctx.Err() != nil {
-			return nil
+			return nil, nil
 		}
 		select {
 		case <-queue.replaced:
-			return nil
+			return nil, nil
 		default:
 		}
 		// topo.SortStabilized represents nodes in a dependency cycle with a nil Node.
@@ -463,7 +478,7 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 					"task_id":    item.Id,
 					"distro_id":  d.distroID,
 				}))
-				return nil
+				return nil, nil
 			}
 			if nextTaskFromDB == nil {
 				grip.Warning(ctx, message.Fields{
@@ -473,7 +488,7 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 					"task_id":    item.Id,
 					"distro_id":  d.distroID,
 				})
-				return nil
+				return nil, nil
 			}
 
 			if !utility.IsZeroTime(nextTaskFromDB.StartTime) {
@@ -511,7 +526,7 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 
 			shouldContinue, shouldReturn := checkMaxConcurrentLargeParserProjectTasks(ctx, settings, nextTaskFromDB, numLargeParserProjectTasks)
 			if shouldReturn {
-				return nil
+				return nil, nil
 			}
 			if shouldContinue {
 				continue
@@ -547,7 +562,7 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 				)
 				continue
 			}
-			return d.tryClaimStandaloneTask(ctx, queue, item, timing)
+			return d.tryClaimStandaloneTask(ctx, queue, item, waitForRefresh, timing)
 		}
 
 		groupID := compositeGroupID(item.Group, item.BuildVariant, item.Project, item.Version)
@@ -555,12 +570,12 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 			continue
 		}
 		checkedGroups[groupID] = struct{}{}
-		next, err := d.findTaskGroupTask(ctx, queue, groupID, groupOptions, timing)
-		if next != nil || err != nil {
-			return next
+		next, refreshDone, err := d.findTaskGroupTask(ctx, queue, groupID, groupOptions, timing)
+		if next != nil || refreshDone != nil || err != nil {
+			return next, refreshDone
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // tryReserveStandaloneTask keeps other requests on this snapshot from repeating the eligibility checks.
@@ -574,12 +589,16 @@ func (d *basicCachedDAGDispatcherImpl) tryReserveStandaloneTask(ctx context.Cont
 }
 
 // tryClaimStandaloneTask records a reserved task that passed eligibility checks.
-func (d *basicCachedDAGDispatcherImpl) tryClaimStandaloneTask(ctx context.Context, queue *dagDispatchQueue, item *TaskQueueItem, timing *dispatchLockTiming) *TaskQueueItem {
+func (d *basicCachedDAGDispatcherImpl) tryClaimStandaloneTask(ctx context.Context, queue *dagDispatchQueue, item *TaskQueueItem, waitForRefresh bool, timing *dispatchLockTiming) (*TaskQueueItem, <-chan struct{}) {
 	defer timing.lock(&d.mu)()
 	if ctx.Err() != nil || queue != d.dagDispatchQueue || !item.IsDispatched {
-		return nil
+		return nil, nil
 	}
-	return d.claimTaskLocked(item)
+	if waitForRefresh && d.refreshing != nil {
+		item.IsDispatched = false
+		return nil, d.refreshing.done
+	}
+	return d.claimTaskLocked(item), nil
 }
 
 func (d *basicCachedDAGDispatcherImpl) claimTaskLocked(item *TaskQueueItem) *TaskQueueItem {
@@ -659,9 +678,10 @@ func GetMaxConcurrentLargeParserProjTasks(settings *evergreen.Settings) int {
 type taskGroupDispatchOptions struct {
 	settings                   *evergreen.Settings
 	numLargeParserProjectTasks int
+	waitForRefresh             bool
 }
 
-func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, queue *dagDispatchQueue, groupID string, opts taskGroupDispatchOptions, timing *dispatchLockTiming) (*TaskQueueItem, error) {
+func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, queue *dagDispatchQueue, groupID string, opts taskGroupDispatchOptions, timing *dispatchLockTiming) (*TaskQueueItem, <-chan struct{}, error) {
 	newHost := opts.settings != nil
 	unlock := timing.lock(d.mu.RLocker())
 	unit := queue.taskGroups[groupID]
@@ -669,7 +689,7 @@ func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, qu
 	unlock()
 	if len(candidates) == 0 {
 		RecordDispatchSkip(ctx)
-		return nil, nil
+		return nil, nil, nil
 	}
 	if newHost {
 		first := candidates[0]
@@ -685,7 +705,7 @@ func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, qu
 				"version":    first.Version,
 				"distro_id":  d.distroID,
 			}))
-			return nil, err
+			return nil, nil, err
 		}
 		// This count is advisory. The route enforces the host limit after assignment.
 		if numHosts >= unit.maxHosts {
@@ -695,12 +715,15 @@ func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, qu
 			}
 			unlock()
 			RecordDispatchSkip(ctx)
-			return nil, nil
+			return nil, nil, nil
 		}
 	}
 	defer timing.lock(&d.mu)()
 	candidates = d.taskGroupCandidates(queue, unit, newHost)
-	return d.nextTaskGroupTask(ctx, queue, unit, candidates, opts), nil
+	if len(candidates) != 0 && opts.waitForRefresh && d.refreshing != nil {
+		return nil, d.refreshing.done, nil
+	}
+	return d.nextTaskGroupTask(ctx, queue, unit, candidates, opts), nil, nil
 }
 
 // taskGroupCandidates requires the dispatcher lock.
