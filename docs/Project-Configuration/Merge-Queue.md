@@ -144,8 +144,7 @@ Evergreen tests that draft PR like any other PR, with these differences:
 - GitHub PR trigger aliases don't run for it.
 
 Anyone who can push to a `trunk-merge/*` branch can change the code that runs
-with merge queue treatment, and Trunk's docs have those branches excluded from
-branch protection. This is intentional, but it means:
+with merge queue treatment. That code gets the merge queue's credentials:
 
 - The merge queue GitHub token permission group applies, and requesters
   without a permission group get all permissions. If you restrict the GitHub
