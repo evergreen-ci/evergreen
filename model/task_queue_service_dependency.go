@@ -49,9 +49,8 @@ type dagDispatchQueue struct {
 }
 
 type dispatchQueueRefresh struct {
-	done          chan struct{}
-	claims        map[string]struct{}
-	blockedGroups map[string]struct{}
+	done   chan struct{}
+	claims map[string]struct{}
 }
 
 // schedulableUnit represents a unit of tasks that must be kept together in the queue because they
@@ -110,9 +109,8 @@ func (d *basicCachedDAGDispatcherImpl) refresh(ctx context.Context, loadQueue fu
 		}
 		if d.refreshing == nil {
 			refresh = &dispatchQueueRefresh{
-				done:          make(chan struct{}),
-				claims:        make(map[string]struct{}),
-				blockedGroups: make(map[string]struct{}),
+				done:   make(chan struct{}),
+				claims: make(map[string]struct{}),
 			}
 			d.refreshing = refresh
 			d.mu.Unlock()
@@ -158,9 +156,6 @@ func (d *basicCachedDAGDispatcherImpl) refresh(ctx context.Context, loadQueue fu
 		if node := replacement.getNodeByItemID(id); node != nil {
 			replacement.getItemByNodeID(node.ID()).IsDispatched = true
 		}
-	}
-	for id := range refresh.blockedGroups {
-		delete(replacement.taskGroups, id)
 	}
 	d.installQueue(&replacement)
 	return nil
@@ -774,7 +769,7 @@ func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, qu
 
 		if isBlockedSingleHostTaskGroup(unit, nextTaskFromDB) {
 			RecordDispatchSkip(ctx)
-			d.blockTaskGroupLocked(queue, unit)
+			delete(queue.taskGroups, unit.id)
 			return nil
 		}
 
@@ -819,13 +814,6 @@ func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, qu
 		return d.claimTaskLocked(item)
 	}
 	return nil
-}
-
-func (d *basicCachedDAGDispatcherImpl) blockTaskGroupLocked(queue *dagDispatchQueue, unit *schedulableUnit) {
-	delete(queue.taskGroups, unit.id)
-	if d.refreshing != nil {
-		d.refreshing.blockedGroups[unit.id] = struct{}{}
-	}
 }
 
 // isBlockedSingleHostTaskGroup checks if the task is running in a 1-host task group, has finished,
