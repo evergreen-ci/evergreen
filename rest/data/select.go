@@ -525,8 +525,7 @@ func GetVariantQuarantineStatus(ctx context.Context, projectID, bvName string) (
 // selection checked it during its task run, because only those tests are
 // affected by quarantine, so only those tests are looked up in TSS. Display
 // tasks are checked per execution task run. Task runs with no recorded checked
-// tests, such as ones from before they were recorded, fall back to allowing
-// every test to be quarantined if test selection was enabled for the task.
+// tests have no tests that can be quarantined.
 func DecorateQuarantineStatus(ctx context.Context, env evergreen.Environment, t *task.Task, results []testresult.TestResult) error {
 	if len(results) == 0 {
 		return nil
@@ -552,12 +551,10 @@ func DecorateQuarantineStatus(ctx context.Context, env evergreen.Environment, t 
 	}
 	// Only look up the task runs in the results.
 	var tasks []task.Task
-	testSelectionEnabled := map[taskRunKey]bool{}
 	for _, tsk := range allTasks {
 		key := taskRunKey{taskID: tsk.Id, execution: tsk.Execution}
 		if _, ok := resultIndicesByTaskRun[key]; ok {
 			tasks = append(tasks, tsk)
-			testSelectionEnabled[key] = tsk.TestSelectionEnabled
 		}
 	}
 	taskRuns, err := task.GetTestSelectionCheckedTests(ctx, env, tasks)
@@ -567,19 +564,13 @@ func DecorateQuarantineStatus(ctx context.Context, env evergreen.Environment, t 
 
 	eg, ctx := errgroup.WithContext(ctx)
 	for _, taskRun := range taskRuns {
-		key := taskRunKey{taskID: taskRun.Info.TaskID, execution: taskRun.Info.Execution}
-		// Without recorded checked tests, there's no way to tell which tests
-		// test selection checked.
 		checkedTests := taskRun.TestSelectionCheckedTests
-		legacyTaskRun := checkedTests == nil
-		if legacyTaskRun && !testSelectionEnabled[key] {
-			continue
-		}
+		key := taskRunKey{taskID: taskRun.Info.TaskID, execution: taskRun.Info.Execution}
 		var indices []int
 		var testNames []string
 		for _, i := range resultIndicesByTaskRun[key] {
 			name := results[i].GetDisplayTestName()
-			if !legacyTaskRun && !checkedTests.Contains(name) {
+			if !checkedTests.Contains(name) {
 				continue
 			}
 			results[i].CanQuarantine = true
