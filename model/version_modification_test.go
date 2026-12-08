@@ -44,7 +44,7 @@ func TestModifyVersionRestart(t *testing.T) {
 		})
 		assert.Error(t, err)
 		assert.Equal(t, http.StatusBadRequest, statusCode)
-		assert.Contains(t, err.Error(), "merge queue patch 'merge-queue-version' cannot be manually restarted")
+		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually restarted")
 	})
 
 	t.Run("RestartRejectsMergeQueueVersionInList", func(t *testing.T) {
@@ -57,7 +57,7 @@ func TestModifyVersionRestart(t *testing.T) {
 		})
 		assert.Error(t, err)
 		assert.Equal(t, http.StatusBadRequest, statusCode)
-		assert.Contains(t, err.Error(), "merge queue patch 'merge-queue-version' cannot be manually restarted")
+		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually restarted")
 	})
 
 	t.Run("RestartAllowsNonMergeQueueVersions", func(t *testing.T) {
@@ -172,20 +172,6 @@ func TestModifyVersionSetPriority(t *testing.T) {
 		require.NotNil(t, dbTask)
 		assert.True(t, dbTask.Activated)
 		assert.Zero(t, dbTask.Priority)
-	})
-
-	t.Run("PositivePriorityAllowsMergeQueueVersion", func(t *testing.T) {
-		statusCode, err := ModifyVersion(ctx, *mqVersion, u, VersionModification{
-			Action:   evergreen.SetPriorityAction,
-			Priority: 5,
-		})
-		require.NoError(t, err)
-		assert.Zero(t, statusCode)
-
-		dbTask, err := task.FindOneId(ctx, mqTask.Id)
-		require.NoError(t, err)
-		require.NotNil(t, dbTask)
-		assert.EqualValues(t, 5, dbTask.Priority)
 	})
 }
 

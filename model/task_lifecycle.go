@@ -2872,8 +2872,8 @@ func endAndResetSystemFailedTask(ctx context.Context, settings *evergreen.Settin
 // given, they must be execution tasks of the given display task, so that they
 // can be restarted individually instead of restarting the whole display task.
 func ValidateTaskRestart(t *task.Task, execTaskIDs []string) error {
-	if evergreen.IsGithubMergeQueueRequester(t.Requester) {
-		return errors.New("merge queue tasks cannot be manually restarted")
+	if err := checkMergeQueueRestart(t.Requester); err != nil {
+		return err
 	}
 	if len(execTaskIDs) == 0 {
 		return nil

@@ -377,6 +377,10 @@ func RestartVersion(ctx context.Context, versionID string, taskIDs []string, abo
 			return err
 		}
 	}
+	return restartVersion(ctx, versionID, taskIDs, abortInProgress, caller)
+}
+
+func restartVersion(ctx context.Context, versionID string, taskIDs []string, abortInProgress bool, caller string) error {
 	if abortInProgress {
 		if err := task.AbortAndMarkResetTasksForVersion(ctx, versionID, taskIDs, caller); err != nil {
 			return errors.WithStack(err)
@@ -392,11 +396,26 @@ func RestartVersion(ctx context.Context, versionID string, taskIDs []string, abo
 
 // RestartVersions restarts selected tasks for a set of versions.
 // If abortInProgress is true for any version, it also sets the abort and reset
-// flags on any in-progress tasks belonging to that version.
+// flags on any in-progress tasks belonging to that version. If any version is
+// a merge queue version, none of them are restarted.
 func RestartVersions(ctx context.Context, versionsToRestart []*VersionToRestart, abortInProgress bool, caller string) error {
+	versionIDs := make([]string, 0, len(versionsToRestart))
+	for _, t := range versionsToRestart {
+		versionIDs = append(versionIDs, utility.FromStringPtr(t.VersionId))
+	}
+	versions, err := VersionFind(ctx, VersionByIds(versionIDs).WithFields(VersionRequesterKey))
+	if err != nil {
+		return errors.Wrap(err, "finding versions")
+	}
+	for _, v := range versions {
+		if err := checkMergeQueueRestart(v.Requester); err != nil {
+			return err
+		}
+	}
+
 	catcher := grip.NewBasicCatcher()
 	for _, t := range versionsToRestart {
-		err := RestartVersion(ctx, *t.VersionId, t.TaskIds, abortInProgress, caller)
+		err := restartVersion(ctx, *t.VersionId, t.TaskIds, abortInProgress, caller)
 		catcher.Wrapf(err, "restarting tasks for version '%s'", *t.VersionId)
 	}
 	return errors.Wrap(catcher.Resolve(), "restarting tasks")

@@ -9,7 +9,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/gimlet"
-	"github.com/evergreen-ci/utility"
 	"github.com/pkg/errors"
 )
 
@@ -24,16 +23,11 @@ type VersionModification struct {
 func ModifyVersion(ctx context.Context, version Version, user user.DBUser, modifications VersionModification) (int, error) {
 	switch modifications.Action {
 	case evergreen.RestartAction:
-		for _, vtr := range modifications.VersionsToRestart {
-			r, err := GetVersionRequester(ctx, utility.FromStringPtr(vtr.VersionId))
-			if err != nil {
-				return http.StatusInternalServerError, errors.Wrap(err, "getting version requester")
-			}
-			if r == evergreen.GithubMergeRequester {
-				return http.StatusBadRequest, errors.Errorf("merge queue patch '%s' cannot be manually restarted", utility.FromStringPtr(vtr.VersionId))
-			}
-		}
 		if err := RestartVersions(ctx, modifications.VersionsToRestart, modifications.Abort, user.Id); err != nil {
+			var errResp gimlet.ErrorResponse
+			if errors.As(err, &errResp) {
+				return errResp.StatusCode, errResp
+			}
 			return http.StatusInternalServerError, errors.Wrap(err, "restarting patch")
 		}
 	case evergreen.SetActiveAction:
