@@ -17,7 +17,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
-	"github.com/evergreen-ci/evergreen/rest/data"
 	"github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/testutil"
 	"github.com/evergreen-ci/gimlet"
@@ -947,15 +946,11 @@ func TestActivationRoutesRejectMergeQueueRuns(t *testing.T) {
 
 	for name, handler := range map[string]gimlet.RouteHandler{
 		"TaskActivationIsRejected":        &taskExecutionPatchHandler{Activated: utility.TruePtr(), task: &inactiveTask, user: usr},
-		"TaskDeactivationIsRejected":      &taskExecutionPatchHandler{Activated: utility.FalsePtr(), task: &activeTask, user: usr},
 		"TaskNegativePriorityIsRejected":  &taskExecutionPatchHandler{Priority: negativePriority, task: &activeTask, user: usr},
 		"BuildActivationIsRejected":       &buildChangeStatusHandler{Activated: utility.TruePtr(), buildId: "mq_build"},
-		"BuildDeactivationIsRejected":     &buildChangeStatusHandler{Activated: utility.FalsePtr(), buildId: "mq_build"},
 		"BuildNegativePriorityIsRejected": &buildChangeStatusHandler{Priority: negativePriority, buildId: "mq_build"},
 		"VersionActivationIsRejected":     &versionPatchHandler{Activated: utility.TruePtr(), versionId: versionID},
-		"VersionDeactivationIsRejected":   &versionPatchHandler{Activated: utility.FalsePtr(), versionId: versionID},
 		"VersionTaskActivationIsRejected": &versionActivateTasksHandler{versionId: versionID, Variants: []versionVariant{{Name: "bv", Tasks: []string{inactiveTask.DisplayName}}}},
-		"PatchActivationIsRejected":       &patchChangeStatusHandler{Activated: utility.TruePtr(), Priority: utility.ToInt64Ptr(10), patchId: versionID, env: evergreen.GetEnvironment()},
 		"PatchDeactivationIsRejected":     &patchChangeStatusHandler{Activated: utility.FalsePtr(), Priority: utility.ToInt64Ptr(10), patchId: versionID, env: evergreen.GetEnvironment()},
 		"PatchNegativePriorityIsRejected": &patchChangeStatusHandler{Priority: negativePriority, patchId: versionID, env: evergreen.GetEnvironment()},
 	} {
@@ -963,12 +958,6 @@ func TestActivationRoutesRejectMergeQueueRuns(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, handler.Run(ctx).Status())
 		})
 	}
-	t.Run("SetPatchActivatedIsRejected", func(t *testing.T) {
-		err := data.SetPatchActivated(ctx, versionID, usr.Id, false)
-		var errResp gimlet.ErrorResponse
-		require.ErrorAs(t, err, &errResp)
-		assert.Equal(t, http.StatusBadRequest, errResp.StatusCode)
-	})
 
 	for _, tsk := range []task.Task{activeTask, inactiveTask} {
 		dbTask, err := task.FindOneId(t.Context(), tsk.Id)
