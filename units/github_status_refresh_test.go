@@ -211,13 +211,13 @@ func (s *githubStatusRefreshSuite) TestResyncSendsOnlyFailedFinishedStatusesAndC
 	otherChild := s.insertChildPatch(evergreen.VersionSucceeded)
 	s.Require().NoError(db.UpdateId(s.ctx, patch.Collection, otherChild.Id, bson.M{"$set": bson.M{patch.ProjectKey: otherProject.Id}}))
 	s.Require().NoError(s.patchDoc.SetChildPatches(s.ctx))
-	s.markGitHubStatusResync("evergreen/myChildProjectIdentifier", "evergreen/running", "evergreen/done")
+	s.markGitHubStatusResync("evergreen/child/myChildProjectIdentifier", "evergreen/running", "evergreen/done")
 
 	job := s.runResync(s.env.InternalSender)
 	s.Require().NoError(job.Error())
 
 	status := s.getAndValidateStatus(s.env.InternalSender)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/child/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStateSuccess, status.State)
 	status = s.getAndValidateStatus(s.env.InternalSender)
 	s.Equal("evergreen/done", status.Context)
@@ -465,7 +465,7 @@ func (s *githubStatusRefreshSuite) TestStatusPending() {
 	// Child patch status
 	status = s.getAndValidateStatus(s.env.InternalSender)
 	s.Equal(fmt.Sprintf("https://example.com/version/%s/downstream-projects", childPatch.Id.Hex()), status.URL)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/child/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStatePending, status.State)
 	s.Equal("tasks are running", status.Description)
 
@@ -660,7 +660,7 @@ func (s *githubStatusRefreshSuite) TestStatusSucceeded() {
 	// Child patch status
 	status = s.getAndValidateStatus(s.env.InternalSender)
 	s.Equal(fmt.Sprintf("https://example.com/version/%s/downstream-projects", childPatch.Id.Hex()), status.URL)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/child/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStateSuccess, status.State)
 	s.Equal("patch finished in 11m0s", status.Description)
 
@@ -713,7 +713,7 @@ func (s *githubStatusRefreshSuite) TestStatusFailed() {
 	// Child patch status
 	status = s.getAndValidateStatus(s.env.InternalSender)
 	s.Equal(fmt.Sprintf("https://example.com/version/%s/downstream-projects", childPatch.Id.Hex()), status.URL)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/child/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStateFailure, status.State)
 	s.Equal("patch finished in 11m0s", status.Description)
 
@@ -881,7 +881,7 @@ func (s *githubStatusRefreshSuite) TestParentStatusFailsWhenChildPatchFails() {
 	s.Equal("patch finished in 12m0s", status.Description)
 
 	status = s.getAndValidateStatus(s.env.InternalSender)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/child/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStateFailure, status.State)
 	s.Equal("patch finished in 11m0s", status.Description)
 }
@@ -898,7 +898,7 @@ func (s *githubStatusRefreshSuite) TestParentStatusPendingWhenChildPatchIsRunnin
 	s.Equal("tasks are running", status.Description)
 
 	status = s.getAndValidateStatus(s.env.InternalSender)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/child/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStatePending, status.State)
 	s.Equal("tasks are running", status.Description)
 }
@@ -949,7 +949,7 @@ func (s *githubStatusRefreshSuite) TestMissingChildPatchSkipsParentStatusAndSend
 	s.ErrorContains(job.Error(), fmt.Sprintf("child patch '%s' not found", missingChildID))
 
 	status := s.getAndValidateStatus(s.env.InternalSender)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/child/myChildProjectIdentifier", status.Context)
 
 	status = s.getAndValidateStatus(s.env.InternalSender)
 	s.Equal("evergreen/myBuild", status.Context)
@@ -997,7 +997,7 @@ func (s *githubStatusRefreshSuite) TestMergeQueuePatchSendsStatusesToMergeGroup(
 	// Child patch status
 	status = s.getStatus(s.env.InternalSender)
 	s.validateMergeGroupTarget(status)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/child/myChildProjectIdentifier", status.Context)
 
 	// Build status
 	status = s.getStatus(s.env.InternalSender)

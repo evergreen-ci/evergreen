@@ -551,6 +551,20 @@ func TestGetRulesWithEvergreenPrefix(t *testing.T) {
 	assert.Contains(t, rules, "evergreen/foo")
 }
 
+func TestRequiredVariants(t *testing.T) {
+	t.Run("ChildContextsShouldNotBeVariants", func(t *testing.T) {
+		p := GithubPatch{RequiredStatusContexts: []string{"evergreen", "evergreen/ubuntu", "evergreen/child/Pine", "evergreen/child/Pine/2"}}
+		variants, recorded := p.RequiredVariants()
+		assert.True(t, recorded)
+		assert.Equal(t, []string{"ubuntu"}, variants)
+	})
+	t.Run("NoRecordedContextsShouldReportNotRecorded", func(t *testing.T) {
+		variants, recorded := GithubPatch{}.RequiredVariants()
+		assert.False(t, recorded)
+		assert.Empty(t, variants)
+	})
+}
+
 func TestGetGitHubSender(t *testing.T) {
 	ctx := t.Context()
 

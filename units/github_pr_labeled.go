@@ -152,7 +152,7 @@ func addLabelTriggeredChildPatches(ctx context.Context, env evergreen.Environmen
 	catcher := grip.NewBasicCatcher()
 	startedChild := false
 	for _, group := range groupTriggerDefinitions(definitions) {
-		err := startLabelTriggeredChildPatch(ctx, env, p, group)
+		err := startLabelTriggeredChildPatch(ctx, env, p, group.definitions)
 		catcher.Add(err)
 		startedChild = startedChild || err == nil
 	}

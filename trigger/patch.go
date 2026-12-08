@@ -361,7 +361,11 @@ func (t *patchTriggers) getGithubContext(ctx context.Context, projectIdentifier 
 	if parentPatch == nil {
 		return "", errors.Errorf("parent patch '%s' not found", t.patch.Triggers.ParentPatch)
 	}
-	return patch.GetGithubContextForChildPatch(projectIdentifier, parentPatch, t.patch)
+	childProjects, err := patch.FindChildPatchProjects(ctx, parentPatch)
+	if err != nil {
+		return "", errors.Wrapf(err, "finding child patch projects for parent patch '%s'", parentPatch.Id.Hex())
+	}
+	return patch.GetGithubContextForChildPatch(projectIdentifier, parentPatch, t.patch, childProjects), nil
 }
 
 func (t *patchTriggers) patchFamilyOutcome(ctx context.Context, sub *event.Subscription) (*notification.Notification, error) {

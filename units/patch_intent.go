@@ -1,6 +1,7 @@
 package units
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -908,26 +909,47 @@ func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *mode
 	return processTriggerDefinitions(ctx, p, env, definitions, submittedBy, false)
 }
 
-// triggerAliasGroup identifies the trigger definitions that share a single
-// child patch.
+// triggerAliasGroup is the trigger definitions that share a single child
+// patch.
 type triggerAliasGroup struct {
 	project            string
 	status             string
 	parentAsModule     string
 	downstreamRevision string
+	definitions        []patch.PatchTriggerDefinition
 }
 
-func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) map[triggerAliasGroup][]patch.PatchTriggerDefinition {
-	groups := make(map[triggerAliasGroup][]patch.PatchTriggerDefinition)
+// groupTriggerDefinitions groups the definitions by the child patch they
+// share. The groups are sorted so that a parent's child patches are always
+// created in the same order, which keeps their GitHub status contexts stable.
+func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) []triggerAliasGroup {
+	var groups []triggerAliasGroup
 	for _, def := range definitions {
-		group := triggerAliasGroup{
-			project:            def.ChildProject,
-			status:             def.Status,
-			parentAsModule:     def.ParentAsModule,
-			downstreamRevision: def.DownstreamRevision,
+		idx := slices.IndexFunc(groups, func(group triggerAliasGroup) bool {
+			return group.project == def.ChildProject &&
+				group.status == def.Status &&
+				group.parentAsModule == def.ParentAsModule &&
+				group.downstreamRevision == def.DownstreamRevision
+		})
+		if idx < 0 {
+			groups = append(groups, triggerAliasGroup{
+				project:            def.ChildProject,
+				status:             def.Status,
+				parentAsModule:     def.ParentAsModule,
+				downstreamRevision: def.DownstreamRevision,
+			})
+			idx = len(groups) - 1
 		}
-		groups[group] = append(groups[group], def)
+		groups[idx].definitions = append(groups[idx].definitions, def)
 	}
+	slices.SortFunc(groups, func(a, b triggerAliasGroup) int {
+		return cmp.Or(
+			cmp.Compare(a.project, b.project),
+			cmp.Compare(a.status, b.status),
+			cmp.Compare(a.parentAsModule, b.parentAsModule),
+			cmp.Compare(a.downstreamRevision, b.downstreamRevision),
+		)
+	})
 	return groups
 }
 
@@ -980,7 +1002,7 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 
 	aliasGroups := groupTriggerDefinitions(definitions)
 	triggerIntents := make([]patch.Intent, 0, len(aliasGroups))
-	for group, definitions := range aliasGroups {
+	for _, group := range aliasGroups {
 		triggerIntent := patch.NewTriggerIntent(patch.TriggerIntentOptions{
 			ParentID:           p.Id.Hex(),
 			ParentProjectID:    p.Project,
@@ -990,7 +1012,7 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 			DownstreamRevision: group.downstreamRevision,
 			Requester:          p.GetRequester(),
 			Author:             p.Author,
-			Definitions:        definitions,
+			Definitions:        group.definitions,
 		})
 
 		if err := triggerIntent.Insert(ctx); err != nil {

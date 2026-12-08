@@ -281,6 +281,14 @@ func (j *githubStatusRefreshJob) sendStatus(ctx context.Context, status *message
 
 // sendChildPatchStatuses iterates through child patches if relevant and builds/sends statuses.
 func (j *githubStatusRefreshJob) sendChildPatchStatuses(ctx context.Context) {
+	if len(j.childPatches) == 0 {
+		return
+	}
+	childProjects, err := patch.FindChildPatchProjects(ctx, j.patch)
+	if err != nil {
+		j.AddError(errors.Wrapf(err, "finding child patch projects for patch '%s'", j.patch.Id.Hex()))
+		return
+	}
 	status := j.newGitHubStatus()
 	for _, childPatch := range j.childPatches {
 		if j.rateLimited {
@@ -291,11 +299,7 @@ func (j *githubStatusRefreshJob) sendChildPatchStatuses(ctx context.Context) {
 			j.AddError(errors.Wrapf(err, "finding project identifier for child patch '%s'", childPatch.Id.Hex()))
 			continue
 		}
-		status.Context, err = patch.GetGithubContextForChildPatch(projectIdentifier, j.patch, &childPatch)
-		if err != nil {
-			j.AddError(errors.Wrapf(err, "getting github context for child patch '%s'", childPatch.Id.Hex()))
-			continue
-		}
+		status.Context = patch.GetGithubContextForChildPatch(projectIdentifier, j.patch, &childPatch, childProjects)
 
 		status.URL = childPatch.GetURL(j.urlBase)
 		status.State, status.Description = patch.GetGitHubStateAndDescription(childPatch.Status, childPatch.StartTime, childPatch.FinishTime)

@@ -2406,6 +2406,43 @@ func TestMakeMergeQueueDescriptionOmitsMergeBaseWhenEmpty(t *testing.T) {
 	assert.Equal(t, "GitHub Merge Queue: I'm a commit! (0e312ff)", makeMergeQueueDescription(mergeGroup))
 }
 
+func TestGroupTriggerDefinitions(t *testing.T) {
+	definitions := []patch.PatchTriggerDefinition{
+		{Alias: "ui-success", ChildProject: "ui", Status: evergreen.VersionSucceeded},
+		{Alias: "pine-module", ChildProject: "pine", ParentAsModule: "evergreen"},
+		{Alias: "pine-a", ChildProject: "pine"},
+		{Alias: "ui-any", ChildProject: "ui"},
+		{Alias: "pine-b", ChildProject: "pine"},
+		{Alias: "pine-failure", ChildProject: "pine", Status: evergreen.VersionFailed},
+	}
+
+	groups := groupTriggerDefinitions(definitions)
+	var groupAliases [][]string
+	for _, group := range groups {
+		var aliases []string
+		for _, def := range group.definitions {
+			aliases = append(aliases, def.Alias)
+		}
+		groupAliases = append(groupAliases, aliases)
+	}
+	assert.Equal(t, [][]string{
+		{"pine-a", "pine-b"},
+		{"pine-module"},
+		{"pine-failure"},
+		{"ui-any"},
+		{"ui-success"},
+	}, groupAliases)
+
+	reversed := slices.Clone(definitions)
+	slices.Reverse(reversed)
+	for i, group := range groupTriggerDefinitions(reversed) {
+		assert.Equal(t, groups[i].project, group.project)
+		assert.Equal(t, groups[i].status, group.status)
+		assert.Equal(t, groups[i].parentAsModule, group.parentAsModule)
+		assert.Equal(t, groups[i].downstreamRevision, group.downstreamRevision)
+	}
+}
+
 func (s *PatchIntentUnitsSuite) TestFilterOutIgnoredVariants() {
 	testCases := []struct {
 		name                    string

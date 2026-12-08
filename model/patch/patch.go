@@ -881,36 +881,66 @@ func (p *Patch) ShouldPatchFileWithDiff(path string) bool {
 	return !p.IsGithubPRPatch() && !p.IsMergeQueuePatch() && p.ConfigChanged(path)
 }
 
-func (p *Patch) GetPatchIndex(parentPatch *Patch) (int, error) {
-	if !p.IsChild() {
-		return -1, nil
+// FindChildPatchProjects returns the project ID of each of the parent patch's
+// child patches, keyed by child patch ID.
+func FindChildPatchProjects(ctx context.Context, parentPatch *Patch) (map[string]string, error) {
+	childProjects := make(map[string]string, len(parentPatch.Triggers.ChildPatches))
+	if len(parentPatch.Triggers.ChildPatches) == 0 {
+		return childProjects, nil
 	}
-	if parentPatch == nil {
-		return -1, errors.New("parent patch does not exist")
+	childPatches, err := Find(ctx, ByStringIds(ctx, parentPatch.Triggers.ChildPatches).WithFields(ProjectKey))
+	if err != nil {
+		return nil, errors.Wrap(err, "finding child patches")
 	}
-	siblings := parentPatch.Triggers.ChildPatches
+	for _, childPatch := range childPatches {
+		childProjects[childPatch.Id.Hex()] = childPatch.Project
+	}
 
-	for index, patch := range siblings {
-		if p.Id.Hex() == patch {
-			return index, nil
+	// Child patches that wait on the parent's outcome aren't created until
+	// the parent finishes, but their trigger intents exist as soon as they're
+	// added to the parent.
+	var missingIDs []string
+	for _, childPatchID := range parentPatch.Triggers.ChildPatches {
+		if _, ok := childProjects[childPatchID]; !ok {
+			missingIDs = append(missingIDs, childPatchID)
 		}
 	}
-	return -1, nil
+	if len(missingIDs) == 0 {
+		return childProjects, nil
+	}
+	intents := []TriggerIntent{}
+	query := db.Query(bson.M{triggerIDKey: bson.M{"$in": missingIDs}}).WithFields(triggerProjectIDKey)
+	if err := db.FindAllQ(ctx, IntentCollection, query, &intents); err != nil {
+		return nil, errors.Wrap(err, "finding child patch trigger intents")
+	}
+	for _, intent := range intents {
+		childProjects[intent.Id] = intent.ProjectID
+	}
+	return childProjects, nil
 }
 
-// GetGithubContextForChildPatch returns the github context for the given child patch, to be used in github statuses.
-func GetGithubContextForChildPatch(projectIdentifier string, parentPatch, childPatch *Patch) (string, error) {
-	patchIndex, err := childPatch.GetPatchIndex(parentPatch)
-	if err != nil {
-		return "", errors.Wrap(err, "getting child patch index")
+// GetGithubContextForChildPatch returns the GitHub status context for the
+// given child patch, which is evergreen/child/<projectIdentifier>. If the
+// parent has more than one child patch for the same project, the later ones
+// are numbered by their order in the parent's child patches, e.g.
+// evergreen/child/<projectIdentifier>/2. childProjects maps the parent's
+// child patch IDs to their project IDs.
+func GetGithubContextForChildPatch(projectIdentifier string, parentPatch, childPatch *Patch, childProjects map[string]string) string {
+	githubContext := thirdparty.GithubStatusChildContextPrefix + projectIdentifier
+	childPatchID := childPatch.Id.Hex()
+	position := 1
+	for _, siblingID := range parentPatch.Triggers.ChildPatches {
+		if siblingID == childPatchID {
+			break
+		}
+		if project, ok := childProjects[siblingID]; ok && project == childPatch.Project {
+			position++
+		}
 	}
-	githubContext := fmt.Sprintf("evergreen/%s", projectIdentifier)
-	// If there are multiple child patches, add the index to ensure these don't overlap,
-	// since there can be multiple for the same child project.
-	if patchIndex > 0 {
-		githubContext = fmt.Sprintf("evergreen/%s/%d", projectIdentifier, patchIndex)
+	if position > 1 {
+		githubContext = fmt.Sprintf("%s/%d", githubContext, position)
 	}
-	return githubContext, nil
+	return githubContext
 }
 
 func (p *Patch) GetFamilyInformation(ctx context.Context) (bool, *Patch, error) {
