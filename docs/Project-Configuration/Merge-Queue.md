@@ -204,7 +204,10 @@ in Evergreen and in GitHub. In Evergreen, at least one task from this variant ne
 and the merge queue aliases (as mentioned above, these rules apply to both the PR and
 the merge queue). Ensure you've saved the page.
 
-In GitHub, you can now add a new branch protection rule for the "evergreen/<variant_name>" status check.
+In GitHub, add the "evergreen/<variant_name>" status check to a ruleset's required status checks by typing its exact
+name. On PRs, Evergreen only sends statuses for variants the base branch already requires, so the new variant won't
+show up in the classic branch protection UI, which only lists checks that reported recently. See
+[GitHub status names](Github-Integrations.md#github-status-names) for how statuses are named and when they're sent.
 
 **Q:** Can I reduce what variants are run in the merge queue based on what's being tested?
 
