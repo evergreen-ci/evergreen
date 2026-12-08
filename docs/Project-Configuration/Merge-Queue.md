@@ -121,8 +121,15 @@ fails the check or is removed from the queue.
 Evergreen also recognizes the [Trunk merge queue](https://docs.trunk.io/merge-queue)
 in its default Draft PR mode. Trunk tests a queued PR by pushing a
 `trunk-merge/pr-<number>/<id>` branch and opening a draft PR from it, so the
-project must have PR testing enabled. The Trunk merge queue also has to be
-turned on in the project's merge queue settings.
+project must have automated PR testing enabled. PR comments can't start
+patches on these PRs, so manual PR testing isn't enough. The Trunk merge queue
+also has to be turned on in the project's merge queue settings.
+
+The Trunk GitHub App also has to be authorized to run PR patches, like other
+bot PR authors: it must be installed in the GitHub organization that Evergreen
+checks PR authors against, with write access to pull requests. Otherwise its
+PRs never run, since they can't be authorized by a PR comment or scheduled
+manually.
 
 Evergreen tests that draft PR like any other PR, with these differences:
 

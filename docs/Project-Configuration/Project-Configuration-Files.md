@@ -1231,6 +1231,10 @@ number. If multiple PRs are being tested together, that number belongs to one of
 the PRs. That is, since a merge queue build can belong to multiple PRs, you
 cannot depend on this number to enforce PR-specific behavior.
 
+For [Trunk merge queue](Merge-Queue#trunk-merge-queue) PRs,
+`${github_head_branch}` is the Trunk PR's head branch, which looks something
+like "trunk-merge/pr-515/0d4f0f6a".
+
 ### Task and Variant Tags
 
 Most projects have some implicit grouping at every layer. Some tests are

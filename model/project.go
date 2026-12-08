@@ -1278,6 +1278,9 @@ func PopulateExpansions(ctx context.Context, t *task.Task, h *host.Host, knownHo
 		if p.IsMergeQueuePatch() {
 			// this looks like "gh-readonly-queue/main/pr-515-9cd8a2532bcddf58369aa82eb66ba88e2323c056"
 			expansions.Put("github_head_branch", p.GithubMergeData.HeadBranch)
+		} else if p.GithubPatchData.MergeQueueTestPR {
+			// this looks like "trunk-merge/pr-515/0d4f0f6a"
+			expansions.Put("github_head_branch", p.GithubPatchData.HeadBranch)
 		}
 		if v.IsChild() {
 			expansions.Put("parent_patch_id", v.ParentPatchID)
