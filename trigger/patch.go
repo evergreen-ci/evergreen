@@ -127,8 +127,7 @@ func (t *patchTriggers) patchOutcome(ctx context.Context, sub *event.Subscriptio
 // isNotificationSuppressableForAbort checks if a user-owned patch was aborted
 // and allows the notification to be suppressed. Users generally don't want to
 // be informed of the patch completion if it was aborted. Merge queue runs
-// always report, since a failing task aborts the rest of the run and the
-// merge queue still needs the failure.
+// always report, because they abort themselves on the first failure.
 func (t *patchTriggers) isNotificationSuppressableForAbort(ctx context.Context) (bool, error) {
 	versionID := t.patch.Id.Hex()
 	v, err := model.VersionFindOneId(ctx, versionID)

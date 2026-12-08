@@ -540,10 +540,9 @@ func (j *patchIntentProcessor) validatePatchedProject(ctx context.Context, patch
 	return errors.Wrap(catcher.Resolve(), "invalid patched project config")
 }
 
-// finalizeRequester returns the requester to finalize the patch with. A
-// GitHub PR patch's requester depends on the project's settings, which were
-// recorded on the patch when it was built, so it comes from the patch rather
-// than the intent.
+// finalizeRequester returns the requester to finalize the patch with. GitHub
+// PR patches use the patch's requester, since Trunk merge queue PRs run as
+// merge queue items.
 func (j *patchIntentProcessor) finalizeRequester(patchDoc *patch.Patch) string {
 	if j.IntentType == patch.GithubIntentType {
 		return patchDoc.GetRequester()
@@ -1325,8 +1324,8 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 // on the project's settings.
 func setGithubPRProjectSettings(patchDoc *patch.Patch, projectRef *model.ProjectRef) {
 	patchDoc.GithubPatchData.MergeQueueTestPR = projectRef.CommitQueue.IsMergeQueueTestPR(patchDoc.GithubPatchData.Author, patchDoc.GithubPatchData.HeadBranch)
-	// Merge queue runs don't have child patches, which would run as ordinary
-	// PR patches against the same PR.
+	// Trunk merge queue PRs skip child patches, which would run as ordinary,
+	// restartable patches.
 	if patchDoc.GithubPatchData.MergeQueueTestPR {
 		return
 	}
