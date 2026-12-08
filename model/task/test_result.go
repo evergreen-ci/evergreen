@@ -360,9 +360,8 @@ func GetQuarantinedTestSamples(ctx context.Context, env evergreen.Environment, t
 }
 
 // GetTestSelectionCheckedTests returns the test results info and the tests
-// that test selection checked for each task run specified. A task run whose
-// record has no checked tests, such as one from before checked tests were
-// recorded, has nil TestSelectionCheckedTests.
+// that test selection checked for each task run specified. A task run with no
+// recorded checked tests has nil TestSelectionCheckedTests.
 func GetTestSelectionCheckedTests(ctx context.Context, env evergreen.Environment, tasks []Task) ([]testresult.TaskTestResults, error) {
 	if len(tasks) == 0 {
 		return nil, nil
