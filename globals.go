@@ -1258,10 +1258,6 @@ func IsPatchRequester(requester string) bool {
 	return requester == PatchVersionRequester || IsGitHubPatchRequester(requester)
 }
 
-// IsGitHubPatchRequester returns whether the requester is for a GitHub PR or
-// merge queue run. The requester decides how a run is treated; the patch's PR
-// and merge group data decide what code it checks out and where its statuses
-// go, so don't use the requester for those.
 func IsGitHubPatchRequester(requester string) bool {
 	return requester == GithubPRRequester || requester == GithubMergeRequester
 }
@@ -1270,8 +1266,6 @@ func IsGitTagRequester(requester string) bool {
 	return requester == GitTagRequester
 }
 
-// IsGithubMergeQueueRequester returns whether a run follows merge queue rules
-// rather than PR rules. It says nothing about what the run checks out.
 func IsGithubMergeQueueRequester(requester string) bool {
 	return requester == GithubMergeRequester
 }
