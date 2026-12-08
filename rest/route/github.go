@@ -50,8 +50,7 @@ const (
 	keepDefinitionsComment  = "evergreen keep-definitions"
 	resetDefinitionsComment = "evergreen reset-definitions"
 
-	mergeQueueTestPRPatchComment       = "PR comments can't start patches on merge queue test PRs."
-	mergeQueueTestPRDefinitionsComment = "PR comments can't change patch definitions on merge queue test PRs."
+	mergeQueueTestPRPatchComment = "PR comments can't start patches on merge queue test PRs."
 
 	refTags = "refs/tags/"
 
@@ -899,7 +898,7 @@ func (gh *githubHookApi) handleComment(ctx context.Context, event *github.IssueC
 		return errors.Wrap(err, "sending help comment")
 	}
 
-	if keep, reset := isKeepDefinitionsComment(commentBody), isResetDefinitionsComment(commentBody); keep || reset {
+	if isKeepDefinitionsComment(commentBody) {
 		grip.Info(ctx, gh.getCommentLogWithMessage(event, fmt.Sprintf("'%s' triggered", commentBody)))
 
 		authorized, err := gh.authorizeGitHubUser(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber(), event.GetSender())
@@ -907,16 +906,30 @@ func (gh *githubHookApi) handleComment(ctx context.Context, event *github.IssueC
 			return errors.Wrap(err, "commenting on PR about unauthorized sender")
 		}
 
-		action := "resetting"
-		if keep {
-			action = "keeping"
-		}
-		err = gh.setPRPatchDefinition(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber(), keep)
+		err = keepPRPatchDefinition(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber())
 
 		grip.Error(ctx, message.WrapError(err, gh.getCommentLogWithMessage(event,
-			fmt.Sprintf("problem %s pr patch definitions", action))))
+			"problem keeping pr patch definitions")))
 
-		return errors.Wrapf(err, "%s pr patch definition", action)
+		return errors.Wrap(err, "keeping pr patch definition")
+
+	}
+
+	if isResetDefinitionsComment(commentBody) {
+		grip.Info(ctx, gh.getCommentLogWithMessage(event, fmt.Sprintf("'%s' triggered", commentBody)))
+
+		authorized, err := gh.authorizeGitHubUser(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber(), event.GetSender())
+		if !authorized {
+			return errors.Wrap(err, "commenting on PR about unauthorized sender")
+		}
+
+		err = resetPRPatchDefinition(ctx, event.Repo.Owner.GetLogin(), event.Repo.GetName(), event.Issue.GetNumber())
+
+		grip.Error(ctx, message.WrapError(err, gh.getCommentLogWithMessage(event,
+			"problem resetting pr patch definitions")))
+
+		return errors.Wrap(err, "resetting pr patch definition")
+
 	}
 
 	return nil
@@ -1174,11 +1187,19 @@ func (gh *githubHookApi) authorizeGitHubUser(ctx context.Context, owner, repo st
 	return false, gh.sc.AddCommentToPR(ctx, owner, repo, prNum, unauthorizedComment)
 }
 
-// setPRPatchDefinition looks for the most recent patch created for the pr number and updates the
-// RepeatPatchIdNextPatch field in the githubPatchData to the patch id of the latest patch if keep is true, or clears it otherwise.
+// keepPRPatchDefinition looks for the most recent patch created for the pr number and updates the
+// RepeatPatchIdNextPatch field in the githubPatchData to the patch id of the latest patch.
 // When the next github patch intent is created for that PR, it will look at this field on the last pr patch
 // to determine if the task definitions should be reused from the specified ID or the default definition
-func (gh *githubHookApi) setPRPatchDefinition(ctx context.Context, owner, repo string, prNumber int, keep bool) error {
+func keepPRPatchDefinition(ctx context.Context, owner, repo string, prNumber int) error {
+	p, err := patch.FindLatestGithubPRPatch(ctx, owner, repo, prNumber)
+	if err != nil || p == nil {
+		return errors.Wrap(err, "getting most recent patch for pr")
+	}
+	return p.UpdateRepeatPatchId(ctx, p.Id.Hex())
+}
+
+func resetPRPatchDefinition(ctx context.Context, owner, repo string, prNumber int) error {
 	p, err := patch.FindLatestGithubPRPatch(ctx, owner, repo, prNumber)
 	if err != nil {
 		return errors.Wrap(err, "getting most recent patch for pr")
@@ -1186,14 +1207,7 @@ func (gh *githubHookApi) setPRPatchDefinition(ctx context.Context, owner, repo s
 	if p == nil {
 		return errors.Errorf("couldn't find patch for PR '%s/%s:%d'", owner, repo, prNumber)
 	}
-	if p.GithubPatchData.MergeQueueTestPR {
-		return gh.sc.AddCommentToPR(ctx, owner, repo, prNumber, mergeQueueTestPRDefinitionsComment)
-	}
-	repeatPatchID := ""
-	if keep {
-		repeatPatchID = p.Id.Hex()
-	}
-	return p.UpdateRepeatPatchId(ctx, repeatPatchID)
+	return p.UpdateRepeatPatchId(ctx, "")
 }
 
 func (gh *githubHookApi) refreshPatchStatus(ctx context.Context, owner, repo string, prNumber int) error {

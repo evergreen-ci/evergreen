@@ -183,7 +183,7 @@ func SetMergeQueueGitRefNotFound(ctx context.Context, versionId string) error {
 		}
 	}
 
-	if !p.GithubMergeData.IsMergeGroup() {
+	if !p.IsMergeQueuePatch() {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
 			Message:    "patch is not a merge queue patch",

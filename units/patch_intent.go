@@ -1228,7 +1228,12 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 	if err = projectRef.MergeWithVersionControlledConfig(ctx, ""); err != nil {
 		return false, err
 	}
-	setGithubPRProjectSettings(patchDoc, projectRef)
+	patchDoc.GithubPatchData.MergeQueueTestPR = projectRef.IsMergeQueueTestPR(patchDoc.GithubPatchData.Author, patchDoc.GithubPatchData.HeadBranch)
+	// Trunk merge queue PRs skip child patches, which would run as ordinary,
+	// restartable patches.
+	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 && !patchDoc.GithubPatchData.MergeQueueTestPR {
+		patchDoc.Triggers = patch.TriggerInfo{Aliases: triggerAliases}
+	}
 
 	isMember, err := j.isUserAuthorized(ctx, patchDoc, mustBeMemberOfOrg)
 	if err != nil {
@@ -1318,20 +1323,6 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 	}
 
 	return isMember, nil
-}
-
-// setGithubPRProjectSettings sets the parts of a GitHub PR patch that depend
-// on the project's settings.
-func setGithubPRProjectSettings(patchDoc *patch.Patch, projectRef *model.ProjectRef) {
-	patchDoc.GithubPatchData.MergeQueueTestPR = projectRef.IsMergeQueueTestPR(patchDoc.GithubPatchData.Author, patchDoc.GithubPatchData.HeadBranch)
-	// Trunk merge queue PRs skip child patches, which would run as ordinary,
-	// restartable patches.
-	if patchDoc.GithubPatchData.MergeQueueTestPR {
-		return
-	}
-	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 {
-		patchDoc.Triggers = patch.TriggerInfo{Aliases: triggerAliases}
-	}
 }
 
 // getChangedFilenamesForLargePRs attempts to populate the patch with the list

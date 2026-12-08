@@ -3838,6 +3838,7 @@ var lookupRepoStep = bson.M{"$lookup": bson.M{
 // dispatched based on the project ref's settings and optionally includes a
 // particular reason that the task can or cannot be dispatched.
 func ProjectCanDispatchTask(pRef *ProjectRef, t *task.Task) (canDispatch bool, reason string) {
+	// GitHub PR tasks are still allowed to run for disabled hidden projects.
 	if !pRef.Enabled {
 		// GitHub PR tasks are still allowed to run for disabled hidden
 		// projects.

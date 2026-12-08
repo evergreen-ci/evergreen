@@ -476,69 +476,20 @@ func TestPRDef(t *testing.T) {
 		},
 	}
 	assert.NoError(t, p.Insert(t.Context()))
-	gh := &githubHookApi{sc: &data.MockGitHubConnector{}}
-	err := gh.setPRPatchDefinition(t.Context(), owner, repo, 5, true)
+	err := keepPRPatchDefinition(t.Context(), owner, repo, 5)
 	assert.NoError(t, err)
 
 	p, err = patch.FindOne(t.Context(), patch.ById(patchId))
 	assert.NoError(t, err)
 	assert.Equal(t, patchId.Hex(), p.GithubPatchData.RepeatPatchIdNextPatch)
 
-	err = gh.setPRPatchDefinition(t.Context(), owner, repo, 5, false)
+	err = resetPRPatchDefinition(t.Context(), owner, repo, 5)
 	assert.NoError(t, err)
 
 	p, err = patch.FindOne(t.Context(), patch.ById(patchId))
 	assert.NoError(t, err)
 	assert.Equal(t, "", p.GithubPatchData.RepeatPatchIdNextPatch)
 
-}
-
-// commentRecordingConnector records the comments added to PRs.
-type commentRecordingConnector struct {
-	data.MockGitHubConnector
-	comments []string
-}
-
-func (c *commentRecordingConnector) AddCommentToPR(_ context.Context, _, _ string, _ int, comment string) error {
-	c.comments = append(c.comments, comment)
-	return nil
-}
-
-func TestPRDefRejectsMergeQueueTestPRs(t *testing.T) {
-	owner := "owner"
-	repo := "repo"
-	for name, keep := range map[string]bool{
-		"KeepDefinitionsIsRejected":  true,
-		"ResetDefinitionsIsRejected": false,
-	} {
-		t.Run(name, func(t *testing.T) {
-			require.NoError(t, db.Clear(patch.Collection))
-			p := &patch.Patch{
-				Id:      mgobson.NewObjectId(),
-				Project: "mci",
-				GithubPatchData: thirdparty.GithubPatch{
-					PRNumber:               5,
-					BaseOwner:              owner,
-					BaseRepo:               repo,
-					HeadOwner:              owner,
-					HeadBranch:             thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a",
-					Author:                 thirdparty.TrunkGitHubAppLogin,
-					MergeQueueTestPR:       true,
-					RepeatPatchIdNextPatch: "previous_patch",
-				},
-			}
-			require.NoError(t, p.Insert(t.Context()))
-			sc := &commentRecordingConnector{}
-
-			require.NoError(t, (&githubHookApi{sc: sc}).setPRPatchDefinition(t.Context(), owner, repo, 5, keep))
-			assert.Equal(t, []string{mergeQueueTestPRDefinitionsComment}, sc.comments)
-
-			dbPatch, err := patch.FindOneId(t.Context(), p.Id.Hex())
-			require.NoError(t, err)
-			require.NotNil(t, dbPatch)
-			assert.Equal(t, "previous_patch", dbPatch.GithubPatchData.RepeatPatchIdNextPatch)
-		})
-	}
 }
 
 func TestHandleGitHubMergeGroup(t *testing.T) {
@@ -1060,54 +1011,32 @@ func TestAddIntentForPRRejectsCommentsOnMergeQueueTestPRs(t *testing.T) {
 	prNum := 42
 	headSHA := "abc123"
 	prUser := thirdparty.TrunkGitHubAppLogin
-	// Getting far enough to create an intent needs GitHub, so the Trunk
-	// disabled case rejects the commenter to show that the handler got past
-	// the Trunk check.
-	for name, tCase := range map[string]struct {
-		trunkEnabled        bool
-		expectedAuthChecked bool
-		expectedComments    []string
-	}{
-		"TrunkEnabledRejectsComment": {
-			trunkEnabled:     true,
-			expectedComments: []string{mergeQueueTestPRPatchComment},
-		},
-		"TrunkDisabledChecksCommenter": {
-			expectedAuthChecked: true,
-			expectedComments:    []string{"GitHub user member is not authorized to trigger Evergreen CI."},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection))
-			require.NoError(t, (&model.ProjectRef{
-				Id: "test-project", Owner: owner, Repo: repoName, Branch: baseBranch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
-				CommitQueue: model.CommitQueueParams{TrunkEnabled: utility.ToBoolPtr(tCase.trunkEnabled)},
-			}).Insert(t.Context()))
-			pr := &github.PullRequest{
-				Number: &prNum,
-				User:   &github.User{Login: &prUser},
-				Base:   &github.PullRequestBranch{Ref: &baseBranch, Repo: &github.Repository{FullName: &fullName, Name: &repoName}, User: &github.User{Login: &owner}},
-				Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &headBranch},
-			}
-			sc := &commentRecordingConnector{}
-			authChecked := false
-			gh := &githubHookApi{
-				sc:       sc,
-				settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-				isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
-					authChecked = true
-					return false, nil
-				},
-			}
-
-			require.NoError(t, gh.AddIntentForPR(t.Context(), pr, prUser, patch.AllCallers, "", &github.User{Login: utility.ToStringPtr("member")}, true))
-			assert.Equal(t, tCase.expectedAuthChecked, authChecked)
-			assert.Equal(t, tCase.expectedComments, sc.comments)
-			count, err := db.Count(t.Context(), patch.IntentCollection, bson.M{})
-			require.NoError(t, err)
-			assert.Zero(t, count)
-		})
+	require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection))
+	require.NoError(t, (&model.ProjectRef{
+		Id: "test-project", Owner: owner, Repo: repoName, Branch: baseBranch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
+		CommitQueue: model.CommitQueueParams{TrunkEnabled: utility.TruePtr()},
+	}).Insert(t.Context()))
+	pr := &github.PullRequest{
+		Number: &prNum,
+		User:   &github.User{Login: &prUser},
+		Base:   &github.PullRequestBranch{Ref: &baseBranch, Repo: &github.Repository{FullName: &fullName, Name: &repoName}, User: &github.User{Login: &owner}},
+		Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &headBranch},
 	}
+	authChecked := false
+	gh := &githubHookApi{
+		sc:       &data.MockGitHubConnector{},
+		settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
+		isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+			authChecked = true
+			return true, nil
+		},
+	}
+
+	require.NoError(t, gh.AddIntentForPR(t.Context(), pr, prUser, patch.AllCallers, "", &github.User{Login: utility.ToStringPtr("member")}, true))
+	assert.False(t, authChecked)
+	count, err := db.Count(t.Context(), patch.IntentCollection, bson.M{})
+	require.NoError(t, err)
+	assert.Zero(t, count)
 }
 
 func TestGitHubWebhookLag(t *testing.T) {

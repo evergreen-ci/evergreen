@@ -126,14 +126,18 @@ func (t *patchTriggers) patchOutcome(ctx context.Context, sub *event.Subscriptio
 
 // isNotificationSuppressableForAbort checks if a user-owned patch was aborted
 // and allows the notification to be suppressed. Users generally don't want to
-// be informed of the patch completion if it was aborted. Statuses for the
-// GitHub merge queue and Trunk merge queue test PRs are never suppressed
-// because the merge queue still needs them.
+// be informed of the patch completion if it was aborted.
 func (t *patchTriggers) isNotificationSuppressableForAbort(ctx context.Context, sub *event.Subscription) (bool, error) {
 	if sub.Subscriber.Type == event.GithubMergeSubscriberType {
+		// If this is a GitHub merge queue patch and the subscription is for
+		// GitHub merge queue status checks, never suppress the notification
+		// because the patch still needs to send required status checks back to
+		// the GitHub merge queue.
 		return false, nil
 	}
 	if sub.Subscriber.Type == event.GithubPullRequestSubscriberType && t.patch.GithubPatchData.MergeQueueTestPR {
+		// Trunk merge queue PRs get their status on the PR, and failing fast
+		// aborts the rest of the run.
 		return false, nil
 	}
 	versionID := t.patch.Id.Hex()

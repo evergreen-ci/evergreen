@@ -151,9 +151,8 @@ Evergreen tests that draft PR like any other PR, with these differences:
   follows the merge queue settings, so
   [disabling merge queue path filtering](Project-Configuration-Files.md#disabling-merge-queue-path-filtering)
   also disables it for Trunk test PRs.
-- Its tasks can't be restarted or rescheduled, and `evergreen retry`,
-  `evergreen patch`, `evergreen keep-definitions`, and
-  `evergreen reset-definitions` PR comments don't work on it.
+- Its tasks can't be restarted or rescheduled, and `evergreen retry` and
+  `evergreen patch` PR comments don't work on it.
 - GitHub PR trigger aliases don't run for it.
 
 Anyone who can push to a `trunk-merge/*` branch can change the code that runs

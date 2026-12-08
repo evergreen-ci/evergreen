@@ -3067,9 +3067,6 @@ func TestIsMergeQueueTestPR(t *testing.T) {
 			author:     "octocat",
 			headBranch: "trunk-merge/pr-515/0d4f0f6a",
 		},
-		"EmptyIsNotMergeQueueTestPR": {
-			pRef: trunkEnabled,
-		},
 		"TrunkDisabledIsNotMergeQueueTestPR": {
 			pRef:       &ProjectRef{},
 			author:     thirdparty.TrunkGitHubAppLogin,

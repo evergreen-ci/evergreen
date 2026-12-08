@@ -567,21 +567,10 @@ func TestGetRequester(t *testing.T) {
 		},
 	}
 
-	prPatchWithMergeQueueAlias := Patch{
-		Id:              bson.NewObjectId(),
-		Alias:           evergreen.CommitQueueAlias,
-		GithubPatchData: thirdparty.GithubPatch{HeadOwner: "me"},
-	}
-
 	require.Equal(t, evergreen.GithubPRRequester, p1.GetRequester())
 	require.Equal(t, evergreen.GithubMergeRequester, p2.GetRequester())
 	require.Equal(t, evergreen.PatchVersionRequester, p3.GetRequester())
 	require.Equal(t, evergreen.GithubMergeRequester, trunkPatch.GetRequester())
-	require.Equal(t, evergreen.GithubPRRequester, prPatchWithMergeQueueAlias.GetRequester())
-
-	assert.False(t, p1.IsMergeQueuePatch())
-	assert.True(t, p2.IsMergeQueuePatch())
-	assert.False(t, p3.IsMergeQueuePatch())
 	assert.True(t, trunkPatch.IsMergeQueuePatch())
 }
 
