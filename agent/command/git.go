@@ -1657,11 +1657,7 @@ func (c *gitFetchProject) applyPatch(ctx context.Context, logger client.LoggerPr
 // usesGitHubParentPRCheckout reports whether the main project checkout should use
 // a GitHub PR or merge-queue ref instead of the task revision.
 func usesGitHubParentPRCheckout(conf *internal.TaskConfig) bool {
-	if conf.GitHubParentPRCheckout != nil && conf.GitHubParentPRCheckout.ForSource {
-		return true
-	}
-	return conf.Task.ParentPatchID == "" &&
-		(conf.GithubPatchData.IsPR() || conf.GithubMergeData.IsMergeGroup())
+	return prCheckoutCommit(conf) != ""
 }
 
 // shouldSkipApplyingPatches reports whether git apply should be skipped for this patch task.

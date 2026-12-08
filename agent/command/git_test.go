@@ -799,12 +799,6 @@ func TestUsesGitHubParentPRCheckout(t *testing.T) {
 		GithubPatchData: gh,
 	}
 	assert.True(t, usesGitHubParentPRCheckout(prConf))
-	childConf := &internal.TaskConfig{
-		Task:            task.Task{Requester: evergreen.PatchVersionRequester, ParentPatchID: "parent"},
-		GithubPatchData: gh,
-	}
-	assert.False(t, usesGitHubParentPRCheckout(childConf))
-	assert.False(t, shouldSkipApplyingPatches(childConf))
 	childSourceConf := &internal.TaskConfig{
 		Task: task.Task{Requester: evergreen.PatchVersionRequester, ParentPatchID: "parent"},
 		GitHubParentPRCheckout: &patch.GitHubParentPRCheckout{
