@@ -12,10 +12,12 @@ import (
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/build"
 	"github.com/evergreen-ci/evergreen/model/event"
+	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/utility"
+	"github.com/evergreen-ci/utility/ttlcache"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/amboy"
 	"github.com/mongodb/amboy/pool"
@@ -23,6 +25,67 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestMergeQueuePatchRecoveryJobRecoveryApp(t *testing.T) {
+	configuredApp := evergreen.GitHubRecoveryAppConfig{AppID: 1234, PrivateKey: "key"}
+	pRef := model.ProjectRef{
+		Id:          "merge-queue-project",
+		Owner:       "owner",
+		Repo:        "repo",
+		Branch:      "main",
+		Enabled:     true,
+		CommitQueue: model.CommitQueueParams{Enabled: utility.TruePtr()},
+	}
+
+	for tName, tCase := range map[string]struct {
+		recoveryApp             evergreen.GitHubRecoveryAppConfig
+		knownNotInstalled       bool
+		expectError             bool
+		expectKnownNotInstalled bool
+	}{
+		"UnconfiguredAppShouldNoop": {},
+		"KnownNotInstalledRepoShouldBeSkipped": {
+			recoveryApp:             configuredApp,
+			knownNotInstalled:       true,
+			expectKnownNotInstalled: true,
+		},
+		"OtherErrorShouldFailWithoutSkippingRepo": {
+			recoveryApp: configuredApp,
+			expectError: true,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx := t.Context()
+			original := evergreen.GitHubRecoveryAppConfig{}
+			require.NoError(t, original.Get(ctx))
+			require.NoError(t, tCase.recoveryApp.Set(ctx))
+			originalCache := recoveryAppNotInstalledCache
+			recoveryAppNotInstalledCache = ttlcache.NewInMemory[bool]()
+			t.Cleanup(func() {
+				recoveryAppNotInstalledCache = originalCache
+				assert.NoError(t, original.Set(context.Background()))
+				assert.NoError(t, db.ClearCollections(model.ProjectRefCollection, githubapp.GitHubAppCollection))
+			})
+			require.NoError(t, db.ClearCollections(model.ProjectRefCollection, githubapp.GitHubAppCollection))
+			require.NoError(t, pRef.Insert(ctx))
+
+			recoveryAppAuth := &githubapp.GithubAppAuth{AppID: configuredApp.AppID, PrivateKey: []byte(configuredApp.PrivateKey)}
+			if tCase.knownNotInstalled {
+				require.True(t, handleRecoveryAppNotInstalled(ctx, recoveryAppAuth, pRef.Owner, pRef.Repo, githubapp.ErrGitHubAppNotInstalled))
+			}
+
+			j, ok := NewMergeQueuePatchRecoveryJob().(*mergeQueuePatchRecoveryJob)
+			require.True(t, ok)
+			j.Run(ctx)
+			if tCase.expectError {
+				assert.Error(t, j.Error())
+			} else {
+				assert.NoError(t, j.Error())
+			}
+			assert.Equal(t, tCase.expectKnownNotInstalled, isRecoveryAppKnownNotInstalled(ctx, recoveryAppAuth, pRef.Owner, pRef.Repo))
+		})
+	}
+}
 
 func TestFirstParentSHA(t *testing.T) {
 	t.Run("ReturnsFirstParentSHA", func(t *testing.T) {

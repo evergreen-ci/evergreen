@@ -1,0 +1,10 @@
+mutation {
+  removeAnnotationIssue(
+    opts: {
+      taskId: "task-1234"
+      execution: 1
+      issue: { url: "https://keyless.link.com", issueKey: "" }
+      isIssue: true
+    }
+  )
+}

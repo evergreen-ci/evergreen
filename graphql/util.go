@@ -164,15 +164,28 @@ func setTasksScheduled(ctx context.Context, url string, isActive bool, tasks []t
 	for _, t := range tasks {
 		taskIDs = append(taskIDs, t.Id)
 	}
-	updatedTasks, err := findAllTasksByIds(ctx, taskIDs...)
+	return findAPITasksByIDs(ctx, url, taskIDs)
+}
+
+func abortTasksByIDs(ctx context.Context, taskIDs []string) error {
+	abortInfo := task.AbortInfo{User: mustHaveUser(ctx).Username()}
+	if err := task.AbortTasksByIDs(ctx, taskIDs, abortInfo); err != nil {
+		return InternalServerError.Send(ctx, err.Error())
+	}
+	return nil
+}
+
+// findAPITasksByIDs returns the tasks with the given IDs as they currently are in the database.
+func findAPITasksByIDs(ctx context.Context, logURL string, taskIDs []string) ([]*restModel.APITask, error) {
+	tasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
 		return nil, err
 	}
 	apiTasks := []*restModel.APITask{}
-	for _, t := range updatedTasks {
+	for _, t := range tasks {
 		apiTask := restModel.APITask{}
 		err = apiTask.BuildFromService(ctx, &t, &restModel.APITaskArgs{
-			LogURL: url,
+			LogURL: logURL,
 		})
 		if err != nil {
 			return nil, InternalServerError.Send(ctx, err.Error())
@@ -371,7 +384,7 @@ func mapHTTPStatusToGqlError(ctx context.Context, httpStatus int, err error) *gq
 		return InternalServerError.Send(ctx, err.Error())
 	case http.StatusNotFound:
 		return ResourceNotFound.Send(ctx, err.Error())
-	case http.StatusUnauthorized:
+	case http.StatusUnauthorized, http.StatusForbidden:
 		return Forbidden.Send(ctx, err.Error())
 	case http.StatusBadRequest:
 		return InputValidationError.Send(ctx, err.Error())
@@ -1369,8 +1382,10 @@ func hasAnnotationPermission(ctx context.Context, obj *restModel.APITask, requir
 	return isPatchAuthorForTask(ctx, obj)
 }
 
-func annotationPermissionHelper(ctx context.Context, taskID string, execution *int) error {
-	t, err := getTask(ctx, taskID, execution, "")
+const missingAnnotationOptsMessage = "opts is required"
+
+func annotationPermissionHelper(ctx context.Context, taskID string, execution int) error {
+	t, err := getTask(ctx, taskID, utility.ToIntPtr(execution), "")
 	if err != nil {
 		return err
 	}
@@ -1760,11 +1775,8 @@ func redactParameters(ctx context.Context, projectId string, parameters []patch.
 			Key:   utility.ToStringPtr(param.Key),
 			Value: utility.ToStringPtr(param.Value),
 		}
-		for _, pattern := range redactKeys {
-			if strings.Contains(strings.ToLower(param.Key), pattern) {
-				redactedParam.Value = utility.ToStringPtr(evergreen.RedactedValue)
-				break
-			}
+		if evergreen.MatchesRedactKeys(param.Key, redactKeys) {
+			redactedParam.Value = utility.ToStringPtr(evergreen.RedactedValue)
 		}
 		if projVars != nil {
 			for varKey, varValue := range projVars.Vars {

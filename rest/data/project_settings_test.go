@@ -20,6 +20,9 @@ import (
 )
 
 func TestSaveProjectSettingsForSectionForRepo(t *testing.T) {
+	testUser := &user.DBUser{
+		Id: "me",
+	}
 	ctx := t.Context()
 	env := testutil.NewEnvironment(ctx, t)
 	rm := env.RoleManager()
@@ -45,7 +48,7 @@ func TestSaveProjectSettingsForSectionForRepo(t *testing.T) {
 			}
 
 			// Shouldn't succeed if the new owner isn't in the config.
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, true, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, true, testUser)
 			assert.Error(t, err)
 			assert.Nil(t, settings)
 
@@ -53,7 +56,7 @@ func TestSaveProjectSettingsForSectionForRepo(t *testing.T) {
 			assert.NoError(t, config.Set(ctx))
 
 			// Ensure that we're saving settings without a special case
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, true, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, true, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 			repoRefFromDB, err := model.FindOneRepoRef(t.Context(), ref.Id)
@@ -74,7 +77,7 @@ func TestSaveProjectSettingsForSectionForRepo(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageAccessSection, true, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageAccessSection, true, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 			repoRefFromDb, err := model.FindOneRepoRef(t.Context(), ref.Id)
@@ -121,7 +124,7 @@ func TestSaveProjectSettingsForSectionForRepo(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageAccessSection, true, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageAccessSection, true, testUser)
 			// should still add newAdmin and delete oldAdmin even with errors
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "no user 'nonexistent' found")
@@ -153,7 +156,7 @@ func TestSaveProjectSettingsForSectionForRepo(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				Vars: apiProjectVars,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageVariablesSection, true, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageVariablesSection, true, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 			varsFromDb, err := model.FindOneProjectVars(t.Context(), updatedVars.Id)
@@ -260,6 +263,9 @@ func makeInternalAlias(alias string) restModel.APIProjectAlias {
 }
 
 func TestSaveProjectSettingsForSection(t *testing.T) {
+	testUser := &user.DBUser{
+		Id: "me",
+	}
 	ctx := t.Context()
 	env := testutil.NewEnvironment(ctx, t)
 	rm := env.RoleManager()
@@ -279,7 +285,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				ProjectRef: apiProjectRef,
 			}
 			// Shouldn't succeed if the new owner isn't in the config.
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, false, testUser)
 			assert.Error(t, err)
 			assert.Nil(t, settings)
 
@@ -287,7 +293,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			assert.NoError(t, config.Set(ctx))
 
 			// Ensure that we're saving settings without a special case
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 			assert.Equal(t, "myRepoId", utility.FromStringPtr(settings.ProjectRef.RepoRefId))
@@ -320,7 +326,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			_, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, false, "me")
+			_, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, false, testUser)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "PR testing (projects: conflicting-project) and commit checks (projects: conflicting-project)")
 			assert.NotContains(t, err.Error(), "the commit queue")
@@ -351,7 +357,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				apiChanges := &restModel.APIProjectSettings{
 					ProjectRef: apiProjectRef,
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.Error(t, err)
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "validating external links")
@@ -367,7 +373,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 						},
 					},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.Error(t, err)
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "validating external links")
@@ -383,7 +389,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 						},
 					},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.Error(t, err)
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "validating external links")
@@ -399,7 +405,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 						},
 					},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.Error(t, err)
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "validating external links")
@@ -415,7 +421,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 						},
 					},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.Error(t, err)
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "validating external links")
@@ -432,7 +438,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				apiChanges := &restModel.APIProjectSettings{
 					ProjectRef: apiProjectRef,
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.NoError(t, err)
 				assert.NotNil(t, settings)
 			})
@@ -453,7 +459,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 						},
 					},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.NoError(t, err)
 				require.NotNil(t, settings)
 
@@ -464,7 +470,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				assert.Equal(t, "existing-secret", projectFromDB.TaskAnnotationSettings.FileTicketWebhook.Secret)
 
 				apiChanges.ProjectRef.TaskAnnotationSettings.FileTicketWebhook.Secret = utility.ToStringPtr("replacement-secret")
-				settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.NoError(t, err)
 				require.NotNil(t, settings)
 
@@ -492,7 +498,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 						},
 					},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.NoError(t, err)
 				require.NotNil(t, settings)
 
@@ -513,7 +519,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				apiChanges := &restModel.APIProjectSettings{
 					ProjectRef: apiProjectRef,
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, false, testUser)
 				require.NoError(t, err)
 				assert.NotNil(t, settings)
 
@@ -524,7 +530,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				apiChanges = &restModel.APIProjectSettings{
 					ProjectRef: apiProjectRef,
 				}
-				settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.Error(t, err)
 				assert.Nil(t, settings)
 				assert.Contains(t, err.Error(), "cannot enable performance plugin")
@@ -537,7 +543,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				apiChanges := &restModel.APIProjectSettings{
 					ProjectRef: apiProjectRef,
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePluginSection, false, testUser)
 				require.NoError(t, err)
 				assert.NotNil(t, settings)
 			})
@@ -564,7 +570,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					},
 				},
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubPermissionsSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubPermissionsSection, false, testUser)
 			require.NoError(t, err)
 			require.NotNil(t, settings)
 
@@ -594,7 +600,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					PrivateKey: utility.ToStringPtr("my_secret"),
 				},
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 
@@ -611,7 +617,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					PrivateKey: utility.ToStringPtr("my_new_secret"),
 				},
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 
@@ -628,7 +634,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					PrivateKey: utility.ToStringPtr(evergreen.RedactedValue),
 				},
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 
@@ -645,7 +651,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					PrivateKey: utility.ToStringPtr(""),
 				},
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 
@@ -661,7 +667,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					},
 				},
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, testUser)
 			assert.Error(t, err)
 			assert.Nil(t, settings)
 
@@ -673,7 +679,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					},
 				},
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, testUser)
 			assert.Error(t, err)
 			assert.Nil(t, settings)
 
@@ -685,7 +691,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					},
 				},
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 
@@ -702,7 +708,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					GitHubPermissionGroupByRequester: nil,
 				},
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGithubAppSettingsSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 
@@ -723,7 +729,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageAccessSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageAccessSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 			pRefFromDB, err := model.FindBranchProjectRef(ctx, ref.Id)
@@ -763,7 +769,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageAccessSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageAccessSection, false, testUser)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "no user 'nonexistent' found")
 			assert.NotNil(t, settings)
@@ -791,7 +797,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGeneralSection, false, testUser)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "branch not set on enabled project")
 			assert.Nil(t, settings)
@@ -805,7 +811,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				Vars: apiProjectVars,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageVariablesSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageVariablesSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 			// Confirm that private variables are redacted.
@@ -827,6 +833,11 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			assert.True(t, varsFromDb.PrivateVars["change"])
 		},
 		model.ProjectPageNotificationsSection: func(t *testing.T, ref model.ProjectRef) {
+			projectAdmin := &user.DBUser{
+				Id:          "oldAdmin",
+				SystemRoles: []string{"admin"},
+			}
+
 			// When saving a webhook that has redacted values, it should not update to the redacted
 			// values but stay as the existing values.
 
@@ -840,7 +851,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					ResourceType: event.ResourceTypeTask,
 					Trigger:      event.TriggerSuccess,
 					Selectors: []event.Selector{
-						{Type: "id", Data: "1234"},
+						{Type: event.SelectorProject, Data: ref.Id},
 					},
 					Subscriber: event.Subscriber{
 						Type:   event.EmailSubscriberType,
@@ -872,8 +883,8 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					Trigger:      utility.ToStringPtr(event.TriggerSuccess),
 					Selectors: []restModel.APISelector{
 						{
-							Type: utility.ToStringPtr("id"),
-							Data: utility.ToStringPtr("1234"),
+							Type: utility.ToStringPtr(event.SelectorProject),
+							Data: utility.ToStringPtr(ref.Id),
 						},
 					},
 					Subscriber: restModel.APISubscriber{
@@ -885,7 +896,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				apiChanges := &restModel.APIProjectSettings{
 					Subscriptions: []restModel.APISubscription{apiSub, webhookSubscription},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageNotificationsSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageNotificationsSection, false, projectAdmin)
 				require.NoError(t, err)
 				require.NotNil(t, settings)
 				subsFromDb, err := event.FindSubscriptionsByOwner(t.Context(), ref.Id, event.OwnerTypeProject)
@@ -925,8 +936,8 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 					Trigger:      utility.ToStringPtr(event.TriggerSuccess),
 					Selectors: []restModel.APISelector{
 						{
-							Type: utility.ToStringPtr("id"),
-							Data: utility.ToStringPtr("1234"),
+							Type: utility.ToStringPtr(event.SelectorProject),
+							Data: utility.ToStringPtr(ref.Id),
 						},
 					},
 					Subscriber: restModel.APISubscriber{
@@ -938,7 +949,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				apiChanges := &restModel.APIProjectSettings{
 					Subscriptions: []restModel.APISubscription{webhookSubscription},
 				}
-				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageNotificationsSection, false, "me")
+				settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageNotificationsSection, false, projectAdmin)
 				require.NoError(t, err)
 				require.NotNil(t, settings)
 				subsFromDb, err := event.FindSubscriptionsByOwner(t.Context(), ref.Id, event.OwnerTypeProject)
@@ -972,13 +983,13 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTriggersSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTriggersSection, false, testUser)
 			assert.Error(t, err)
 			assert.Nil(t, settings)
 
 			_, err = model.GetNewRevisionOrderNumber(t.Context(), ref.Id)
 			assert.NoError(t, err)
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTriggersSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTriggersSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 		},
@@ -993,7 +1004,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageWorkstationsSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageWorkstationsSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 			assert.NotNil(t, settings.ProjectRef.WorkstationConfig.SetupCommands)
@@ -1016,7 +1027,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageViewsAndFiltersSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageViewsAndFiltersSection, false, testUser)
 			require.Error(t, err)
 			assert.Nil(t, settings)
 			assert.Contains(t, err.Error(), "invalid Parsley filters: filter expression must be non-empty")
@@ -1034,7 +1045,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges = &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageViewsAndFiltersSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageViewsAndFiltersSection, false, testUser)
 			require.Error(t, err)
 			assert.Nil(t, settings)
 			assert.Contains(t, err.Error(), "invalid Parsley filters: filter expression '*' is invalid regexp")
@@ -1057,7 +1068,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges = &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageViewsAndFiltersSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageViewsAndFiltersSection, false, testUser)
 			require.Error(t, err)
 			assert.Nil(t, settings)
 			assert.Contains(t, err.Error(), "invalid Parsley filters: duplicate filter with expression 'dupe'")
@@ -1080,7 +1091,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges = &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageViewsAndFiltersSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageViewsAndFiltersSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 
@@ -1100,7 +1111,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 
@@ -1116,7 +1127,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				DefaultEnabled:         utility.FalsePtr(),
 				MainlineDefaultEnabled: utility.TruePtr(),
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, testUser)
 			require.Error(t, err)
 			assert.Nil(t, settings)
 
@@ -1124,7 +1135,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				Allowed:        utility.FalsePtr(),
 				DefaultEnabled: utility.TruePtr(),
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, testUser)
 			require.NoError(t, err)
 			require.NotNil(t, settings)
 
@@ -1137,7 +1148,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				Allowed:        utility.TruePtr(),
 				DefaultEnabled: utility.FalsePtr(),
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, testUser)
 			require.NoError(t, err)
 			require.NotNil(t, settings)
 
@@ -1152,14 +1163,14 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				DefaultEnabled:         utility.TruePtr(),
 				MainlineDefaultEnabled: utility.TruePtr(),
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, testUser)
 			require.NoError(t, err)
 			require.NotNil(t, settings)
 
 			apiChanges.ProjectRef.TestSelection = restModel.APITestSelectionSettings{
 				Allowed: utility.TruePtr(),
 			}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, testUser)
 			require.NoError(t, err)
 			require.NotNil(t, settings)
 
@@ -1171,7 +1182,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			assert.Nil(t, projectFromDB.TestSelection.MainlineDefaultEnabled)
 
 			apiChanges.ProjectRef.TestSelection = restModel.APITestSelectionSettings{}
-			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, "me")
+			settings, err = SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTestSelectionSection, false, testUser)
 			require.NoError(t, err)
 			require.NotNil(t, settings)
 
@@ -1192,7 +1203,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 			apiChanges := &restModel.APIProjectSettings{
 				ProjectRef: apiProjectRef,
 			}
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTaskOwnershipAndFoliageSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageTaskOwnershipAndFoliageSection, false, testUser)
 			assert.NoError(t, err)
 			assert.NotNil(t, settings)
 
@@ -1224,7 +1235,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				},
 			}
 
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePullRequestsSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPagePullRequestsSection, false, testUser)
 			require.NoError(t, err)
 			require.NotNil(t, settings)
 
@@ -1265,7 +1276,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				Aliases:    []restModel.APIProjectAlias{gitTagAlias},
 			}
 
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGitTagsSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageGitTagsSection, false, testUser)
 			require.NoError(t, err)
 			require.NotNil(t, settings)
 
@@ -1295,7 +1306,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				},
 			}
 
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageMergeQueueSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageMergeQueueSection, false, testUser)
 			require.NoError(t, err)
 			require.NotNil(t, settings)
 
@@ -1323,7 +1334,7 @@ func TestSaveProjectSettingsForSection(t *testing.T) {
 				},
 			}
 
-			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageCommitChecksSection, false, "me")
+			settings, err := SaveProjectSettingsForSection(ctx, ref.Id, apiChanges, model.ProjectPageCommitChecksSection, false, testUser)
 			require.NoError(t, err)
 			require.NotNil(t, settings)
 

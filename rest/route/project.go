@@ -439,7 +439,7 @@ func (h *projectIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "updating admins for project '%s'", h.project))
 	}
 
-	if resp := updateProjectOrRepoSettings(ctx, h.newProjectRef, h.apiNewProjectRef, h.user.Username(), before); resp != nil {
+	if resp := updateProjectOrRepoSettings(ctx, h.newProjectRef, h.apiNewProjectRef, h.user, before); resp != nil {
 		return resp
 	}
 
@@ -512,7 +512,7 @@ func validateProjectRefSettings(ctx context.Context, pRef *dbModel.ProjectRef) g
 // updateProjectOrRepoSettings updates variables, aliases, subscriptions, and
 // subscription deletions, then logs the modification event. These operations
 // are shared between the project PATCH and repo PATCH handlers.
-func updateProjectOrRepoSettings(ctx context.Context, pRef *dbModel.ProjectRef, apiRef *model.APIProjectRef, username string, before *dbModel.ProjectSettings) gimlet.Responder {
+func updateProjectOrRepoSettings(ctx context.Context, pRef *dbModel.ProjectRef, apiRef *model.APIProjectRef, u *user.DBUser, before *dbModel.ProjectSettings) gimlet.Responder {
 	if err := data.UpdateProjectVars(ctx, pRef.Id, &apiRef.Variables, false); err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "updating variables for project '%s'", pRef.Id))
 	}
@@ -522,7 +522,7 @@ func updateProjectOrRepoSettings(ctx context.Context, pRef *dbModel.ProjectRef, 
 
 	// Don't use Save to delete subscriptions, since we aren't checking the
 	// delete subscriptions list against the inputted list of subscriptions.
-	if err := data.SaveSubscriptions(ctx, pRef.Id, apiRef.Subscriptions, true); err != nil {
+	if err := data.SaveSubscriptions(ctx, u, pRef.Id, apiRef.Subscriptions, true); err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "saving subscriptions for project '%s'", pRef.Id))
 	}
 
@@ -538,7 +538,7 @@ func updateProjectOrRepoSettings(ctx context.Context, pRef *dbModel.ProjectRef, 
 	if err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting settings after update for project '%s'", pRef.Id))
 	}
-	if err = dbModel.LogProjectModified(ctx, pRef.Id, username, before, after); err != nil {
+	if err = dbModel.LogProjectModified(ctx, pRef.Id, u.Username(), before, after); err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "logging modification event for project '%s'", pRef.Id))
 	}
 

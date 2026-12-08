@@ -27,6 +27,7 @@ import (
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/level"
 	"github.com/mongodb/grip/message"
+	"github.com/mongodb/jasper"
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -671,7 +672,7 @@ func (c *gitFetchProject) runSourceCacheLifecycle(ctx context.Context, comm clie
 		logger.Task().Warningf(ctx, "Falling back to a GitHub clone%s: %s", clause, fallbackReason)
 		// A tree left behind by a failed restore breaks `git clone`, which expects an empty destination.
 		if forModule {
-			if err := c.runCommands(ctx, logger, conf, []string{fmt.Sprintf("rm -rf '%s'", scope.dir)}); err != nil {
+			if err := c.runCommands(ctx, logger, conf, []string{fmt.Sprintf("rm -rf %s", util.ShellQuote(scope.dir))}); err != nil {
 				sc.setSpanOutcome(ctx, sourceCacheFallback, err.Error())
 				return errors.Wrap(err, "removing failed module restore")
 			}
@@ -989,7 +990,7 @@ func (c *gitFetchProject) scriptInDir(dir string, cmds ...string) []string {
 	return append([]string{
 		"set -o xtrace",
 		"set -o errexit",
-		fmt.Sprintf("cd '%s'", dir),
+		fmt.Sprintf("cd %s", util.ShellQuote(dir)),
 	}, cmds...)
 }
 
@@ -1013,8 +1014,32 @@ func setOriginURLCommands(opts cloneOpts) []string {
 func (c *gitFetchProject) runCommands(ctx context.Context, logger client.LoggerProducer, conf *internal.TaskConfig, cmds []string) error {
 	script := strings.Join(cmds, "\n")
 	logger.Task().Debugf(ctx, "Commands are: %s", script)
-	return c.JasperManager().CreateCommand(ctx).Add([]string{"bash", "-c", script}).Directory(conf.WorkDir).
+	return c.gitScriptCommand(ctx, script).Directory(conf.WorkDir).
 		SetOutputSender(level.Info, logger.Task().GetSender()).SetErrorSender(level.Error, logger.Execution().GetSender()).Run(ctx)
+}
+
+// gitScriptCommand returns a command that runs the git script in bash.
+func (c *gitFetchProject) gitScriptCommand(ctx context.Context, script string) *jasper.Command {
+	cmd := c.JasperManager().CreateCommand(ctx).Add([]string{"bash", "-c", script})
+	for k, v := range disableCredentialHelperEnvMacOS(runtime.GOOS) {
+		cmd.AddEnv(k, v)
+	}
+	return cmd
+}
+
+// disableCredentialHelperEnvMacOS returns environment variables that stop git
+// from running credential helpers (i.e. Keychain) in MacOS. This is because the
+// MacOS static hosts can have problems with Keychain, which can block git
+// operations.
+func disableCredentialHelperEnvMacOS(goos string) map[string]string {
+	if goos != "darwin" {
+		return nil
+	}
+	return map[string]string{
+		"GIT_CONFIG_COUNT":   "1",
+		"GIT_CONFIG_KEY_0":   "credential.helper",
+		"GIT_CONFIG_VALUE_0": "",
+	}
 }
 
 // fetchSource clones the project, returning the token it ended up using. A
@@ -1061,7 +1086,7 @@ func (c *gitFetchProject) fetchSource(ctx context.Context, logger client.LoggerP
 		// return early and will stop waiting for the command to exit. In the
 		// context error case, this thread and the still-running command may race to
 		// read/write the buffer, so the buffer has to be thread-safe.
-		fetchSourceCmd := c.JasperManager().CreateCommand(ctx).Add([]string{"bash", "-c", fetchScript}).Directory(conf.WorkDir).
+		fetchSourceCmd := c.gitScriptCommand(ctx, fetchScript).Directory(conf.WorkDir).
 			SetOutputSender(level.Info, logger.Task().GetSender()).SetErrorSender(level.Error, logger.Execution().GetSender())
 
 		logger.Task().Info(ctx, "Fetching source from git...")
@@ -1299,7 +1324,7 @@ func (c *gitFetchProject) fetchModuleSource(ctx context.Context,
 		// read/write the buffer, so the buffer has to be thread-safe.
 		stdOut := utility.MakeSafeBuffer(bytes.Buffer{})
 		stdErr := utility.MakeSafeBuffer(bytes.Buffer{})
-		err = c.JasperManager().CreateCommand(ctx).Add([]string{"bash", "-c", strings.Join(moduleCmds, "\n")}).
+		err = c.gitScriptCommand(ctx, strings.Join(moduleCmds, "\n")).
 			Directory(filepath.ToSlash(GetWorkingDirectory(conf, c.Directory))).
 			SetOutputWriter(stdOut).SetErrorWriter(stdErr).Run(ctx)
 
@@ -1560,8 +1585,6 @@ func (c *gitFetchProject) applyPatch(ctx context.Context, logger client.LoggerPr
 	ctx, span := getTracer().Start(ctx, "apply_patches")
 	defer span.End()
 
-	jpm := c.JasperManager()
-
 	// patch sets and contain multiple patches, some of them for modules
 	for _, patchPart := range patches {
 		if err := ctx.Err(); err != nil {
@@ -1626,7 +1649,7 @@ func (c *gitFetchProject) applyPatch(ctx context.Context, logger client.LoggerPr
 		patchCommandStrings = append(patchCommandStrings, applyCommand)
 		cmdsJoined := strings.Join(patchCommandStrings, "\n")
 
-		cmd := jpm.CreateCommand(ctx).Add([]string{"bash", "-c", cmdsJoined}).
+		cmd := c.gitScriptCommand(ctx, cmdsJoined).
 			Directory(filepath.ToSlash(GetWorkingDirectory(conf, c.Directory))).
 			SetOutputSender(level.Info, logger.Task().GetSender()).SetErrorSender(level.Error, logger.Task().GetSender())
 

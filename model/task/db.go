@@ -122,7 +122,6 @@ var (
 	HasTestResultsKey             = bsonutil.MustHaveTag(Task{}, "HasTestResults")
 	ResultsFailedKey              = bsonutil.MustHaveTag(Task{}, "ResultsFailed")
 	NumQuarantinedTestsSkippedKey = bsonutil.MustHaveTag(Task{}, "NumQuarantinedTestsSkipped")
-	TestSelectionEnabledKey       = bsonutil.MustHaveTag(Task{}, "TestSelectionEnabled")
 	IsGithubCheckKey              = bsonutil.MustHaveTag(Task{}, "IsGithubCheck")
 	HostCreateDetailsKey          = bsonutil.MustHaveTag(Task{}, "HostCreateDetails")
 
@@ -1501,6 +1500,20 @@ func CountActivatedTasksForVersion(ctx context.Context, versionId string) (int, 
 		VersionKey:   versionId,
 		ActivatedKey: true,
 	}))
+}
+
+// HasActivatedUnfinishedTasksForVersion returns whether the version has
+// activated tasks that haven't finished.
+func HasActivatedUnfinishedTasksForVersion(ctx context.Context, versionID string) (bool, error) {
+	t, err := FindOne(ctx, db.Query(bson.M{
+		VersionKey:   versionID,
+		ActivatedKey: true,
+		StatusKey:    bson.M{"$nin": evergreen.TaskCompletedStatuses},
+	}).WithFields(IdKey))
+	if err != nil {
+		return false, err
+	}
+	return t != nil, nil
 }
 
 // HasActivatedDependentTasks returns true if there are active tasks waiting on the given task.
