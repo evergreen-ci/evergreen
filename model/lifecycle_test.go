@@ -16,6 +16,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	. "github.com/smartystreets/goconvey/convey"
 	"github.com/stretchr/testify/assert"
@@ -217,6 +218,52 @@ func TestBuildSetPriority(t *testing.T) {
 
 	})
 
+}
+
+func TestNegativePriorityRejectsMergeQueueTasks(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(build.Collection, task.Collection, VersionCollection))
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(build.Collection, task.Collection, VersionCollection))
+	})
+
+	mqTask := task.Task{Id: "mq_task", BuildId: "mq_build", Version: "mq_version", Requester: evergreen.GithubMergeRequester, Status: evergreen.TaskUndispatched, Activated: true}
+	require.NoError(t, mqTask.Insert(ctx))
+
+	for name, setPriority := range map[string]func(priority int64) error{
+		"Task": func(priority int64) error {
+			return SetTaskPriority(ctx, mqTask, priority, "user")
+		},
+		"Build": func(priority int64) error {
+			return SetBuildPriority(ctx, mqTask.BuildId, priority, "user")
+		},
+		"Version": func(priority int64) error {
+			return SetVersionsPriority(ctx, []string{mqTask.Version}, priority, "user")
+		},
+	} {
+		t.Run(name+"NegativePriorityShouldError", func(t *testing.T) {
+			err := setPriority(evergreen.DisabledTaskPriority)
+			var errResp gimlet.ErrorResponse
+			require.ErrorAs(t, err, &errResp)
+			assert.Equal(t, http.StatusBadRequest, errResp.StatusCode)
+			assert.Contains(t, errResp.Message, "merge queue tasks cannot be manually unscheduled")
+
+			dbTask, err := task.FindOneId(ctx, mqTask.Id)
+			require.NoError(t, err)
+			require.NotNil(t, dbTask)
+			assert.True(t, dbTask.Activated)
+			assert.GreaterOrEqual(t, dbTask.Priority, int64(0))
+		})
+		t.Run(name+"PositivePriorityShouldSucceed", func(t *testing.T) {
+			require.NoError(t, setPriority(5))
+
+			dbTask, err := task.FindOneId(ctx, mqTask.Id)
+			require.NoError(t, err)
+			require.NotNil(t, dbTask)
+			assert.True(t, dbTask.Activated)
+			assert.EqualValues(t, 5, dbTask.Priority)
+		})
+	}
 }
 
 func TestBuildRestart(t *testing.T) {

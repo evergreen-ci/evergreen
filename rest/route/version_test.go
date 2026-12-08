@@ -17,6 +17,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
+	"github.com/evergreen-ci/evergreen/rest/data"
 	"github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/testutil"
 	"github.com/evergreen-ci/gimlet"
@@ -931,9 +932,10 @@ func TestRestartRoutesIgnoreMissingVersions(t *testing.T) {
 }
 
 func TestActivationRoutesRejectMergeQueueRuns(t *testing.T) {
-	require.NoError(t, db.ClearCollections(serviceModel.VersionCollection, build.Collection, task.Collection))
+	require.NoError(t, db.ClearCollections(serviceModel.VersionCollection, patch.Collection, build.Collection, task.Collection))
 	const versionID = "aabbccddeeff001122334455"
 	require.NoError(t, (&serviceModel.Version{Id: versionID, Requester: evergreen.GithubMergeRequester}).Insert(t.Context()))
+	require.NoError(t, (&patch.Patch{Id: patch.NewId(versionID), Version: versionID, Project: "proj", Author: "user", Alias: evergreen.CommitQueueAlias, Activated: true}).Insert(t.Context()))
 	require.NoError(t, (&build.Build{Id: "mq_build", Version: versionID, Requester: evergreen.GithubMergeRequester, Activated: true}).Insert(t.Context()))
 	activeTask := task.Task{Id: "active_task", Version: versionID, BuildId: "mq_build", BuildVariant: "bv", DisplayName: "active", Requester: evergreen.GithubMergeRequester, Status: evergreen.TaskUndispatched, Activated: true}
 	inactiveTask := task.Task{Id: "inactive_task", Version: versionID, BuildId: "mq_build", BuildVariant: "bv", DisplayName: "inactive", Requester: evergreen.GithubMergeRequester, Status: evergreen.TaskUndispatched}
@@ -941,27 +943,42 @@ func TestActivationRoutesRejectMergeQueueRuns(t *testing.T) {
 	require.NoError(t, inactiveTask.Insert(t.Context()))
 	usr := &user.DBUser{Id: "user"}
 	ctx := gimlet.AttachUser(t.Context(), usr)
+	negativePriority := utility.ToInt64Ptr(evergreen.DisabledTaskPriority)
 
 	for name, handler := range map[string]gimlet.RouteHandler{
 		"TaskActivationIsRejected":        &taskExecutionPatchHandler{Activated: utility.TruePtr(), task: &inactiveTask, user: usr},
 		"TaskDeactivationIsRejected":      &taskExecutionPatchHandler{Activated: utility.FalsePtr(), task: &activeTask, user: usr},
+		"TaskNegativePriorityIsRejected":  &taskExecutionPatchHandler{Priority: negativePriority, task: &activeTask, user: usr},
 		"BuildActivationIsRejected":       &buildChangeStatusHandler{Activated: utility.TruePtr(), buildId: "mq_build"},
 		"BuildDeactivationIsRejected":     &buildChangeStatusHandler{Activated: utility.FalsePtr(), buildId: "mq_build"},
+		"BuildNegativePriorityIsRejected": &buildChangeStatusHandler{Priority: negativePriority, buildId: "mq_build"},
 		"VersionActivationIsRejected":     &versionPatchHandler{Activated: utility.TruePtr(), versionId: versionID},
 		"VersionDeactivationIsRejected":   &versionPatchHandler{Activated: utility.FalsePtr(), versionId: versionID},
 		"VersionTaskActivationIsRejected": &versionActivateTasksHandler{versionId: versionID, Variants: []versionVariant{{Name: "bv", Tasks: []string{inactiveTask.DisplayName}}}},
+		"PatchActivationIsRejected":       &patchChangeStatusHandler{Activated: utility.TruePtr(), Priority: utility.ToInt64Ptr(10), patchId: versionID, env: evergreen.GetEnvironment()},
+		"PatchDeactivationIsRejected":     &patchChangeStatusHandler{Activated: utility.FalsePtr(), Priority: utility.ToInt64Ptr(10), patchId: versionID, env: evergreen.GetEnvironment()},
+		"PatchNegativePriorityIsRejected": &patchChangeStatusHandler{Priority: negativePriority, patchId: versionID, env: evergreen.GetEnvironment()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, handler.Run(ctx).Status())
 		})
 	}
+	t.Run("SetPatchActivatedIsRejected", func(t *testing.T) {
+		err := data.SetPatchActivated(ctx, versionID, usr.Id, false)
+		var errResp gimlet.ErrorResponse
+		require.ErrorAs(t, err, &errResp)
+		assert.Equal(t, http.StatusBadRequest, errResp.StatusCode)
+	})
 
-	dbActiveTask, err := task.FindOneId(t.Context(), activeTask.Id)
+	for _, tsk := range []task.Task{activeTask, inactiveTask} {
+		dbTask, err := task.FindOneId(t.Context(), tsk.Id)
+		require.NoError(t, err)
+		require.NotNil(t, dbTask)
+		assert.Equal(t, tsk.Activated, dbTask.Activated)
+		assert.Zero(t, dbTask.Priority)
+	}
+	dbPatch, err := patch.FindOneId(t.Context(), versionID)
 	require.NoError(t, err)
-	require.NotNil(t, dbActiveTask)
-	assert.True(t, dbActiveTask.Activated)
-	dbInactiveTask, err := task.FindOneId(t.Context(), inactiveTask.Id)
-	require.NoError(t, err)
-	require.NotNil(t, dbInactiveTask)
-	assert.False(t, dbInactiveTask.Activated)
+	require.NotNil(t, dbPatch)
+	assert.True(t, dbPatch.Activated)
 }

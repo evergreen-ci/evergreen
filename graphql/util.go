@@ -1434,6 +1434,9 @@ func setSingleTaskPriority(ctx context.Context, url string, taskID string, prior
 		}
 	}
 	if err = model.SetTaskPriority(ctx, *t, int64(priority), authUser.Username()); err != nil {
+		if gimletErr, ok := err.(gimlet.ErrorResponse); ok && gimletErr.StatusCode == http.StatusBadRequest {
+			return nil, InputValidationError.Send(ctx, gimletErr.Message)
+		}
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("setting task priority for '%s': %s", taskID, err.Error()))
 	}
 

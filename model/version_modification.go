@@ -68,6 +68,10 @@ func ModifyVersion(ctx context.Context, version Version, user user.DBUser, modif
 			}
 		}
 		if err := SetVersionsPriority(ctx, []string{version.Id}, modifications.Priority, user.Id); err != nil {
+			var errResp gimlet.ErrorResponse
+			if errors.As(err, &errResp) {
+				return errResp.StatusCode, errResp
+			}
 			return http.StatusInternalServerError, errors.Wrap(err, "setting version priority")
 		}
 	default:

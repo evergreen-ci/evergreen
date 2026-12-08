@@ -254,8 +254,14 @@ func TryMarkVersionStarted(ctx context.Context, versionId string, startTime time
 
 // SetTaskPriority sets the priority for the given task. Any of the task's
 // dependencies that have a lower priority than the one being set for this task
-// will also have their priority increased.
+// will also have their priority increased. Merge queue tasks can't be
+// unscheduled by setting a negative priority.
 func SetTaskPriority(ctx context.Context, t task.Task, priority int64, caller string) error {
+	if priority <= evergreen.DisabledTaskPriority {
+		if err := CheckMergeQueueActivation(t.Requester, false); err != nil {
+			return err
+		}
+	}
 	depTasks, err := task.GetRecursiveDependenciesUp(ctx, []task.Task{t}, nil)
 	if err != nil {
 		return errors.Wrap(err, "getting task dependencies")
@@ -307,18 +313,31 @@ func SetTaskPriority(ctx context.Context, t task.Task, priority int64, caller st
 }
 
 // SetBuildPriority updates the priority field of all tasks associated with the given build id.
+// Merge queue tasks can't be unscheduled by setting a negative priority.
 func SetBuildPriority(ctx context.Context, buildId string, priority int64, caller string) error {
 	query := bson.M{task.BuildIdKey: buildId}
 	return errors.Wrap(setTasksPriority(ctx, query, priority, caller), "setting priority for build")
 }
 
 // SetVersionsPriority updates the priority field of all tasks and child tasks associated with the given version ids.
+// Merge queue tasks can't be unscheduled by setting a negative priority.
 func SetVersionsPriority(ctx context.Context, versionIds []string, priority int64, caller string) error {
 	query := task.ByVersionsWithChildTasks(versionIds)
 	return errors.Wrap(setTasksPriority(ctx, query, priority, caller), "setting priority for versions")
 }
 
 func setTasksPriority(ctx context.Context, query bson.M, priority int64, caller string) error {
+	if priority < 0 {
+		mergeQueueTask, err := task.FindOne(ctx, db.Query(bson.M{
+			"$and": []bson.M{query, {task.RequesterKey: evergreen.GithubMergeRequester}},
+		}).WithFields(task.IdKey))
+		if err != nil {
+			return errors.Wrap(err, "checking for merge queue tasks")
+		}
+		if mergeQueueTask != nil {
+			return CheckMergeQueueActivation(evergreen.GithubMergeRequester, false)
+		}
+	}
 	_, err := task.UpdateAll(ctx, query,
 		bson.M{"$set": bson.M{task.PriorityKey: priority}},
 	)
