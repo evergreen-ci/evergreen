@@ -421,6 +421,7 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 
 	dependencyCaches := make(map[string]task.Task)
 	groupOptions := taskGroupDispatchOptions{settings: settings, numLargeParserProjectTasks: numLargeParserProjectTasks}
+	checkedGroups := make(map[string]struct{})
 	for _, node := range queue.sorted {
 		if ctx.Err() != nil {
 			return nil
@@ -550,6 +551,10 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 		}
 
 		groupID := compositeGroupID(item.Group, item.BuildVariant, item.Project, item.Version)
+		if _, checked := checkedGroups[groupID]; checked {
+			continue
+		}
+		checkedGroups[groupID] = struct{}{}
 		next, err := d.findTaskGroupTask(ctx, queue, groupID, groupOptions, timing)
 		if next != nil || err != nil {
 			return next
