@@ -605,23 +605,6 @@ func TestPRCheckoutCommit(t *testing.T) {
 	}
 }
 
-func TestIsLockedMergeQueueRun(t *testing.T) {
-	mergeQueueTestPR := thirdparty.GithubPatch{PRNumber: 2, HeadOwner: "evergreen-ci", MergeQueueTestPR: true}
-	for name, tc := range map[string]struct {
-		patch    Patch
-		expected bool
-	}{
-		"MergeGroupPatchIsLocked":                {patch: Patch{GithubMergeData: thirdparty.GithubMergeGroup{HeadSHA: "abc123"}}, expected: true},
-		"FinalizedMergeQueueTestPRIsLocked":      {patch: Patch{Version: "v", GithubPatchData: mergeQueueTestPR}, expected: true},
-		"MergeQueueTestPRPendingAuthIsNotLocked": {patch: Patch{GithubPatchData: mergeQueueTestPR}},
-		"PRPatchIsNotLocked":                     {patch: Patch{Version: "v", GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat"}}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.expected, tc.patch.IsLockedMergeQueueRun())
-		})
-	}
-}
-
 func TestIsPendingGithubPRAuthorization(t *testing.T) {
 	for testName, testCase := range map[string]struct {
 		patch    Patch

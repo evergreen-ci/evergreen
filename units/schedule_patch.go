@@ -35,7 +35,7 @@ func SchedulePatch(ctx context.Context, env evergreen.Environment, patchId strin
 		attribute.Bool(evergreen.PatchIsGithubPROtelAttribute, p.IsGithubPRPatch()),
 	)
 
-	if p.IsLockedMergeQueueRun() {
+	if p.GetRequester() == evergreen.GithubMergeRequester {
 		return http.StatusBadRequest, errors.New("can't schedule merge queue patch")
 	}
 	projectRef, err := model.FindMergedProjectRef(ctx, p.Project, p.Version, true)

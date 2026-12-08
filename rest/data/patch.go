@@ -102,7 +102,7 @@ func SetPatchActivated(ctx context.Context, patchId string, user string, activat
 	if p == nil {
 		return errors.Errorf("could not find patch '%s'", patchId)
 	}
-	if p.IsLockedMergeQueueRun() {
+	if p.GetRequester() == evergreen.GithubMergeRequester {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
 			Message:    "merge queue patches cannot be manually scheduled",
