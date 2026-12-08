@@ -140,6 +140,36 @@ func TestDAGDispatcherFailedRefreshKeepsQueueAndAllowsRetry(t *testing.T) {
 	assert.NotNil(t, dispatcher.getNodeByItemID("new"))
 }
 
+func TestDAGDispatcherBusyGroupAllowsStandaloneDispatch(t *testing.T) {
+	const distroID = "busy-group-test"
+	ctx := t.Context()
+	grouped := TaskQueueItem{
+		Id: "busy-group-task", Group: "group", GroupMaxHosts: 1, DependenciesMet: true,
+		BuildVariant: "variant", Project: "project", Version: "version",
+	}
+	standalone := TaskQueueItem{Id: "busy-group-standalone", DependenciesMet: true}
+	insertDAGDispatcherTasks(t, distroID,
+		&task.Task{Id: grouped.Id, TaskGroup: grouped.Group, TaskGroupMaxHosts: 1, BuildVariant: grouped.BuildVariant,
+			Project: grouped.Project, Version: grouped.Version, DistroId: distroID},
+		&task.Task{Id: standalone.Id, DistroId: distroID},
+	)
+	dispatcher, err := newDistroTaskDAGDispatchService(ctx, TaskQueue{Distro: distroID, Queue: []TaskQueueItem{grouped, standalone}}, time.Minute)
+	require.NoError(t, err)
+	unit := dispatcher.taskGroups[compositeGroupID(grouped.Group, grouped.BuildVariant, grouped.Project, grouped.Version)]
+	require.NotNil(t, unit)
+	unit.lookup <- struct{}{}
+	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	t.Cleanup(cancel)
+	next := dispatcher.FindNextTask(lookupCtx, TaskSpec{}, time.Time{})
+	require.NotNil(t, next)
+	assert.Equal(t, standalone.Id, next.Id)
+	<-unit.lookup
+	next = dispatcher.FindNextTask(lookupCtx, TaskSpec{}, time.Time{})
+	require.NotNil(t, next)
+	assert.Equal(t, grouped.Id, next.Id)
+	assert.Nil(t, dispatcher.FindNextTask(lookupCtx, TaskSpec{}, time.Time{}))
+}
+
 func holdDAGDispatcherRefresh(ctx context.Context, t *testing.T, dispatcher *basicCachedDAGDispatcherImpl, replacement TaskQueue) func() {
 	t.Helper()
 	dispatcher.lastUpdated = time.Time{}

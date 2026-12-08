@@ -62,6 +62,7 @@ type schedulableUnit struct {
 	runningHosts int // number of hosts unit is currently running on
 	maxHosts     int // number of hosts unit can run on
 	tasks        []*TaskQueueItem
+	lookup       chan struct{}
 }
 
 // newDistroTaskDAGDispatchService creates a basicCachedDAGDispatcherImpl from a slice of TaskQueueItems.
@@ -265,6 +266,7 @@ func (d *dagDispatchQueue) build(ctx context.Context, distroID string, items []T
 				unit = &schedulableUnit{
 					id:       id,
 					maxHosts: item.GroupMaxHosts,
+					lookup:   make(chan struct{}, 1),
 				}
 				d.taskGroups[id] = unit
 			}
@@ -398,7 +400,7 @@ func (d *basicCachedDAGDispatcherImpl) waitForReplacement(ctx context.Context, q
 func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *dagDispatchQueue, spec TaskSpec, amiUpdatedTime time.Time, timing *dispatchLockTiming) *TaskQueueItem {
 	if spec.Group != "" {
 		groupID := compositeGroupID(spec.Group, spec.BuildVariant, spec.Project, spec.Version)
-		next, _ := d.findTaskGroupTask(ctx, queue, groupID, taskGroupDispatchOptions{}, timing)
+		next, _, _ := d.findTaskGroupTask(ctx, queue, groupID, taskGroupDispatchOptions{wait: true}, timing)
 		if next != nil {
 			return next
 		}
@@ -420,6 +422,8 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 	}
 
 	dependencyCaches := make(map[string]task.Task)
+	visitedGroups := map[string]struct{}{}
+	var busyGroups []string
 	groupOptions := taskGroupDispatchOptions{settings: settings, numLargeParserProjectTasks: numLargeParserProjectTasks}
 	for _, node := range queue.sorted {
 		if ctx.Err() != nil {
@@ -546,11 +550,28 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 				)
 				continue
 			}
-			return d.tryClaimStandaloneTask(ctx, queue, item, timing)
+			return d.tryClaimTask(ctx, queue, item, nil, false, timing)
 		}
 
 		groupID := compositeGroupID(item.Group, item.BuildVariant, item.Project, item.Version)
-		next, err := d.findTaskGroupTask(ctx, queue, groupID, groupOptions, timing)
+		if _, visited := visitedGroups[groupID]; visited {
+			RecordDispatchSkip(ctx)
+			continue
+		}
+		visitedGroups[groupID] = struct{}{}
+		next, busy, err := d.findTaskGroupTask(ctx, queue, groupID, groupOptions, timing)
+		if next != nil || err != nil {
+			return next
+		}
+		if busy {
+			busyGroups = append(busyGroups, groupID)
+		}
+	}
+
+	// Wait for busy groups only after checking the rest of the queue for work.
+	groupOptions.wait = true
+	for _, groupID := range busyGroups {
+		next, _, err := d.findTaskGroupTask(ctx, queue, groupID, groupOptions, timing)
 		if next != nil || err != nil {
 			return next
 		}
@@ -568,20 +589,26 @@ func (d *basicCachedDAGDispatcherImpl) tryReserveStandaloneTask(ctx context.Cont
 	return true
 }
 
-// tryClaimStandaloneTask records a reserved task that passed eligibility checks.
-func (d *basicCachedDAGDispatcherImpl) tryClaimStandaloneTask(ctx context.Context, queue *dagDispatchQueue, item *TaskQueueItem, timing *dispatchLockTiming) *TaskQueueItem {
+// tryClaimTask records a task that passed eligibility checks. Standalone tasks must already be reserved.
+func (d *basicCachedDAGDispatcherImpl) tryClaimTask(ctx context.Context, queue *dagDispatchQueue, item *TaskQueueItem, unit *schedulableUnit, lastInGroup bool, timing *dispatchLockTiming) *TaskQueueItem {
 	defer timing.lock(&d.mu)()
-	if ctx.Err() != nil || queue != d.dagDispatchQueue || !item.IsDispatched {
+	if ctx.Err() != nil || queue != d.dagDispatchQueue {
 		return nil
 	}
-	return d.claimTaskLocked(item)
-}
+	if unit == nil && !item.IsDispatched {
+		return nil
+	}
+	if unit != nil && (item.IsDispatched || queue.taskGroups[unit.id] != unit) {
+		return nil
+	}
 
-func (d *basicCachedDAGDispatcherImpl) claimTaskLocked(item *TaskQueueItem) *TaskQueueItem {
 	item.IsDispatched = true
 	claimed := *item
 	if d.refreshing != nil {
 		d.refreshing.claims[item.Id] = struct{}{}
+	}
+	if lastInGroup {
+		delete(queue.taskGroups, unit.id)
 	}
 	return &claimed
 }
@@ -652,19 +679,45 @@ func GetMaxConcurrentLargeParserProjTasks(settings *evergreen.Settings) int {
 }
 
 type taskGroupDispatchOptions struct {
+	wait                       bool
 	settings                   *evergreen.Settings
 	numLargeParserProjectTasks int
 }
 
-func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, queue *dagDispatchQueue, groupID string, opts taskGroupDispatchOptions, timing *dispatchLockTiming) (*TaskQueueItem, error) {
-	newHost := opts.settings != nil
+func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, queue *dagDispatchQueue, groupID string, opts taskGroupDispatchOptions, timing *dispatchLockTiming) (*TaskQueueItem, bool, error) {
 	unlock := timing.lock(d.mu.RLocker())
 	unit := queue.taskGroups[groupID]
-	candidates := d.taskGroupCandidates(queue, unit, newHost)
+	current := queue == d.dagDispatchQueue
 	unlock()
+	if unit == nil || !current {
+		RecordDispatchSkip(ctx)
+		return nil, false, nil
+	}
+
+	// Serialize lookups within a group to avoid having a burst of hosts all query
+	// the same tasks. Other groups and standalone tasks can still be selected.
+	select {
+	case unit.lookup <- struct{}{}:
+	default:
+		if !opts.wait {
+			RecordDispatchSkip(ctx)
+			return nil, true, nil
+		}
+		select {
+		case unit.lookup <- struct{}{}:
+		case <-queue.replaced:
+			return nil, false, nil
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+	}
+	defer func() { <-unit.lookup }()
+
+	newHost := opts.settings != nil
+	candidates := d.taskGroupCandidates(queue, unit, newHost, timing)
 	if len(candidates) == 0 {
 		RecordDispatchSkip(ctx)
-		return nil, nil
+		return nil, false, nil
 	}
 	if newHost {
 		first := candidates[0]
@@ -680,7 +733,7 @@ func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, qu
 				"version":    first.Version,
 				"distro_id":  d.distroID,
 			}))
-			return nil, err
+			return nil, false, err
 		}
 		// This count is advisory. The route enforces the host limit after assignment.
 		if numHosts >= unit.maxHosts {
@@ -690,17 +743,15 @@ func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, qu
 			}
 			unlock()
 			RecordDispatchSkip(ctx)
-			return nil, nil
+			return nil, false, nil
 		}
 	}
-	defer timing.lock(&d.mu)()
-	candidates = d.taskGroupCandidates(queue, unit, newHost)
-	return d.nextTaskGroupTask(ctx, queue, unit, candidates, opts), nil
+	return d.nextTaskGroupTask(ctx, queue, unit, candidates, opts, timing), false, nil
 }
 
-// taskGroupCandidates requires the dispatcher lock.
-func (d *basicCachedDAGDispatcherImpl) taskGroupCandidates(queue *dagDispatchQueue, unit *schedulableUnit, newHost bool) []*TaskQueueItem {
-	if unit == nil || queue != d.dagDispatchQueue || queue.taskGroups[unit.id] != unit || (newHost && unit.runningHosts >= unit.maxHosts) {
+func (d *basicCachedDAGDispatcherImpl) taskGroupCandidates(queue *dagDispatchQueue, unit *schedulableUnit, newHost bool, timing *dispatchLockTiming) []*TaskQueueItem {
+	defer timing.lock(d.mu.RLocker())()
+	if queue != d.dagDispatchQueue || queue.taskGroups[unit.id] != unit || (newHost && unit.runningHosts >= unit.maxHosts) {
 		return nil
 	}
 	var candidates []*TaskQueueItem
@@ -717,7 +768,7 @@ func (d *basicCachedDAGDispatcherImpl) taskGroupCandidates(queue *dagDispatchQue
 	return candidates
 }
 
-func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, queue *dagDispatchQueue, unit *schedulableUnit, candidates []*TaskQueueItem, opts taskGroupDispatchOptions) *TaskQueueItem {
+func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, queue *dagDispatchQueue, unit *schedulableUnit, candidates []*TaskQueueItem, opts taskGroupDispatchOptions, timing *dispatchLockTiming) *TaskQueueItem {
 	for _, item := range candidates {
 		if ctx.Err() != nil {
 			return nil
@@ -746,7 +797,7 @@ func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, qu
 
 		if isBlockedSingleHostTaskGroup(unit, nextTaskFromDB) {
 			RecordDispatchSkip(ctx)
-			d.blockTaskGroupLocked(queue, unit)
+			d.blockTaskGroup(queue, unit, timing)
 			return nil
 		}
 
@@ -782,18 +833,16 @@ func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, qu
 				continue
 			}
 		}
-		if ctx.Err() != nil {
-			return nil
-		}
-		if item == unit.tasks[len(unit.tasks)-1] {
-			delete(queue.taskGroups, unit.id)
-		}
-		return d.claimTaskLocked(item)
+		return d.tryClaimTask(ctx, queue, item, unit, item == unit.tasks[len(unit.tasks)-1], timing)
 	}
 	return nil
 }
 
-func (d *basicCachedDAGDispatcherImpl) blockTaskGroupLocked(queue *dagDispatchQueue, unit *schedulableUnit) {
+func (d *basicCachedDAGDispatcherImpl) blockTaskGroup(queue *dagDispatchQueue, unit *schedulableUnit, timing *dispatchLockTiming) {
+	defer timing.lock(&d.mu)()
+	if queue != d.dagDispatchQueue || queue.taskGroups[unit.id] != unit {
+		return
+	}
 	delete(queue.taskGroups, unit.id)
 	if d.refreshing != nil {
 		d.refreshing.blockedGroups[unit.id] = struct{}{}
