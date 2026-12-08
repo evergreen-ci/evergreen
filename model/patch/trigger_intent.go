@@ -32,7 +32,6 @@ type TriggerIntent struct {
 
 var (
 	triggerIDKey        = bsonutil.MustHaveTag(TriggerIntent{}, "Id")
-	triggerProjectIDKey = bsonutil.MustHaveTag(TriggerIntent{}, "ProjectID")
 	triggerProcessedKey = bsonutil.MustHaveTag(TriggerIntent{}, "Processed")
 )
 

@@ -419,57 +419,6 @@ func TestSetChildPatches(t *testing.T) {
 	assert.Equal("id_2", dbPatch.Triggers.ChildPatches[2])
 }
 
-func TestFindChildPatchProjects(t *testing.T) {
-	require.NoError(t, db.ClearCollections(Collection, IntentCollection))
-	t.Cleanup(func() {
-		assert.NoError(t, db.ClearCollections(Collection, IntentCollection))
-	})
-
-	created := Patch{Id: bson.NewObjectId(), Project: "created-project"}
-	require.NoError(t, created.Insert(t.Context()))
-	waiting := NewTriggerIntent(TriggerIntentOptions{ProjectID: "waiting-project"})
-	require.NoError(t, waiting.Insert(t.Context()))
-	parent := &Patch{
-		Id: bson.NewObjectId(),
-		Triggers: TriggerInfo{
-			ChildPatches: []string{created.Id.Hex(), waiting.ID()},
-		},
-	}
-
-	childProjects, err := FindChildPatchProjects(t.Context(), parent)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{
-		created.Id.Hex(): "created-project",
-		waiting.ID():     "waiting-project",
-	}, childProjects)
-}
-
-func TestGetGithubContextForChildPatch(t *testing.T) {
-	pine1 := &Patch{Id: bson.NewObjectId(), Project: "pine-id"}
-	ui := &Patch{Id: bson.NewObjectId(), Project: "ui-id"}
-	pine2 := &Patch{Id: bson.NewObjectId(), Project: "pine-id"}
-	pine3 := &Patch{Id: bson.NewObjectId(), Project: "pine-id"}
-	childProjects := map[string]string{
-		pine1.Id.Hex(): pine1.Project,
-		ui.Id.Hex():    ui.Project,
-		pine2.Id.Hex(): pine2.Project,
-		pine3.Id.Hex(): pine3.Project,
-	}
-
-	t.Run("OnlyChildForProjectShouldUseProjectIdentifier", func(t *testing.T) {
-		parent := &Patch{Triggers: TriggerInfo{ChildPatches: []string{pine1.Id.Hex(), ui.Id.Hex()}}}
-		assert.Equal(t, "evergreen/child/Pine", GetGithubContextForChildPatch("Pine", parent, pine1, childProjects))
-		assert.Equal(t, "evergreen/child/evergreen-ui", GetGithubContextForChildPatch("evergreen-ui", parent, ui, childProjects))
-	})
-	t.Run("LaterChildrenForSameProjectShouldBeNumberedAmongThemselves", func(t *testing.T) {
-		parent := &Patch{Triggers: TriggerInfo{ChildPatches: []string{pine1.Id.Hex(), ui.Id.Hex(), pine2.Id.Hex(), pine3.Id.Hex()}}}
-		assert.Equal(t, "evergreen/child/Pine", GetGithubContextForChildPatch("Pine", parent, pine1, childProjects))
-		assert.Equal(t, "evergreen/child/evergreen-ui", GetGithubContextForChildPatch("evergreen-ui", parent, ui, childProjects))
-		assert.Equal(t, "evergreen/child/Pine/2", GetGithubContextForChildPatch("Pine", parent, pine2, childProjects))
-		assert.Equal(t, "evergreen/child/Pine/3", GetGithubContextForChildPatch("Pine", parent, pine3, childProjects))
-	})
-}
-
 func TestGetCollectiveStatusFromPatchStatuses(t *testing.T) {
 	successful := []string{evergreen.VersionSucceeded}
 	assert.Equal(t, evergreen.VersionSucceeded, GetCollectiveStatusFromPatchStatuses(t.Context(), successful))

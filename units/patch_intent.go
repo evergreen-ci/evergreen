@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -909,40 +910,30 @@ func processTriggerAliases(ctx context.Context, p *patch.Patch, projectRef *mode
 	return processTriggerDefinitions(ctx, p, env, definitions, submittedBy, false)
 }
 
-// triggerAliasGroup is the trigger definitions that share a single child
-// patch.
+// triggerAliasGroup identifies the trigger definitions that share a single
+// child patch.
 type triggerAliasGroup struct {
 	project            string
 	status             string
 	parentAsModule     string
 	downstreamRevision string
-	definitions        []patch.PatchTriggerDefinition
 }
 
 // groupTriggerDefinitions groups the definitions by the child patch they
 // share. The groups are sorted so that a parent's child patches are always
 // created in the same order, which keeps their GitHub status contexts stable.
-func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) []triggerAliasGroup {
-	var groups []triggerAliasGroup
+func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) [][]patch.PatchTriggerDefinition {
+	groups := make(map[triggerAliasGroup][]patch.PatchTriggerDefinition)
 	for _, def := range definitions {
-		idx := slices.IndexFunc(groups, func(group triggerAliasGroup) bool {
-			return group.project == def.ChildProject &&
-				group.status == def.Status &&
-				group.parentAsModule == def.ParentAsModule &&
-				group.downstreamRevision == def.DownstreamRevision
-		})
-		if idx < 0 {
-			groups = append(groups, triggerAliasGroup{
-				project:            def.ChildProject,
-				status:             def.Status,
-				parentAsModule:     def.ParentAsModule,
-				downstreamRevision: def.DownstreamRevision,
-			})
-			idx = len(groups) - 1
+		group := triggerAliasGroup{
+			project:            def.ChildProject,
+			status:             def.Status,
+			parentAsModule:     def.ParentAsModule,
+			downstreamRevision: def.DownstreamRevision,
 		}
-		groups[idx].definitions = append(groups[idx].definitions, def)
+		groups[group] = append(groups[group], def)
 	}
-	slices.SortFunc(groups, func(a, b triggerAliasGroup) int {
+	sortedGroups := slices.SortedFunc(maps.Keys(groups), func(a, b triggerAliasGroup) int {
 		return cmp.Or(
 			cmp.Compare(a.project, b.project),
 			cmp.Compare(a.status, b.status),
@@ -950,7 +941,11 @@ func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) []trigg
 			cmp.Compare(a.downstreamRevision, b.downstreamRevision),
 		)
 	})
-	return groups
+	sortedDefinitions := make([][]patch.PatchTriggerDefinition, 0, len(sortedGroups))
+	for _, group := range sortedGroups {
+		sortedDefinitions = append(sortedDefinitions, groups[group])
+	}
+	return sortedDefinitions
 }
 
 // processTriggerDefinitions creates a child patch for each group of trigger
@@ -1002,17 +997,18 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 
 	aliasGroups := groupTriggerDefinitions(definitions)
 	triggerIntents := make([]patch.Intent, 0, len(aliasGroups))
-	for _, group := range aliasGroups {
+	for _, definitions := range aliasGroups {
+		first := definitions[0]
 		triggerIntent := patch.NewTriggerIntent(patch.TriggerIntentOptions{
 			ParentID:           p.Id.Hex(),
 			ParentProjectID:    p.Project,
-			ParentStatus:       group.status,
-			ProjectID:          group.project,
-			ParentAsModule:     group.parentAsModule,
-			DownstreamRevision: group.downstreamRevision,
+			ParentStatus:       first.Status,
+			ProjectID:          first.ChildProject,
+			ParentAsModule:     first.ParentAsModule,
+			DownstreamRevision: first.DownstreamRevision,
 			Requester:          p.GetRequester(),
 			Author:             p.Author,
-			Definitions:        group.definitions,
+			Definitions:        definitions,
 		})
 
 		if err := triggerIntent.Insert(ctx); err != nil {
@@ -1020,7 +1016,7 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 				"message":            "inserting trigger intent for child patch",
 				"source":             "patch-trigger",
 				"parent_patch_id":    p.Id.Hex(),
-				"downstream_project": group.project,
+				"downstream_project": first.ChildProject,
 			}))
 			return errors.Wrap(err, "inserting trigger intent")
 		}
