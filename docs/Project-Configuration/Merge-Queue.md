@@ -206,8 +206,10 @@ the merge queue). Ensure you've saved the page.
 
 In GitHub, add the "evergreen/<variant_name>" status check to a ruleset's required status checks by typing its exact
 name. On PRs, Evergreen only sends statuses for variants the base branch already requires, so the new variant won't
-show up in the classic branch protection UI, which only lists checks that reported recently. See
-[GitHub status names](Github-Integrations.md#github-status-names) for how statuses are named and when they're sent.
+show up in the classic branch protection UI, which only lists checks that reported recently. With classic branch
+protection, add it through the GitHub API instead. See
+[GitHub status names](Github-Integrations.md#github-status-names) for how statuses are named, when they're sent, and the
+API command.
 
 **Q:** Can I reduce what variants are run in the merge queue based on what's being tested?
 

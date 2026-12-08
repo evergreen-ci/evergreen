@@ -86,7 +86,14 @@ Evergreen sends these statuses to GitHub, which you can use as required status c
 
 On PRs, Evergreen only sends a variant's status if the base branch requires it. The `evergreen` status and child patch statuses are always sent, and merge queue patches still send a status for every variant.
 
-To require a variant whose status isn't being sent yet, add a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) for the branch and type the exact status name into its required status checks. The classic branch protection UI only lets you pick checks that reported recently, so the variant won't show up there.
+To require a variant whose status isn't being sent yet, add a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) for the branch and type the exact status name into its required status checks. The classic branch protection UI only lets you pick checks that reported recently, so the variant won't show up there. If you use classic branch protection, a repo admin can add it with the GitHub API instead:
+
+```bash
+gh api -X POST repos/<owner>/<repo>/branches/<branch>/protection/required_status_checks/contexts \
+  -f 'contexts[]=evergreen/<build_variant_name>'
+```
+
+Make sure the variant runs on every PR before requiring it. A required status that's never sent blocks the PR, stuck on "Waiting for status to be reported".
 
 Required checks are looked up when a patch is created, so open PRs only pick up a newly required status after a new commit is pushed.
 
