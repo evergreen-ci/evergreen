@@ -180,7 +180,7 @@ func getMetadataFromArgs(ctx context.Context, args ProcessorArgs) (model.Version
 			},
 		}
 
-		branchCommits, _, err := thirdparty.GetGithubCommits(ctx, args.DownstreamProject.Owner, args.DownstreamProject.Repo, opts)
+		branchCommits, _, err := thirdparty.GetGithubCommits(ctx, args.DownstreamProject.Owner, args.DownstreamProject.Repo, opts, args.DownstreamProject.GetGitHubAppAuthForFallback(ctx))
 		if err != nil {
 			return metadata, errors.Wrapf(err, "fetching most recent revision for '%s'", args.DownstreamProject.Id)
 		}

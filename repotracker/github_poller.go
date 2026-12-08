@@ -112,6 +112,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRevisionsSince(ctx context.Context
 	owner := gRepoPoller.ProjectRef.Owner
 	repo := gRepoPoller.ProjectRef.Repo
 	branch := gRepoPoller.ProjectRef.Branch
+	ghAppAuth := gRepoPoller.ProjectRef.GetGitHubAppAuthForFallback(ctx)
 
 	var foundLatest bool
 	var commits []*github.RepositoryCommit
@@ -128,7 +129,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRevisionsSince(ctx context.Context
 		}
 
 		var err error
-		commits, commitPage, err = thirdparty.GetGithubCommits(ctx, owner, repo, listOpts)
+		commits, commitPage, err = thirdparty.GetGithubCommits(ctx, owner, repo, listOpts, ghAppAuth)
 		if err != nil {
 			return nil, err
 		}
@@ -188,6 +189,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRevisionsSince(ctx context.Context
 				repo,
 				revision,
 				*firstCommit.SHA,
+				ghAppAuth,
 			)
 		} else {
 			err = errors.New("no recent commit found")
@@ -257,6 +259,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRecentRevisions(ctx context.Contex
 	owner := gRepoPoller.ProjectRef.Owner
 	repo := gRepoPoller.ProjectRef.Repo
 	branch := gRepoPoller.ProjectRef.Branch
+	ghAppAuth := gRepoPoller.ProjectRef.GetGitHubAppAuthForFallback(ctx)
 
 	var revisions []model.Revision
 	commitPage := 0
@@ -271,7 +274,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRecentRevisions(ctx context.Contex
 
 		var err error
 		var repoCommits []*github.RepositoryCommit
-		repoCommits, commitPage, err = thirdparty.GetGithubCommits(ctx, owner, repo, listOpts)
+		repoCommits, commitPage, err = thirdparty.GetGithubCommits(ctx, owner, repo, listOpts, ghAppAuth)
 		if err != nil {
 			return nil, err
 		}

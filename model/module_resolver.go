@@ -10,6 +10,7 @@ import (
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
+	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/manifest"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/evergreen/util"
@@ -30,10 +31,15 @@ type ModuleResolver struct {
 	projectRef *ProjectRef
 	opts       ModuleResolverOpts
 
-	initMu       sync.Mutex
-	initialized  bool
-	expansions   *util.Expansions
-	baseManifest *manifest.Manifest
+	initMu      sync.Mutex
+	initialized bool
+	expansions  *util.Expansions
+	// ghAppAuth is the project's GitHub app, tried before Evergreen's app for
+	// module commit lookups. It's loaded on first use, since many versions
+	// resolve every module without GitHub.
+	ghAppAuth       *githubapp.GithubAppAuth
+	ghAppAuthLoaded bool
+	baseManifest    *manifest.Manifest
 	// previousManifest is the manifest module commits are carried forward from.
 	previousManifest *manifest.Manifest
 	// beforeOrder is the order number previous versions must be below.
@@ -257,7 +263,7 @@ func (r *ModuleResolver) resolve(ctx context.Context, module Module) (*manifest.
 		return previous, nil
 	}
 
-	mod, err := getManifestModule(ctx, r.projectRef, module, r.opts.Requester, r.opts.IngestTime)
+	mod, err := getManifestModule(ctx, r.getGitHubAppAuth(ctx), module, r.opts.Requester, r.opts.IngestTime)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +274,16 @@ func (r *ModuleResolver) resolve(ctx context.Context, module Module) (*manifest.
 		mod = r.newerModuleCommit(ctx, module.Name, previous, mod)
 	}
 	return mod, nil
+}
+
+// getGitHubAppAuth returns the project's GitHub app for module commit lookups.
+// Callers must hold r.mu.
+func (r *ModuleResolver) getGitHubAppAuth(ctx context.Context) *githubapp.GithubAppAuth {
+	if !r.ghAppAuthLoaded {
+		r.ghAppAuth = r.projectRef.GetGitHubAppAuthForFallback(ctx)
+		r.ghAppAuthLoaded = true
+	}
+	return r.ghAppAuth
 }
 
 // isTriggeredByModule returns whether the version was triggered by a commit
@@ -340,7 +356,7 @@ func (r *ModuleResolver) newerModuleCommit(ctx context.Context, moduleName strin
 	grip.Info(ctx, logFields("comparing module commits with GitHub"))
 	ghCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	status, err := thirdparty.GetCommitComparisonStatus(ghCtx, candidate.Owner, candidate.Repo, previous.Revision, candidate.Revision)
+	status, err := thirdparty.GetCommitComparisonStatus(ghCtx, candidate.Owner, candidate.Repo, previous.Revision, candidate.Revision, r.getGitHubAppAuth(ctx))
 	if err != nil {
 		grip.Warning(ctx, message.WrapError(err, logFields("comparing module commits with GitHub, using candidate commit")))
 		return candidate

@@ -14,6 +14,7 @@ import (
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/event"
+	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
@@ -66,6 +67,9 @@ type patchIntentProcessor struct {
 
 	user   *user.DBUser
 	intent patch.Intent
+
+	gitHubAppAuthProjectID string
+	gitHubAppAuth          *githubapp.GithubAppAuth
 
 	gitHubError string
 }
@@ -309,7 +313,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 	}
 
 	if j.IntentType == patch.GithubIntentType && pref.OldestAllowedMergeBase != "" {
-		isMergeBaseAllowed, err := thirdparty.IsMergeBaseAllowed(ctx, patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo, pref.OldestAllowedMergeBase, patchDoc.GithubPatchData.MergeBase)
+		isMergeBaseAllowed, err := thirdparty.IsMergeBaseAllowed(ctx, patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo, pref.OldestAllowedMergeBase, patchDoc.GithubPatchData.MergeBase, j.projectGitHubAppAuth(ctx, patchDoc.Project))
 		if err != nil {
 			return errors.Wrap(err, "checking if merge base is allowed")
 		}
@@ -633,7 +637,7 @@ func (j *patchIntentProcessor) createGitHubMergeSubscription(ctx context.Context
 		Caller:    j.Name,
 	}
 
-	rules, _ := j.getEvergreenRulesForStatuses(ctx, p.GithubMergeData.Org, p.GithubMergeData.Repo, p.GithubMergeData.BaseBranch)
+	rules, _ := j.getEvergreenRulesForStatuses(ctx, p.Project, p.GithubMergeData.Org, p.GithubMergeData.Repo, p.GithubMergeData.BaseBranch)
 	for i, rule := range rules {
 		if i >= 10 {
 			break
@@ -1226,6 +1230,7 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 	}
 	patchDoc.Author = j.user.Id
 	patchDoc.Project = projectRef.Id
+	j.setProjectGitHubAppAuth(ctx, projectRef)
 	j.ProjectID = projectRef.Id
 
 	// Skip creating a patch for the superseded commit to avoid testing with the
@@ -1251,7 +1256,7 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 		return isMember, errors.New("not creating a patch because the pull request has newer commits")
 	}
 
-	patchContent, summaries, err := thirdparty.GetGithubPullRequestDiff(ctx, patchDoc.GithubPatchData)
+	patchContent, summaries, err := thirdparty.GetGithubPullRequestDiff(ctx, patchDoc.GithubPatchData, j.projectGitHubAppAuth(ctx, patchDoc.Project))
 	if err != nil {
 		// Expected error when the PR diff is more than 3000 lines or 300 files.
 		if strings.Contains(err.Error(), thirdparty.PRDiffTooLargeErrorMessage) {
@@ -1287,7 +1292,7 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 // names of changed files for the patch. The file diffs will not be available
 // for the patch, even if this succeeds.
 func (j *patchIntentProcessor) getChangedFilenamesForLargePRs(ctx context.Context, patchDoc *patch.Patch) error {
-	summaries, err := thirdparty.GetGitHubPullRequestFiles(ctx, patchDoc.GithubPatchData)
+	summaries, err := thirdparty.GetGitHubPullRequestFiles(ctx, patchDoc.GithubPatchData, j.projectGitHubAppAuth(ctx, patchDoc.Project))
 	if err != nil {
 		return errors.Wrap(err, "getting files for large PR")
 	}
@@ -1380,6 +1385,7 @@ func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc
 	}
 	patchDoc.Author = j.user.Id
 	patchDoc.Project = projectRef.Id
+	j.setProjectGitHubAppAuth(ctx, projectRef)
 	j.ProjectID = projectRef.Id
 	patchDoc.Description = makeMergeQueueDescription(patchDoc.GithubMergeData)
 
@@ -1436,7 +1442,7 @@ func (j *patchIntentProcessor) hasDuplicateMergeQueuePatch(ctx context.Context, 
 }
 
 func (j *patchIntentProcessor) getChangedFilesForGithubMerge(ctx context.Context, patchDoc *patch.Patch) error {
-	summaries, err := thirdparty.GetChangedFilesBetweenCommits(ctx, patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.Githash, patchDoc.GithubMergeData.HeadSHA)
+	summaries, err := thirdparty.GetChangedFilesBetweenCommits(ctx, patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.Githash, patchDoc.GithubMergeData.HeadSHA, j.projectGitHubAppAuth(ctx, patchDoc.Project))
 	if err != nil {
 		return errors.Wrapf(err, "getting changed files for merge queue patch '%s'", patchDoc.Id.Hex())
 	}
@@ -1776,7 +1782,7 @@ func (j *patchIntentProcessor) sendGitHubErrorStatus(ctx context.Context, patchD
 		j.AddError(update.Error())
 	} else if j.IntentType == patch.GithubMergeIntentType {
 		// For merge queue items, we need to send error statuses for all required checks.
-		rules, _ := j.getEvergreenRulesForStatuses(ctx, patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.BaseBranch)
+		rules, _ := j.getEvergreenRulesForStatuses(ctx, patchDoc.Project, patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.BaseBranch)
 		for _, rule := range rules {
 			update := NewGithubStatusUpdateJobForProcessingError(
 				rule,
@@ -1859,7 +1865,7 @@ func (j *patchIntentProcessor) sendGitHubSuccessMessages(ctx context.Context, pa
 	owner, repo, branch := j.gitHubStatusRuleTarget(patchDoc, projectRef)
 	rules := patchDoc.GithubPatchData.RequiredStatusContexts
 	if len(rules) == 0 {
-		rules, _ = j.getEvergreenRulesForStatuses(ctx, owner, repo, branch)
+		rules, _ = j.getEvergreenRulesForStatuses(ctx, patchDoc.Project, owner, repo, branch)
 	}
 	for _, rule := range rules {
 		var update amboy.Job
@@ -1888,6 +1894,26 @@ func (j *patchIntentProcessor) sendGitHubSuccessMessages(ctx context.Context, pa
 	}
 }
 
+// setProjectGitHubAppAuth loads the project's GitHub app so later lookups for
+// the project reuse it.
+func (j *patchIntentProcessor) setProjectGitHubAppAuth(ctx context.Context, projectRef *model.ProjectRef) {
+	j.gitHubAppAuth = projectRef.GetGitHubAppAuthForFallback(ctx)
+	j.gitHubAppAuthProjectID = projectRef.Id
+}
+
+// projectGitHubAppAuth returns the project's GitHub app for GitHub lookups that
+// can fall back to Evergreen's app, loading it at most once per project.
+func (j *patchIntentProcessor) projectGitHubAppAuth(ctx context.Context, projectID string) *githubapp.GithubAppAuth {
+	if projectID == "" {
+		return nil
+	}
+	if j.gitHubAppAuthProjectID != projectID {
+		j.gitHubAppAuth = model.GetGitHubAppAuthForProject(ctx, projectID)
+		j.gitHubAppAuthProjectID = projectID
+	}
+	return j.gitHubAppAuth
+}
+
 func (j *patchIntentProcessor) gitHubStatusRuleTarget(patchDoc *patch.Patch, projectRef *model.ProjectRef) (owner, repo, branch string) {
 	if j.IntentType == patch.GithubMergeIntentType {
 		return patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.GithubMergeData.BaseBranch
@@ -1900,7 +1926,8 @@ func (j *patchIntentProcessor) gitHubStatusRuleTarget(patchDoc *patch.Patch, pro
 // If we don't find rules, we'll send the status default context. We log the error but don't
 // return it, because we might have permission to send statuses but not to get the rules.
 // It also returns whether every lookup succeeded.
-func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context, owner, repo, branch string) ([]string, bool) {
+func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context, projectID, owner, repo, branch string) ([]string, bool) {
+	ghAppAuth := j.projectGitHubAppAuth(ctx, projectID)
 	branchProtectionRules, bpErr := thirdparty.GetEvergreenBranchProtectionRules(ctx, owner, repo, branch)
 	grip.Error(ctx, message.WrapError(bpErr, message.Fields{
 		"job":      j.ID(),
@@ -1912,7 +1939,7 @@ func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context,
 		"patch":    j.PatchID.Hex(),
 	}))
 
-	rulesetRules, rulesetErr := thirdparty.GetEvergreenRulesetRules(ctx, owner, repo, branch)
+	rulesetRules, rulesetErr := thirdparty.GetEvergreenRulesetRules(ctx, owner, repo, branch, ghAppAuth)
 	grip.Error(ctx, message.WrapError(rulesetErr, message.Fields{
 		"job":      j.ID(),
 		"job_type": j.Type,
@@ -1946,7 +1973,7 @@ func (j *patchIntentProcessor) setRequiredStatusContexts(ctx context.Context, pa
 		return
 	}
 
-	rules, ok := j.getEvergreenRulesForStatuses(ctx, patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo, patchDoc.GithubPatchData.BaseBranch)
+	rules, ok := j.getEvergreenRulesForStatuses(ctx, patchDoc.Project, patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo, patchDoc.GithubPatchData.BaseBranch)
 	if ok {
 		patchDoc.GithubPatchData.RequiredStatusContexts = rules
 	}

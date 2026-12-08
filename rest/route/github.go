@@ -1292,7 +1292,7 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 		return nil
 	}
 
-	mergeBase, err := thirdparty.GetPullRequestMergeBase(ctx, pr)
+	mergeBase, err := thirdparty.GetPullRequestMergeBase(ctx, pr, projectRef.GetGitHubAppAuthForFallback(ctx))
 	if err != nil {
 		return errors.Wrapf(err, "getting merge base between branches '%s' and '%s'", pr.Base.GetLabel(), pr.Head.GetLabel())
 	}

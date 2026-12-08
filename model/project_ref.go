@@ -258,30 +258,39 @@ func (p *ProjectRef) GetGitHubAppAuthForAPI(ctx context.Context) (*githubapp.Git
 	return appAuth, nil
 }
 
-// getGitHubAppAuthForProject retrieves the GitHub app auth for a project.
-// Returns nil (not an error) if the project ref or app auth cannot be found,
-// allowing callers to fall back to the internal app.
-func getGitHubAppAuthForProject(ctx context.Context, projectID string) *githubapp.GithubAppAuth {
-	pRef, _ := FindMergedProjectRef(ctx, projectID, "", false)
-	if pRef == nil {
-		return nil
-	}
-	ghAppAuth, err := pRef.GetGitHubAppAuthForAPI(ctx)
+// GetGitHubAppAuthForFallback returns this project's GitHub app auth for GitHub
+// API calls that can fall back to Evergreen's app.
+func (p *ProjectRef) GetGitHubAppAuthForFallback(ctx context.Context) *githubapp.GithubAppAuth {
+	ghAppAuth, err := p.GetGitHubAppAuthForAPI(ctx)
 	if err != nil {
 		grip.Warning(ctx, message.WrapError(err, message.Fields{
 			"message":            "error finding github app auth",
-			"project_id":         projectID,
-			"project_identifier": pRef.Identifier,
+			"project_id":         p.Id,
+			"project_identifier": p.Identifier,
 		}))
 		return nil
 	}
 	return ghAppAuth
 }
 
+// GetGitHubAppAuthForProject retrieves the GitHub app auth for a project.
+// Returns nil (not an error) if the project ref or app auth cannot be found,
+// allowing callers to fall back to the internal app.
+func GetGitHubAppAuthForProject(ctx context.Context, projectID string) *githubapp.GithubAppAuth {
+	if projectID == "" {
+		return nil
+	}
+	pRef, _ := FindMergedProjectRef(ctx, projectID, "", false)
+	if pRef == nil {
+		return nil
+	}
+	return pRef.GetGitHubAppAuthForFallback(ctx)
+}
+
 // GetAndValidateCheckRunGitHubAppAuth returns the GitHub app auth for the task's project, if available. Returns an error
 // if the project doesn't have a GitHub App configured and has more check runs configured than is allowed.
 func GetAndValidateCheckRunGitHubAppAuth(ctx context.Context, t *task.Task) (*githubapp.GithubAppAuth, error) {
-	ghAppAuth := getGitHubAppAuthForProject(ctx, t.Project)
+	ghAppAuth := GetGitHubAppAuthForProject(ctx, t.Project)
 	if ghAppAuth != nil {
 		return ghAppAuth, nil
 	}
