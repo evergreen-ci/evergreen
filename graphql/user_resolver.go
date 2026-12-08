@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model/event"
 	"github.com/evergreen-ci/evergreen/model/user"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
@@ -21,17 +20,12 @@ func (r *userResolver) HasTokenExchangePending(ctx context.Context, obj *user.DB
 func (r *userResolver) Patches(ctx context.Context, obj *user.DBUser, patchesInput PatchesInput) (*Patches, error) {
 	opts := patchQueryOptions(patchesInput)
 	opts.Author = utility.ToStringPtr(obj.Id)
-	if !evergreen.PermissionsDisabledForTests() {
-		// Nested fields like Patch.version require task view access even for the patch author.
-		viewableProjects, err := mustHaveUser(ctx).GetViewableProjects(ctx)
-		if err != nil {
-			return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting viewable projects: %s", err.Error()), err)
-		}
-		if viewableProjects == nil {
-			viewableProjects = []string{}
-		}
-		opts.PermittedProjects = viewableProjects
+	// Nested fields like Patch.version require task view access even for the patch author.
+	viewableProjects, err := mustHaveUser(ctx).GetViewableProjects(ctx)
+	if err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting viewable projects: %s", err.Error()), err)
 	}
+	opts.PermittedProjects = viewableProjects
 	return &Patches{options: opts}, nil
 }
 
