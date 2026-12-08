@@ -476,20 +476,73 @@ func TestPRDef(t *testing.T) {
 		},
 	}
 	assert.NoError(t, p.Insert(t.Context()))
-	err := keepPRPatchDefinition(t.Context(), owner, repo, 5)
+	gh := &githubHookApi{sc: &data.MockGitHubConnector{}}
+	err := gh.keepPRPatchDefinition(t.Context(), owner, repo, 5)
 	assert.NoError(t, err)
 
 	p, err = patch.FindOne(t.Context(), patch.ById(patchId))
 	assert.NoError(t, err)
 	assert.Equal(t, patchId.Hex(), p.GithubPatchData.RepeatPatchIdNextPatch)
 
-	err = resetPRPatchDefinition(t.Context(), owner, repo, 5)
+	err = gh.resetPRPatchDefinition(t.Context(), owner, repo, 5)
 	assert.NoError(t, err)
 
 	p, err = patch.FindOne(t.Context(), patch.ById(patchId))
 	assert.NoError(t, err)
 	assert.Equal(t, "", p.GithubPatchData.RepeatPatchIdNextPatch)
 
+}
+
+// commentRecordingConnector records the comments added to PRs.
+type commentRecordingConnector struct {
+	data.MockGitHubConnector
+	comments []string
+}
+
+func (c *commentRecordingConnector) AddCommentToPR(_ context.Context, _, _ string, _ int, comment string) error {
+	c.comments = append(c.comments, comment)
+	return nil
+}
+
+func TestPRDefRejectsMergeQueueTestPRs(t *testing.T) {
+	owner := "owner"
+	repo := "repo"
+	for name, update := range map[string]func(ctx context.Context, gh *githubHookApi) error{
+		"KeepDefinitionsIsRejected": func(ctx context.Context, gh *githubHookApi) error {
+			return gh.keepPRPatchDefinition(ctx, owner, repo, 5)
+		},
+		"ResetDefinitionsIsRejected": func(ctx context.Context, gh *githubHookApi) error {
+			return gh.resetPRPatchDefinition(ctx, owner, repo, 5)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, db.Clear(patch.Collection))
+			p := &patch.Patch{
+				Id:      mgobson.NewObjectId(),
+				Project: "mci",
+				GithubPatchData: thirdparty.GithubPatch{
+					PRNumber:               5,
+					BaseOwner:              owner,
+					BaseRepo:               repo,
+					HeadOwner:              owner,
+					HeadBranch:             thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a",
+					Author:                 thirdparty.TrunkGitHubAppLogin,
+					MergeQueueTestPR:       true,
+					RepeatPatchIdNextPatch: "previous_patch",
+				},
+			}
+			require.NoError(t, p.Insert(t.Context()))
+			sc := &commentRecordingConnector{}
+
+			require.NoError(t, update(t.Context(), &githubHookApi{sc: sc}))
+			assert.Equal(t, []string{mergeQueueTestPRDefinitionsComment}, sc.comments)
+
+			dbPatch, err := patch.FindOneId(t.Context(), p.Id.Hex())
+			require.NoError(t, err)
+			require.NotNil(t, dbPatch)
+			assert.Equal(t, "previous_patch", dbPatch.GithubPatchData.RepeatPatchIdNextPatch)
+		})
+	}
 }
 
 func TestHandleGitHubMergeGroup(t *testing.T) {
