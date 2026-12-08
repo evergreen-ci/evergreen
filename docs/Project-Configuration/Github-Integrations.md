@@ -76,6 +76,27 @@ evergreen refresh
 
 Sometimes Evergreen has trouble sending updated GitHub statuses, so the checks on the PR may not accurately reflect the state of patch on Evergreen. This is especially troublesome when the repository requires passing checks. To re-sync the GitHub checks with Evergreen, comment `evergreen refresh` on the PR.
 
+### GitHub status names
+
+Evergreen sends these statuses to GitHub, which you can use as required status checks:
+
+- `evergreen` for the whole patch.
+- `evergreen/<build_variant_name>` for each build variant. This uses the variant's `name`, not its display name.
+- `evergreen/<child_project_identifier>` for each child patch. If a patch has more than one child patch, you can't reliably require child patch statuses, since their names can change from one patch to the next.
+
+On PRs, Evergreen only sends a variant's status if the base branch requires it. The `evergreen` status and child patch statuses are always sent, and merge queue patches still send a status for every variant.
+
+To require a variant whose status isn't being sent yet, add a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) for the branch and type the exact status name into its required status checks. The classic branch protection UI only lets you pick checks that reported recently, so the variant won't show up there. If you use classic branch protection, a repo admin can add it with the GitHub API instead:
+
+```bash
+gh api -X POST repos/<owner>/<repo>/branches/<branch>/protection/required_status_checks/contexts \
+  -f 'contexts[]=evergreen/<build_variant_name>'
+```
+
+Make sure the variant runs on every PR before requiring it. A required status that's never sent blocks the PR, stuck on "Waiting for status to be reported".
+
+Required checks are looked up when a patch is created, so open PRs only pick up a newly required status after a new commit is pushed.
+
 ### Handling same SHA PRs
 
 GitHub only allows one set of statuses for every commit SHA. If you have a situation where you have two PRs where the HEAD commit is the same, Evergreen will only create a patch for the first one and will make a comment on the second one explaining why. In general, if your tasks do not require the context of the PR (most notably the branch name, which is known to be used in some s3.put tasks), then the status displayed for the PRs will be correct. If the tasks do require the context of the PR, you may comment 'evergreen retry' and force Evergreen to abort currently running patches in favor of a new one in the context of the PR you have commented on.
