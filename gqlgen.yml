@@ -600,6 +600,9 @@ models:
       parameters:
         resolver: true
   Patches:
+    extraFields:
+      options:
+        type: github.com/evergreen-ci/evergreen/model/patch.ProjectOrUserPatchesOptions
     fields:
       filteredPatchCount:
         resolver: true

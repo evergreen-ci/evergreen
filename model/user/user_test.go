@@ -1224,6 +1224,13 @@ func TestViewableProject(t *testing.T) {
 		Id: "me",
 	}
 	assert.NoError(t, myUser.Insert(t.Context()))
+
+	t.Run("NoProjectAccessReturnsEmptySlice", func(t *testing.T) {
+		projects, err := myUser.GetViewableProjects(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, []string{}, projects)
+	})
+
 	err = myUser.AddRole(t.Context(), evergreen.BasicProjectAccessRole)
 	assert.NoError(t, err)
 
@@ -1244,6 +1251,15 @@ func TestViewableProject(t *testing.T) {
 	assert.Contains(t, projects, "mci")
 	assert.Contains(t, projects, "spruce")
 	assert.Contains(t, projects, "parsley")
+
+	t.Run("DisabledPermissionsReturnNil", func(t *testing.T) {
+		testutil.DisablePermissionsForTests()
+		t.Cleanup(testutil.EnablePermissionsForTests)
+
+		projects, err := myUser.GetViewableProjects(t.Context())
+		require.NoError(t, err)
+		assert.Nil(t, projects)
+	})
 }
 
 func TestViewableProjectSettings(t *testing.T) {

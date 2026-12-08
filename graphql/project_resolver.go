@@ -117,8 +117,9 @@ func (r *projectResolver) ParsleyFilters(ctx context.Context, obj *restModel.API
 
 // Patches is the resolver for the patches field.
 func (r *projectResolver) Patches(ctx context.Context, obj *restModel.APIProjectRef, patchesInput PatchesInput) (*Patches, error) {
-	// Return empty Patches - field resolvers will access patchesInput via Parent.Args
-	return &Patches{}, nil
+	opts := patchQueryOptions(patchesInput)
+	opts.Project = obj.Id
+	return &Patches{options: opts}, nil
 }
 
 // IsFavorite is the resolver for the isFavorite field.
