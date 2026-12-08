@@ -1187,6 +1187,9 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 			patchDoc.GithubPatchData.BaseBranch)
 	}
 
+	if err = mergeProjectConfigForGitHubPatch(ctx, projectRef); err != nil {
+		return false, err
+	}
 	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 {
 		patchDoc.Triggers = patch.TriggerInfo{Aliases: triggerAliases}
 	}
@@ -1383,6 +1386,9 @@ func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc
 	j.ProjectID = projectRef.Id
 	patchDoc.Description = makeMergeQueueDescription(patchDoc.GithubMergeData)
 
+	if err = mergeProjectConfigForGitHubPatch(ctx, projectRef); err != nil {
+		return false, err
+	}
 	if len(projectRef.GithubMQTriggerAliases) > 0 {
 		patchDoc.Triggers = patch.TriggerInfo{Aliases: projectRef.GithubMQTriggerAliases}
 	}
@@ -1393,6 +1399,13 @@ func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc
 	}
 
 	return true, nil
+}
+
+func mergeProjectConfigForGitHubPatch(ctx context.Context, projectRef *model.ProjectRef) error {
+	if !projectRef.IsVersionControlEnabled() {
+		return nil
+	}
+	return errors.Wrapf(projectRef.MergeWithProjectConfig(ctx, ""), "merging project config into project ref '%s'", projectRef.Identifier)
 }
 
 // hasDuplicateMergeQueuePatch reports whether another patch already exists for this merge queue patch's merge
