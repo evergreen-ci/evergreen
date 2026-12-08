@@ -1741,6 +1741,13 @@ func (s *PatchIntentUnitsSuite) TestProcessGitHubIntentForTrunkMergeQueuePRCreat
 	s.True(dbPatch.GithubPatchData.MergeQueueTestPR)
 	s.Equal(evergreen.GithubPRAlias, dbPatch.Alias)
 
+	subs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{dbPatch.Id.Hex()}})
+	s.Require().NoError(err)
+	s.Require().NotEmpty(subs)
+	for _, sub := range subs {
+		s.Equal(event.GithubPullRequestSubscriberType, sub.Subscriber.Type)
+	}
+
 	tasks, err := task.Find(s.ctx, task.ByVersion(dbPatch.Version))
 	s.Require().NoError(err)
 	s.Require().NotEmpty(tasks)
@@ -3086,6 +3093,53 @@ func (s *PatchIntentUnitsSuite) TestFilterOutIgnoredVariants() {
 				},
 			},
 			// All variants should be kept because DisableMergeQueuePathFiltering is true.
+			expectedIgnoredVariants: []string{},
+			expectedVariantsTasks:   2,
+			expectedBuildVariants:   2,
+			expectedTasks:           2,
+		},
+		{
+			name: "TrunkMergeQueueTestPRWithDisabledMergeQueuePathFiltering",
+			patchDoc: &patch.Patch{
+				Id:      mgobson.NewObjectId(),
+				Project: s.project,
+				Author:  s.user,
+				Githash: s.hash,
+				GithubPatchData: thirdparty.GithubPatch{
+					PRNumber:         123,
+					BaseOwner:        "owner",
+					BaseRepo:         "repo",
+					HeadOwner:        "owner",
+					HeadRepo:         "repo",
+					HeadBranch:       thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a",
+					Author:           thirdparty.TrunkGitHubAppLogin,
+					MergeQueueTestPR: true,
+				},
+				Patches: []patch.ModulePatch{
+					{
+						PatchSet: patch.PatchSet{
+							Summary: []thirdparty.Summary{
+								{Name: "unrelated/file.txt", Additions: 1, Deletions: 0},
+							},
+						},
+					},
+				},
+				VariantsTasks: []patch.VariantTasks{
+					{Variant: "backend", Tasks: []string{"backend-test"}},
+					{Variant: "frontend", Tasks: []string{"frontend-test"}},
+				},
+				BuildVariants: []string{"backend", "frontend"},
+				Tasks:         []string{"backend-test", "frontend-test"},
+			},
+			project: &model.Project{
+				Identifier:                     s.project,
+				DisableMergeQueuePathFiltering: true,
+				BuildVariants: model.BuildVariants{
+					{Name: "backend", Paths: []string{"src/**"}},
+					{Name: "frontend", Paths: []string{"frontend/**"}},
+				},
+			},
+			// Trunk runs follow the merge queue path filtering settings.
 			expectedIgnoredVariants: []string{},
 			expectedVariantsTasks:   2,
 			expectedBuildVariants:   2,

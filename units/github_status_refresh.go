@@ -129,7 +129,7 @@ func (j *githubStatusRefreshJob) prepareResync(ctx context.Context) (*patch.GitH
 
 	// Only the PR's latest commit shows up on the PR, so statuses for an older
 	// commit aren't worth resending.
-	if j.patch.IsGithubPRPatch() && !j.patch.IsMergeQueuePatch() {
+	if j.patch.IsGithubPRPatch() && !j.patch.GithubMergeData.IsMergeGroup() {
 		latest, err := patch.FindLatestGithubPRPatch(ctx, j.patch.GithubPatchData.BaseOwner, j.patch.GithubPatchData.BaseRepo, j.patch.GithubPatchData.PRNumber)
 		if err != nil {
 			return nil, errors.Wrap(err, "finding latest patch for PR")
@@ -231,7 +231,7 @@ func (j *githubStatusRefreshJob) fetch(ctx context.Context) error {
 // newGitHubStatus returns a status targeting the GitHub owner, repo, and
 // commit that the patch's statuses are reported to.
 func (j *githubStatusRefreshJob) newGitHubStatus() *message.GithubStatus {
-	if j.patch.IsMergeQueuePatch() {
+	if j.patch.GithubMergeData.IsMergeGroup() {
 		return &message.GithubStatus{
 			Owner: j.patch.GithubMergeData.Org,
 			Repo:  j.patch.GithubMergeData.Repo,

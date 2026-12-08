@@ -180,7 +180,7 @@ type ProjectOrUserPatchesOptions struct {
 var requesterExpression = bson.M{
 	"$switch": bson.M{
 		"branches": []bson.M{
-			// Should match the MergeQueueTestPR check in GetRequester().
+			// Should match the Trunk merge queue test PR check in GetRequester().
 			{
 				"case": bson.M{"$eq": []any{"$" + bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchMergeQueueTestPRKey), true}},
 				"then": evergreen.GithubMergeRequester,
@@ -195,7 +195,7 @@ var requesterExpression = bson.M{
 				},
 				"then": evergreen.GithubPRRequester,
 			},
-			// Should match implementation of IsMergeQueuePatch().
+			// Should match the GitHub merge queue checks in IsMergeQueuePatch().
 			{
 				"case": bson.M{
 					"$or": []bson.M{
@@ -256,8 +256,7 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 	}
 	onlyMergeQueue := len(patchRequesters) == 1 && patchRequesters[0] == evergreen.GithubMergeRequester
 
-	// This filter matches the merge queue cases in GetRequester() and results in significantly fewer documents being
-	// retrieved from the db.
+	// This filter matches the logic in IsMergeQueuePatch() and results in significantly fewer documents being retrieved from the db.
 	if onlyMergeQueue {
 		match["$or"] = []bson.M{
 			{

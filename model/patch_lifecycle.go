@@ -403,7 +403,7 @@ func getPatchedProjectYAML(ctx context.Context, projectRef *ProjectRef, opts *Ge
 	if p.IsGithubPRPatch() {
 		hash = p.GithubPatchData.HeadHash
 	}
-	if p.IsMergeQueuePatch() {
+	if p.GithubMergeData.IsMergeGroup() {
 		hash = p.GithubMergeData.HeadSHA
 	}
 	opts.Revision = hash
@@ -1204,7 +1204,7 @@ func getLoadProjectOptsForPatch(ctx context.Context, p *patch.Patch) (*ProjectRe
 	if p.IsGithubPRPatch() {
 		hash = p.GithubPatchData.HeadHash
 	}
-	if p.IsMergeQueuePatch() {
+	if p.GithubMergeData.IsMergeGroup() {
 		hash = p.GithubMergeData.HeadSHA
 	}
 

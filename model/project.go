@@ -1271,16 +1271,13 @@ func PopulateExpansions(ctx context.Context, t *task.Task, h *host.Host, knownHo
 			expansions.Put("github_author", p.GithubPatchData.Author)
 			expansions.Put("github_commit", p.GithubPatchData.HeadHash)
 		}
-		if evergreen.IsGithubMergeQueueRequester(v.Requester) {
+		if p.IsMergeQueuePatch() {
 			expansions.Put("is_commit_queue", "true")
 			expansions.Put("is_merge_queue", "true")
-		}
-		if p.IsMergeQueuePatch() {
-			// this looks like "gh-readonly-queue/main/pr-515-9cd8a2532bcddf58369aa82eb66ba88e2323c056"
-			expansions.Put("github_head_branch", p.GithubMergeData.HeadBranch)
-		} else if p.GithubPatchData.MergeQueueTestPR {
-			// this looks like "trunk-merge/pr-515/0d4f0f6a"
-			expansions.Put("github_head_branch", p.GithubPatchData.HeadBranch)
+			// This looks like "gh-readonly-queue/main/pr-515-9cd8a2532bcddf58369aa82eb66ba88e2323c056"
+			// for the GitHub merge queue or "trunk-merge/pr-515/0d4f0f6a" for
+			// the Trunk merge queue.
+			expansions.Put("github_head_branch", p.MergeQueueHeadBranch())
 		}
 		if v.IsChild() {
 			expansions.Put("parent_patch_id", v.ParentPatchID)

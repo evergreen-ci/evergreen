@@ -294,8 +294,8 @@ func (as *APIServer) updatePatchModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if p.GetRequester() == evergreen.GithubMergeRequester {
-		as.LoggedError(w, r, http.StatusBadRequest, errors.New("can't update modules for merge queue patches"))
+	if p.IsMergeQueuePatch() {
+		as.LoggedError(w, r, http.StatusBadRequest, errors.New("can't update modules for commit queue tests"))
 		return
 	}
 
@@ -400,8 +400,8 @@ func (as *APIServer) existingPatchRequest(w http.ResponseWriter, r *http.Request
 		action, desc = data.Action, data.Description
 	}
 
-	if p.GetRequester() == evergreen.GithubMergeRequester {
-		as.LoggedError(w, r, http.StatusBadRequest, errors.New("can't modify a merge queue patch"))
+	if p.IsMergeQueuePatch() {
+		as.LoggedError(w, r, http.StatusBadRequest, errors.New("can't modify a commit queue patch"))
 		return
 	}
 	// Canceling a finalized patch only aborts its tasks, which any user who can

@@ -403,7 +403,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 
 	// Check again right before inserting because another intent for the same merge group may have
 	// created its patch while this one was talking to GitHub.
-	if patchDoc.IsMergeQueuePatch() && j.hasDuplicateMergeQueuePatch(ctx, patchDoc, pref.Id) {
+	if patchDoc.GithubMergeData.IsMergeGroup() && j.hasDuplicateMergeQueuePatch(ctx, patchDoc, pref.Id) {
 		return nil
 	}
 
@@ -460,7 +460,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		catcher.Wrap(j.createGitHubSubscriptions(ctx, patchDoc), "creating GitHub PR patch subscriptions")
 	}
 
-	if patchDoc.IsMergeQueuePatch() {
+	if patchDoc.GithubMergeData.IsMergeGroup() {
 		catcher.Wrap(j.createGitHubMergeSubscription(ctx, patchDoc), "creating GitHub merge queue subscriptions")
 	}
 	// If some variants were filtered out, send success messages for those variants.
