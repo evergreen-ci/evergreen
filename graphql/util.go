@@ -144,8 +144,8 @@ func setManyTasksScheduled(ctx context.Context, url string, isActive bool, taskI
 		return nil, err
 	}
 	for _, t := range tasks {
-		if evergreen.IsGithubMergeQueueRequester(t.Requester) {
-			return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually scheduled.")
+		if err := model.CheckMergeQueueActivation(t.Requester, isActive); err != nil {
+			return nil, InputValidationError.Send(ctx, err.Error())
 		}
 	}
 	return setTasksScheduled(ctx, url, isActive, tasks)
@@ -1434,8 +1434,9 @@ func setSingleTaskPriority(ctx context.Context, url string, taskID string, prior
 		}
 	}
 	if err = model.SetTaskPriority(ctx, *t, int64(priority), authUser.Username()); err != nil {
-		if gimletErr, ok := err.(gimlet.ErrorResponse); ok && gimletErr.StatusCode == http.StatusBadRequest {
-			return nil, InputValidationError.Send(ctx, gimletErr.Message)
+		var errResp gimlet.ErrorResponse
+		if errors.As(err, &errResp) {
+			return nil, mapHTTPStatusToGqlError(ctx, errResp.StatusCode, err)
 		}
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("setting task priority for '%s': %s", taskID, err.Error()))
 	}
