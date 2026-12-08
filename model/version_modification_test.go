@@ -44,7 +44,7 @@ func TestModifyVersionRestart(t *testing.T) {
 		})
 		assert.Error(t, err)
 		assert.Equal(t, http.StatusBadRequest, statusCode)
-		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually restarted")
+		assert.Contains(t, err.Error(), "merge queue patch 'merge-queue-version' cannot be manually restarted")
 	})
 
 	t.Run("RestartRejectsMergeQueueVersionInList", func(t *testing.T) {
@@ -57,7 +57,7 @@ func TestModifyVersionRestart(t *testing.T) {
 		})
 		assert.Error(t, err)
 		assert.Equal(t, http.StatusBadRequest, statusCode)
-		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually restarted")
+		assert.Contains(t, err.Error(), "merge queue patch 'merge-queue-version' cannot be manually restarted")
 	})
 
 	t.Run("RestartAllowsNonMergeQueueVersions", func(t *testing.T) {
@@ -93,7 +93,7 @@ func TestModifyVersionSetActive(t *testing.T) {
 		})
 		assert.Error(t, err)
 		assert.Equal(t, http.StatusBadRequest, statusCode)
-		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually scheduled")
+		assert.Contains(t, err.Error(), "merge queue patches cannot be manually scheduled")
 	})
 
 	t.Run("SetActiveAllowsNonMergeQueueVersion", func(t *testing.T) {
@@ -147,31 +147,6 @@ func TestModifyVersionSetPriority(t *testing.T) {
 		})
 		assert.NoError(t, err)
 		assert.Zero(t, statusCode)
-	})
-
-	mqVersion := &Version{
-		Id:         "merge-queue-version",
-		Requester:  evergreen.GithubMergeRequester,
-		Identifier: "proj",
-	}
-	require.NoError(t, mqVersion.Insert(ctx))
-	mqTask := task.Task{Id: "mq_task", Version: mqVersion.Id, Requester: evergreen.GithubMergeRequester, Status: evergreen.TaskUndispatched, Activated: true}
-	require.NoError(t, mqTask.Insert(ctx))
-
-	t.Run("NegativePriorityRejectsMergeQueueVersion", func(t *testing.T) {
-		statusCode, err := ModifyVersion(ctx, *mqVersion, u, VersionModification{
-			Action:   evergreen.SetPriorityAction,
-			Priority: evergreen.DisabledTaskPriority,
-		})
-		require.Error(t, err)
-		assert.Equal(t, http.StatusBadRequest, statusCode)
-		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually unscheduled")
-
-		dbTask, err := task.FindOneId(ctx, mqTask.Id)
-		require.NoError(t, err)
-		require.NotNil(t, dbTask)
-		assert.True(t, dbTask.Activated)
-		assert.Zero(t, dbTask.Priority)
 	})
 }
 

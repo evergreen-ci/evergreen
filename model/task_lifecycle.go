@@ -2867,14 +2867,10 @@ func endAndResetSystemFailedTask(ctx context.Context, settings *evergreen.Settin
 	}), "resetting task")
 }
 
-// ValidateTaskRestart validates that a user can manually restart the given
-// task. Merge queue tasks can't be manually restarted. If execution task IDs are
-// given, they must be execution tasks of the given display task, so that they
-// can be restarted individually instead of restarting the whole display task.
-func ValidateTaskRestart(t *task.Task, execTaskIDs []string) error {
-	if err := checkMergeQueueRestart(t.Requester); err != nil {
-		return err
-	}
+// ValidateExecutionTasksToRestart validates that the given execution task IDs
+// are execution tasks of the given display task, so that they can be restarted
+// individually instead of restarting the whole display task.
+func ValidateExecutionTasksToRestart(t *task.Task, execTaskIDs []string) error {
 	if len(execTaskIDs) == 0 {
 		return nil
 	}
@@ -2931,7 +2927,7 @@ func FixStrandedVirtualTask(ctx context.Context, settings *evergreen.Settings, t
 // from sources separate from marking the task finished. If an execution task, attempts to restart the display task instead.
 // Marks display tasks as reset when finished and then check if it can be reset immediately. If opts.ExecutionTaskIDs is set,
 // only those execution tasks of the given display task are restarted, regardless of whether they failed. Callers are
-// responsible for validating opts (e.g. with ValidateTaskRestart) before calling this.
+// responsible for validating opts (e.g. with ValidateExecutionTasksToRestart) before calling this.
 func ResetTaskOrDisplayTask(ctx context.Context, settings *evergreen.Settings, t *task.Task, opts ResetTaskOptions) error {
 	taskToReset := *t
 	if taskToReset.IsPartOfDisplay(ctx) { // if given an execution task, attempt to restart the full display task

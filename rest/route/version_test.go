@@ -896,7 +896,7 @@ func TestRestartRoutesRejectMergeQueueRuns(t *testing.T) {
 	t.Run("CheckRunRerunIsRejected", func(t *testing.T) {
 		err := (&githubHookApi{}).rerunCheckRun(ctx, "evergreen-ci", "evergreen", 1234, &github.CheckRun{ExternalID: utility.ToStringPtr(mqTask.Id)})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually restarted")
+		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually restarted, scheduled, or unscheduled")
 	})
 	for name, handler := range map[string]gimlet.RouteHandler{
 		"BuildRestartIsRejected":   &buildRestartHandler{buildId: "mq_build"},
@@ -916,20 +916,6 @@ func TestRestartRoutesRejectMergeQueueRuns(t *testing.T) {
 	assert.False(t, dbTask.ResetWhenFinished)
 }
 
-func TestRestartRoutesIgnoreMissingVersions(t *testing.T) {
-	require.NoError(t, db.ClearCollections(serviceModel.VersionCollection, patch.Collection, task.Collection))
-	const patchID = "aabbccddeeff001122334455"
-	require.NoError(t, (&patch.Patch{Id: patch.NewId(patchID)}).Insert(t.Context()))
-	ctx := gimlet.AttachUser(t.Context(), &user.DBUser{Id: "user"})
-
-	t.Run("VersionRestartReturnsNotFound", func(t *testing.T) {
-		assert.Equal(t, http.StatusNotFound, (&versionRestartHandler{versionId: "nonexistent"}).Run(ctx).Status())
-	})
-	t.Run("UnfinalizedPatchRestartSucceeds", func(t *testing.T) {
-		assert.Equal(t, http.StatusOK, (&patchRestartHandler{patchId: patchID}).Run(ctx).Status())
-	})
-}
-
 func TestActivationRoutesRejectMergeQueueRuns(t *testing.T) {
 	require.NoError(t, db.ClearCollections(serviceModel.VersionCollection, patch.Collection, build.Collection, task.Collection))
 	const versionID = "aabbccddeeff001122334455"
@@ -942,17 +928,13 @@ func TestActivationRoutesRejectMergeQueueRuns(t *testing.T) {
 	require.NoError(t, inactiveTask.Insert(t.Context()))
 	usr := &user.DBUser{Id: "user"}
 	ctx := gimlet.AttachUser(t.Context(), usr)
-	negativePriority := utility.ToInt64Ptr(evergreen.DisabledTaskPriority)
 
 	for name, handler := range map[string]gimlet.RouteHandler{
 		"TaskActivationIsRejected":        &taskExecutionPatchHandler{Activated: utility.TruePtr(), task: &inactiveTask, user: usr},
-		"TaskNegativePriorityIsRejected":  &taskExecutionPatchHandler{Priority: negativePriority, task: &activeTask, user: usr},
 		"BuildActivationIsRejected":       &buildChangeStatusHandler{Activated: utility.TruePtr(), buildId: "mq_build"},
-		"BuildNegativePriorityIsRejected": &buildChangeStatusHandler{Priority: negativePriority, buildId: "mq_build"},
 		"VersionActivationIsRejected":     &versionPatchHandler{Activated: utility.TruePtr(), versionId: versionID},
 		"VersionTaskActivationIsRejected": &versionActivateTasksHandler{versionId: versionID, Variants: []versionVariant{{Name: "bv", Tasks: []string{inactiveTask.DisplayName}}}},
 		"PatchDeactivationIsRejected":     &patchChangeStatusHandler{Activated: utility.FalsePtr(), Priority: utility.ToInt64Ptr(10), patchId: versionID, env: evergreen.GetEnvironment()},
-		"PatchNegativePriorityIsRejected": &patchChangeStatusHandler{Priority: negativePriority, patchId: versionID, env: evergreen.GetEnvironment()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, handler.Run(ctx).Status())

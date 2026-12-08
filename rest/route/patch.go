@@ -79,15 +79,6 @@ func (p *patchChangeStatusHandler) Run(ctx context.Context) gimlet.Responder {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding patch '%s'", p.patchId))
 	}
 
-	if p.Priority != nil {
-		if ok := validPriority(ctx, *p.Priority, *foundPatch.ProjectId, user); !ok {
-			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
-				Message: fmt.Sprintf("insufficient privilege to set priority to %d, "+
-					"non-superusers can only set priority at or below %d", *p.Priority, evergreen.MaxTaskPriority),
-				StatusCode: http.StatusForbidden,
-			})
-		}
-	}
 	if p.Activated != nil {
 		patchDoc, err := foundPatch.ToService()
 		if err != nil {
@@ -99,15 +90,29 @@ func (p *patchChangeStatusHandler) Run(ctx context.Context) gimlet.Responder {
 				Message:    fmt.Sprintf("user '%s' is not authorized to change activation of patch '%s'", user.Username(), p.patchId),
 			})
 		}
-		envCtx, cancel := p.env.Context()
-		defer cancel()
-		if err := data.SetPatchActivated(envCtx, p.patchId, user.Username(), *p.Activated); err != nil {
-			return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "setting patch activation"))
+		if err := dbModel.CheckMergeQueueModification(utility.FromStringPtr(foundPatch.Requester)); err != nil {
+			return gimlet.MakeJSONErrorResponder(err)
 		}
 	}
+
 	if p.Priority != nil {
-		if err := dbModel.SetVersionsPriority(ctx, []string{p.patchId}, *p.Priority, ""); err != nil {
+		priority := *p.Priority
+		if ok := validPriority(ctx, priority, *foundPatch.ProjectId, user); !ok {
+			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+				Message: fmt.Sprintf("insufficient privilege to set priority to %d, "+
+					"non-superusers can only set priority at or below %d", priority, evergreen.MaxTaskPriority),
+				StatusCode: http.StatusForbidden,
+			})
+		}
+		if err := dbModel.SetVersionsPriority(ctx, []string{p.patchId}, priority, ""); err != nil {
 			return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "setting patch priority"))
+		}
+	}
+	if p.Activated != nil {
+		ctx, cancel := p.env.Context()
+		defer cancel()
+		if err := data.SetPatchActivated(ctx, p.patchId, user.Username(), *p.Activated); err != nil {
+			return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "setting patch activation"))
 		}
 	}
 

@@ -170,7 +170,7 @@ func (b *buildChangeStatusHandler) Run(ctx context.Context) gimlet.Responder {
 		})
 	}
 	if b.Activated != nil {
-		if err := serviceModel.CheckMergeQueueActivation(foundBuild.Requester, *b.Activated); err != nil {
+		if err := serviceModel.CheckMergeQueueModification(foundBuild.Requester); err != nil {
 			return gimlet.MakeJSONErrorResponder(err)
 		}
 	}

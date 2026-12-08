@@ -8,9 +8,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/task"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
-	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
-	"github.com/pkg/errors"
 )
 
 const (
@@ -127,9 +125,8 @@ func scheduleOperation(logURL string) bulkTaskOperation {
 			return t.Id
 		},
 		rejectReason: func(t task.Task) string {
-			var errResp gimlet.ErrorResponse
-			if errors.As(model.CheckMergeQueueActivation(t.Requester, true), &errResp) {
-				return errResp.Message
+			if evergreen.IsGithubMergeQueueRequester(t.Requester) {
+				return "merge queue tasks cannot be manually scheduled"
 			}
 			if !t.IsUnscheduled() {
 				return "task is already scheduled or has already run"
@@ -153,9 +150,8 @@ func unscheduleOperation(logURL string, abort bool) bulkTaskOperation {
 	return bulkTaskOperation{
 		name: "unschedule",
 		rejectReason: func(t task.Task) string {
-			var errResp gimlet.ErrorResponse
-			if errors.As(model.CheckMergeQueueActivation(t.Requester, false), &errResp) {
-				return errResp.Message
+			if evergreen.IsGithubMergeQueueRequester(t.Requester) {
+				return "merge queue tasks cannot be manually unscheduled"
 			}
 			if abort && utility.StringSliceContains(evergreen.TaskInProgressStatuses, t.Status) {
 				return ""

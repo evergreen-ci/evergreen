@@ -373,7 +373,7 @@ func (tep *taskExecutionPatchHandler) Parse(ctx context.Context, r *http.Request
 // an updated version of the task.
 func (tep *taskExecutionPatchHandler) Run(ctx context.Context) gimlet.Responder {
 	if tep.Activated != nil {
-		if err := dbModel.CheckMergeQueueActivation(tep.task.Requester, *tep.Activated); err != nil {
+		if err := dbModel.CheckMergeQueueModification(tep.task.Requester); err != nil {
 			return gimlet.MakeJSONErrorResponder(err)
 		}
 	}

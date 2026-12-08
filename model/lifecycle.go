@@ -254,14 +254,8 @@ func TryMarkVersionStarted(ctx context.Context, versionId string, startTime time
 
 // SetTaskPriority sets the priority for the given task. Any of the task's
 // dependencies that have a lower priority than the one being set for this task
-// will also have their priority increased. Merge queue tasks can't be
-// unscheduled by setting a negative priority.
+// will also have their priority increased.
 func SetTaskPriority(ctx context.Context, t task.Task, priority int64, caller string) error {
-	if priority <= evergreen.DisabledTaskPriority {
-		if err := CheckMergeQueueActivation(t.Requester, false); err != nil {
-			return err
-		}
-	}
 	depTasks, err := task.GetRecursiveDependenciesUp(ctx, []task.Task{t}, nil)
 	if err != nil {
 		return errors.Wrap(err, "getting task dependencies")
@@ -313,31 +307,18 @@ func SetTaskPriority(ctx context.Context, t task.Task, priority int64, caller st
 }
 
 // SetBuildPriority updates the priority field of all tasks associated with the given build id.
-// Merge queue tasks can't be unscheduled by setting a negative priority.
 func SetBuildPriority(ctx context.Context, buildId string, priority int64, caller string) error {
 	query := bson.M{task.BuildIdKey: buildId}
 	return errors.Wrap(setTasksPriority(ctx, query, priority, caller), "setting priority for build")
 }
 
 // SetVersionsPriority updates the priority field of all tasks and child tasks associated with the given version ids.
-// Merge queue tasks can't be unscheduled by setting a negative priority.
 func SetVersionsPriority(ctx context.Context, versionIds []string, priority int64, caller string) error {
 	query := task.ByVersionsWithChildTasks(versionIds)
 	return errors.Wrap(setTasksPriority(ctx, query, priority, caller), "setting priority for versions")
 }
 
 func setTasksPriority(ctx context.Context, query bson.M, priority int64, caller string) error {
-	if priority < 0 {
-		mergeQueueTask, err := task.FindOne(ctx, db.Query(bson.M{
-			"$and": []bson.M{query, {task.RequesterKey: evergreen.GithubMergeRequester}},
-		}).WithFields(task.IdKey))
-		if err != nil {
-			return errors.Wrap(err, "checking for merge queue tasks")
-		}
-		if mergeQueueTask != nil {
-			return CheckMergeQueueActivation(evergreen.GithubMergeRequester, false)
-		}
-	}
 	_, err := task.UpdateAll(ctx, query,
 		bson.M{"$set": bson.M{task.PriorityKey: priority}},
 	)
@@ -366,21 +347,17 @@ func setTasksPriority(ctx context.Context, query bson.M, priority int64, caller 
 // If no task IDs are provided, all completed task IDs in the version are
 // restarted.
 // If abortInProgress is true, it also sets the abort and reset flags on
-// any in-progress tasks. Merge queue versions can't be restarted.
+// any in-progress tasks.
 func RestartVersion(ctx context.Context, versionID string, taskIDs []string, abortInProgress bool, caller string) error {
 	v, err := VersionFindOne(ctx, VersionById(versionID).WithFields(VersionRequesterKey))
 	if err != nil {
 		return errors.Wrapf(err, "finding version '%s'", versionID)
 	}
 	if v != nil {
-		if err := checkMergeQueueRestart(v.Requester); err != nil {
+		if err := CheckMergeQueueModification(v.Requester); err != nil {
 			return err
 		}
 	}
-	return restartVersion(ctx, versionID, taskIDs, abortInProgress, caller)
-}
-
-func restartVersion(ctx context.Context, versionID string, taskIDs []string, abortInProgress bool, caller string) error {
 	if abortInProgress {
 		if err := task.AbortAndMarkResetTasksForVersion(ctx, versionID, taskIDs, caller); err != nil {
 			return errors.WithStack(err)
@@ -396,26 +373,11 @@ func restartVersion(ctx context.Context, versionID string, taskIDs []string, abo
 
 // RestartVersions restarts selected tasks for a set of versions.
 // If abortInProgress is true for any version, it also sets the abort and reset
-// flags on any in-progress tasks belonging to that version. If any version is
-// a merge queue version, none of them are restarted.
+// flags on any in-progress tasks belonging to that version.
 func RestartVersions(ctx context.Context, versionsToRestart []*VersionToRestart, abortInProgress bool, caller string) error {
-	versionIDs := make([]string, 0, len(versionsToRestart))
-	for _, t := range versionsToRestart {
-		versionIDs = append(versionIDs, utility.FromStringPtr(t.VersionId))
-	}
-	versions, err := VersionFind(ctx, VersionByIds(versionIDs).WithFields(VersionRequesterKey))
-	if err != nil {
-		return errors.Wrap(err, "finding versions")
-	}
-	for _, v := range versions {
-		if err := checkMergeQueueRestart(v.Requester); err != nil {
-			return err
-		}
-	}
-
 	catcher := grip.NewBasicCatcher()
 	for _, t := range versionsToRestart {
-		err := restartVersion(ctx, *t.VersionId, t.TaskIds, abortInProgress, caller)
+		err := RestartVersion(ctx, *t.VersionId, t.TaskIds, abortInProgress, caller)
 		catcher.Wrapf(err, "restarting tasks for version '%s'", *t.VersionId)
 	}
 	return errors.Wrap(catcher.Resolve(), "restarting tasks")
@@ -425,9 +387,9 @@ func RestartVersions(ctx context.Context, versionsToRestart []*VersionToRestart,
 // If no task IDs are provided, all completed task IDs in the build are
 // restarted.
 // If abortInProgress is true, it also sets the abort and reset flags on
-// any in-progress tasks. Merge queue builds can't be restarted.
+// any in-progress tasks.
 func RestartBuild(ctx context.Context, b *build.Build, taskIDs []string, abortInProgress bool, caller string) error {
-	if err := checkMergeQueueRestart(b.Requester); err != nil {
+	if err := CheckMergeQueueModification(b.Requester); err != nil {
 		return err
 	}
 	if abortInProgress {

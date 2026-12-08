@@ -16,7 +16,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/testutil"
-	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	. "github.com/smartystreets/goconvey/convey"
 	"github.com/stretchr/testify/assert"
@@ -218,52 +217,6 @@ func TestBuildSetPriority(t *testing.T) {
 
 	})
 
-}
-
-func TestNegativePriorityRejectsMergeQueueTasks(t *testing.T) {
-	ctx := t.Context()
-	require.NoError(t, db.ClearCollections(build.Collection, task.Collection, VersionCollection))
-	t.Cleanup(func() {
-		assert.NoError(t, db.ClearCollections(build.Collection, task.Collection, VersionCollection))
-	})
-
-	mqTask := task.Task{Id: "mq_task", BuildId: "mq_build", Version: "mq_version", Requester: evergreen.GithubMergeRequester, Status: evergreen.TaskUndispatched, Activated: true}
-	require.NoError(t, mqTask.Insert(ctx))
-
-	for name, setPriority := range map[string]func(priority int64) error{
-		"Task": func(priority int64) error {
-			return SetTaskPriority(ctx, mqTask, priority, "user")
-		},
-		"Build": func(priority int64) error {
-			return SetBuildPriority(ctx, mqTask.BuildId, priority, "user")
-		},
-		"Version": func(priority int64) error {
-			return SetVersionsPriority(ctx, []string{mqTask.Version}, priority, "user")
-		},
-	} {
-		t.Run(name+"NegativePriorityShouldError", func(t *testing.T) {
-			err := setPriority(evergreen.DisabledTaskPriority)
-			var errResp gimlet.ErrorResponse
-			require.ErrorAs(t, err, &errResp)
-			assert.Equal(t, http.StatusBadRequest, errResp.StatusCode)
-			assert.Contains(t, errResp.Message, "merge queue tasks cannot be manually unscheduled")
-
-			dbTask, err := task.FindOneId(ctx, mqTask.Id)
-			require.NoError(t, err)
-			require.NotNil(t, dbTask)
-			assert.True(t, dbTask.Activated)
-			assert.GreaterOrEqual(t, dbTask.Priority, int64(0))
-		})
-		t.Run(name+"PositivePriorityShouldSucceed", func(t *testing.T) {
-			require.NoError(t, setPriority(5))
-
-			dbTask, err := task.FindOneId(ctx, mqTask.Id)
-			require.NoError(t, err)
-			require.NotNil(t, dbTask)
-			assert.True(t, dbTask.Activated)
-			assert.EqualValues(t, 5, dbTask.Priority)
-		})
-	}
 }
 
 func TestBuildRestart(t *testing.T) {
@@ -626,7 +579,7 @@ func TestModifyVersionScheduling(t *testing.T) {
 		status, err := ModifyVersion(ctx, *v, user.DBUser{Id: "testuser"}, modification)
 		assert.Error(t, err)
 		assert.Equal(t, http.StatusBadRequest, status)
-		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually scheduled")
+		assert.Contains(t, err.Error(), "merge queue patches cannot be manually scheduled")
 	})
 
 	t.Run("PreventMergeQueueDeactivation", func(t *testing.T) {
@@ -667,7 +620,7 @@ func TestModifyVersionScheduling(t *testing.T) {
 		status, err := ModifyVersion(ctx, *v, user.DBUser{Id: "testuser"}, modification)
 		assert.Error(t, err)
 		assert.Equal(t, http.StatusBadRequest, status)
-		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually unscheduled")
+		assert.Contains(t, err.Error(), "merge queue patches cannot be manually scheduled")
 	})
 
 	t.Run("AllowNonMQScheduling", func(t *testing.T) {
@@ -3012,28 +2965,23 @@ func TestResetTaskOrDisplayTask(t *testing.T) {
 	}
 }
 
-func TestValidateTaskRestart(t *testing.T) {
+func TestValidateExecutionTasksToRestart(t *testing.T) {
 	dt := &task.Task{
 		Id:             "dt",
 		DisplayOnly:    true,
 		ExecutionTasks: []string{"et1", "et2"},
 	}
 	t.Run("NoExecutionTasksShouldSucceed", func(t *testing.T) {
-		assert.NoError(t, ValidateTaskRestart(dt, nil))
+		assert.NoError(t, ValidateExecutionTasksToRestart(dt, nil))
 	})
 	t.Run("ExecutionTasksInDisplayTaskShouldSucceed", func(t *testing.T) {
-		assert.NoError(t, ValidateTaskRestart(dt, []string{"et1", "et2"}))
+		assert.NoError(t, ValidateExecutionTasksToRestart(dt, []string{"et1", "et2"}))
 	})
 	t.Run("ExecutionTaskNotInDisplayTaskShouldError", func(t *testing.T) {
-		assert.Error(t, ValidateTaskRestart(dt, []string{"et1", "et3"}))
+		assert.Error(t, ValidateExecutionTasksToRestart(dt, []string{"et1", "et3"}))
 	})
 	t.Run("NonDisplayTaskShouldError", func(t *testing.T) {
-		assert.Error(t, ValidateTaskRestart(&task.Task{Id: "et1"}, []string{"et1"}))
-	})
-	t.Run("MergeQueueTaskShouldError", func(t *testing.T) {
-		err := ValidateTaskRestart(&task.Task{Id: "mq", Requester: evergreen.GithubMergeRequester}, nil)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually restarted")
+		assert.Error(t, ValidateExecutionTasksToRestart(&task.Task{Id: "et1"}, []string{"et1"}))
 	})
 }
 

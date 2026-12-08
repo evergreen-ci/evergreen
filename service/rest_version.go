@@ -425,12 +425,18 @@ func (restapi restAPI) modifyVersionInfo(w http.ResponseWriter, r *http.Request)
 	}
 
 	if input.Activated != nil {
-		statusCode, err := model.ModifyVersion(r.Context(), *v, *user, model.VersionModification{
-			Action: evergreen.SetActiveAction,
-			Active: *input.Activated,
-		})
-		if err != nil {
-			gimlet.WriteJSONResponse(r.Context(), w, statusCode, responseError{Message: err.Error()})
+		if err := model.CheckMergeQueueModification(v.Requester); err != nil {
+			gimlet.WriteJSONResponse(r.Context(), w, http.StatusBadRequest, responseError{Message: err.Error()})
+			return
+		}
+		if err := model.SetVersionActivation(r.Context(), v.Id, *input.Activated, user.Id); err != nil {
+			state := "inactive"
+			if *input.Activated {
+				state = "active"
+			}
+
+			msg := fmt.Sprintf("Error marking version '%v' as %v", v.Id, state)
+			gimlet.WriteJSONInternalError(r.Context(), w, responseError{Message: msg})
 			return
 		}
 	}
