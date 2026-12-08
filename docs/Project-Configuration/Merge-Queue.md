@@ -146,12 +146,19 @@ Evergreen tests that draft PR like any other PR, with these differences:
 - Its tasks come from the PR alias, not the merge queue alias. Tasks that
   should only run in the merge queue need to be in the PR alias with
   `allowed_requesters` set to `github_merge_queue`.
-- Its tasks can't be restarted or rescheduled, and `evergreen retry` and
-  `evergreen patch` PR comments don't work on it.
+- [Build variant path filtering](Project-Configuration-Files.md#build-variant-path-filtering)
+  follows the merge queue settings, so
+  [disabling merge queue path filtering](Project-Configuration-Files.md#disabling-merge-queue-path-filtering)
+  also disables it for Trunk test PRs.
+- Its tasks can't be restarted or rescheduled, and `evergreen retry`,
+  `evergreen patch`, `evergreen keep-definitions`, and
+  `evergreen reset-definitions` PR comments don't work on it.
 - GitHub PR trigger aliases don't run for it.
 
 Anyone who can push to a `trunk-merge/*` branch can change the code that runs
-with merge queue treatment. That code gets the merge queue's credentials:
+with merge queue treatment. Any PR that Trunk lets someone enqueue, including
+fork PRs, also runs this way, even if its own PR patch was never authorized.
+That code gets the merge queue's credentials:
 
 - The merge queue GitHub token permission group applies, and requesters
   without a permission group get all permissions. If you restrict the GitHub
