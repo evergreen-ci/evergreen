@@ -14,6 +14,7 @@ import (
 	serviceModel "github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/build"
 	"github.com/evergreen-ci/evergreen/model/manifest"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/rest/model"
@@ -906,4 +907,18 @@ func TestRestartRoutesRejectMergeQueueRuns(t *testing.T) {
 	require.NotNil(t, dbTask)
 	assert.Equal(t, evergreen.TaskFailed, dbTask.Status)
 	assert.Zero(t, dbTask.Execution)
+}
+
+func TestRestartRoutesIgnoreMissingVersions(t *testing.T) {
+	require.NoError(t, db.ClearCollections(serviceModel.VersionCollection, patch.Collection, task.Collection))
+	const patchID = "aabbccddeeff001122334455"
+	require.NoError(t, (&patch.Patch{Id: patch.NewId(patchID)}).Insert(t.Context()))
+	ctx := gimlet.AttachUser(t.Context(), &user.DBUser{Id: "user"})
+
+	t.Run("VersionRestartReturnsNotFound", func(t *testing.T) {
+		assert.Equal(t, http.StatusNotFound, (&versionRestartHandler{versionId: "nonexistent"}).Run(ctx).Status())
+	})
+	t.Run("UnfinalizedPatchRestartSucceeds", func(t *testing.T) {
+		assert.Equal(t, http.StatusOK, (&patchRestartHandler{patchId: patchID}).Run(ctx).Status())
+	})
 }
