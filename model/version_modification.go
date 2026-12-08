@@ -2,7 +2,6 @@ package model
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
 	"github.com/evergreen-ci/evergreen"
@@ -25,8 +24,12 @@ func ModifyVersion(ctx context.Context, version Version, user user.DBUser, modif
 	switch modifications.Action {
 	case evergreen.RestartAction:
 		for _, vtr := range modifications.VersionsToRestart {
-			if err := CheckMergeQueueVersionRestart(ctx, utility.FromStringPtr(vtr.VersionId)); err != nil {
-				return errorStatusCode(err), err
+			r, err := GetVersionRequester(ctx, utility.FromStringPtr(vtr.VersionId))
+			if err != nil {
+				return http.StatusInternalServerError, errors.Wrap(err, "getting version requester")
+			}
+			if r == evergreen.GithubMergeRequester {
+				return http.StatusBadRequest, errors.Errorf("merge queue patch '%s' cannot be manually restarted", utility.FromStringPtr(vtr.VersionId))
 			}
 		}
 		if err := RestartVersions(ctx, modifications.VersionsToRestart, modifications.Abort, user.Id); err != nil {
@@ -70,29 +73,4 @@ func ModifyVersion(ctx context.Context, version Version, user user.DBUser, modif
 		return http.StatusBadRequest, errors.Errorf("unrecognized action '%s'", modifications.Action)
 	}
 	return 0, nil
-}
-
-// CheckMergeQueueVersionRestart returns a 400 error if the version is a merge
-// queue version, since merge queue tasks can't be manually restarted. It
-// returns nil if the version doesn't exist.
-func CheckMergeQueueVersionRestart(ctx context.Context, versionID string) error {
-	v, err := VersionFindOne(ctx, VersionById(versionID).WithFields(VersionRequesterKey))
-	if err != nil {
-		return errors.Wrapf(err, "finding version '%s'", versionID)
-	}
-	if v != nil && evergreen.IsGithubMergeQueueRequester(v.Requester) {
-		return gimlet.ErrorResponse{
-			StatusCode: http.StatusBadRequest,
-			Message:    fmt.Sprintf("merge queue patch '%s' cannot be manually restarted", versionID),
-		}
-	}
-	return nil
-}
-
-func errorStatusCode(err error) int {
-	var errResp gimlet.ErrorResponse
-	if errors.As(err, &errResp) {
-		return errResp.StatusCode
-	}
-	return http.StatusInternalServerError
 }

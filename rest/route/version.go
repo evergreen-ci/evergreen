@@ -328,9 +328,6 @@ func (h *versionRestartHandler) Parse(ctx context.Context, r *http.Request) erro
 
 // Execute calls the data RestartVersion function to restart completed tasks of a version.
 func (h *versionRestartHandler) Run(ctx context.Context) gimlet.Responder {
-	if err := dbModel.CheckMergeQueueVersionRestart(ctx, h.versionId); err != nil {
-		return gimlet.MakeJSONInternalErrorResponder(err)
-	}
 	// RestartAction the version
 	err := dbModel.RestartVersion(ctx, h.versionId, nil, true, MustHaveUser(ctx).Id)
 	if err != nil {

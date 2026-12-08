@@ -309,12 +309,6 @@ func (b *buildRestartHandler) Run(ctx context.Context) gimlet.Responder {
 			Message:    fmt.Sprintf("build '%s' not found", b.buildId),
 		})
 	}
-	if evergreen.IsGithubMergeQueueRequester(foundBuild.Requester) {
-		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
-			StatusCode: http.StatusBadRequest,
-			Message:    fmt.Sprintf("merge queue build '%s' cannot be manually restarted", b.buildId),
-		})
-	}
 
 	err = serviceModel.RestartBuild(ctx, foundBuild, taskIds, true, usr.Id)
 	if err != nil {
