@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/99designs/gqlgen/graphql"
@@ -162,13 +161,9 @@ func (r *versionResolver) ExternalLinksForMetadata(ctx context.Context, obj *mod
 	var externalLinks []*ExternalLinkForMetadata
 
 	for _, link := range pRef.ExternalLinks {
-		if utility.StringSliceContains(link.Requesters, obj.Requester) {
-			// Replace {version_id} with the actual version ID.
-			formattedURL := strings.Replace(link.URLTemplate, "{version_id}", obj.Id, -1)
-			// Replace {revision} with the actual revision.
-			formattedURL = strings.Replace(formattedURL, "{revision}", obj.Revision, -1)
+		if slices.Contains(link.Requesters, obj.Requester) {
 			externalLinks = append(externalLinks, &ExternalLinkForMetadata{
-				URL:         formattedURL,
+				URL:         link.FormatURL(obj.Id, obj.Revision),
 				DisplayName: link.DisplayName,
 			})
 		}
@@ -656,7 +651,7 @@ func (r *versionResolver) WaterfallBuilds(ctx context.Context, obj *model.Versio
 	if ok {
 		// If we can't find the activeVersionIds in the parent query, eagerly continue with this aggregation.
 		activeVersionIds := parentWaterfall.Pagination.ActiveVersionIds
-		if !utility.StringSliceContains(activeVersionIds, obj.Id) {
+		if !slices.Contains(activeVersionIds, obj.Id) {
 			return nil, nil
 		}
 	}

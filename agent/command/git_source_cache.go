@@ -15,6 +15,8 @@ import (
 	"github.com/evergreen-ci/evergreen/agent/internal"
 	"github.com/evergreen-ci/evergreen/agent/internal/client"
 	"github.com/evergreen-ci/evergreen/apimodels"
+	"github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/pail"
 	"github.com/evergreen-ci/utility"
 	"github.com/pkg/errors"
@@ -99,10 +101,12 @@ const (
 // of git.get_project. It keys on (owner, repo, revision, clone shape) so every
 // version built on a commit shares one artifact.
 type sourceCache struct {
-	cfg               evergreen.BucketConfig
-	taskData          client.TaskData
-	workDir           string
-	dir               string
+	cfg      evergreen.BucketConfig
+	taskData client.TaskData
+	workDir  string
+	dir      string
+	// dirRoot is the directory dir resolves against: empty for the task's own source, the project directory for modules.
+	dirRoot           string
 	owner, repo       string
 	branch            string
 	cloneDepth        int
@@ -167,9 +171,15 @@ func newSourceCache(ctx context.Context, comm client.Communicator, conf *interna
 		CloneDepth:        opts.cloneDepth,
 		RecurseSubmodules: opts.recurseSubmodules,
 	}
+	return sc.withCredentials(ctx, comm, request, "getting source cache credentials")
+}
+
+// withCredentials fetches the cache keys for request and returns the cache or
+// why it is off; credErrPrefix keeps module skip reasons worded like the project's.
+func (sc *sourceCache) withCredentials(ctx context.Context, comm client.Communicator, request apimodels.SourceCacheCredentialsRequest, credErrPrefix string) (*sourceCache, string) {
 	creds, err := comm.SourceCacheCredentials(ctx, sc.taskData, request)
 	if err != nil {
-		return nil, fmt.Sprintf("getting source cache credentials: %s", err)
+		return nil, fmt.Sprintf("%s: %s", credErrPrefix, err)
 	}
 	if creds == nil || len(creds.RestoreKeys) == 0 || creds.SaveKey.Key == "" {
 		return nil, "the app server granted no source cache keys"
@@ -186,8 +196,51 @@ func newSourceCache(ctx context.Context, comm client.Communicator, conf *interna
 	return sc, ""
 }
 
+// newModuleSourceCache returns the source cache for one module, or a nil cache and the reason it is off.
+func newModuleSourceCache(ctx context.Context, comm client.Communicator, conf *internal.TaskConfig, c *gitFetchProject, module *model.Module, modulePatch *patch.ModulePatch, opts cloneOpts, revision, goos string) (*sourceCache, string) {
+	if goos != "linux" {
+		// Producers and consumers must share a platform; the key holds no platform component.
+		return nil, "the source cache is only enabled on Linux agents"
+	}
+	if conf.SourceCacheBucket.Name == "" {
+		return nil, "no source cache bucket is configured for this project"
+	}
+	if moduleUsesGitHubParentPRCheckout(conf, modulePatch) {
+		return nil, "the module checks out a PR head"
+	}
+	// Only a full lowercase SHA guarantees HEAD verification against the manifest revision.
+	if !gitRevisionRegexp.MatchString(revision) {
+		return nil, "the module resolved to a branch or HEAD rather than a commit SHA"
+	}
+
+	sc := &sourceCache{
+		cfg:               conf.SourceCacheBucket,
+		taskData:          conf.TaskData(),
+		workDir:           conf.WorkDir,
+		dirRoot:           filepath.ToSlash(GetWorkingDirectory(conf, c.Directory)),
+		dir:               opts.dir,
+		owner:             opts.owner,
+		repo:              opts.repo,
+		branch:            opts.branch,
+		cloneDepth:        opts.cloneDepth,
+		recurseSubmodules: opts.recurseSubmodules,
+	}
+
+	request := apimodels.SourceCacheCredentialsRequest{
+		Module:            module.Name,
+		Revision:          revision,
+		CloneDepth:        opts.cloneDepth,
+		RecurseSubmodules: opts.recurseSubmodules,
+	}
+	return sc.withCredentials(ctx, comm, request, "getting module source cache credentials")
+}
+
+// projectDir resolves dir against its anchor the way the clone's shell does; an absolute dir must win, not be joined under the anchor.
 func (sc *sourceCache) projectDir() string {
-	return filepath.Join(sc.workDir, sc.dir)
+	if sc.dirRoot != "" {
+		return resolveWorkingDirectory(sc.dirRoot, sc.dir)
+	}
+	return resolveWorkingDirectory(sc.workDir, sc.dir)
 }
 
 func (sc *sourceCache) createBucket(ctx context.Context, comm client.Communicator, httpClient *http.Client, ifNotExists bool) (pail.Bucket, error) {
@@ -281,12 +334,12 @@ func (sc *sourceCache) restore(ctx context.Context, comm client.Communicator, lo
 	// The clone path starts by removing the project directory, so the restore
 	// path does too rather than extracting over whatever is there.
 	if err := os.RemoveAll(sc.projectDir()); err != nil {
-		return false, errors.Wrapf(err, "removing project directory '%s'", sc.dir)
+		return false, errors.Wrapf(err, "removing project directory '%s'", sc.projectDir())
 	}
 	// The archive holds no entry for the project directory itself, so recreate
 	// it with the mode the clone path leaves behind.
 	if err := os.MkdirAll(sc.projectDir(), 0755); err != nil {
-		return false, errors.Wrapf(err, "creating project directory '%s'", sc.dir)
+		return false, errors.Wrapf(err, "creating project directory '%s'", sc.projectDir())
 	}
 
 	start = time.Now()

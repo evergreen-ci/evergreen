@@ -26,6 +26,13 @@ type AbortInfo struct {
 	User                    string `json:"user"`
 }
 
+type AddAnnotationIssueInput struct {
+	TaskID    string              `json:"taskId"`
+	Execution int                 `json:"execution"`
+	Issue     *model.APIIssueLink `json:"issue"`
+	IsIssue   bool                `json:"isIssue"`
+}
+
 type AddFavoriteProjectInput struct {
 	ProjectIdentifier string `json:"projectIdentifier"`
 }
@@ -53,10 +60,16 @@ type AdminTasksToRestartPayload struct {
 	TasksToRestart []*model.APITask `json:"tasksToRestart"`
 }
 
+type BbCreateTicketInput struct {
+	TaskID    string `json:"taskId"`
+	Execution int    `json:"execution"`
+}
+
 // BuildVariantOptions is an input to the mainlineCommits query.
 // It stores values for statuses, tasks, and variants which are used to filter for matching versions.
 type BuildVariantOptions struct {
-	IncludeBaseTasks           *bool    `json:"includeBaseTasks,omitempty"`
+	IncludeBaseTasks *bool `json:"includeBaseTasks,omitempty"`
+	// Ignored by the mainlineCommits query, which always includes never-activated tasks.
 	IncludeNeverActivatedTasks *bool    `json:"includeNeverActivatedTasks,omitempty"`
 	Statuses                   []string `json:"statuses,omitempty"`
 	Tasks                      []string `json:"tasks,omitempty"`
@@ -162,6 +175,13 @@ type DistroPermissions struct {
 
 type DistroPermissionsOptions struct {
 	DistroID string `json:"distroId"`
+}
+
+type EditAnnotationNoteInput struct {
+	TaskID          string `json:"taskId"`
+	Execution       int    `json:"execution"`
+	OriginalMessage string `json:"originalMessage"`
+	NewMessage      string `json:"newMessage"`
 }
 
 // EditSpawnHostInput is the input to the editSpawnHost mutation.
@@ -316,6 +336,13 @@ type Manifest struct {
 	Revision          string            `json:"revision"`
 }
 
+type MoveAnnotationIssueInput struct {
+	TaskID    string `json:"taskId"`
+	Execution int    `json:"execution"`
+	IssueKey  string `json:"issueKey"`
+	IsIssue   bool   `json:"isIssue"`
+}
+
 // MoveProjectInput is the input to the attachProjectToNewRepo mutation.
 // It contains information used to move a project to a a new owner and repo.
 type MoveProjectInput struct {
@@ -466,6 +493,13 @@ type RefreshGitHubStatusesPayload struct {
 	Success bool `json:"success"`
 }
 
+type RemoveAnnotationIssueInput struct {
+	TaskID    string              `json:"taskId"`
+	Execution int                 `json:"execution"`
+	Issue     *model.APIIssueLink `json:"issue"`
+	IsIssue   bool                `json:"isIssue"`
+}
+
 type RemoveFavoriteProjectInput struct {
 	ProjectIdentifier string `json:"projectIdentifier"`
 }
@@ -508,6 +542,12 @@ type ServiceFlag struct {
 type ServiceFlagInput struct {
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
+}
+
+type SetAnnotationMetadataLinksInput struct {
+	TaskID        string                   `json:"taskId"`
+	Execution     int                      `json:"execution"`
+	MetadataLinks []*model.APIMetadataLink `json:"metadataLinks"`
 }
 
 // SetLastRevisionInput is the input to the setLastRevision mutation.
@@ -574,6 +614,8 @@ type Subscriber struct {
 
 // TaskCountOptions defines the parameters that are used when counting tasks from a Version.
 type TaskCountOptions struct {
+	// Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+	// effect with generated tasks.
 	IncludeNeverActivatedTasks *bool `json:"includeNeverActivatedTasks,omitempty"`
 }
 
@@ -591,8 +633,10 @@ type TaskFiles struct {
 
 // TaskFilterOptions defines the parameters that are used when fetching tasks from a Version.
 type TaskFilterOptions struct {
-	BaseStatuses               []string     `json:"baseStatuses,omitempty"`
-	ExcludeTaskIds             []string     `json:"excludeTaskIds,omitempty"`
+	BaseStatuses   []string `json:"baseStatuses,omitempty"`
+	ExcludeTaskIds []string `json:"excludeTaskIds,omitempty"`
+	// Ignored for non-patch versions, which always include never-activated tasks. For patches, in practice this only has an
+	// effect with generated tasks.
 	IncludeNeverActivatedTasks *bool        `json:"includeNeverActivatedTasks,omitempty"`
 	Limit                      *int         `json:"limit,omitempty"`
 	Page                       *int         `json:"page,omitempty"`

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/evergreen-ci/evergreen"
@@ -209,7 +210,7 @@ func Patch() cli.Command {
 				if err != nil {
 					return errors.Wrap(err, "confirming uncommitted changes")
 				}
-				if keepGoing && utility.StringSliceContains(params.Variants, "all") && utility.StringSliceContains(params.Tasks, "all") {
+				if keepGoing && slices.Contains(params.Variants, "all") && slices.Contains(params.Tasks, "all") {
 					keepGoing = confirm(`For some projects, scheduling all tasks/variants may result in a very large patch build. Continue?`, true)
 				}
 				if !keepGoing {

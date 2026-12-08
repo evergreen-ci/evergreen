@@ -91,6 +91,8 @@ type VirtualTaskArtifact struct {
 	// Fields for S3 artifacts with signed visibility.
 	Bucket  string `json:"bucket,omitempty"`
 	FileKey string `json:"file_key,omitempty"`
+	// Region is the AWS region of the bucket. Defaults to us-east-1.
+	Region string `json:"region,omitempty"`
 	// AWSKeyVarName and AWSSecretVarName name the project variables holding the
 	// static credentials used to presign a signed artifact.
 	AWSKeyVarName    string `json:"aws_key_var_name,omitempty"`
@@ -374,6 +376,10 @@ type SourceCacheCredentialsRequest struct {
 	Branch            string `json:"branch"`
 	CloneDepth        int    `json:"clone_depth"`
 	RecurseSubmodules bool   `json:"recurse_submodules"`
+	// Module is the project config module name the request is for; empty means the task's own project source.
+	Module string `json:"module,omitempty"`
+	// Revision is the commit the agent resolved for the module; the server never trusts it for the task's own source plan.
+	Revision string `json:"revision,omitempty"`
 }
 
 // SourceCacheClaimResponse reports whether this task may save the source cache artifact.
@@ -404,21 +410,6 @@ type SourceCacheCredentialsResponse struct {
 	RestoreKeys []SourceCacheRestoreKey `json:"restore_keys"`
 	// SaveKey is the object the task uploads its own tree to.
 	SaveKey SourceCacheRestoreKey `json:"save_key"`
-}
-
-// S3CredentialsRequest contains the s3 bucket to access.
-type S3CredentialsRequest struct {
-	// Bucket is the name of the S3 bucket to access.
-	Bucket string `json:"bucket"`
-}
-
-// Validate checks that the request has valid values.
-func (ar *S3CredentialsRequest) Validate() error {
-	catcher := grip.NewBasicCatcher()
-
-	catcher.NewWhen(ar.Bucket == "", "must specify bucket name")
-
-	return catcher.Resolve()
 }
 
 func (ted *TaskEndDetail) IsEmpty() bool {

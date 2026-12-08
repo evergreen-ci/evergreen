@@ -198,7 +198,7 @@ func (s *GitGetProjectSuite) TestBuildSourceCommandUsesHTTPS() {
 		token:  c.Token,
 	}
 	cmds, _ := c.buildSourceCloneCommand(conf, opts)
-	s.True(utility.StringSliceContains(cmds, "git clone https://x-access-token:PROJECTTOKEN@github.com/evergreen-ci/sample.git 'dir' --branch 'main'"), cmds)
+	s.True(slices.Contains(cmds, "git clone https://x-access-token:PROJECTTOKEN@github.com/evergreen-ci/sample.git 'dir' --branch 'main'"), cmds)
 }
 
 func (s *GitGetProjectSuite) TestRetryFetchAttemptsFiveTimesOnError() {
@@ -1462,6 +1462,17 @@ func TestBuildModuleCloneCommandCloneDepth(t *testing.T) {
 		assert.Contains(t, joined, "git checkout 'main'")
 	})
 
+	t.Run("ShallowCloneQuotesInjectedRef", func(t *testing.T) {
+		opts := baseOpts
+		opts.cloneDepth = 5
+		injected := "HEAD';touch /tmp/pwned;echo '"
+		cmds, err := c.buildModuleCloneCommand(conf, opts, injected, nil)
+		require.NoError(t, err)
+		joined := strings.Join(cmds, "\n")
+		assert.Contains(t, joined, `git rev-parse -q --verify 'HEAD'\'';touch /tmp/pwned;echo '\''^{commit}'`)
+		assert.Contains(t, joined, `git checkout 'HEAD'\'';touch /tmp/pwned;echo '\'''`)
+	})
+
 	t.Run("UnsetDepthClonesInFullWithoutAFallback", func(t *testing.T) {
 		cmds, err := c.buildModuleCloneCommand(conf, baseOpts, "main", nil)
 		require.NoError(t, err)
@@ -1506,4 +1517,63 @@ func TestBuildModuleCloneCommandCloneDepth(t *testing.T) {
 		assert.NotContains(t, joined, "rev-parse")
 		assert.NotContains(t, joined, "rm -rf")
 	})
+}
+
+// TestGetPatchCommandsQuotesGithash verifies a metacharacter-bearing githash is passed to git as one literal argument.
+func TestGetPatchCommandsQuotesGithash(t *testing.T) {
+	injected := "HEAD';touch /tmp/pwned;echo '"
+	cmds := getPatchCommands(patch.ModulePatch{ModuleName: "module1", Githash: injected}, "", "")
+	require.Len(t, cmds, 3)
+	assert.Equal(t, "git reset --hard 'HEAD'\\'';touch /tmp/pwned;echo '\\'''", cmds[2])
+}
+
+// TestBuildModuleCloneCommandQuotesRef verifies the same for the module clone checkout command.
+func TestBuildModuleCloneCommandQuotesRef(t *testing.T) {
+	injected := "HEAD';touch /tmp/pwned;echo '"
+	c := gitFetchProject{Directory: "dir", Token: projectGitHubToken}
+	opts := cloneOpts{token: projectGitHubToken, owner: "evergreen-ci", repo: "sample", dir: "module"}
+	conf := internal.TaskConfig{
+		Task:       task.Task{Requester: evergreen.PatchVersionRequester},
+		ProjectRef: model.ProjectRef{Owner: "evergreen-ci", Repo: "sample", Branch: "main"},
+	}
+	cmds, err := c.buildModuleCloneCommand(&conf, opts, injected, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "git checkout 'HEAD'\\'';touch /tmp/pwned;echo '\\'''", cmds[len(cmds)-1])
+}
+
+func TestDisableCredentialHelperEnvMacOSSkipsConfiguredHelper(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		env                 map[string]string
+		expectHelperInvoked bool
+	}{
+		"HelperRunsWithoutEnv": {
+			expectHelperInvoked: true,
+		},
+		"HelperDoesNotRunWithDisabledHelperEnvInMacOS": {
+			env:                 disableCredentialHelperEnvMacOS("darwin"),
+			expectHelperInvoked: false,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			dir := t.TempDir()
+			marker := filepath.ToSlash(filepath.Join(dir, "helper-invoked"))
+			globalConfig := filepath.Join(dir, "gitconfig")
+			// The file marker will be created only if the credential helper is run.
+			helper := fmt.Sprintf("[credential]\n\thelper = \"!f() { touch '%s'; }; f\"\n", marker)
+			require.NoError(t, os.WriteFile(globalConfig, []byte(helper), 0600))
+
+			// Run git command to trigger the credential helper.
+			cmd := exec.CommandContext(t.Context(), "git", "credential", "approve")
+			cmd.Dir = dir
+			cmd.Stdin = strings.NewReader("protocol=https\nhost=example.com\nusername=user\npassword=password\n\n")
+			cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+globalConfig, "GIT_CONFIG_NOSYSTEM=1")
+			for k, v := range tCase.env {
+				cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
+			}
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+
+			assert.Equal(t, tCase.expectHelperInvoked, utility.FileExists(marker))
+		})
+	}
 }

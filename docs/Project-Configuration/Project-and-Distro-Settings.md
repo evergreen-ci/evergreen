@@ -128,13 +128,6 @@ Admins can optionally enable Stepback Push Triggers so that stepback on mainline
 steps back through both kinds of versions, which lets it find failures caused by a module commit. When it's on,
 versions created by task and build level triggers are still skipped.
 
-#### Virtual Tasks
-
-Project admins can enable virtual tasks to allow tasks in the project to be defined as
-[virtual tasks](Virtual-Tasks). A virtual task can have its results pushed by
-another task in the version instead of running on a host. If virtual tasks are
-disabled, any tasks defined as virtual are not created.
-
 #### Repotracker Settings
 
 By default, Evergreen creates mainline commits (also known as waterfall versions or
@@ -201,11 +194,11 @@ file via an expansion.
 Project variables have three tiers, which differ in who can see the value
 and which tasks receive it:
 
-| Tier       | Visibility                                         | Delivered to                                                                                                  | Typical uses                                                                                                                                |
-| ---------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public     | Visible to anyone who can view the project         | Every task, including patches and PRs                                                                         | Non-sensitive configuration, feature flags, URLs                                                                                            |
-| Private    | Redacted from the UI, API responses, and task logs | Every task, including patches and PRs from non-admin users                                                    | Values that should not appear in logs or the UI but are safe to expose to any patch, such as internal identifiers or low-sensitivity tokens |
-| Admin only | Redacted like private variables                    | Only tasks from mainline commits, periodic builds, or trigger versions, or tasks activated by a project admin | Values that should be limited to trusted builds, such as release signing credentials or cloud credentials                                   |
+| Tier       | Visibility                                         | Delivered to                                                                                                                     | Typical uses                                                                                                                                |
+| ---------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public     | Visible to anyone who can view the project         | Every task, including patches and PRs                                                                                            | Non-sensitive configuration, feature flags, URLs                                                                                            |
+| Private    | Redacted from the UI, API responses, and task logs | Every task, including patches and PRs from non-admin users                                                                       | Values that should not appear in logs or the UI but are safe to expose to any patch, such as internal identifiers or low-sensitivity tokens |
+| Admin only | Redacted like private variables                    | Only tasks from mainline commits, periodic builds, or trigger versions, or CLI patches authored and activated by a project admin | Values that should be limited to trusted builds, such as release signing credentials or cloud credentials                                   |
 
 Note that the private tier controls _display_: it hides the value from
 logs, the UI, and API responses, but the plaintext value is still delivered
@@ -223,7 +216,7 @@ Options:
   process. For values that must not be accessible even on debug hosts, use **admin only** instead, as these will be restricted even on debug spawn hosts.
 - Checking **admin only** restricts the variable so it is only available
   to tasks in mainline commits, periodic builds, or trigger versions, or
-  to tasks activated by a project admin.
+  to tasks in CLI patches authored and activated by a project admin.
 
 Project variables have some limitations:
 
@@ -241,13 +234,13 @@ Project variables have some limitations:
 
 Admin-only variables are injected into a task's environment only when the task
 belongs to a mainline commit, periodic build, or trigger version, or when the
-task was activated by a user with project admin permissions. Patches and PRs
-activated by non-admin users will not have access to these variables.
+task is in a CLI patch that was both authored and activated by a user with
+project admin permissions. A patch authored by a non-admin never receives
+admin-only variables, even if a project admin schedules or restarts its tasks.
 
-Note that access is determined by who activated the task, not who authored
-the code being run. If a project admin schedules or restarts a task in a
-patch created by another user, that task runs the patch author's code but
-still receives admin-only variables.
+Tasks from GitHub pull requests and the merge queue never receive admin-only
+variables, regardless of who activates or restarts them, because they run
+configuration from the contributor's commit.
 
 ### Aliases
 
@@ -358,6 +351,19 @@ For [build Variant Path Filtering](Project-Configuration-Files#build-variant-pat
 label-triggered tasks still respect `paths` on their build variants. If a variant's path
 patterns don't match the PR's changed files, it will not run even if the label condition is
 satisfied.
+
+##### GitHub Trigger Aliases
+
+A [patch trigger alias](#patch-trigger-aliases) can also set required labels. As a GitHub
+Trigger Alias, it then only starts its child patch for PRs with at least one of those labels,
+following the same label rules as `github_pr_aliases` above. Required labels are ignored when
+the alias is used from the CLI or the patch configure page.
+
+If the label is added after the parent patch finished, a child patch that waits on a parent
+status starts right away if the status matches, and isn't created otherwise.
+
+To have one label add a build and start a child patch that depends on it, put the label on a
+`github_pr_aliases` entry and on a trigger alias that waits on the parent's status.
 
 #### Limiting when PR patches will run
 
@@ -540,6 +546,9 @@ Options:
 - **Patch alias, variant and task regexes**: Run a subset of tasks in the
   downstream project by specifying an alias or by specifying task and
   variant regexes.
+- **Required labels**: As a GitHub Trigger Alias, only start the child
+  patch for PRs with one of these labels. See
+  [GitHub Trigger Aliases](#github-trigger-aliases).
 
 Once the Patch alias is created, you can use it when creating a patch
 build, either by appending `--trigger-alias my_alias` to the evergreen
@@ -894,9 +903,7 @@ To enable this feature, the "version control" flag must be enabled on the projec
 Once toggled, the settings specified [below](#available-fields) may be defined in YAML, rather than in the project or repo settings page.
 
 Version-controlled configuration may be defined in the main YAML file or in [included files](Project-Configuration-Files#include).
-Alias lists defined across multiple files are combined in include order, with the main config file's entries first. Settings
-structs (`build_baron_settings`, `workstation_config`) may only be defined in one file; defining
-them in multiple files is a validation error.
+Alias lists defined across multiple files are combined in include order, with the main config file's entries first.
 
 ### Hierarchical Inheritance
 
@@ -943,9 +950,10 @@ patch_aliases:
 ### Merge Queue Aliases
 
 These apply to the [GitHub merge queue integration](../Project-Configuration/Merge-Queue).
+The legacy `commit_queue_aliases` key is still accepted.
 
 ```yaml
-commit_queue_aliases:
+merge_queue_aliases:
   - variant: "^ubuntu1604$"
     task: "^smoke-test$"
 ```
@@ -993,31 +1001,6 @@ definition](#scheduling-settings)
 
 ```yaml
 deactivate_previous: true
-```
-
-### Virtual Workstation Commands
-
-[View setting
-definition](#virtual-workstation-commands)
-
-```yaml
-git_clone: true
-setup_commands:
-  - command: "./run-test.sh"
-    directory: "/etc"
-```
-
-### Ticket Creation
-
-[View setting
-definition](#ticket-creation)
-
-```yaml
-build_baron_settings: # This name is a holdover from legacy naming.
-  ticket_create_project: EVG
-  ticket_search_projects:
-    - SERVER
-    - EVG
 ```
 
 ## Test Selection Settings

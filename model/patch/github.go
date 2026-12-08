@@ -12,6 +12,7 @@ import (
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/anser/bsonutil"
+	adb "github.com/mongodb/anser/db"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -296,6 +297,20 @@ func FindUnprocessedGithubIntents(ctx context.Context) ([]*githubIntent, error) 
 	return intents, nil
 }
 
+// FindGithubIntent returns the GitHub PR intent with the given ID, or nil if
+// it doesn't exist.
+func FindGithubIntent(ctx context.Context, id string) (*githubIntent, error) {
+	intent := &githubIntent{}
+	err := db.FindOneQ(ctx, IntentCollection, db.Query(bson.M{documentIDKey: id, intentTypeKey: GithubIntentType}), intent)
+	if adb.ResultsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return intent, nil
+}
+
 func (g *githubIntent) NewPatch() *Patch {
 	baseRepo := strings.Split(g.BaseRepoName, "/")
 	headRepo := strings.Split(g.HeadRepoName, "/")
@@ -344,6 +359,22 @@ func HasNewerGithubIntent(ctx context.Context, baseRepoName string, prNumber int
 	})
 	if err != nil {
 		return false, errors.Wrapf(err, "counting newer patch intents for PR '%s#%d'", baseRepoName, prNumber)
+	}
+	return count > 0, nil
+}
+
+// HasGithubIntentForHead returns whether a GitHub PR patch intent for the given
+// PR and head hash was created after the given time.
+func HasGithubIntentForHead(ctx context.Context, baseRepoName string, prNumber int, headHash string, createdAfter time.Time) (bool, error) {
+	count, err := db.Count(ctx, IntentCollection, bson.M{
+		baseRepoNameKey: baseRepoName,
+		prNumberKey:     prNumber,
+		headHashKey:     headHash,
+		createdAtKey:    bson.M{"$gt": createdAfter},
+		intentTypeKey:   GithubIntentType,
+	})
+	if err != nil {
+		return false, errors.Wrapf(err, "counting patch intents for head '%s' of PR '%s#%d'", headHash, baseRepoName, prNumber)
 	}
 	return count > 0, nil
 }

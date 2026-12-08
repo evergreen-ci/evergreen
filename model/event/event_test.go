@@ -455,7 +455,7 @@ func findResourceTypeIn(data any) (bool, string) {
 	v := reflect.ValueOf(data)
 	t := reflect.TypeOf(data)
 
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		v = v.Elem()
 		t = t.Elem()
 	}

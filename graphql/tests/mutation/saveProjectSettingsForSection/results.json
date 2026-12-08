@@ -45,7 +45,7 @@
         "data": null,
         "errors": [
           {
-            "message": "identifier 'sandbox_project_id' is already being used for another project",
+            "message": "400 (Bad Request): identifier cannot match another project's identifier",
             "path": ["saveProjectSettingsForSection"],
             "extensions": {
               "code": "INTERNAL_SERVER_ERROR"
@@ -193,6 +193,21 @@
             }
           }
         }
+      }
+    },
+    {
+      "query_file": "plugins_section_javascript_external_link.graphql",
+      "result": {
+        "data": null,
+        "errors": [
+          {
+            "message": "validating external links: validating URL for external link 'display name': scheme 'javascript' for URL 'javascript:alert(document.cookie)//version' should either be 'http' or 'https'",
+            "path": ["saveProjectSettingsForSection"],
+            "extensions": {
+              "code": "INTERNAL_SERVER_ERROR"
+            }
+          }
+        ]
       }
     },
     {

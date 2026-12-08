@@ -3,7 +3,6 @@ package model
 import (
 	"testing"
 
-	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model/artifact"
 	"github.com/evergreen-ci/evergreen/testutil"
 	"github.com/evergreen-ci/utility"
@@ -21,7 +20,7 @@ func TestArtifactModels(t *testing.T) {
 		Files: []artifact.File{
 			{
 				Name: "file1",
-				Link: "l1",
+				Link: "https://example.com/file1",
 				AssociatedLinks: []artifact.AssociatedLink{
 					{
 						Name: "hello_world",
@@ -31,7 +30,7 @@ func TestArtifactModels(t *testing.T) {
 			},
 			{
 				Name:            "file2",
-				Link:            "l2",
+				Link:            "https://example.com/file2",
 				AssociatedLinks: []artifact.AssociatedLink{},
 			},
 		},
@@ -47,7 +46,7 @@ func TestAPIFileBuildFromService(t *testing.T) {
 	assert := assert.New(t)
 	file := artifact.File{
 		Name:           "file1",
-		Link:           "l1",
+		Link:           "https://example.com/file1",
 		Visibility:     "public",
 		IgnoreForFetch: true,
 		ContentType:    "text/plain",
@@ -64,13 +63,13 @@ func TestAPIFileBuildFromService(t *testing.T) {
 	origFile := apiFile.ToService()
 	assert.EqualValues(file, origFile)
 
-	env := evergreen.GetEnvironment()
+	env := testutil.NewEnvironment(t.Context(), t)
 	apiFile.GetLogURL(env, "t1", 1)
 	assert.Equal("https://localhost:4173/taskFile/t1/1/file1", utility.FromStringPtr(apiFile.URLParsley))
 
 	file = artifact.File{
 		Name:           "some complex/file name",
-		Link:           "l1",
+		Link:           "https://example.com/file1",
 		Visibility:     "public",
 		IgnoreForFetch: true,
 		ContentType:    "text/plain",
@@ -80,6 +79,53 @@ func TestAPIFileBuildFromService(t *testing.T) {
 	apiFile.GetLogURL(env, "t1", 1)
 	assert.Equal("https://localhost:4173/taskFile/t1/1/some%20complex%2Ffile%20name", utility.FromStringPtr(apiFile.URLParsley))
 
+}
+
+func TestAPIFileBuildFromServiceValidatesLinks(t *testing.T) {
+	for name, invalidURL := range map[string]string{
+		"JavaScript": "javascript:alert(1)",
+		"Data":       "data:text/html,<script>alert(1)</script>",
+		"Malformed":  "https://[invalid",
+		"Hostless":   "https:///report.html",
+	} {
+		t.Run(name, func(t *testing.T) {
+			apiFile := APIFile{}
+			apiFile.BuildFromService(artifact.File{
+				Name: "report",
+				Link: invalidURL,
+				AssociatedLinks: []artifact.AssociatedLink{
+					{Name: "unsafe", Link: invalidURL},
+					{Name: "valid", Link: "https://example.com/coverage.html"},
+				},
+			})
+
+			assert.Equal(t, "", utility.FromStringPtr(apiFile.Link))
+			require.Len(t, apiFile.AssociatedLinks, 1)
+			assert.Equal(t, "valid", utility.FromStringPtr(apiFile.AssociatedLinks[0].Name))
+			assert.Equal(t, "https://example.com/coverage.html", utility.FromStringPtr(apiFile.AssociatedLinks[0].Link))
+		})
+	}
+
+	for _, link := range []string{
+		"http://example.com/report.html",
+		"https://example.com/report.html",
+		"https://example.com/report100%.html",
+		"t2://internal.example.com/report",
+	} {
+		t.Run(link, func(t *testing.T) {
+			apiFile := APIFile{}
+			apiFile.BuildFromService(artifact.File{
+				Link: link,
+				AssociatedLinks: []artifact.AssociatedLink{
+					{Name: "coverage", Link: link},
+				},
+			})
+
+			assert.Equal(t, link, utility.FromStringPtr(apiFile.Link))
+			require.Len(t, apiFile.AssociatedLinks, 1)
+			assert.Equal(t, link, utility.FromStringPtr(apiFile.AssociatedLinks[0].Link))
+		})
+	}
 }
 
 func TestAPIFileGetLogURLOnlyForStreamableContentType(t *testing.T) {

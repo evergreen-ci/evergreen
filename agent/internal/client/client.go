@@ -288,25 +288,6 @@ func (c *baseCommunicator) GetProject(ctx context.Context, taskData TaskData) (*
 	return model.GetProjectFromBSON(respBytes)
 }
 
-func (c *baseCommunicator) GetExpansions(ctx context.Context, taskData TaskData) (util.Expansions, error) {
-	e := util.Expansions{}
-	info := requestInfo{
-		method:   http.MethodGet,
-		taskData: &taskData,
-	}
-	info.setTaskPathSuffix("expansions")
-	resp, err := c.retryRequest(ctx, info, nil)
-	if err != nil {
-		return nil, util.RespError(resp, errors.Wrap(err, "getting expansions").Error())
-	}
-
-	err = utility.ReadJSON(resp.Body, &e)
-	if err != nil {
-		return nil, errors.Wrap(err, "reading expansions from response")
-	}
-	return e, nil
-}
-
 func (c *baseCommunicator) GetExpansionsAndVars(ctx context.Context, taskData TaskData) (*apimodels.ExpansionsAndVars, error) {
 	info := requestInfo{
 		method:   http.MethodGet,
@@ -909,52 +890,6 @@ func (c *baseCommunicator) StartTask(ctx context.Context, taskData TaskData, tra
 	return nil
 }
 
-func (c *baseCommunicator) ConcludeMerge(ctx context.Context, patchId, status string, td TaskData) error {
-	info := requestInfo{
-		method:   http.MethodPost,
-		path:     fmt.Sprintf("commit_queue/%s/conclude_merge", patchId),
-		taskData: &td,
-	}
-	body := struct {
-		Status string `json:"status"`
-	}{
-		Status: status,
-	}
-	resp, err := c.request(ctx, info, body)
-	if err != nil {
-		return errors.Wrapf(err, "concluding merge for patch '%s'", patchId)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return util.RespErrorf(resp, "concluding merge for patch '%s'", patchId)
-	}
-
-	return nil
-}
-
-func (c *baseCommunicator) GetAdditionalPatches(ctx context.Context, patchId string, td TaskData) ([]string, error) {
-	info := requestInfo{
-		method:   http.MethodGet,
-		path:     fmt.Sprintf("commit_queue/%s/additional", patchId),
-		taskData: &td,
-	}
-	resp, err := c.request(ctx, info, nil)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting additional patches")
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, util.RespError(resp, "getting additional patches")
-	}
-	patches := []string{}
-	if err := utility.ReadJSON(resp.Body, &patches); err != nil {
-		return nil, errors.Wrap(err, "reading patch IDs from response")
-	}
-
-	return patches, nil
-}
-
 func (c *baseCommunicator) CreateInstallationTokenForClone(ctx context.Context, td TaskData, owner, repo string, refresh bool) (string, error) {
 	info := requestInfo{
 		method:   http.MethodGet,
@@ -1137,26 +1072,4 @@ func (c *baseCommunicator) ClaimSourceCacheSave(ctx context.Context, td TaskData
 		return nil, errors.Wrap(err, "reading source cache claim response")
 	}
 	return &claim, nil
-}
-
-func (c *baseCommunicator) S3Credentials(ctx context.Context, td TaskData, bucket string) (*apimodels.AWSCredentials, error) {
-	info := requestInfo{
-		method:   http.MethodPost,
-		taskData: &td,
-	}
-	info.setTaskPathSuffix("aws/s3_credentials")
-	resp, err := c.retryRequest(ctx, info, apimodels.S3CredentialsRequest{
-		Bucket: bucket,
-	})
-	if err != nil {
-		return nil, util.RespError(resp, errors.Wrap(err, "getting s3 credentials").Error())
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, util.RespError(resp, "trouble getting s3 credentials")
-	}
-	var creds apimodels.AWSCredentials
-	if err := utility.ReadJSON(resp.Body, &creds); err != nil {
-		return nil, errors.Wrap(err, "reading s3 credentials response")
-	}
-	return &creds, nil
 }

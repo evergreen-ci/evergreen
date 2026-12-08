@@ -794,3 +794,30 @@ func TestEnsureHasValidPlannerSettingsMergeQueueTargetTime(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureValidLoginUser(t *testing.T) {
+	for testName, testCase := range map[string]struct {
+		user      string
+		expectErr bool
+	}{
+		"ValidUser":                     {user: "root"},
+		"ValidUserWithDashesAndDots":    {user: "ec2-user.v2"},
+		"LeadingDashIsInvalid":          {user: "-oProxyCommand=pwned", expectErr: true},
+		"ShellMetacharactersAreInvalid": {user: "root$(id)", expectErr: true},
+		"BacktickIsInvalid":             {user: "root`id`", expectErr: true},
+		"GlobCharacterIsInvalid":        {user: "ro*ot", expectErr: true},
+		"WhitespaceIsInvalid":           {user: "root root", expectErr: true},
+		"HostSeparatorIsInvalid":        {user: "evil.example:", expectErr: true},
+		"AtSignIsInvalid":               {user: "root@evil.example", expectErr: true},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			d := &distro.Distro{Id: "d", User: testCase.user}
+			errs := ensureValidLoginUser(t.Context(), d, nil)
+			if testCase.expectErr {
+				assert.Contains(t, errs.String(), "login user")
+			} else {
+				assert.NotContains(t, errs.String(), "login user")
+			}
+		})
+	}
+}

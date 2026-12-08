@@ -30,14 +30,6 @@ shown on the task page for all executions.
   tooltip notes that this is a virtual task that ran on a host for that
   execution.
 
-## Enabling Virtual Tasks
-
-Virtual tasks must be enabled in the project before they can be used (see
-[Project and Distro Settings](Project-and-Distro-Settings#virtual-tasks)).
-
-If the setting is disabled, any virtual tasks in a version are skipped — they
-are not created, and any pre-existing virtual tasks cannot be push-completed.
-
 ## Defining a Virtual Task
 
 Define a virtual task by setting `virtual: true` on its task definition (either

@@ -117,7 +117,7 @@ func (j *eventSendJob) Run(ctx context.Context) {
 	}
 
 	if !j.IsRetry && !utility.IsZeroTime(n.SentAt) {
-		j.AddError(errors.Errorf("notification '%s' has already been processed", n.ID))
+		// An earlier job already sent the notification, so there is nothing left to do.
 		return
 	}
 

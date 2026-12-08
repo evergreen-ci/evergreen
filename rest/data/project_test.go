@@ -481,13 +481,25 @@ func TestCreateProject(t *testing.T) {
 			require.False(t, created)
 		},
 		"FailsWithDebugPrefixInProjectID": func(ctx context.Context, t *testing.T, env *mock.Environment, pRef model.ProjectRef, u user.DBUser) {
-			pRef.Id = "debug-mms"
+			pRef.Id = "debug-example"
 			created, err := CreateProject(ctx, env, &pRef, &u)
 			require.Error(t, err)
 			require.False(t, created)
 		},
 		"FailsWithUntrackedPrefixInProjectID": func(ctx context.Context, t *testing.T, env *mock.Environment, pRef model.ProjectRef, u user.DBUser) {
 			pRef.Id = "untracked-repo_ref_id"
+			created, err := CreateProject(ctx, env, &pRef, &u)
+			require.Error(t, err)
+			require.False(t, created)
+		},
+		"FailsWithUppercaseReservedPrefixInProjectID": func(ctx context.Context, t *testing.T, env *mock.Environment, pRef model.ProjectRef, u user.DBUser) {
+			pRef.Id = "DEBUG-example"
+			created, err := CreateProject(ctx, env, &pRef, &u)
+			require.Error(t, err)
+			require.False(t, created)
+		},
+		"FailsWithReservedPrefixInProjectIdentifier": func(ctx context.Context, t *testing.T, env *mock.Environment, pRef model.ProjectRef, u user.DBUser) {
+			pRef.Identifier = "untracked-repo_ref_id"
 			created, err := CreateProject(ctx, env, &pRef, &u)
 			require.Error(t, err)
 			require.False(t, created)

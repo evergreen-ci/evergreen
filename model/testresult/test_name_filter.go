@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"slices"
 
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
@@ -17,10 +16,10 @@ const (
 	testNameFilterBitsPerTest = 10
 	testNameFilterNumHashes   = 7
 	// minTestNameFilterTests and maxTestNameFilterTests bound the number of
-	// tests a filter is sized for, which keeps it between 80 bytes and 125KB.
+	// tests a filter is sized for, which keeps it between 12.5KB and 125KB.
 	// A filter that holds more tests than it was sized for still works, but
 	// with a higher false positive rate.
-	minTestNameFilterTests = 64
+	minTestNameFilterTests = 10000
 	maxTestNameFilterTests = 100000
 )
 
@@ -73,12 +72,19 @@ func (f *TestNameFilter) Contains(name string) bool {
 	return true
 }
 
-// Clone returns a copy of the filter.
-func (f *TestNameFilter) Clone() *TestNameFilter {
-	return &TestNameFilter{
-		Bits:      slices.Clone(f.Bits),
-		NumHashes: f.NumHashes,
+// TestNameFilters is a set of test names stored across several filters, so
+// that names added later don't fill up a filter sized for earlier ones.
+type TestNameFilters []TestNameFilter
+
+// Contains returns whether the test name may have been added to any of the
+// filters.
+func (f TestNameFilters) Contains(name string) bool {
+	for i := range f {
+		if f[i].Contains(name) {
+			return true
+		}
 	}
+	return false
 }
 
 // bitIndices returns the bits that represent the test name, derived from two

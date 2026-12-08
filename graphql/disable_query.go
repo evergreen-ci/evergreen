@@ -3,10 +3,10 @@ package graphql
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/99designs/gqlgen/graphql"
 	"github.com/evergreen-ci/evergreen"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/pkg/errors"
 	"github.com/vektah/gqlparser/v2/gqlerror"
@@ -28,7 +28,7 @@ func (DisableQuery) MutateOperationContext(ctx context.Context, rc *graphql.Oper
 	settings, err := evergreen.GetConfigWithoutSecrets(ctx)
 	if err != nil {
 		grip.ErrorWhen(ctx, !errors.Is(err, context.Canceled), fmt.Errorf("getting admin settings: %w", err))
-	} else if utility.StringSliceContains(settings.DisabledGQLQueries, rc.Operation.Name) {
+	} else if slices.Contains(settings.DisabledGQLQueries, rc.Operation.Name) {
 		return ServiceUnavailable.Send(ctx, "Query is disabled by admin")
 	}
 	return nil

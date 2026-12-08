@@ -315,7 +315,7 @@ func (m *mockManager) TerminateInstance(ctx context.Context, host *host.Host, us
 }
 
 func (m *mockManager) StopInstance(ctx context.Context, host *host.Host, shouldKeepOff bool, user string) error {
-	if !utility.StringSliceContains(evergreen.StoppableHostStatuses, host.Status) {
+	if !slices.Contains(evergreen.StoppableHostStatuses, host.Status) {
 		return errors.Errorf("cannot stop host '%s' because the host status is '%s' which is not a stoppable state", host.Id, host.Status)
 	}
 
@@ -334,7 +334,7 @@ func (m *mockManager) StopInstance(ctx context.Context, host *host.Host, shouldK
 }
 
 func (m *mockManager) StartInstance(ctx context.Context, host *host.Host, user string) error {
-	if !utility.StringSliceContains(evergreen.StartableHostStatuses, host.Status) {
+	if !slices.Contains(evergreen.StartableHostStatuses, host.Status) {
 		return errors.Errorf("cannot start host '%s' because the host status is '%s' which is not a startable state", host.Id, host.Status)
 	}
 

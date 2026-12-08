@@ -798,7 +798,7 @@ func TestPatchesByUserPermissionFiltering(t *testing.T) {
 		ID:    "super_role",
 		Scope: "super_scope",
 		Permissions: gimlet.Permissions{
-			evergreen.PermissionProjectSettings: evergreen.ProjectSettingsEdit.Value,
+			evergreen.PermissionProjectCreate: evergreen.ProjectCreate.Value,
 		},
 	}))
 
@@ -821,6 +821,40 @@ func TestPatchesByUserPermissionFiltering(t *testing.T) {
 			ap := item.(restModel.APIPatch)
 			assert.Equal(t, allowedProject.Id, utility.FromStringPtr(ap.ProjectId))
 		}
+	})
+
+	t.Run("NoRolesSeesNoPatches", func(t *testing.T) {
+		caller := &user.DBUser{Id: "no_roles", SystemRoles: []string{}}
+		userCtx := gimlet.AttachUser(t.Context(), caller)
+
+		route := &patchesByUserHandler{
+			user:  "target",
+			key:   now.Add(10 * time.Second),
+			limit: 10,
+			url:   "http://evergreen.example.net/",
+		}
+		resp := route.Run(userCtx)
+		require.Equal(t, http.StatusOK, resp.Status())
+
+		payload := resp.Data().([]any)
+		assert.Len(t, payload, 0)
+	})
+
+	t.Run("CallerListingOwnPatchesSeesAll", func(t *testing.T) {
+		caller := &user.DBUser{Id: "target", SystemRoles: []string{}}
+		userCtx := gimlet.AttachUser(t.Context(), caller)
+
+		route := &patchesByUserHandler{
+			user:  "target",
+			key:   now.Add(10 * time.Second),
+			limit: 10,
+			url:   "http://evergreen.example.net/",
+		}
+		resp := route.Run(userCtx)
+		require.Equal(t, http.StatusOK, resp.Status())
+
+		payload := resp.Data().([]any)
+		assert.Len(t, payload, 6)
 	})
 
 	t.Run("SuperUserSeesAllPatches", func(t *testing.T) {
@@ -1721,4 +1755,75 @@ tasks:
 		}
 	}
 	assert.Equal(t, 2, numTGTasksScheduled, "should have scheduled all task group tasks, except not the disabled one")
+}
+
+func TestMergeQueueStatsHandlerParse(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		query         string
+		expectedStart time.Time
+		expectedEnd   time.Time
+		expectsError  bool
+	}{
+		"ExplicitRangeIsUsed": {
+			query:         "start_time=2026-12-01T00:00:00.000Z&end_time=2026-12-02T12:00:00.000Z",
+			expectedStart: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+			expectedEnd:   time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC),
+		},
+		"InvalidRangeShouldError": {
+			query:        "start_time=2026-12-02T00:00:00.000Z&end_time=2026-12-01T00:00:00.000Z",
+			expectsError: true,
+		},
+		"InvalidTimeShouldError": {
+			query:        "start_time=yesterday",
+			expectsError: true,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			r, err := http.NewRequest(http.MethodGet, "/projects/my-project/merge_queue_stats?"+tCase.query, nil)
+			require.NoError(t, err)
+
+			h := makeGetMergeQueueStats().(*mergeQueueStatsHandler)
+			err = h.Parse(t.Context(), r)
+			if tCase.expectsError {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, tCase.expectedStart.Equal(h.startTime))
+			assert.True(t, tCase.expectedEnd.Equal(h.endTime))
+		})
+	}
+}
+
+func TestMergeQueueStatsHandlerRun(t *testing.T) {
+	require.NoError(t, db.ClearCollections(patch.Collection))
+	t.Cleanup(func() { require.NoError(t, db.ClearCollections(patch.Collection)) })
+
+	end := time.Now()
+	require.NoError(t, db.Insert(t.Context(), patch.Collection, patch.Patch{
+		Id:         mgobson.NewObjectId(),
+		Project:    "my-project",
+		Alias:      evergreen.CommitQueueAlias,
+		Status:     evergreen.VersionSucceeded,
+		CreateTime: end.Add(-time.Hour),
+	}))
+
+	t.Run("ReturnsStatsForProject", func(t *testing.T) {
+		ctx := context.WithValue(t.Context(), RequestContext, &serviceModel.Context{
+			ProjectRef: &serviceModel.ProjectRef{Id: "my-project"},
+		})
+		h := &mergeQueueStatsHandler{startTime: end.Add(-24 * time.Hour), endTime: end}
+		resp := h.Run(ctx)
+		require.Equal(t, http.StatusOK, resp.Status())
+
+		stats, ok := resp.Data().(restModel.APIMergeQueueStats)
+		require.True(t, ok)
+		assert.Equal(t, restModel.APIMergeQueueStats{Succeeded: 1}, stats)
+	})
+
+	t.Run("MissingProjectReturnsNotFound", func(t *testing.T) {
+		ctx := context.WithValue(t.Context(), RequestContext, &serviceModel.Context{})
+		h := &mergeQueueStatsHandler{startTime: end.Add(-24 * time.Hour), endTime: end}
+		assert.Equal(t, http.StatusNotFound, h.Run(ctx).Status())
+	})
 }

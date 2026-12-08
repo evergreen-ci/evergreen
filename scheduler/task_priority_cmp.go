@@ -2,10 +2,10 @@ package scheduler
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model/task"
-	"github.com/evergreen-ci/utility"
 )
 
 type taskComparer interface {
@@ -200,8 +200,8 @@ func (c *byCommitQueue) compare(t1, t2 task.Task, comparator *CmpBasedTaskCompar
 
 func tasksAreFromOneProject(t1, t2 task.Task) bool { return t1.Project == t2.Project }
 func tasksAreCommitBuilds(t1, t2 task.Task) bool {
-	if utility.StringSliceContains(evergreen.SystemVersionRequesterTypes, t1.Requester) &&
-		utility.StringSliceContains(evergreen.SystemVersionRequesterTypes, t2.Requester) {
+	if slices.Contains(evergreen.SystemVersionRequesterTypes, t1.Requester) &&
+		slices.Contains(evergreen.SystemVersionRequesterTypes, t2.Requester) {
 		return true
 	}
 	return false
