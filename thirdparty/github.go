@@ -746,41 +746,34 @@ const externalAppUnusableTTL = time.Hour
 // https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api.
 const resourceNotAccessibleMessage = "Resource not accessible by integration"
 
-// externalAppUnusableCache holds the repos and operations that a project's
+// externalAppUnusableCache holds the operations on repos that a project's
 // GitHub app was recently found unusable for, so operations that can fall back
 // skip the app instead of failing on it every call.
 var externalAppUnusableCache ttlcache.Cache[bool] = ttlcache.NewInMemory[bool]()
 
-func externalAppNotInstalledKey(ghAppAuth *githubapp.GithubAppAuth, owner, repo string) string {
-	return fmt.Sprintf("%d/%s/%s", ghAppAuth.AppID, owner, repo)
-}
-
-func externalAppPermissionKey(ghAppAuth *githubapp.GithubAppAuth, owner, repo, caller string) string {
+func externalAppUnusableKey(ghAppAuth *githubapp.GithubAppAuth, owner, repo, caller string) string {
 	return fmt.Sprintf("%d/%s/%s/%s", ghAppAuth.AppID, owner, repo, caller)
 }
 
 func isExternalAppUnusable(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth, owner, repo, caller string) bool {
-	if _, ok := externalAppUnusableCache.Get(ctx, externalAppNotInstalledKey(ghAppAuth, owner, repo), 0); ok {
-		return true
-	}
-	_, ok := externalAppUnusableCache.Get(ctx, externalAppPermissionKey(ghAppAuth, owner, repo, caller), 0)
+	_, ok := externalAppUnusableCache.Get(ctx, externalAppUnusableKey(ghAppAuth, owner, repo, caller), 0)
 	return ok
 }
 
 // rememberIfExternalAppUnusable caches the project's GitHub app as unusable for
 // the operation on the repo if err shows the app isn't installed or lacks a permission.
 func rememberIfExternalAppUnusable(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth, owner, repo, caller string, err error) string {
-	expiresAt := time.Now().Add(externalAppUnusableTTL)
+	var reason string
 	switch {
 	case errors.Is(err, githubapp.ErrGitHubAppNotInstalled):
-		externalAppUnusableCache.Put(ctx, externalAppNotInstalledKey(ghAppAuth, owner, repo), true, expiresAt)
-		return "not_installed"
+		reason = "not_installed"
 	case isMissingPermissionError(err):
-		externalAppUnusableCache.Put(ctx, externalAppPermissionKey(ghAppAuth, owner, repo, caller), true, expiresAt)
-		return "missing_permission"
+		reason = "missing_permission"
 	default:
 		return ""
 	}
+	externalAppUnusableCache.Put(ctx, externalAppUnusableKey(ghAppAuth, owner, repo, caller), true, time.Now().Add(externalAppUnusableTTL))
+	return reason
 }
 
 // isMissingPermissionError returns whether err is GitHub rejecting a request

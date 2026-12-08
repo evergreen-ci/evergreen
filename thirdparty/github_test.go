@@ -696,18 +696,16 @@ func TestRememberIfExternalAppUnusable(t *testing.T) {
 		Message:  resourceNotAccessibleMessage,
 	}
 	for tName, tCase := range map[string]struct {
-		appID               int64
-		err                 error
-		expectedReason      string
-		skipsSameOperation  bool
-		skipsOtherOperation bool
+		appID              int64
+		err                error
+		expectedReason     string
+		skipsSameOperation bool
 	}{
-		"NotInstalledShouldSkipAppForEveryOperationOnRepo": {
-			appID:               1001,
-			err:                 errors.Wrap(githubapp.ErrGitHubAppNotInstalled, "getting installation token"),
-			expectedReason:      "not_installed",
-			skipsSameOperation:  true,
-			skipsOtherOperation: true,
+		"NotInstalledShouldSkipAppOnlyForThatOperation": {
+			appID:              1001,
+			err:                errors.Wrap(githubapp.ErrGitHubAppNotInstalled, "getting installation token"),
+			expectedReason:     "not_installed",
+			skipsSameOperation: true,
 		},
 		"MissingPermissionShouldSkipAppOnlyForThatOperation": {
 			appID:              1002,
@@ -740,7 +738,7 @@ func TestRememberIfExternalAppUnusable(t *testing.T) {
 			reason := rememberIfExternalAppUnusable(ctx, appAuth, "owner", "repo", "op", tCase.err)
 			assert.Equal(t, tCase.expectedReason, reason)
 			assert.Equal(t, tCase.skipsSameOperation, isExternalAppUnusable(ctx, appAuth, "owner", "repo", "op"))
-			assert.Equal(t, tCase.skipsOtherOperation, isExternalAppUnusable(ctx, appAuth, "owner", "repo", "other-op"))
+			assert.False(t, isExternalAppUnusable(ctx, appAuth, "owner", "repo", "other-op"))
 			assert.False(t, isExternalAppUnusable(ctx, appAuth, "owner", "other-repo", "op"))
 		})
 	}

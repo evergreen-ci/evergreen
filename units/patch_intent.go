@@ -1230,7 +1230,6 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 	}
 	patchDoc.Author = j.user.Id
 	patchDoc.Project = projectRef.Id
-	j.setProjectGitHubAppAuth(ctx, projectRef)
 	j.ProjectID = projectRef.Id
 
 	// Skip creating a patch for the superseded commit to avoid testing with the
@@ -1385,7 +1384,6 @@ func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc
 	}
 	patchDoc.Author = j.user.Id
 	patchDoc.Project = projectRef.Id
-	j.setProjectGitHubAppAuth(ctx, projectRef)
 	j.ProjectID = projectRef.Id
 	patchDoc.Description = makeMergeQueueDescription(patchDoc.GithubMergeData)
 
@@ -1892,13 +1890,6 @@ func (j *patchIntentProcessor) sendGitHubSuccessMessages(ctx context.Context, pa
 		update.Run(ctx)
 		j.AddError(update.Error())
 	}
-}
-
-// setProjectGitHubAppAuth loads the project's GitHub app so later lookups for
-// the project reuse it.
-func (j *patchIntentProcessor) setProjectGitHubAppAuth(ctx context.Context, projectRef *model.ProjectRef) {
-	j.gitHubAppAuth = projectRef.GetGitHubAppAuthForFallback(ctx)
-	j.gitHubAppAuthProjectID = projectRef.Id
 }
 
 // projectGitHubAppAuth returns the project's GitHub app for GitHub lookups that
