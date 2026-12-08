@@ -601,6 +601,41 @@ func TestActivateVersionUnauthorized(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, response.Code)
 }
 
+func TestActivateVersionRejectsMergeQueue(t *testing.T) {
+	testutil.DisablePermissionsForTests()
+	t.Cleanup(testutil.EnablePermissionsForTests)
+
+	env := &mock.Environment{}
+	require.NoError(t, env.Configure(t.Context()))
+	env.SetUserManager(serviceutil.MockUserManager{})
+	router, err := newAuthTestUIRouter(t.Context(), env)
+	require.NoError(t, err)
+
+	require.NoError(t, db.ClearCollections(model.VersionCollection, model.ProjectRefCollection, task.Collection))
+
+	pRef := &model.ProjectRef{Id: "project_test", Identifier: "project_test", Enabled: true}
+	require.NoError(t, pRef.Insert(t.Context()))
+	v := &model.Version{Id: "mq-version", Identifier: pRef.Id, Requester: evergreen.GithubMergeRequester}
+	require.NoError(t, v.Insert(t.Context()))
+	mqTask := task.Task{Id: "mq_task", Version: v.Id, Requester: evergreen.GithubMergeRequester, Status: evergreen.TaskUndispatched, Activated: true}
+	require.NoError(t, mqTask.Insert(t.Context()))
+
+	body, err := json.Marshal(map[string]any{"activated": false})
+	require.NoError(t, err)
+	request, err := http.NewRequest("PATCH", "/rest/v1/versions/"+v.Id, bytes.NewReader(body))
+	require.NoError(t, err)
+	request.AddCookie(&http.Cookie{Name: evergreen.AuthTokenCookie, Value: "token"})
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+
+	assert.Equal(t, http.StatusBadRequest, response.Code)
+	dbTask, err := task.FindOneId(t.Context(), mqTask.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbTask)
+	assert.True(t, dbTask.Activated)
+}
+
 func TestGetVersionStatus(t *testing.T) {
 	ctx := t.Context()
 	env := &mock.Environment{}

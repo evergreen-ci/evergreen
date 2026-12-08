@@ -126,26 +126,27 @@ func (vh *versionPatchHandler) Parse(ctx context.Context, r *http.Request) error
 	return nil
 }
 
-// Run calls the data model.SetVersionActivation function
+// Run sets the activation of the version.
 func (vh *versionPatchHandler) Run(ctx context.Context) gimlet.Responder {
-	u := MustHaveUser(ctx)
 	v, err := dbModel.VersionFindOne(ctx, dbModel.VersionById(vh.versionId).WithFields(dbModel.VersionRequesterKey))
 	if err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding version '%s'", vh.versionId))
 	}
-	if v != nil {
-		if err := dbModel.CheckMergeQueueActivation(v.Requester, utility.FromBoolPtr(vh.Activated)); err != nil {
-			return gimlet.MakeJSONErrorResponder(err)
-		}
+	if v == nil {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+			StatusCode: http.StatusNotFound,
+			Message:    fmt.Sprintf("version '%s' not found", vh.versionId),
+		})
 	}
-	if err := dbModel.SetVersionActivation(ctx, vh.versionId, utility.FromBoolPtr(vh.Activated), u.Id); err != nil {
-		state := "inactive"
-		if utility.FromBoolPtr(vh.Activated) {
-			state = "active"
-		}
-		return gimlet.MakeJSONErrorResponder(
-			errors.Wrapf(err, "marking version '%v' as '%v'", vh.versionId, state),
-		)
+	statusCode, err := dbModel.ModifyVersion(ctx, *v, *MustHaveUser(ctx), dbModel.VersionModification{
+		Action: evergreen.SetActiveAction,
+		Active: utility.FromBoolPtr(vh.Activated),
+	})
+	if err != nil {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+			StatusCode: statusCode,
+			Message:    errors.Wrapf(err, "setting activation for version '%s'", vh.versionId).Error(),
+		})
 	}
 	return gimlet.NewJSONResponse(struct{}{})
 }
