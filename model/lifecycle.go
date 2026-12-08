@@ -347,8 +347,17 @@ func setTasksPriority(ctx context.Context, query bson.M, priority int64, caller 
 // If no task IDs are provided, all completed task IDs in the version are
 // restarted.
 // If abortInProgress is true, it also sets the abort and reset flags on
-// any in-progress tasks.
+// any in-progress tasks. Merge queue versions can't be restarted.
 func RestartVersion(ctx context.Context, versionID string, taskIDs []string, abortInProgress bool, caller string) error {
+	v, err := VersionFindOne(ctx, VersionById(versionID).WithFields(VersionRequesterKey))
+	if err != nil {
+		return errors.Wrapf(err, "finding version '%s'", versionID)
+	}
+	if v != nil {
+		if err := checkMergeQueueRestart(v.Requester); err != nil {
+			return err
+		}
+	}
 	if abortInProgress {
 		if err := task.AbortAndMarkResetTasksForVersion(ctx, versionID, taskIDs, caller); err != nil {
 			return errors.WithStack(err)
@@ -378,8 +387,11 @@ func RestartVersions(ctx context.Context, versionsToRestart []*VersionToRestart,
 // If no task IDs are provided, all completed task IDs in the build are
 // restarted.
 // If abortInProgress is true, it also sets the abort and reset flags on
-// any in-progress tasks.
+// any in-progress tasks. Merge queue builds can't be restarted.
 func RestartBuild(ctx context.Context, b *build.Build, taskIDs []string, abortInProgress bool, caller string) error {
+	if err := checkMergeQueueRestart(b.Requester); err != nil {
+		return err
+	}
 	if abortInProgress {
 		if err := task.AbortAndMarkResetTasksForBuild(ctx, b.Id, taskIDs, caller); err != nil {
 			return errors.WithStack(err)

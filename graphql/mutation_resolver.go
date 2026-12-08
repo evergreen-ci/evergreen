@@ -1179,10 +1179,7 @@ func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, faile
 	if t == nil {
 		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("task '%s' not found", taskID))
 	}
-	if evergreen.IsGithubMergeQueueRequester(t.Requester) {
-		return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually restarted.")
-	}
-	if err := model.ValidateExecutionTasksToRestart(t, executionTaskIds); err != nil {
+	if err := model.ValidateTaskRestart(t, executionTaskIds); err != nil {
 		return nil, InputValidationError.Send(ctx, err.Error())
 	}
 	if err := model.ResetTaskOrDisplayTask(ctx, evergreen.GetEnvironment().Settings(), t, model.ResetTaskOptions{

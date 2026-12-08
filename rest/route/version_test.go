@@ -14,11 +14,14 @@ import (
 	serviceModel "github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/build"
 	"github.com/evergreen-ci/evergreen/model/manifest"
+	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/rest/model"
+	"github.com/evergreen-ci/evergreen/testutil"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
+	"github.com/google/go-github/v70/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -873,6 +876,58 @@ func proofHistoryItemByID(items []versionManifestProofHistoryItem, versionID str
 		}
 	}
 	return nil
+}
+
+func TestRestartRoutesRejectMergeQueueRuns(t *testing.T) {
+	require.NoError(t, db.ClearCollections(serviceModel.VersionCollection, build.Collection, task.Collection))
+	const versionID = "aabbccddeeff001122334455"
+	require.NoError(t, (&serviceModel.Version{Id: versionID, Requester: evergreen.GithubMergeRequester}).Insert(t.Context()))
+	require.NoError(t, (&build.Build{Id: "mq_build", Version: versionID, Requester: evergreen.GithubMergeRequester}).Insert(t.Context()))
+	mqTask := task.Task{Id: "mq_task", Version: versionID, BuildId: "mq_build", Requester: evergreen.GithubMergeRequester, Status: evergreen.TaskFailed}
+	require.NoError(t, mqTask.Insert(t.Context()))
+	ctx := gimlet.AttachUser(t.Context(), &user.DBUser{Id: "user"})
+
+	t.Run("TaskRestartIsRejected", func(t *testing.T) {
+		err := resetTask(ctx, testutil.TestConfig(), mqTask.Id, "user", false, nil)
+		var errResp gimlet.ErrorResponse
+		require.ErrorAs(t, err, &errResp)
+		assert.Equal(t, http.StatusBadRequest, errResp.StatusCode)
+	})
+	t.Run("CheckRunRerunIsRejected", func(t *testing.T) {
+		err := (&githubHookApi{}).rerunCheckRun(ctx, "evergreen-ci", "evergreen", 1234, &github.CheckRun{ExternalID: utility.ToStringPtr(mqTask.Id)})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually restarted")
+	})
+	for name, handler := range map[string]gimlet.RouteHandler{
+		"BuildRestartIsRejected":   &buildRestartHandler{buildId: "mq_build"},
+		"VersionRestartIsRejected": &versionRestartHandler{versionId: versionID},
+		"PatchRestartIsRejected":   &patchRestartHandler{patchId: versionID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, http.StatusBadRequest, handler.Run(ctx).Status())
+		})
+	}
+
+	dbTask, err := task.FindOneId(t.Context(), mqTask.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbTask)
+	assert.Equal(t, evergreen.TaskFailed, dbTask.Status)
+	assert.Zero(t, dbTask.Execution)
+	assert.False(t, dbTask.ResetWhenFinished)
+}
+
+func TestRestartRoutesIgnoreMissingVersions(t *testing.T) {
+	require.NoError(t, db.ClearCollections(serviceModel.VersionCollection, patch.Collection, task.Collection))
+	const patchID = "aabbccddeeff001122334455"
+	require.NoError(t, (&patch.Patch{Id: patch.NewId(patchID)}).Insert(t.Context()))
+	ctx := gimlet.AttachUser(t.Context(), &user.DBUser{Id: "user"})
+
+	t.Run("VersionRestartReturnsNotFound", func(t *testing.T) {
+		assert.Equal(t, http.StatusNotFound, (&versionRestartHandler{versionId: "nonexistent"}).Run(ctx).Status())
+	})
+	t.Run("UnfinalizedPatchRestartSucceeds", func(t *testing.T) {
+		assert.Equal(t, http.StatusOK, (&patchRestartHandler{patchId: patchID}).Run(ctx).Status())
+	})
 }
 
 func TestActivationRoutesRejectMergeQueueRuns(t *testing.T) {

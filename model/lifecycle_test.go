@@ -2965,23 +2965,28 @@ func TestResetTaskOrDisplayTask(t *testing.T) {
 	}
 }
 
-func TestValidateExecutionTasksToRestart(t *testing.T) {
+func TestValidateTaskRestart(t *testing.T) {
 	dt := &task.Task{
 		Id:             "dt",
 		DisplayOnly:    true,
 		ExecutionTasks: []string{"et1", "et2"},
 	}
 	t.Run("NoExecutionTasksShouldSucceed", func(t *testing.T) {
-		assert.NoError(t, ValidateExecutionTasksToRestart(dt, nil))
+		assert.NoError(t, ValidateTaskRestart(dt, nil))
 	})
 	t.Run("ExecutionTasksInDisplayTaskShouldSucceed", func(t *testing.T) {
-		assert.NoError(t, ValidateExecutionTasksToRestart(dt, []string{"et1", "et2"}))
+		assert.NoError(t, ValidateTaskRestart(dt, []string{"et1", "et2"}))
 	})
 	t.Run("ExecutionTaskNotInDisplayTaskShouldError", func(t *testing.T) {
-		assert.Error(t, ValidateExecutionTasksToRestart(dt, []string{"et1", "et3"}))
+		assert.Error(t, ValidateTaskRestart(dt, []string{"et1", "et3"}))
 	})
 	t.Run("NonDisplayTaskShouldError", func(t *testing.T) {
-		assert.Error(t, ValidateExecutionTasksToRestart(&task.Task{Id: "et1"}, []string{"et1"}))
+		assert.Error(t, ValidateTaskRestart(&task.Task{Id: "et1"}, []string{"et1"}))
+	})
+	t.Run("MergeQueueTaskShouldError", func(t *testing.T) {
+		err := ValidateTaskRestart(&task.Task{Id: "mq", Requester: evergreen.GithubMergeRequester}, nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "merge queue tasks cannot be manually restarted")
 	})
 }
 

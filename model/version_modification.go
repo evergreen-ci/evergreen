@@ -91,3 +91,15 @@ func CheckMergeQueueActivation(requester string, active bool) error {
 		Message:    fmt.Sprintf("merge queue tasks cannot be manually %s", action),
 	}
 }
+
+// checkMergeQueueRestart returns a 400 error if the requester is the merge
+// queue, since merge queue tasks can't be manually restarted.
+func checkMergeQueueRestart(requester string) error {
+	if !evergreen.IsGithubMergeQueueRequester(requester) {
+		return nil
+	}
+	return gimlet.ErrorResponse{
+		StatusCode: http.StatusBadRequest,
+		Message:    "merge queue tasks cannot be manually restarted",
+	}
+}
