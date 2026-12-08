@@ -975,9 +975,9 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 			TaskCreateTime:   createTime,
 			// When a GitHub PR patch is finalized with the PR alias, all of the
 			// tasks selected by the alias must finish in order for the
-			// build/version to be finished. This includes Trunk merge queue PRs,
-			// which are finalized with the merge queue requester.
-			ActivatedTasksAreEssentialToSucceed: p.IsGithubPRPatch(),
+			// build/version to be finished. This includes Trunk merge queue test
+			// PRs, which are finalized with the merge queue requester.
+			ActivatedTasksAreEssentialToSucceed: requester == evergreen.GithubPRRequester || p.GithubPatchData.MergeQueueTestPR,
 			TestSelectionParams:                 tsParams,
 		}
 		var build *build.Build

@@ -506,7 +506,6 @@ func TestFinalizePatch(t *testing.T) {
 			patchConfig.PatchedParserProject.Id = p.Id.Hex()
 			require.NoError(t, patchConfig.PatchedParserProject.Insert(t.Context()))
 			p.ProjectStorageMethod = evergreen.ProjectStorageMethodDB
-			p.GithubPatchData = thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat", HeadBranch: "feature", Author: "octocat"}
 			require.NoError(t, p.Insert(t.Context()))
 
 			version, err := FinalizePatch(ctx, p, evergreen.GithubPRRequester, nil)
