@@ -29,6 +29,7 @@ const (
 type basicCachedDAGDispatcherImpl struct {
 	mu          sync.RWMutex
 	distroID    string
+	useAliases  bool
 	graph       *multi.DirectedGraph
 	sorted      []graph.Node
 	itemNodeMap map[string]graph.Node      // map[TaskQueueItem.Id]Node
@@ -80,7 +81,11 @@ func (d *basicCachedDAGDispatcherImpl) Refresh(ctx context.Context) error {
 		return nil
 	}
 
-	taskQueue, err := FindDistroTaskQueue(ctx, d.distroID)
+	loadQueue := FindDistroTaskQueue
+	if d.useAliases {
+		loadQueue = FindDistroSecondaryTaskQueue
+	}
+	taskQueue, err := loadQueue(ctx, d.distroID)
 	if err != nil {
 		return errors.WithStack(err)
 	}
