@@ -475,7 +475,7 @@ func (s *githubSuite) TestRunGitHubOpWithFallbackShouldUseInternalAppWhenExterna
 }
 
 func (s *githubSuite) TestGetBranchProtectionRules() {
-	_, err := GetEvergreenBranchProtectionRules(s.ctx, "evergreen-ci", "evergreen", "main")
+	_, err := GetEvergreenBranchProtectionRules(s.ctx, "evergreen-ci", "evergreen", "main", nil)
 	s.NoError(err)
 }
 
@@ -696,16 +696,18 @@ func TestRememberIfExternalAppUnusable(t *testing.T) {
 		Message:  resourceNotAccessibleMessage,
 	}
 	for tName, tCase := range map[string]struct {
-		appID              int64
-		err                error
-		expectedReason     string
-		skipsSameOperation bool
+		appID               int64
+		err                 error
+		expectedReason      string
+		skipsSameOperation  bool
+		skipsOtherOperation bool
 	}{
-		"NotInstalledShouldSkipAppOnlyForThatOperation": {
-			appID:              1001,
-			err:                errors.Wrap(githubapp.ErrGitHubAppNotInstalled, "getting installation token"),
-			expectedReason:     "not_installed",
-			skipsSameOperation: true,
+		"NotInstalledShouldSkipAppForEveryOperationOnRepo": {
+			appID:               1001,
+			err:                 errors.Wrap(githubapp.ErrGitHubAppNotInstalled, "getting installation token"),
+			expectedReason:      "not_installed",
+			skipsSameOperation:  true,
+			skipsOtherOperation: true,
 		},
 		"MissingPermissionShouldSkipAppOnlyForThatOperation": {
 			appID:              1002,
@@ -738,7 +740,7 @@ func TestRememberIfExternalAppUnusable(t *testing.T) {
 			reason := rememberIfExternalAppUnusable(ctx, appAuth, "owner", "repo", "op", tCase.err)
 			assert.Equal(t, tCase.expectedReason, reason)
 			assert.Equal(t, tCase.skipsSameOperation, isExternalAppUnusable(ctx, appAuth, "owner", "repo", "op"))
-			assert.False(t, isExternalAppUnusable(ctx, appAuth, "owner", "repo", "other-op"))
+			assert.Equal(t, tCase.skipsOtherOperation, isExternalAppUnusable(ctx, appAuth, "owner", "repo", "other-op"))
 			assert.False(t, isExternalAppUnusable(ctx, appAuth, "owner", "other-repo", "op"))
 		})
 	}
@@ -839,6 +841,51 @@ func TestGithubAppSlugForUser(t *testing.T) {
 				assert.NoError(t, err)
 			}
 			assert.Equal(t, test.expectedSlug, slug)
+		})
+	}
+}
+
+func TestIsExternalAppError(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		err      error
+		expected bool
+	}{
+		"TokenErrorShouldFallBack": {
+			err:      externalAppTokenError{errors.New("invalid private key")},
+			expected: true,
+		},
+		"UnauthorizedShouldFallBack": {
+			err:      &github.ErrorResponse{Response: &http.Response{StatusCode: http.StatusUnauthorized}},
+			expected: true,
+		},
+		"MissingPermissionShouldFallBack": {
+			err:      errors.Wrap(APIRequestError{StatusCode: http.StatusForbidden, Message: resourceNotAccessibleMessage}, "getting commits"),
+			expected: true,
+		},
+		"PrimaryRateLimitShouldFallBack": {
+			err:      &github.RateLimitError{},
+			expected: true,
+		},
+		"SecondaryRateLimitShouldFallBack": {
+			err:      &github.AbuseRateLimitError{},
+			expected: true,
+		},
+		"ServerErrorShouldFallBack": {
+			err:      APIRequestError{StatusCode: http.StatusBadGateway},
+			expected: true,
+		},
+		"NotFoundShouldNotFallBack": {
+			err: APIRequestError{StatusCode: http.StatusNotFound, Message: "Not Found"},
+		},
+		"DiffTooLargeShouldNotFallBack": {
+			err: &github.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotAcceptable}, Message: PRDiffTooLargeErrorMessage},
+		},
+		"ErrorWithoutStatusCodeShouldNotFallBack": {
+			err: APIResponseError{"nil response from GitHub"},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			assert.Equal(t, tCase.expected, isExternalAppError(tCase.err))
 		})
 	}
 }

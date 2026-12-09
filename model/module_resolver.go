@@ -31,22 +31,19 @@ type ModuleResolver struct {
 	projectRef *ProjectRef
 	opts       ModuleResolverOpts
 
-	initMu      sync.Mutex
-	initialized bool
-	expansions  *util.Expansions
-	// ghAppAuth is the project's GitHub app, tried before Evergreen's app for
-	// module commit lookups. It's loaded on first use, since many versions
-	// resolve every module without GitHub.
-	ghAppAuth       *githubapp.GithubAppAuth
-	ghAppAuthLoaded bool
-	baseManifest    *manifest.Manifest
+	initMu       sync.Mutex
+	initialized  bool
+	expansions   *util.Expansions
+	baseManifest *manifest.Manifest
 	// previousManifest is the manifest module commits are carried forward from.
 	previousManifest *manifest.Manifest
 	// beforeOrder is the order number previous versions must be below.
 	beforeOrder int
 
-	mu       sync.Mutex
-	resolved map[string]*manifest.Module
+	mu              sync.Mutex
+	resolved        map[string]*manifest.Module
+	ghAppAuth       *githubapp.GithubAppAuth
+	ghAppAuthLoaded bool
 }
 
 // ModuleResolverOpts describes the version whose module commits are being
@@ -263,7 +260,7 @@ func (r *ModuleResolver) resolve(ctx context.Context, module Module) (*manifest.
 		return previous, nil
 	}
 
-	mod, err := getManifestModule(ctx, r.getGitHubAppAuth(ctx), module, r.opts.Requester, r.opts.IngestTime)
+	mod, err := getManifestModule(ctx, r.projectRef, module, r.opts.Requester, r.opts.IngestTime)
 	if err != nil {
 		return nil, err
 	}

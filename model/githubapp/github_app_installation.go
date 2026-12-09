@@ -102,6 +102,33 @@ func forgetInstallationIDIfNotInstalled(ctx context.Context, appID int64, owner,
 	}))
 }
 
+const notInstalledTTL = time.Hour
+
+// notInstalledCache holds the repos that GitHub apps were recently found not
+// to be installed for.
+var notInstalledCache ttlcache.Cache[bool] = ttlcache.NewInMemory[bool]()
+
+func notInstalledKey(appID int64, owner, repo string) string {
+	return fmt.Sprintf("%d/%s/%s", appID, owner, repo)
+}
+
+// IsKnownNotInstalled returns whether RememberIfNotInstalled recently found
+// that the app isn't installed for the repo.
+func (g *GithubAppAuth) IsKnownNotInstalled(ctx context.Context, owner, repo string) bool {
+	_, ok := notInstalledCache.Get(ctx, notInstalledKey(g.AppID, owner, repo), 0)
+	return ok
+}
+
+// RememberIfNotInstalled returns whether err means the app isn't installed for
+// the repo.
+func (g *GithubAppAuth) RememberIfNotInstalled(ctx context.Context, owner, repo string, err error) bool {
+	if !errors.Is(err, ErrGitHubAppNotInstalled) {
+		return false
+	}
+	notInstalledCache.Put(ctx, notInstalledKey(g.AppID, owner, repo), true, time.Now().Add(notInstalledTTL))
+	return true
+}
+
 // Upsert updates the installation information in the database.
 func (h *GitHubAppInstallation) Upsert(ctx context.Context) error {
 	if err := validateOwner(h.AppID, h.Owner); err != nil {

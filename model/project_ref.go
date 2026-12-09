@@ -273,13 +273,10 @@ func (p *ProjectRef) GetGitHubAppAuthForFallback(ctx context.Context) *githubapp
 	return ghAppAuth
 }
 
-// GetGitHubAppAuthForProject retrieves the GitHub app auth for a project.
+// getGitHubAppAuthForProject retrieves the GitHub app auth for a project.
 // Returns nil (not an error) if the project ref or app auth cannot be found,
 // allowing callers to fall back to the internal app.
-func GetGitHubAppAuthForProject(ctx context.Context, projectID string) *githubapp.GithubAppAuth {
-	if projectID == "" {
-		return nil
-	}
+func getGitHubAppAuthForProject(ctx context.Context, projectID string) *githubapp.GithubAppAuth {
 	pRef, _ := FindMergedProjectRef(ctx, projectID, "", false)
 	if pRef == nil {
 		return nil
@@ -290,7 +287,7 @@ func GetGitHubAppAuthForProject(ctx context.Context, projectID string) *githubap
 // GetAndValidateCheckRunGitHubAppAuth returns the GitHub app auth for the task's project, if available. Returns an error
 // if the project doesn't have a GitHub App configured and has more check runs configured than is allowed.
 func GetAndValidateCheckRunGitHubAppAuth(ctx context.Context, t *task.Task) (*githubapp.GithubAppAuth, error) {
-	ghAppAuth := GetGitHubAppAuthForProject(ctx, t.Project)
+	ghAppAuth := getGitHubAppAuthForProject(ctx, t.Project)
 	if ghAppAuth != nil {
 		return ghAppAuth, nil
 	}

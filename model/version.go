@@ -9,7 +9,6 @@ import (
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model/build"
 	"github.com/evergreen-ci/evergreen/model/cost"
-	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/manifest"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/s3usage"
@@ -1207,7 +1206,7 @@ func findPreviousSystemVersionManifest(ctx context.Context, v *Version) (*Versio
 	return prev, prevManifest, nil
 }
 
-func getManifestModule(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth, module Module, requester string, ingestTime time.Time) (*manifest.Module, error) {
+func getManifestModule(ctx context.Context, projectRef *ProjectRef, module Module, requester string, ingestTime time.Time) (*manifest.Module, error) {
 	owner, repo, err := module.GetOwnerAndRepo()
 	if err != nil {
 		return nil, errors.Wrapf(err, "getting owner and repo for '%s'", module.Name)
@@ -1225,7 +1224,7 @@ func getManifestModule(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth, 
 		}, nil
 	}
 
-	revision, rule, err := resolveModuleRevision(ctx, owner, repo, module, requester, ingestTime, ghAppAuth)
+	revision, rule, err := resolveModuleRevision(ctx, projectRef, owner, repo, module, requester, ingestTime)
 	if err != nil {
 		return nil, err
 	}
@@ -1241,7 +1240,7 @@ func getManifestModule(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth, 
 
 // resolveModuleRevision returns the module commit to use for a version and how
 // it was chosen.
-func resolveModuleRevision(ctx context.Context, owner, repo string, module Module, requester string, ingestTime time.Time, ghAppAuth *githubapp.GithubAppAuth) (string, manifest.ModuleSelectionRule, error) {
+func resolveModuleRevision(ctx context.Context, projectRef *ProjectRef, owner, repo string, module Module, requester string, ingestTime time.Time) (string, manifest.ModuleSelectionRule, error) {
 	if module.Ref != "" {
 		return module.Ref, manifest.ModuleSelectionPinnedRef, nil
 	}
@@ -1273,7 +1272,7 @@ func resolveModuleRevision(ctx context.Context, owner, repo string, module Modul
 		SHA:         module.Branch,
 		Until:       until,
 		ListOptions: github.ListOptions{PerPage: 1},
-	}, ghAppAuth)
+	}, projectRef.GetGitHubAppAuthForFallback(ctx))
 	if err != nil {
 		return "", "", errors.Wrapf(err, "retrieving git commit for module '%s' on branch '%s'", module.Name, module.Branch)
 	}

@@ -14,7 +14,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/build"
 	"github.com/evergreen-ci/evergreen/model/distro"
 	"github.com/evergreen-ci/evergreen/model/event"
-	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
@@ -1255,8 +1254,6 @@ func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, proj
 	}
 
 	autoUpdateRevisions := make(map[string]string)
-	var ghAppAuth *githubapp.GithubAppAuth
-	ghAppAuthLoaded := false
 	for _, module := range projectModulesOnly.Modules {
 		if module.AutoUpdate {
 			owner, repo, err := module.GetOwnerAndRepo()
@@ -1267,11 +1264,7 @@ func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, proj
 			if err := opts.moduleRepoChecker.check(ctx, module.Name, owner, repo); err != nil {
 				continue
 			}
-			if !ghAppAuthLoaded {
-				ghAppAuth = projectRef.GetGitHubAppAuthForFallback(ctx)
-				ghAppAuthLoaded = true
-			}
-			mfstModule, err := getManifestModule(ctx, ghAppAuth, module, evergreen.PatchVersionRequester, p.IngestTime)
+			mfstModule, err := getManifestModule(ctx, projectRef, module, evergreen.PatchVersionRequester, p.IngestTime)
 			if err != nil {
 				grip.Warning(ctx, message.WrapError(err, message.Fields{
 					"message":     "failed to get revision for module",

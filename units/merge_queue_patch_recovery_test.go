@@ -17,7 +17,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/utility"
-	"github.com/evergreen-ci/utility/ttlcache"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/amboy"
 	"github.com/mongodb/amboy/pool"
@@ -45,7 +44,7 @@ func TestMergeQueuePatchRecoveryJobRecoveryApp(t *testing.T) {
 	}{
 		"UnconfiguredAppShouldNoop": {},
 		"KnownNotInstalledRepoShouldBeSkipped": {
-			recoveryApp:             configuredApp,
+			recoveryApp:             evergreen.GitHubRecoveryAppConfig{AppID: 1235, PrivateKey: "key"},
 			knownNotInstalled:       true,
 			expectKnownNotInstalled: true,
 		},
@@ -59,17 +58,14 @@ func TestMergeQueuePatchRecoveryJobRecoveryApp(t *testing.T) {
 			original := evergreen.GitHubRecoveryAppConfig{}
 			require.NoError(t, original.Get(ctx))
 			require.NoError(t, tCase.recoveryApp.Set(ctx))
-			originalCache := recoveryAppNotInstalledCache
-			recoveryAppNotInstalledCache = ttlcache.NewInMemory[bool]()
 			t.Cleanup(func() {
-				recoveryAppNotInstalledCache = originalCache
 				assert.NoError(t, original.Set(context.Background()))
 				assert.NoError(t, db.ClearCollections(model.ProjectRefCollection, githubapp.GitHubAppCollection))
 			})
 			require.NoError(t, db.ClearCollections(model.ProjectRefCollection, githubapp.GitHubAppCollection))
 			require.NoError(t, pRef.Insert(ctx))
 
-			recoveryAppAuth := &githubapp.GithubAppAuth{AppID: configuredApp.AppID, PrivateKey: []byte(configuredApp.PrivateKey)}
+			recoveryAppAuth := &githubapp.GithubAppAuth{AppID: tCase.recoveryApp.AppID, PrivateKey: []byte(tCase.recoveryApp.PrivateKey)}
 			if tCase.knownNotInstalled {
 				require.True(t, handleRecoveryAppNotInstalled(ctx, recoveryAppAuth, pRef.Owner, pRef.Repo, githubapp.ErrGitHubAppNotInstalled))
 			}
@@ -82,7 +78,7 @@ func TestMergeQueuePatchRecoveryJobRecoveryApp(t *testing.T) {
 			} else {
 				assert.NoError(t, j.Error())
 			}
-			assert.Equal(t, tCase.expectKnownNotInstalled, isRecoveryAppKnownNotInstalled(ctx, recoveryAppAuth, pRef.Owner, pRef.Repo))
+			assert.Equal(t, tCase.expectKnownNotInstalled, recoveryAppAuth.IsKnownNotInstalled(ctx, pRef.Owner, pRef.Repo))
 		})
 	}
 }
