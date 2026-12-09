@@ -41,21 +41,18 @@ type artifactCredentialResolver struct {
 }
 
 // NewArtifactCredentialResolver returns a resolver for the given task's project.
-// It caches, so it must not be shared across requests.
-func NewArtifactCredentialResolver(taskID string) artifact.CredentialResolver {
+// It caches, so it must not be shared across requests. It checks whether live
+// credentials are disabled from the environment's settings, which are loaded
+// at startup, so changing that flag takes effect after a restart.
+func NewArtifactCredentialResolver(env evergreen.Environment, taskID string) artifact.CredentialResolver {
+	if env.Settings().ServiceFlags.LiveArtifactCredentialsDisabled {
+		return func(context.Context, artifact.File) (*artifact.Credentials, error) { return nil, nil }
+	}
 	r := &artifactCredentialResolver{taskID: taskID}
 	return r.resolve
 }
 
 func (r *artifactCredentialResolver) resolve(ctx context.Context, file artifact.File) (*artifact.Credentials, error) {
-	flags, err := evergreen.GetServiceFlags(ctx)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting service flags")
-	}
-	if flags.LiveArtifactCredentialsDisabled {
-		return nil, nil
-	}
-
 	if err := r.load(ctx); err != nil {
 		return nil, err
 	}

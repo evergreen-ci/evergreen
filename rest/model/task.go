@@ -724,7 +724,7 @@ func (at *APITask) getArtifacts(ctx context.Context, prefetched map[artifact.Tas
 		if useLazyPresign {
 			strippedFiles = artifact.StripHiddenFilesLazy(entry.Files, true, baseURL, entry.TaskId, entry.Execution, artifactSignSecret)
 		} else {
-			strippedFiles, err = artifact.StripHiddenFiles(ctx, entry.Files, true, model.NewArtifactCredentialResolver(entry.TaskId))
+			strippedFiles, err = artifact.StripHiddenFiles(ctx, entry.Files, true, model.NewArtifactCredentialResolver(env, entry.TaskId))
 			if err != nil {
 				return err
 			}

@@ -98,7 +98,7 @@ func getGroupedFiles(ctx context.Context, name string, taskID string, execution 
 		strippedFiles = artifact.StripHiddenFilesLazy(taskFiles, hasUser, baseURL, taskID, execution, artifactSignSecret)
 	} else {
 		var err error
-		strippedFiles, err = artifact.StripHiddenFiles(ctx, taskFiles, hasUser, model.NewArtifactCredentialResolver(taskID))
+		strippedFiles, err = artifact.StripHiddenFiles(ctx, taskFiles, hasUser, model.NewArtifactCredentialResolver(env, taskID))
 		if err != nil {
 			return nil, err
 		}
