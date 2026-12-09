@@ -45,3 +45,51 @@ func TestShouldDecorateTestQuarantineStatus(t *testing.T) {
 		assert.True(t, shouldDecorateTestQuarantineStatus(context.Background()))
 	})
 }
+
+func TestShouldPreloadTaskHistoryVersions(t *testing.T) {
+	ctxWithSelections := func(t *testing.T, selections ast.SelectionSet) context.Context {
+		ctx := gqlgen.WithOperationContext(t.Context(), &gqlgen.OperationContext{})
+		return gqlgen.WithFieldContext(ctx, &gqlgen.FieldContext{
+			Field: gqlgen.CollectedField{
+				Field:      &ast.Field{Name: "taskHistory", Alias: "taskHistory"},
+				Selections: selections,
+			},
+		})
+	}
+	tasksSelection := func(fieldNames ...string) ast.SelectionSet {
+		taskFields := ast.SelectionSet{}
+		for _, name := range fieldNames {
+			taskFields = append(taskFields, &ast.Field{Name: name, Alias: name})
+		}
+		return ast.SelectionSet{
+			&ast.Field{Name: "tasks", Alias: "tasks", SelectionSet: taskFields},
+			&ast.Field{Name: "pagination", Alias: "pagination"},
+		}
+	}
+
+	t.Run("TrueWhenVersionSelected", func(t *testing.T) {
+		ctx := ctxWithSelections(t, tasksSelection("id", "version"))
+		assert.True(t, shouldPreloadTaskHistoryVersions(ctx))
+	})
+
+	t.Run("TrueWhenVersionMetadataSelected", func(t *testing.T) {
+		ctx := ctxWithSelections(t, tasksSelection("id", "versionMetadata"))
+		assert.True(t, shouldPreloadTaskHistoryVersions(ctx))
+	})
+
+	t.Run("FalseWhenOnlyTaskFieldsSelected", func(t *testing.T) {
+		ctx := ctxWithSelections(t, tasksSelection("id", "displayStatus", "order"))
+		assert.False(t, shouldPreloadTaskHistoryVersions(ctx))
+	})
+
+	t.Run("FalseWhenTasksNotSelected", func(t *testing.T) {
+		ctx := ctxWithSelections(t, ast.SelectionSet{
+			&ast.Field{Name: "pagination", Alias: "pagination"},
+		})
+		assert.False(t, shouldPreloadTaskHistoryVersions(ctx))
+	})
+
+	t.Run("TrueWithoutOperationContext", func(t *testing.T) {
+		assert.True(t, shouldPreloadTaskHistoryVersions(t.Context()))
+	})
+}
