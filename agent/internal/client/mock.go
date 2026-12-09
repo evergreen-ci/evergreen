@@ -83,7 +83,6 @@ type Mock struct {
 	SourceCacheClaimCount                int
 	SourceCacheClaimErr                  error
 	SourceCacheClaimRequest              apimodels.SourceCacheCredentialsRequest
-	S3Response                           *apimodels.AWSCredentials
 	SendTaskDetailsShouldFail            bool
 
 	ReportS3UsageShouldFail bool
@@ -276,13 +275,6 @@ func (c *Mock) GetProject(ctx context.Context, td TaskData) (*serviceModel.Proje
 	proj := &serviceModel.Project{}
 	_, err = serviceModel.LoadProjectInto(ctx, data, nil, "", proj)
 	return proj, err
-}
-
-func (c *Mock) GetExpansions(ctx context.Context, taskData TaskData) (util.Expansions, error) {
-	e := util.Expansions{
-		"foo": "bar",
-	}
-	return e, nil
 }
 
 // GetExpansionsAndVars returns a mock ExpansionsAndVars.
@@ -637,14 +629,6 @@ func (c *Mock) ListHosts(_ context.Context, _ TaskData) (model.HostListResults, 
 	return model.HostListResults{}, nil
 }
 
-func (c *Mock) ConcludeMerge(ctx context.Context, patchId, status string, td TaskData) error {
-	return nil
-}
-
-func (c *Mock) GetAdditionalPatches(ctx context.Context, patchId string, td TaskData) ([]string, error) {
-	return []string{"555555555555555555555555"}, nil
-}
-
 func (c *Mock) CreateInstallationTokenForClone(ctx context.Context, td TaskData, owner, repo string, refresh bool) (string, error) {
 	c.mu.Lock()
 	c.CreateInstallationTokenRefresh = append(c.CreateInstallationTokenRefresh, refresh)
@@ -758,8 +742,4 @@ func (c *Mock) ClaimSourceCacheSave(ctx context.Context, td TaskData, request ap
 		return &apimodels.SourceCacheClaimResponse{Claimed: true}, nil
 	}
 	return c.SourceCacheClaimResponse, nil
-}
-
-func (c *Mock) S3Credentials(ctx context.Context, td TaskData, bucket string) (*apimodels.AWSCredentials, error) {
-	return c.S3Response, nil
 }

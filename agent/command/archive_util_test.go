@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFindContentsToArchive(t *testing.T) {
+func TestFindArchiveContents(t *testing.T) {
 	ctx := t.Context()
 
 	thisDir := testutil.GetDirectoryOfFile()
@@ -41,7 +41,7 @@ func TestFindContentsToArchive(t *testing.T) {
 		}
 		assert.NotEmpty(t, expectedFiles)
 
-		foundFiles, totalSize, err := findContentsToArchive(ctx, thisDir, []string{"*.go"}, nil)
+		foundFiles, totalSize, err := findArchiveContents(ctx, thisDir, []string{"*.go"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, expectedFileSize, totalSize)
 		assert.Equal(t, len(foundFiles), len(expectedFiles))
@@ -75,7 +75,7 @@ func TestFindContentsToArchive(t *testing.T) {
 		}
 		assert.NotEmpty(t, expectedFiles)
 
-		foundFiles, totalSize, err := findContentsToArchive(ctx, thisDir, []string{"*.go", "*.go"}, nil)
+		foundFiles, totalSize, err := findArchiveContents(ctx, thisDir, []string{"*.go", "*.go"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, expectedFileSize, totalSize)
 
@@ -92,6 +92,12 @@ func TestFindContentsToArchive(t *testing.T) {
 		for filename, found := range expectedFiles {
 			assert.True(t, found, "expected file '%s' not found", filename)
 		}
+	})
+
+	t.Run("MalformedPatternErrors", func(t *testing.T) {
+		foundFiles, _, err := findArchiveContents(ctx, thisDir, []string{"[*.go"}, nil)
+		assert.ErrorContains(t, err, filepath.ErrBadPattern.Error())
+		assert.Empty(t, foundFiles)
 	})
 }
 
@@ -175,7 +181,7 @@ func TestBuildArchive(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				rootPath := filepath.Join(testDir, "testdata", "archive", "artifacts_in")
-				pathsToAdd, _, err := findContentsToArchive(ctx, rootPath, includes, []string{})
+				pathsToAdd, _, err := findArchiveContents(ctx, rootPath, includes, []string{})
 				require.NoError(t, err)
 				excludes := []string{"*.pdb"}
 				_, err = buildArchive(ctx, buildArchiveOptions{
@@ -210,7 +216,7 @@ func TestBuildArchiveVerbose(t *testing.T) {
 
 	ctx := t.Context()
 	rootPath := filepath.Join(testDir, "testdata", "archive", "artifacts_in")
-	pathsToAdd, _, err := findContentsToArchive(ctx, rootPath, []string{"dir1/**"}, []string{})
+	pathsToAdd, _, err := findArchiveContents(ctx, rootPath, []string{"dir1/**"}, []string{})
 	require.NoError(t, err)
 
 	numFiles, err := buildArchive(ctx, buildArchiveOptions{
@@ -569,7 +575,7 @@ func TestBuildArchiveRoundTrip(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				rootPath := filepath.Join(testDir, "testdata", "archive", "artifacts_in")
-				pathsToAdd, _, err := findContentsToArchive(ctx, rootPath, includes, []string{})
+				pathsToAdd, _, err := findArchiveContents(ctx, rootPath, includes, []string{})
 				require.NoError(t, err)
 				found, err = buildArchive(ctx, buildArchiveOptions{
 					tarWriter: tarWriter,
@@ -647,7 +653,7 @@ func TestGlobPatternBehavior(t *testing.T) {
 
 	for pattern, expectedPaths := range testCases {
 		t.Run(pattern, func(t *testing.T) {
-			files, _, err := findContentsToArchive(t.Context(), rootPath, []string{pattern}, []string{})
+			files, _, err := findArchiveContents(t.Context(), rootPath, []string{pattern}, []string{})
 			require.NoError(t, err)
 			assert.Equal(t, len(expectedPaths), len(files), "pattern '%s' should find %d files", pattern, len(expectedPaths))
 
@@ -902,7 +908,7 @@ func TestGlobPatternCombinations(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			files, _, err := findContentsToArchive(t.Context(), rootPath, tc.includes, tc.excludes)
+			files, _, err := findArchiveContents(t.Context(), rootPath, tc.includes, tc.excludes)
 			require.NoError(t, err)
 
 			var actualPaths []string

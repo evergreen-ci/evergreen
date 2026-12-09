@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -127,10 +128,6 @@ type ParserProject struct {
 	// configuration parsed from the main file and all included files. It is
 	// intentionally unexported so that it's never persisted to the DB and it only exists in memory.
 	projectConfigFields *ProjectConfigFields
-	// redefinedProjectConfigSettings records version-controlled settings
-	// structs that were defined in more than one YAML file. It is
-	// intentionally unexported so that it's never persisted to the DB and it only exists in memory.
-	redefinedProjectConfigSettings []string
 	// parseWarnings records user-facing warnings encountered while parsing. It
 	// is intentionally unexported so that it's never persisted to the DB and it
 	// only exists in memory.
@@ -1077,16 +1074,26 @@ func mergeIncludes(ctx context.Context, projectID string, intermediateProject *P
 
 	yamlMap := map[string][]byte{}
 	catcher := grip.NewBasicCatcher()
+	var gitHubUnavailableErr error
 	for elem := range outputYAMLs {
 		catcher.Add(elem.err)
 		if thirdparty.IsFileNotFound(errors.Cause(elem.err)) {
 			return errors.Wrap(elem.err, "getting includes")
+		}
+		if gitHubUnavailableErr == nil && thirdparty.IsGitHubUnavailableError(elem.err) {
+			gitHubUnavailableErr = elem.err
 		}
 		if elem.yaml != nil {
 			yamlMap[elem.name] = elem.yaml
 		}
 	}
 
+	// The catcher flattens errors into a string, so return the GitHub error
+	// directly to let callers distinguish GitHub failing to serve an include
+	// from the project config being invalid.
+	if gitHubUnavailableErr != nil {
+		return errors.Wrap(gitHubUnavailableErr, "getting includes")
+	}
 	if catcher.HasErrors() {
 		return errors.Wrap(catcher.Resolve(), "getting includes")
 	}
@@ -1357,7 +1364,7 @@ const (
 // a file from a remote source (i.e. GitHub). If ReadFileFrom is empty, the
 // default behavior is that it reads from a remote source.
 func readFromRemoteSource(readFrom string) bool {
-	return utility.StringSliceContains([]string{"", ReadFromGithub, ReadFromPatch, ReadFromPatchDiff}, readFrom)
+	return slices.Contains([]string{"", ReadFromGithub, ReadFromPatch, ReadFromPatchDiff}, readFrom)
 }
 
 type GetProjectOpts struct {
@@ -1685,6 +1692,7 @@ func (pp *ParserProject) setProjectConfigFields(parseBytes []byte) error {
 		yamlErr := thirdparty.YAMLFormatError{Message: err.Error()}
 		return errors.Wrap(yamlErr, TranslateProjectConfigError)
 	}
+	pcf.foldMergeQueueAliases()
 	if !pcf.isEmpty() {
 		pp.projectConfigFields = &pcf
 	}
@@ -1700,7 +1708,6 @@ func (pp *ParserProject) MergedProjectConfig(identifier string) *ProjectConfig {
 	pc := &ProjectConfig{
 		CreateTime:          time.Now(),
 		ProjectConfigFields: *pp.projectConfigFields,
-		RedefinedSettings:   pp.redefinedProjectConfigSettings,
 	}
 	if identifier != "" {
 		pc.Project = identifier
@@ -2041,7 +2048,7 @@ func evaluateBuildVariants(tse *taskSelectorEvaluator, tgse *tagSelectorEvaluato
 					toRemove = append(toRemove, removed...)
 				}
 				for _, t := range bv.Tasks {
-					if !utility.StringSliceContains(toRemove, t.Name) {
+					if !slices.Contains(toRemove, t.Name) {
 						prunedTasks = append(prunedTasks, t)
 					}
 				}
@@ -2179,7 +2186,7 @@ func evaluateBVTasks(tse *taskSelectorEvaluator, tgse *tagSelectorEvaluator, vse
 
 		initialUnmatchedCriteriaLen := len(unmatchedCriteriaFromTasks)
 		for _, unmatchedTask := range unmatchedCriteriaFromTasks {
-			if utility.StringSliceContains(unmatchedCriteriaFromTaskGroups, unmatchedTask) {
+			if slices.Contains(unmatchedCriteriaFromTaskGroups, unmatchedTask) {
 				unmatchedCriteria = append(unmatchedCriteria, unmatchedTask)
 			}
 		}
@@ -2428,7 +2435,7 @@ func evaluateRequesters(userRequesters []evergreen.UserRequester) []string {
 	requesters := make([]string, 0, len(userRequesters))
 	for _, userRequester := range userRequesters {
 		requester := evergreen.UserRequesterToInternalRequester(userRequester)
-		if !utility.StringSliceContains(evergreen.AllRequesterTypes, requester) {
+		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			continue
 		}
 		requesters = append(requesters, requester)
@@ -2445,41 +2452,137 @@ func preGeneratedParserProjectId(originalId string) string {
 // to a human-editable YAML file (e.g. for debug spawn hosts) so that only
 // the params map is present.
 func (pp *ParserProject) ClearParamsYAML() error {
+	return pp.forEachCommand(func(cmd *PluginCommandConf) error {
+		err := cmd.resolveParams()
+		cmd.ParamsYAML = ""
+		return errors.Wrapf(err, "resolving params for command '%s'", cmd.GetDisplayName())
+	})
+}
+
+// forEachCommand calls fn on every command defined in the parser project.
+func (pp *ParserProject) forEachCommand(fn func(*PluginCommandConf) error) error {
 	catcher := grip.NewBasicCatcher()
-	catcher.Add(clearCommandSetParamsYAML(pp.Pre))
-	catcher.Add(clearCommandSetParamsYAML(pp.Post))
-	catcher.Add(clearCommandSetParamsYAML(pp.Timeout))
+	forCommandSet := func(cs *YAMLCommandSet) {
+		if cs == nil {
+			return
+		}
+		if cs.SingleCommand != nil {
+			catcher.Add(fn(cs.SingleCommand))
+		}
+		for i := range cs.MultiCommand {
+			catcher.Add(fn(&cs.MultiCommand[i]))
+		}
+	}
+	forCommandSet(pp.Pre)
+	forCommandSet(pp.Post)
+	forCommandSet(pp.Timeout)
 	for _, f := range pp.Functions {
-		catcher.Add(clearCommandSetParamsYAML(f))
+		forCommandSet(f)
 	}
 	for i := range pp.Tasks {
 		for j := range pp.Tasks[i].Commands {
-			catcher.Add(pp.Tasks[i].Commands[j].resolveParams())
-			pp.Tasks[i].Commands[j].ParamsYAML = ""
+			catcher.Add(fn(&pp.Tasks[i].Commands[j]))
 		}
 	}
 	for i := range pp.TaskGroups {
-		catcher.Add(clearCommandSetParamsYAML(pp.TaskGroups[i].SetupGroup))
-		catcher.Add(clearCommandSetParamsYAML(pp.TaskGroups[i].TeardownGroup))
-		catcher.Add(clearCommandSetParamsYAML(pp.TaskGroups[i].SetupTask))
-		catcher.Add(clearCommandSetParamsYAML(pp.TaskGroups[i].TeardownTask))
-		catcher.Add(clearCommandSetParamsYAML(pp.TaskGroups[i].Timeout))
+		forCommandSet(pp.TaskGroups[i].SetupGroup)
+		forCommandSet(pp.TaskGroups[i].TeardownGroup)
+		forCommandSet(pp.TaskGroups[i].SetupTask)
+		forCommandSet(pp.TaskGroups[i].TeardownTask)
+		forCommandSet(pp.TaskGroups[i].Timeout)
 	}
 	return catcher.Resolve()
 }
 
-func clearCommandSetParamsYAML(cs *YAMLCommandSet) error {
-	if cs == nil {
+// RedactSecrets replaces every occurrence of the given secret values with
+// <REDACTED:name>, matching how task logs are redacted.
+//
+// IMPORTANT: The parser project is modified in place, so it must not be saved
+// afterwards.
+func (pp *ParserProject) RedactSecrets(secrets map[string]string) error {
+	if len(secrets) == 0 {
 		return nil
 	}
-	catcher := grip.NewBasicCatcher()
-	if cs.SingleCommand != nil {
-		catcher.Add(cs.SingleCommand.resolveParams())
-		cs.SingleCommand.ParamsYAML = ""
+	names := slices.Collect(maps.Keys(secrets))
+	// Replace longer values first so that a secret that contains another
+	// secret is not partially revealed.
+	slices.SortFunc(names, func(a, b string) int { return len(secrets[b]) - len(secrets[a]) })
+	redact := func(s string) string {
+		for _, name := range names {
+			s = strings.ReplaceAll(s, secrets[name], fmt.Sprintf("<REDACTED:%s>", name))
+		}
+		return s
 	}
-	for i := range cs.MultiCommand {
-		catcher.Add(cs.MultiCommand[i].resolveParams())
-		cs.MultiCommand[i].ParamsYAML = ""
+
+	for i := range pp.BuildVariants {
+		bv := &pp.BuildVariants[i]
+		bv.DisplayName = redact(bv.DisplayName)
+		for k, v := range bv.Expansions {
+			bv.Expansions[k] = redact(v)
+		}
+		for j := range bv.Tasks {
+			if bv.Tasks[j].PS != nil {
+				bv.Tasks[j].PS = utility.ToStringPtr(redact(*bv.Tasks[j].PS))
+			}
+		}
 	}
-	return catcher.Resolve()
+	for i := range pp.Tasks {
+		if pp.Tasks[i].Ps != nil {
+			pp.Tasks[i].Ps = utility.ToStringPtr(redact(*pp.Tasks[i].Ps))
+		}
+	}
+	return pp.forEachCommand(func(cmd *PluginCommandConf) error {
+		cmd.DisplayName = redact(cmd.DisplayName)
+		for k, v := range cmd.Vars {
+			cmd.Vars[k] = redact(v)
+		}
+		return errors.Wrapf(cmd.redactParams(redact), "redacting params for command '%s'", cmd.GetDisplayName())
+	})
+}
+
+// redactParams redacts the values of the command's params in their YAML form,
+// where scalars keep their original text. This matches secrets that are quoted
+// or escaped in the YAML or that decode as numbers, booleans, or timestamps.
+func (c *PluginCommandConf) redactParams(redact func(string) string) error {
+	if c.ParamsYAML == "" {
+		if err := c.unmarshalParams(); err != nil {
+			return err
+		}
+	}
+	// Redact the YAML text rather than the decoded params, since decoding can
+	// turn a secret into a number, boolean, or timestamp that no longer matches.
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(c.ParamsYAML), &root); err != nil {
+		return errors.Wrap(err, "unmarshalling params YAML")
+	}
+	if !redactYAMLValues(&root, redact) {
+		return nil
+	}
+	out, err := yaml.Marshal(&root)
+	if err != nil {
+		return errors.Wrap(err, "marshalling redacted params YAML")
+	}
+	c.ParamsYAML = string(out)
+	return c.unmarshalParams()
+}
+
+// redactYAMLValues redacts every scalar under n except mapping keys and reports
+// whether anything changed.
+func redactYAMLValues(n *yaml.Node, redact func(string) string) bool {
+	changed := false
+	if n.Kind == yaml.ScalarNode {
+		if redacted := redact(n.Value); redacted != n.Value {
+			n.Value = redacted
+			n.Tag = "!!str"
+			changed = true
+		}
+	}
+	for i, child := range n.Content {
+		// A mapping node's content alternates key, value, so even indexes are keys.
+		if n.Kind == yaml.MappingNode && i%2 == 0 {
+			continue
+		}
+		changed = redactYAMLValues(child, redact) || changed
+	}
+	return changed
 }

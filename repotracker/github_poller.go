@@ -84,6 +84,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetChangedFiles(ctx context.Context, 
 		projectRef.Owner,
 		projectRef.Repo,
 		commitRevision,
+		nil,
 	)
 	if err != nil {
 		return nil, errors.Wrapf(err, "loading commit '%v'", commitRevision)
@@ -211,7 +212,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRevisionsSince(ctx context.Context
 		}
 
 		// automatically set the newly found base revision as base revision and append revisions
-		commit, err := thirdparty.GetCommitEvent(ctx, owner, repo, baseRevision)
+		commit, err := thirdparty.GetCommitEvent(ctx, owner, repo, baseRevision, nil)
 		if err != nil {
 			return nil, errors.Wrapf(err, "loading base commit '%s'", baseRevision)
 		}

@@ -2,6 +2,7 @@ package patch
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/utility"
+	"github.com/evergreen-ci/utility/ttlcache"
 	"github.com/mongodb/anser/bsonutil"
 	adb "github.com/mongodb/anser/db"
 	"github.com/mongodb/grip"
@@ -19,6 +21,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.opentelemetry.io/otel/attribute"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -86,6 +89,7 @@ var (
 	githubMergeGroupHeadSHAKey               = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "HeadSHA")
 	githubMergeGroupRemovedFromQueueAtKey    = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "RemovedFromQueueAt")
 	githubMergeGroupRemovalReasonKey         = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "RemovalReason")
+	githubMergeGroupMissingFromQueueAtKey    = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "MissingFromQueueAt")
 	GithubMergeGroupGitRefNotFoundKey        = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "GitRefNotFound")
 	githubMergeGroupInvalidatedByUpstreamKey = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "InvalidatedByUpstream")
 )
@@ -165,6 +169,10 @@ type ProjectOrUserPatchesOptions struct {
 	Project        *string
 	Requesters     []string
 	Statuses       []string
+	// PermittedProjects, when non-nil, restricts results to patches in these
+	// project IDs. Nil means no filter (unrestricted callers); empty matches
+	// nothing, so callers with no project access see no patches.
+	PermittedProjects []string
 }
 
 // Based off of the implementation for Patch.GetRequester.
@@ -222,6 +230,15 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 	}
 	if opts.Project != nil {
 		match[ProjectKey] = utility.FromStringPtr(opts.Project)
+	}
+	// PermittedProjects is an access filter, so it must narrow (AND) rather
+	// than override any exact project filter.
+	if opts.PermittedProjects != nil {
+		projectFilter := bson.M{"$in": opts.PermittedProjects}
+		if opts.Project != nil {
+			projectFilter["$eq"] = utility.FromStringPtr(opts.Project)
+		}
+		match[ProjectKey] = projectFilter
 	}
 
 	// Validate requesters and check if we're only filtering for merge queue patches.
@@ -360,13 +377,15 @@ func ProjectOrUserPatchesCount(ctx context.Context, opts ProjectOrUserPatchesOpt
 
 // ByUserPaginated produces a query that returns patches by the given user
 // before/after the input time, sorted by creation time and limited.
-// If projectIDs is non-empty, only patches belonging to those projects are returned.
-func ByUserPaginated(user string, ts time.Time, limit int, projectIDs ...string) db.Q {
+// If projectIDs is non-nil, only patches belonging to those projects are
+// returned; an empty non-nil slice matches nothing, so callers with no
+// project access see no patches. A nil slice applies no project filter.
+func ByUserPaginated(user string, ts time.Time, limit int, projectIDs []string) db.Q {
 	filter := bson.M{
 		AuthorKey:     user,
 		CreateTimeKey: bson.M{"$lte": ts},
 	}
-	if len(projectIDs) > 0 {
+	if projectIDs != nil {
 		filter[ProjectKey] = bson.M{"$in": projectIDs}
 	}
 	return db.Query(filter).Sort([]string{"-" + CreateTimeKey}).Limit(limit)
@@ -638,6 +657,172 @@ func FindFinalizedMergeQueuePatchesMissingCompletionMetrics(ctx context.Context,
 	return Find(ctx, db.Query(query))
 }
 
+// MergeQueueStats counts a project's merge queue patches by outcome.
+type MergeQueueStats struct {
+	// Succeeded counts patches GitHub merged, whatever their status. Succeeded
+	// and Failed don't count patches that were invalidated because an item
+	// ahead of them in the queue failed. Those are counted in
+	// InvalidatedByUpstream whether or not they finished.
+	Succeeded             int `bson:"succeeded"`
+	Failed                int `bson:"failed"`
+	InvalidatedByUpstream int `bson:"invalidated_by_upstream"`
+}
+
+// MaxMergeQueueStatsWindow caps the time range for merge queue stats so a
+// single request can't scan months of a project's patches.
+const MaxMergeQueueStatsWindow = 7 * 24 * time.Hour
+
+// ResolveMergeQueueStatsWindow returns the time range to get merge queue stats
+// for. If end is nil, it defaults to now, and if start is nil, it defaults to
+// 24 hours before end. It returns an error if start isn't before end or the
+// range is longer than MaxMergeQueueStatsWindow.
+func ResolveMergeQueueStatsWindow(start, end *time.Time) (time.Time, time.Time, error) {
+	resolvedEnd := time.Now()
+	if end != nil {
+		resolvedEnd = *end
+	}
+	resolvedStart := resolvedEnd.Add(-24 * time.Hour)
+	if start != nil {
+		resolvedStart = *start
+	}
+
+	if !resolvedStart.Before(resolvedEnd) {
+		return time.Time{}, time.Time{}, errors.New("start time must be before end time")
+	}
+	if resolvedEnd.Sub(resolvedStart) > MaxMergeQueueStatsWindow {
+		return time.Time{}, time.Time{}, errors.New("time range can't be longer than 7 days")
+	}
+	return resolvedStart, resolvedEnd, nil
+}
+
+// MergeQueueStatsPeriod counts a project's merge queue patches by outcome for
+// the patches created in [StartTime, EndTime).
+type MergeQueueStatsPeriod struct {
+	StartTime       time.Time `bson:"_id"`
+	EndTime         time.Time `bson:"-"`
+	MergeQueueStats `bson:",inline"`
+}
+
+// GetMergeQueueStats returns stats for the project's merge queue patches that
+// were created in [start, end) and either finished, were merged, or were
+// invalidated by upstream. The range is split into the given number of equal
+// periods, returned oldest first, including periods with no patches.
+func GetMergeQueueStats(ctx context.Context, projectID string, start, end time.Time, periods int) ([]MergeQueueStatsPeriod, error) {
+	ctx = utility.ContextWithAppendedAttributes(ctx, []attribute.KeyValue{attribute.String(evergreen.AggregationNameOtelAttribute, "GetMergeQueueStats")})
+
+	// Dates are stored with millisecond precision, so truncate the period
+	// boundaries to match what's returned from the aggregation.
+	start = start.Truncate(time.Millisecond)
+	end = end.Truncate(time.Millisecond)
+	if periods < 1 || end.Sub(start) < time.Duration(periods)*time.Millisecond {
+		return nil, errors.Errorf("can't split the time range into %d periods", periods)
+	}
+	periodLength := end.Sub(start) / time.Duration(periods)
+	stats := make([]MergeQueueStatsPeriod, periods)
+	boundaries := make([]time.Time, 0, periods+1)
+	for i := range stats {
+		stats[i].StartTime = start.Add(time.Duration(i) * periodLength).Truncate(time.Millisecond)
+		boundaries = append(boundaries, stats[i].StartTime)
+		if i > 0 {
+			stats[i-1].EndTime = stats[i].StartTime
+		}
+	}
+	stats[periods-1].EndTime = end
+	boundaries = append(boundaries, end)
+
+	invalidatedByUpstreamKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupInvalidatedByUpstreamKey)
+	removalReasonKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovalReasonKey)
+	invalidatedByUpstream := bson.M{"$eq": []any{"$" + invalidatedByUpstreamKey, true}}
+	notInvalidated := bson.M{"$not": []any{invalidatedByUpstream}}
+	// Evergreen aborts a merged patch's remaining tasks, so a merged patch can
+	// finish as failed or never finish.
+	merged := bson.M{"$eq": []any{"$" + removalReasonKey, thirdparty.MergeQueueReasonMerged}}
+	notMerged := bson.M{"$not": []any{merged}}
+	hasStatus := func(status string) bson.M {
+		return bson.M{"$eq": []any{"$" + StatusKey, status}}
+	}
+	countIf := func(cond any) bson.M {
+		return bson.M{"$sum": bson.M{"$cond": []any{cond, 1, 0}}}
+	}
+	pipeline := []bson.M{
+		{"$match": bson.M{
+			ProjectKey:    projectID,
+			CreateTimeKey: bson.M{"$gte": start, "$lt": end},
+			AliasKey:      evergreen.CommitQueueAlias,
+			"$or": []bson.M{
+				{StatusKey: bson.M{"$in": []string{evergreen.VersionSucceeded, evergreen.VersionFailed}}},
+				{invalidatedByUpstreamKey: true},
+				{removalReasonKey: thirdparty.MergeQueueReasonMerged},
+			},
+		}},
+		{"$bucket": bson.M{
+			"groupBy":    "$" + CreateTimeKey,
+			"boundaries": boundaries,
+			"output": bson.M{
+				"succeeded":               countIf(bson.M{"$or": []any{merged, bson.M{"$and": []any{hasStatus(evergreen.VersionSucceeded), notInvalidated}}}}),
+				"failed":                  countIf(bson.M{"$and": []any{hasStatus(evergreen.VersionFailed), notInvalidated, notMerged}}),
+				"invalidated_by_upstream": countIf(bson.M{"$and": []any{invalidatedByUpstream, notMerged}}),
+			},
+		}},
+	}
+
+	var res []MergeQueueStatsPeriod
+	if err := db.Aggregate(ctx, Collection, pipeline, &res); err != nil {
+		return nil, errors.Wrap(err, "aggregating merge queue patch stats")
+	}
+	for _, r := range res {
+		for i := range stats {
+			if stats[i].StartTime.Equal(r.StartTime) {
+				stats[i].MergeQueueStats = r.MergeQueueStats
+				break
+			}
+		}
+	}
+	return stats, nil
+}
+
+const (
+	mergeQueueStatsCacheTTL = time.Minute
+	mergeQueueStatsTimeout  = 30 * time.Second
+)
+
+var (
+	mergeQueueStatsCache = ttlcache.WithOtel(ttlcache.NewInMemory[[]*MergeQueueStatsPeriod](), "merge-queue-stats")
+	mergeQueueStatsGroup singleflight.Group
+)
+
+// GetCachedDailyMergeQueueStats returns the project's merge queue stats for
+// each of the last days 24 hour periods, oldest first. The result is the same
+// for every viewer, so it's cached briefly to avoid rerunning the aggregation
+// on every page load.
+func GetCachedDailyMergeQueueStats(ctx context.Context, projectID string, days int) ([]*MergeQueueStatsPeriod, error) {
+	key := fmt.Sprintf("%s-%d", projectID, days)
+	if stats, ok := mergeQueueStatsCache.Get(ctx, key, 0); ok {
+		return stats, nil
+	}
+	res, err, _ := mergeQueueStatsGroup.Do(key, func() (any, error) {
+		// Concurrent callers share this result, so one caller canceling
+		// shouldn't fail the rest.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeQueueStatsTimeout)
+		defer cancel()
+		end := time.Now()
+		periods, err := GetMergeQueueStats(ctx, projectID, end.Add(-time.Duration(days)*24*time.Hour), end, days)
+		if err != nil {
+			return nil, err
+		}
+		stats := make([]*MergeQueueStatsPeriod, 0, len(periods))
+		for i := range periods {
+			stats = append(stats, &periods[i])
+		}
+		mergeQueueStatsCache.Put(ctx, key, stats, end.Add(mergeQueueStatsCacheTTL))
+		return stats, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.([]*MergeQueueStatsPeriod), nil
+}
+
 // determineInvalidatedByUpstream determines if a merge queue patch was invalidated due to
 // upstream failure rather than its own failure.
 func determineInvalidatedByUpstream(ctx context.Context, p *Patch, reason string, removalTime time.Time) bool {
@@ -714,6 +899,35 @@ func groupPatchesAndBuildUpdates(ctx context.Context, patches []Patch, reason st
 	return patchesInvalidatedByUpstream, updateForUpstream, patchesOwnFailure, updateForOwnFailure
 }
 
+// FindMergeQueuePatchesInQueueByHeadSHA returns the merge group's patches that have not been
+// marked as removed from the GitHub merge queue.
+func FindMergeQueuePatchesInQueueByHeadSHA(ctx context.Context, org, repo, headSHA string) ([]Patch, error) {
+	query := bson.M{
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupOrgKey):     org,
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRepoKey):    repo,
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupHeadSHAKey): headSHA,
+		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovedFromQueueAtKey): bson.M{
+			"$exists": false,
+		},
+	}
+	return Find(ctx, db.Query(query))
+}
+
+// SetMergeQueuePatchesMissingFromQueueAt records when the patches' merge groups were first found
+// missing from GitHub's merge queue. A zero missingAt clears it.
+func SetMergeQueuePatchesMissingFromQueueAt(ctx context.Context, patchIDs []mgobson.ObjectId, missingAt time.Time) error {
+	if len(patchIDs) == 0 {
+		return nil
+	}
+	missingAtKey := bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupMissingFromQueueAtKey)
+	update := bson.M{"$set": bson.M{missingAtKey: missingAt}}
+	if utility.IsZeroTime(missingAt) {
+		update = bson.M{"$unset": bson.M{missingAtKey: 1}}
+	}
+	_, err := UpdateAll(ctx, bson.M{IdKey: bson.M{"$in": patchIDs}}, update)
+	return err
+}
+
 // MarkMergeQueuePatchesRemovedFromQueue updates patches matching the given HeadSHA to mark them
 // as removed from the GitHub merge queue. Returns the patches that were updated.
 func MarkMergeQueuePatchesRemovedFromQueue(ctx context.Context, org, repo, headSHA, reason string) ([]Patch, error) {
@@ -724,16 +938,7 @@ func MarkMergeQueuePatchesRemovedFromQueue(ctx context.Context, org, repo, headS
 		return nil, errors.New("reason cannot be empty")
 	}
 
-	query := bson.M{
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupOrgKey):     org,
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRepoKey):    repo,
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupHeadSHAKey): headSHA,
-		bsonutil.GetDottedKeyName(GithubMergeDataKey, githubMergeGroupRemovedFromQueueAtKey): bson.M{
-			"$exists": false,
-		},
-	}
-
-	patches, err := Find(ctx, db.Query(query))
+	patches, err := FindMergeQueuePatchesInQueueByHeadSHA(ctx, org, repo, headSHA)
 	if err != nil {
 		return nil, errors.Wrap(err, "finding patches")
 	}

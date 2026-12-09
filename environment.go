@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -427,7 +428,7 @@ func getCollectionName(command bson.Raw) (string, error) {
 // or if we can't determine the collection the command is on.
 func redactSensitiveCollections(command bson.Raw) bson.Raw {
 	collectionName, err := getCollectionName(command)
-	if err != nil || utility.StringSliceContains(sensitiveCollections, collectionName) {
+	if err != nil || slices.Contains(sensitiveCollections, collectionName) {
 		return nil
 	}
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,7 @@ const (
 
 var (
 	s3PutBucketAttribute               = fmt.Sprintf("%s.bucket", s3PutAttribute)
+	s3PutRegionAttribute               = fmt.Sprintf("%s.region", s3PutAttribute)
 	s3PutTemporaryCredentialsAttribute = fmt.Sprintf("%s.temporary_credentials", s3PutAttribute)
 	s3PutVisibilityAttribute           = fmt.Sprintf("%s.visibility", s3PutAttribute)
 	s3PutPermissionsAttribute          = fmt.Sprintf("%s.permissions", s3PutAttribute)
@@ -243,7 +245,7 @@ func (s3pc *s3put) validate() error {
 		catcher.New("visibility: signed should not be combined with permissions: public-read or permissions: public-read-write")
 	}
 
-	if !util.IsExpandable(s3pc.Visibility) && !utility.StringSliceContains(artifact.ValidVisibilities, s3pc.Visibility) {
+	if !util.IsExpandable(s3pc.Visibility) && !slices.Contains(artifact.ValidVisibilities, s3pc.Visibility) {
 		catcher.Errorf("invalid visibility setting '%s', allowed visibilities are: %s", s3pc.Visibility, artifact.ValidVisibilities)
 	}
 
@@ -412,6 +414,7 @@ func (s3pc *s3put) Execute(ctx context.Context, comm client.Communicator, logger
 
 	trace.SpanFromContext(ctx).SetAttributes(
 		attribute.String(s3PutBucketAttribute, s3pc.Bucket),
+		attribute.String(s3PutRegionAttribute, s3pc.Region),
 		attribute.Bool(s3PutTemporaryCredentialsAttribute, s3pc.AwsSessionToken != ""),
 		attribute.String(s3PutVisibilityAttribute, s3pc.Visibility),
 		attribute.String(s3PutPermissionsAttribute, s3pc.Permissions),
@@ -681,6 +684,7 @@ func (s3pc *s3put) attachFiles(ctx context.Context, comm client.Communicator, up
 			AWSAccountID:     s3pc.resolvedAWSAccountID,
 			ExternalID:       s3pc.externalID,
 			Bucket:           bucket,
+			Region:           s3pc.Region,
 			FileKey:          fileKey,
 			ContentType:      s3pc.ContentType,
 			FileSize:         uploadInfo.FileSizeBytes,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -89,7 +90,7 @@ func (c *instanceTypeSubnetCache) subnetsWithInstanceType(ctx context.Context, s
 	// Filter subnets to those that are in AZs that support the instance type.
 	subnets := make([]evergreen.Subnet, 0, len(candidateSubnets))
 	for _, subnet := range candidateSubnets {
-		if utility.StringSliceContains(supportingAZs, subnet.AZ) {
+		if slices.Contains(supportingAZs, subnet.AZ) {
 			subnets = append(subnets, subnet)
 		}
 	}

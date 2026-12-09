@@ -43,7 +43,6 @@ input RepoRefInput {
   taskAnnotationSettings: TaskAnnotationSettingsInput
   taskOwnership: TaskOwnershipSettingsInput
   testSelection: TestSelectionSettingsInput
-  virtualTasksEnabled: Boolean
   triggers: [TriggerAliasInput!]
   versionControlEnabled: Boolean
   workstationConfig: WorkstationConfigInput
@@ -98,7 +97,6 @@ type RepoRef {
   taskAnnotationSettings: TaskAnnotationSettings!
   taskOwnership: RepoTaskOwnershipSettings
   testSelection: RepoTestSelectionSettings
-  virtualTasksEnabled: Boolean
   triggers: [TriggerAlias!]!
   versionControlEnabled: Boolean!
   workstationConfig: RepoWorkstationConfig!

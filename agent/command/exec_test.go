@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -538,7 +539,8 @@ func (s *execCmdSuite) TestConcurrentBackgroundFailuresSendToChannel() {
 	timeout := time.After(5 * time.Second)
 	for received < numProcs {
 		select {
-		case <-bgFailures:
+		case err := <-bgFailures:
+			s.Require().Error(err)
 			received++
 		case <-timeout:
 			s.Failf("timed out", "received %d of %d expected background failures", received, numProcs)
@@ -741,7 +743,7 @@ func TestDefaultAndApplyExpansionsToEnv(t *testing.T) {
 			}
 			env := defaultAndApplyExpansionsToEnv(map[string]string{}, opts)
 			for k, v := range exp.Map() {
-				if utility.StringSliceContains(include, k) {
+				if slices.Contains(include, k) {
 					assert.Equal(t, v, env[k])
 				} else {
 					_, ok := env[k]
@@ -759,7 +761,7 @@ func TestDefaultAndApplyExpansionsToEnv(t *testing.T) {
 			}
 			env := defaultAndApplyExpansionsToEnv(map[string]string{}, opts)
 			for k, v := range exp.Map() {
-				if utility.StringSliceContains(include, k) {
+				if slices.Contains(include, k) {
 					assert.Equal(t, v, env[k])
 				} else {
 					_, ok := env[k]

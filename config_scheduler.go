@@ -2,8 +2,8 @@ package evergreen
 
 import (
 	"context"
+	"slices"
 
-	"github.com/evergreen-ci/utility"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -78,7 +78,7 @@ func (c *SchedulerConfig) ValidateAndDefault() error {
 		c.TaskFinder = FinderVersionLegacy
 	}
 
-	if !utility.StringSliceContains(ValidTaskFinderVersions, c.TaskFinder) {
+	if !slices.Contains(ValidTaskFinderVersions, c.TaskFinder) {
 		return errors.Errorf("supported task finders are %s; %s is not supported",
 			ValidTaskFinderVersions, c.TaskFinder)
 	}
@@ -88,7 +88,7 @@ func (c *SchedulerConfig) ValidateAndDefault() error {
 		c.HostAllocator = HostAllocatorUtilization
 	}
 
-	if !utility.StringSliceContains(ValidHostAllocators, c.HostAllocator) {
+	if !slices.Contains(ValidHostAllocators, c.HostAllocator) {
 		return errors.Errorf("supported host allocators are %s; %s is not supported",
 			ValidHostAllocators, c.HostAllocator)
 	}
@@ -97,7 +97,7 @@ func (c *SchedulerConfig) ValidateAndDefault() error {
 		c.HostAllocatorRoundingRule = HostAllocatorRoundDown
 	}
 
-	if !utility.StringSliceContains(ValidDefaultHostAllocatorRoundingRules, c.HostAllocatorRoundingRule) {
+	if !slices.Contains(ValidDefaultHostAllocatorRoundingRules, c.HostAllocatorRoundingRule) {
 		return errors.Errorf("supported host allocator rounding rules are %s; %s is not supported",
 			ValidDefaultHostAllocatorRoundingRules, c.HostAllocatorRoundingRule)
 	}
@@ -106,7 +106,7 @@ func (c *SchedulerConfig) ValidateAndDefault() error {
 		c.HostAllocatorFeedbackRule = HostAllocatorNoFeedback
 	}
 
-	if !utility.StringSliceContains(ValidDefaultHostAllocatorFeedbackRules, c.HostAllocatorFeedbackRule) {
+	if !slices.Contains(ValidDefaultHostAllocatorFeedbackRules, c.HostAllocatorFeedbackRule) {
 		return errors.Errorf("supported host allocator feedback rules are %s; %s is not supported",
 			ValidDefaultHostAllocatorFeedbackRules, c.HostAllocatorFeedbackRule)
 	}
@@ -114,7 +114,7 @@ func (c *SchedulerConfig) ValidateAndDefault() error {
 		c.HostsOverallocatedRule = HostsOverallocatedIgnore
 	}
 
-	if !utility.StringSliceContains(ValidDefaultHostsOverallocatedRules, c.HostsOverallocatedRule) {
+	if !slices.Contains(ValidDefaultHostsOverallocatedRules, c.HostsOverallocatedRule) {
 		return errors.Errorf("supported hosts overallocation handling rules are %s; %s is not supported",
 			ValidDefaultHostsOverallocatedRules, c.HostsOverallocatedRule)
 	}

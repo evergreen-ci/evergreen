@@ -90,3 +90,9 @@ func TestExpandScript(t *testing.T) {
 	assert.NotContains(t, script, "private-key")
 	assert.Contains(t, script, "other-value")
 }
+
+func TestBuildScpCommandTerminatesOptions(t *testing.T) {
+	h := &host.Host{User: "root", Host: "ec2-1-2-3-4.example.com"}
+	args := buildScpCommand("/path/to/script", "/remote/path", h, "-o", "StrictHostKeyChecking=no")
+	assert.Equal(t, []string{"scp", "-vvv", "-o", "StrictHostKeyChecking=no", "--", "/path/to/script", "root@ec2-1-2-3-4.example.com:/remote/path"}, args)
+}

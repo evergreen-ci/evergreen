@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -382,8 +383,8 @@ func (b *Build) GetPRNotificationDescription(ctx context.Context, tasks []task.T
 		case t.Status == evergreen.TaskFailed:
 			failed++
 
-		case utility.StringSliceContains(evergreen.TaskUncompletedStatuses, t.Status):
-			if utility.StringSliceContains(evergreen.TaskInProgressStatuses, t.Status) || (t.Activated && !t.Blocked() && !t.IsFinished()) {
+		case slices.Contains(evergreen.TaskUncompletedStatuses, t.Status):
+			if slices.Contains(evergreen.TaskInProgressStatuses, t.Status) || (t.Activated && !t.Blocked() && !t.IsFinished()) {
 				runningOrWillRun++
 			}
 			if t.IsUnscheduled() && t.IsEssentialToSucceed {

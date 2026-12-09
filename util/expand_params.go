@@ -2,9 +2,9 @@ package util
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
-	"github.com/evergreen-ci/utility"
 	"github.com/pkg/errors"
 )
 
@@ -21,7 +21,7 @@ const (
 func ExpandValues(input any, expansions *Expansions) error {
 
 	// make sure the input is a pointer to a map or struct
-	if reflect.ValueOf(input).Type().Kind() != reflect.Ptr {
+	if reflect.ValueOf(input).Type().Kind() != reflect.Pointer {
 		return errors.New("input to expand must be a pointer")
 	}
 	inputVal := reflect.Indirect(reflect.ValueOf(input))
@@ -104,7 +104,7 @@ func expandStruct(inputVal reflect.Value, expansions *Expansions) error {
 		tagParts := strings.Split(fieldTag, ",")
 
 		// see if the field is expandable
-		if !utility.StringSliceContains(tagParts, pluginExpandAllowed) {
+		if !slices.Contains(tagParts, pluginExpandAllowed) {
 			continue
 		}
 
@@ -135,7 +135,7 @@ func expandStruct(inputVal reflect.Value, expansions *Expansions) error {
 				sliceKind := slice.Index(i).Kind()
 				if sliceKind == reflect.String {
 					err = expandString(slice.Index(i), expansions)
-				} else if sliceKind == reflect.Interface || sliceKind == reflect.Ptr {
+				} else if sliceKind == reflect.Interface || sliceKind == reflect.Pointer {
 					err = expandStruct(slice.Index(i).Elem(), expansions)
 				} else {
 					//don't take elem if it's not an array of interface/pointers

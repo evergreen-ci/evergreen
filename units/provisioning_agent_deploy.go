@@ -3,6 +3,7 @@ package units
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -96,7 +97,7 @@ func (j *agentDeployJob) Run(ctx context.Context) {
 			return
 		}
 	}
-	if utility.StringSliceContains(evergreen.DownHostStatus, j.host.Status) {
+	if slices.Contains(evergreen.DownHostStatus, j.host.Status) {
 		grip.Debug(ctx, message.Fields{
 			"host_id": j.host.Id,
 			"status":  j.host.Status,

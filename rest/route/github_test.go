@@ -154,6 +154,43 @@ func (s *GithubWebhookRouteSuite) TestAddIntentAndFailsWithDuplicate() {
 	s.Equal(1, count)
 }
 
+func (s *GithubWebhookRouteSuite) TestMergeWhenReadyAddsIntentOnlyForUntestedHead() {
+	s.Require().NoError(db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection, patch.Collection))
+
+	doc := &model.ProjectRef{
+		Owner:            "evergreen-ci",
+		Repo:             "evergreen",
+		Branch:           "main",
+		Enabled:          true,
+		BatchTime:        10,
+		Id:               "ident0",
+		PRTestingEnabled: utility.TruePtr(),
+	}
+	s.Require().NoError(doc.Insert(s.T().Context()))
+	event, err := github.ParseWebHook("pull_request", s.prBody)
+	s.Require().NoError(err)
+	prEvent, ok := event.(*github.PullRequestEvent)
+	s.Require().True(ok)
+	prEvent.Action = utility.ToStringPtr(githubActionAutoMergeEnabled)
+
+	// The opened webhook for the PR was lost, so its head commit has no patch.
+	s.h.event = prEvent
+	s.h.msgID = "merge-when-ready-1"
+	resp := s.h.Run(s.T().Context())
+	s.Equal(http.StatusOK, resp.Status())
+	count, err := db.CountQ(s.T().Context(), patch.IntentCollection, db.Query(bson.M{}))
+	s.NoError(err)
+	s.Equal(1, count)
+
+	// A patch for the head commit is now on the way, so nothing more is added.
+	s.h.msgID = "merge-when-ready-2"
+	resp = s.h.Run(s.T().Context())
+	s.Equal(http.StatusOK, resp.Status())
+	count, err = db.CountQ(s.T().Context(), patch.IntentCollection, db.Query(bson.M{}))
+	s.NoError(err)
+	s.Equal(1, count)
+}
+
 func (s *GithubWebhookRouteSuite) TestParseAndValidateFailsWithoutSignature() {
 	ctx := context.Background()
 	secret := []byte(s.conf.GithubWebhookSecret)
@@ -697,6 +734,71 @@ func TestGetOtherPatchesWithHash(t *testing.T) {
 	})
 }
 
+func TestPRHeadNeedsPatch(t *testing.T) {
+	const (
+		owner   = "evergreen-ci"
+		repo    = "evergreen"
+		prNum   = 10
+		headSHA = "abc123def456"
+	)
+	makePR := func() *github.PullRequest {
+		pr := testutil.NewGithubPR(prNum, owner+"/"+repo, "basehash", "fork/evergreen", headSHA, "octocat", "title")
+		pr.Base.Repo.Owner = &github.User{Login: utility.ToStringPtr(owner)}
+		pr.Base.Repo.Name = utility.ToStringPtr(repo)
+		return pr
+	}
+	makePatch := func(headHash string, createTime time.Time) patch.Patch {
+		return patch.Patch{
+			Id:              mgobson.NewObjectId(),
+			CreateTime:      createTime,
+			GithubPatchData: thirdparty.GithubPatch{BaseOwner: owner, BaseRepo: repo, HeadHash: headHash, PRNumber: prNum},
+		}
+	}
+
+	for tName, tCase := range map[string]func(ctx context.Context, t *testing.T){
+		"NoPatchOrIntentNeedsPatch": func(ctx context.Context, t *testing.T) {
+			needsPatch, err := prHeadNeedsPatch(ctx, makePR())
+			require.NoError(t, err)
+			assert.True(t, needsPatch)
+		},
+		"LatestPatchForHeadDoesNotNeedPatch": func(ctx context.Context, t *testing.T) {
+			require.NoError(t, db.InsertMany(ctx, patch.Collection,
+				makePatch("olderhash", time.Now().Add(-time.Hour)),
+				makePatch(headSHA, time.Now()),
+			))
+			needsPatch, err := prHeadNeedsPatch(ctx, makePR())
+			require.NoError(t, err)
+			assert.False(t, needsPatch)
+		},
+		"LatestPatchForOtherCommitNeedsPatch": func(ctx context.Context, t *testing.T) {
+			require.NoError(t, db.InsertMany(ctx, patch.Collection,
+				makePatch(headSHA, time.Now().Add(-time.Hour)),
+				makePatch("newerhash", time.Now()),
+			))
+			needsPatch, err := prHeadNeedsPatch(ctx, makePR())
+			require.NoError(t, err)
+			assert.True(t, needsPatch)
+		},
+		"RecentIntentForHeadDoesNotNeedPatch": func(ctx context.Context, t *testing.T) {
+			intent, err := patch.NewGithubIntent(ctx, "1", "", "", "", "", makePR())
+			require.NoError(t, err)
+			require.NoError(t, intent.Insert(ctx))
+			needsPatch, err := prHeadNeedsPatch(ctx, makePR())
+			require.NoError(t, err)
+			assert.False(t, needsPatch)
+		},
+		"IncompletePRErrors": func(ctx context.Context, t *testing.T) {
+			_, err := prHeadNeedsPatch(ctx, &github.PullRequest{})
+			assert.Error(t, err)
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(patch.Collection, patch.IntentCollection))
+			tCase(t.Context(), t)
+		})
+	}
+}
+
 func TestAddIntentForPRSenderAuthorization(t *testing.T) {
 	owner := "evergreen-ci"
 	repoName := "evergreen"
@@ -785,9 +887,9 @@ func TestPREventSenderAuthorization(t *testing.T) {
 	sender := "triage-user"
 
 	for action, shouldCheckSender := range map[string]bool{
-		githubActionOpened:      false,
-		githubActionSynchronize: false,
-		githubActionReopened:    true,
+		thirdparty.GithubPRActionOpened:      false,
+		thirdparty.GithubPRActionSynchronize: false,
+		thirdparty.GithubPRActionReopened:    true,
 	} {
 		t.Run(action, func(t *testing.T) {
 			require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection))
@@ -842,7 +944,7 @@ func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
 	sender := "triage-user"
 	makeEvent := func() *github.PullRequestEvent {
 		return &github.PullRequestEvent{
-			Action: utility.ToStringPtr(githubActionLabeled),
+			Action: utility.ToStringPtr(thirdparty.GithubPRActionLabeled),
 			Sender: &github.User{Login: &sender},
 			PullRequest: &github.PullRequest{
 				Number: &prNum,
@@ -851,24 +953,20 @@ func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
 			},
 		}
 	}
-	setup := func(t *testing.T, insertPatch bool) {
+	setup := func(t *testing.T, insertProjectRef bool) {
 		require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.Collection))
-		require.NoError(t, (&model.ProjectRef{
-			Id: "test-project", Owner: owner, Repo: repoName, Branch: branch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
-		}).Insert(t.Context()))
-		if insertPatch {
-			require.NoError(t, (&patch.Patch{
-				Id:      mgobson.NewObjectId(),
-				Project: "test-project",
-				Version: "missing-version",
-				GithubPatchData: thirdparty.GithubPatch{
-					PRNumber: prNum, BaseOwner: owner, BaseRepo: repoName, HeadHash: headSHA,
-				},
+		if insertProjectRef {
+			require.NoError(t, (&model.ProjectRef{
+				Id: "test-project", Owner: owner, Repo: repoName, Branch: branch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
 			}).Insert(t.Context()))
 		}
 	}
-	makeHook := func(authorized bool, checkedSender *string) *githubHookApi {
+	makeHook := func(t *testing.T, authorized bool, checkedSender *string) *githubHookApi {
+		q := queue.NewLocalLimitedSize(1, 10)
+		require.NoError(t, q.Start(t.Context()))
 		return &githubHookApi{
+			msgID:    "test-msg-id",
+			queue:    q,
 			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
 			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
@@ -881,26 +979,26 @@ func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
 	t.Run("UnauthorizedSenderIsRejected", func(t *testing.T) {
 		setup(t, true)
 		checkedSender := ""
-		gh := makeHook(false, &checkedSender)
+		gh := makeHook(t, false, &checkedSender)
 		assert.NoError(t, gh.handlePRLabeled(t.Context(), makeEvent()))
 		assert.Equal(t, sender, checkedSender)
+		assert.Zero(t, gh.queue.Stats(t.Context()).Total)
 	})
-	t.Run("AuthorizedSenderProceeds", func(t *testing.T) {
+	t.Run("AuthorizedSenderEnqueuesJob", func(t *testing.T) {
 		setup(t, true)
 		checkedSender := ""
-		gh := makeHook(true, &checkedSender)
-		// The version lookup after the authorization check fails because the patch's version does not exist.
-		err := gh.handlePRLabeled(t.Context(), makeEvent())
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "missing-version")
+		gh := makeHook(t, true, &checkedSender)
+		assert.NoError(t, gh.handlePRLabeled(t.Context(), makeEvent()))
 		assert.Equal(t, sender, checkedSender)
+		assert.Equal(t, 1, gh.queue.Stats(t.Context()).Total)
 	})
-	t.Run("NoFinalizedPatchSkipsCheck", func(t *testing.T) {
+	t.Run("NoPRTestingSkipsCheck", func(t *testing.T) {
 		setup(t, false)
 		checkedSender := ""
-		gh := makeHook(false, &checkedSender)
+		gh := makeHook(t, false, &checkedSender)
 		assert.NoError(t, gh.handlePRLabeled(t.Context(), makeEvent()))
 		assert.Empty(t, checkedSender)
+		assert.Zero(t, gh.queue.Stats(t.Context()).Total)
 	})
 }
 
@@ -927,7 +1025,12 @@ func TestGitHubWebhookLag(t *testing.T) {
 		expectedLag time.Duration
 	}{
 		"PullRequestOpenedUsesUpdatedAt": {
-			event:       prEvent(githubActionOpened, sentAt),
+			event:       prEvent(thirdparty.GithubPRActionOpened, sentAt),
+			expectOK:    true,
+			expectedLag: 30 * time.Second,
+		},
+		"PullRequestClosedUsesUpdatedAt": {
+			event:       prEvent(thirdparty.GithubPRActionClosed, sentAt),
 			expectOK:    true,
 			expectedLag: 30 * time.Second,
 		},
@@ -960,23 +1063,23 @@ func TestGitHubWebhookLag(t *testing.T) {
 			},
 		},
 		"MissingTimestampHasNoLag": {
-			event: &github.PullRequestEvent{Action: utility.ToStringPtr(githubActionOpened)},
+			event: &github.PullRequestEvent{Action: utility.ToStringPtr(thirdparty.GithubPRActionOpened)},
 		},
 		"ZeroLagIsAccepted": {
-			event:       prEvent(githubActionOpened, receivedAt),
+			event:       prEvent(thirdparty.GithubPRActionOpened, receivedAt),
 			expectOK:    true,
 			expectedLag: 0,
 		},
 		"LagAtMaxIsAccepted": {
-			event:       prEvent(githubActionOpened, receivedAt.Add(-maxGitHubWebhookLag)),
+			event:       prEvent(thirdparty.GithubPRActionOpened, receivedAt.Add(-maxGitHubWebhookLag)),
 			expectOK:    true,
 			expectedLag: maxGitHubWebhookLag,
 		},
 		"FutureTimestampIsDiscarded": {
-			event: prEvent(githubActionOpened, receivedAt.Add(time.Minute)),
+			event: prEvent(thirdparty.GithubPRActionOpened, receivedAt.Add(time.Minute)),
 		},
 		"LagOverMaxIsDiscarded": {
-			event: prEvent(githubActionOpened, receivedAt.Add(-maxGitHubWebhookLag-time.Second)),
+			event: prEvent(thirdparty.GithubPRActionOpened, receivedAt.Add(-maxGitHubWebhookLag-time.Second)),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1013,7 +1116,7 @@ func TestRecordWebhookLag(t *testing.T) {
 		attrs := recordAttributes(t, &githubHookApi{
 			eventType: "pull_request",
 			event: &github.PullRequestEvent{
-				Action:      utility.ToStringPtr(githubActionOpened),
+				Action:      utility.ToStringPtr(thirdparty.GithubPRActionOpened),
 				Repo:        repo,
 				PullRequest: &github.PullRequest{UpdatedAt: &github.Timestamp{Time: receivedAt.Add(-2 * time.Second)}},
 			},

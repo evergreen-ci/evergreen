@@ -423,10 +423,8 @@ functions:
         working_dir: evergreen
         binary: make
         args: ["modernize"]
-        # GOTOOLCHAIN is not set here because the modernizer requires go1.26
-        include_expansions_in_env: ["GOROOT"]
+        include_expansions_in_env: ["GOROOT", "GOTOOLCHAIN"]
         env:
-          GOTOOLCHAIN: go1.26.0
           MODERNIZE_GOOS: ${goos}
 
   verify-client-version-update:
@@ -941,8 +939,9 @@ buildvariants:
       goos: linux
       goarch: amd64
       nodebin: /opt/node/bin
-      GOROOT: /opt/golang/go1.26
-      GOTOOLCHAIN: go1.24.13
+      <<: &go-toolchain
+        GOROOT: /opt/golang/go1.26
+        GOTOOLCHAIN: go1.26.11
       RUN_EC2_SPECIFIC_TESTS: true
       mongodb_url: https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2204-8.0.0.tgz
       mongosh_url: https://downloads.mongodb.com/compass/mongosh-2.0.2-linux-x64.tgz
@@ -962,8 +961,7 @@ buildvariants:
       - ubuntu2204-small
       - ubuntu2204-large
     expansions:
-      GOROOT: /opt/golang/go1.26
-      GOTOOLCHAIN: go1.24.13
+      <<: *go-toolchain
       RUN_EC2_SPECIFIC_TESTS: true
       mongodb_url: https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2204-8.0.0.tgz
       mongosh_url: https://downloads.mongodb.com/compass/mongosh-2.0.2-linux-x64.tgz
@@ -975,8 +973,7 @@ buildvariants:
   - name: test-config-validation
     display_name: Validate External Configs
     expansions:
-      GOROOT: /opt/golang/go1.26
-      GOTOOLCHAIN: go1.24.13
+      <<: *go-toolchain
     paths:
       - "validator/**"
     run_on:
@@ -987,8 +984,7 @@ buildvariants:
   - name: lint-markdown
     display_name: Lint Markdown
     expansions:
-      GOROOT: /opt/golang/go1.26
-      GOTOOLCHAIN: go1.24.13
+      <<: *go-toolchain
     paths:
       - "docs/**"
     run_on:
@@ -1012,8 +1008,7 @@ buildvariants:
       - ubuntu2204-small
       - ubuntu2204-large
     expansions:
-      GOROOT: /opt/golang/go1.26
-      GOTOOLCHAIN: go1.24.13
+      <<: *go-toolchain
     tasks:
       - name: generate-lint
 
@@ -1025,8 +1020,8 @@ buildvariants:
       - windows-vsCurrent-small
       - windows-vsCurrent-large
     expansions:
+      <<: *go-toolchain
       GOROOT: C:/golang/go1.26
-      GOTOOLCHAIN: go1.24.13
       RUN_EC2_SPECIFIC_TESTS: true
       mongodb_url: https://fastdl.mongodb.org/windows/mongodb-windows-x86_64-8.0.0.zip
       mongosh_url: https://downloads.mongodb.com/compass/mongosh-2.0.2-win32-x64.zip
@@ -1045,8 +1040,7 @@ buildvariants:
       xc_build: yes
       goarch: arm64
       goos: linux
-      GOROOT: /opt/golang/go1.26
-      GOTOOLCHAIN: go1.24.13
+      <<: *go-toolchain
       RUN_EC2_SPECIFIC_TESTS: true
       mongodb_url: https://fastdl.mongodb.org/linux/mongodb-linux-aarch64-ubuntu2204-8.0.0.tgz
       mongosh_url: https://downloads.mongodb.com/compass/mongosh-2.0.2-linux-arm64.tgz
@@ -1059,8 +1053,7 @@ buildvariants:
     run_on:
       - macos-15-arm64
     expansions:
-      GOROOT: /opt/golang/go1.26
-      GOTOOLCHAIN: go1.24.13
+      <<: *go-toolchain
       mongodb_url: https://fastdl.mongodb.org/osx/mongodb-macos-arm64-8.0.0.tgz
       mongosh_url: https://downloads.mongodb.com/compass/mongosh-2.0.2-darwin-arm64.zip
       mongosh_decompress: unzip
@@ -1086,8 +1079,7 @@ buildvariants:
       - name: ".build-unsigned"
         activate: false
     expansions:
-      GOROOT: /opt/golang/go1.26
-      GOTOOLCHAIN: go1.24.13
+      <<: *go-toolchain
       notary_client_url: https://macos-notary-1628249594.s3.amazonaws.com/releases/client/v3.1.2/linux_amd64.zip
     display_tasks:
       - name: build-and-push

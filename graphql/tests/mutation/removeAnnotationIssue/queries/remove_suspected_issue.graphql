@@ -1,8 +1,10 @@
 mutation {
   removeAnnotationIssue(
-    taskId: "task-1234"
-    execution: 1
-    apiIssue: { url: "https://link.com", issueKey: "EVG-2018" }
-    isIssue: false
+    opts: {
+      taskId: "task-1234"
+      execution: 1
+      issue: { url: "https://link.com", issueKey: "EVG-2018" }
+      isIssue: false
+    }
   )
 }

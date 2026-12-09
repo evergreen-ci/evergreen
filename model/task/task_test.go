@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -2514,7 +2515,7 @@ func TestDeactivateDependencies(t *testing.T) {
 	assert.Len(t, dbTasks, 6)
 
 	for _, task := range dbTasks {
-		if utility.StringSliceContains(updatedIDs, task.Id) {
+		if slices.Contains(updatedIDs, task.Id) {
 			assert.False(t, task.Activated)
 			assert.True(t, task.DeactivatedForDependency)
 			assert.Equal(t, evergreen.TaskUnscheduled, task.DisplayStatusCache,
@@ -2556,7 +2557,7 @@ func TestActivateDeactivatedDependencies(t *testing.T) {
 	assert.Len(t, dbTasks, 5)
 
 	for _, task := range dbTasks {
-		if utility.StringSliceContains(updatedIDs, task.Id) {
+		if slices.Contains(updatedIDs, task.Id) {
 			assert.True(t, task.Activated)
 			assert.False(t, task.DeactivatedForDependency)
 		} else {
@@ -2634,7 +2635,7 @@ func TestActivateTasks(t *testing.T) {
 
 		for _, task := range dbTasks {
 			assert.EqualValues(t, 0, task.Priority)
-			if utility.StringSliceContains(updatedIDs, task.Id) {
+			if slices.Contains(updatedIDs, task.Id) {
 				assert.True(t, task.Activated)
 				events, err := event.FindAllByResourceID(t.Context(), task.Id)
 				require.NoError(t, err)
@@ -2712,7 +2713,7 @@ func TestDeactivateTasks(t *testing.T) {
 	assert.Len(t, dbTasks, 8)
 
 	for _, task := range dbTasks {
-		if utility.StringSliceContains(updatedIDs, task.Id) {
+		if slices.Contains(updatedIDs, task.Id) {
 			assert.False(t, task.Activated)
 		} else {
 			for _, origTask := range tasks {
@@ -3839,6 +3840,39 @@ func TestAbortVersionTasks(t *testing.T) {
 	assert.Equal(t, evergreen.TaskAborted, otherExecTask.DisplayStatusCache)
 }
 
+func TestAbortTasksByIDs(t *testing.T) {
+	ctx := t.Context()
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(Collection))
+	})
+	require.NoError(t, db.ClearCollections(Collection))
+
+	require.NoError(t, db.InsertMany(ctx, Collection,
+		&Task{Id: "running", Status: evergreen.TaskStarted},
+		&Task{Id: "finished", Status: evergreen.TaskSucceeded},
+		&Task{Id: "not_selected", Status: evergreen.TaskStarted},
+		&Task{Id: "running_display_task", Status: evergreen.TaskStarted, DisplayOnly: true, ExecutionTasks: []string{"running_exec", "undispatched_exec"}},
+		&Task{Id: "running_exec", Status: evergreen.TaskStarted, DisplayTaskId: utility.ToStringPtr("running_display_task")},
+		&Task{Id: "undispatched_exec", Status: evergreen.TaskUndispatched, Activated: true, DisplayTaskId: utility.ToStringPtr("running_display_task")},
+	))
+
+	require.NoError(t, AbortTasksByIDs(ctx, []string{"running", "finished", "running_display_task"}, AbortInfo{User: "me"}))
+
+	for id, shouldAbort := range map[string]bool{
+		"running":              true,
+		"finished":             false,
+		"not_selected":         false,
+		"running_display_task": true,
+		"running_exec":         true,
+		"undispatched_exec":    false,
+	} {
+		dbTask, err := FindOneId(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, dbTask)
+		assert.Equal(t, shouldAbort, dbTask.Aborted, id)
+	}
+}
+
 func TestArchive(t *testing.T) {
 	ctx := t.Context()
 
@@ -4544,7 +4578,7 @@ func TestFindAbortingAndResettingDependencies(t *testing.T) {
 			require.Len(t, found, 2)
 			expected := []string{depTasks[1].Id, depTasks[3].Id}
 			for _, foundTask := range found {
-				assert.True(t, utility.StringSliceContains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
+				assert.True(t, slices.Contains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
 			}
 		},
 		"ReturnsTransitiveMatchingDependencies": func(t *testing.T, tsk Task, depTasks []Task) {
@@ -4572,7 +4606,7 @@ func TestFindAbortingAndResettingDependencies(t *testing.T) {
 			require.Len(t, found, 2)
 			expected := []string{depTasks[1].Id, depTasks[3].Id}
 			for _, foundTask := range found {
-				assert.True(t, utility.StringSliceContains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
+				assert.True(t, slices.Contains(expected, foundTask.Id), "should not have returned task '%s'", foundTask.Id)
 			}
 		},
 		"IgnoresAbortingAndResettingTasksNotInDependencies": func(t *testing.T, tsk Task, depTasks []Task) {

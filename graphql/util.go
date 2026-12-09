@@ -164,15 +164,28 @@ func setTasksScheduled(ctx context.Context, url string, isActive bool, tasks []t
 	for _, t := range tasks {
 		taskIDs = append(taskIDs, t.Id)
 	}
-	updatedTasks, err := findAllTasksByIds(ctx, taskIDs...)
+	return findAPITasksByIDs(ctx, url, taskIDs)
+}
+
+func abortTasksByIDs(ctx context.Context, taskIDs []string) error {
+	abortInfo := task.AbortInfo{User: mustHaveUser(ctx).Username()}
+	if err := task.AbortTasksByIDs(ctx, taskIDs, abortInfo); err != nil {
+		return InternalServerError.Send(ctx, err.Error())
+	}
+	return nil
+}
+
+// findAPITasksByIDs returns the tasks with the given IDs as they currently are in the database.
+func findAPITasksByIDs(ctx context.Context, logURL string, taskIDs []string) ([]*restModel.APITask, error) {
+	tasks, err := findAllTasksByIds(ctx, taskIDs...)
 	if err != nil {
 		return nil, err
 	}
 	apiTasks := []*restModel.APITask{}
-	for _, t := range updatedTasks {
+	for _, t := range tasks {
 		apiTask := restModel.APITask{}
 		err = apiTask.BuildFromService(ctx, &t, &restModel.APITaskArgs{
-			LogURL: url,
+			LogURL: logURL,
 		})
 		if err != nil {
 			return nil, InternalServerError.Send(ctx, err.Error())
@@ -388,7 +401,7 @@ func canRestartTask(ctx context.Context, t *task.Task) bool {
 	// It is possible to restart blocked display tasks. Later tasks in a display task could be blocked on
 	// earlier tasks in the display task, in which case restarting the entire display task may unblock them.
 	return (t.GetDisplayStatus() == evergreen.TaskStatusBlocked && t.DisplayOnly) ||
-		!utility.StringSliceContains(evergreen.TaskUncompletedStatuses, t.Status)
+		!slices.Contains(evergreen.TaskUncompletedStatuses, t.Status)
 }
 
 func canScheduleTask(ctx context.Context, t *task.Task) bool {
@@ -405,7 +418,7 @@ func canScheduleTask(ctx context.Context, t *task.Task) bool {
 func removeGeneralSubscriptions(usr *user.DBUser, subscriptions []event.Subscription) []string {
 	filteredSubscriptions := make([]string, 0, len(subscriptions))
 	for _, subscription := range subscriptions {
-		if !utility.StringSliceContains(usr.GeneralSubscriptionIDs(), subscription.ID) {
+		if !slices.Contains(usr.GeneralSubscriptionIDs(), subscription.ID) {
 			filteredSubscriptions = append(filteredSubscriptions, subscription.ID)
 		}
 	}
@@ -708,7 +721,7 @@ func groupProjects(ctx context.Context, projects []model.ProjectRef, onlyDefault
 // It returns an empty array if all is included as one of the entries
 func getValidTaskStatusesFilter(statuses []string) []string {
 	filteredStatuses := []string{}
-	if utility.StringSliceContains(statuses, evergreen.TaskAll) {
+	if slices.Contains(statuses, evergreen.TaskAll) {
 		return filteredStatuses
 	}
 	filteredStatuses = utility.StringSliceIntersection(evergreen.TaskStatuses, statuses)
@@ -1049,15 +1062,6 @@ func userHasVolumePermission(ctx context.Context, u *user.DBUser, volumeId strin
 	return u.Username() == createdBy || u.HasPermission(ctx, opts)
 }
 
-func userHasSuperuserProjectPermission(ctx context.Context, u *user.DBUser) bool {
-	return u.HasPermission(ctx, gimlet.PermissionOpts{
-		Resource:      evergreen.SuperUserPermissionsID,
-		ResourceType:  evergreen.SuperUserResourceType,
-		Permission:    evergreen.PermissionProjectCreate,
-		RequiredLevel: evergreen.ProjectCreate.Value,
-	})
-}
-
 // canViewUserSubscriptions returns whether the requesting user is allowed to
 // view the personal subscriptions belonging to ownerUserID. A user may view
 // their own subscriptions, and superusers may view anyone's.
@@ -1338,7 +1342,7 @@ func getProjectPermissionLevel(projectPermission ProjectPermission, access Acces
 func isPatchAuthorForTask(ctx context.Context, obj *restModel.APITask) (bool, error) {
 	authUser := gimlet.GetUser(ctx)
 	patchID := utility.FromStringPtr(obj.Version)
-	if utility.StringSliceContains(evergreen.PatchRequesters, utility.FromStringPtr(obj.Requester)) {
+	if slices.Contains(evergreen.PatchRequesters, utility.FromStringPtr(obj.Requester)) {
 		p, err := loaders.GetPatch(ctx, patchID)
 		if err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("finding patch '%s': %s", patchID, err.Error()), err)
@@ -1378,8 +1382,10 @@ func hasAnnotationPermission(ctx context.Context, obj *restModel.APITask, requir
 	return isPatchAuthorForTask(ctx, obj)
 }
 
-func annotationPermissionHelper(ctx context.Context, taskID string, execution *int) error {
-	t, err := getTask(ctx, taskID, execution, "")
+const missingAnnotationOptsMessage = "opts is required"
+
+func annotationPermissionHelper(ctx context.Context, taskID string, execution int) error {
+	t, err := getTask(ctx, taskID, utility.ToIntPtr(execution), "")
 	if err != nil {
 		return err
 	}
@@ -1468,13 +1474,27 @@ func buildOptionsFromParentArgs(ctx context.Context, fc *graphql.FieldContext) (
 
 	// Get the parent object to determine if this is a project or user query.
 	// The parent.Parent should be a Project or User resolver.
-	if fc.Parent.Parent != nil {
-		switch grandparent := fc.Parent.Parent.Result.(type) {
-		case *restModel.APIProjectRef:
-			opts.Project = grandparent.Id
-		case *user.DBUser:
-			opts.Author = utility.ToStringPtr(grandparent.Id)
+	if fc.Parent.Parent == nil {
+		// Fail closed: proceeding without either parent would return
+		// unfiltered patches.
+		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "patches field queried without a project or user parent")
+	}
+	switch grandparent := fc.Parent.Parent.Result.(type) {
+	case *restModel.APIProjectRef:
+		opts.Project = grandparent.Id
+	case *user.DBUser:
+		opts.Author = utility.ToStringPtr(grandparent.Id)
+		// User patches are not gated by @requireProjectAccess like project
+		// queries, so restrict them to the caller's permitted projects.
+		permittedProjects, err := data.PermittedProjectsForUserPatches(ctx, mustHaveUser(ctx), grandparent.Id)
+		if err != nil {
+			return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, fmt.Sprintf("resolving caller's permitted projects: %s", err.Error()))
 		}
+		opts.PermittedProjects = permittedProjects
+	default:
+		// Fail closed: only project and user parents are supported, and
+		// proceeding without either would return unfiltered patches.
+		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "patches field queried without a project or user parent")
 	}
 
 	return opts, nil
@@ -1749,6 +1769,7 @@ func buildQuarantineMutationResponse(ctx context.Context, t *task.Task, testName
 	}
 	tr := taskResults.Results[0]
 	tr.IsManuallyQuarantined = isManuallyQuarantined
+	tr.CanQuarantine = true
 	apiTest := &restModel.APITest{}
 	settings := evergreen.GetEnvironment().Settings()
 	apiTestArgs := &restModel.APITestArgs{
@@ -1786,11 +1807,8 @@ func redactParameters(ctx context.Context, projectId string, parameters []patch.
 			Key:   utility.ToStringPtr(param.Key),
 			Value: utility.ToStringPtr(param.Value),
 		}
-		for _, pattern := range redactKeys {
-			if strings.Contains(strings.ToLower(param.Key), pattern) {
-				redactedParam.Value = utility.ToStringPtr(evergreen.RedactedValue)
-				break
-			}
+		if evergreen.MatchesRedactKeys(param.Key, redactKeys) {
+			redactedParam.Value = utility.ToStringPtr(evergreen.RedactedValue)
 		}
 		if projVars != nil {
 			for varKey, varValue := range projVars.Vars {

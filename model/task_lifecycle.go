@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -324,7 +325,7 @@ func TryResetTask(ctx context.Context, settings *evergreen.Settings, taskId, use
 
 	// If we've reached the max number of executions for this task, mark it as finished and failed.
 	// Restarting from the UI/API bypasses the restart cap.
-	if t.Execution >= maxExecution && !utility.StringSliceContains(evergreen.UserTriggeredOrigins, origin) {
+	if t.Execution >= maxExecution && !slices.Contains(evergreen.UserTriggeredOrigins, origin) {
 		if !t.IsFinished() {
 			if detail != nil {
 				if t.DisplayOnly {
@@ -360,7 +361,7 @@ func TryResetTask(ctx context.Context, settings *evergreen.Settings, taskId, use
 	// only allow re-execution for failed or successful tasks
 	if !t.IsFinished() {
 		// this is to disallow terminating running tasks via the UI
-		if utility.StringSliceContains(evergreen.UserTriggeredOrigins, origin) {
+		if slices.Contains(evergreen.UserTriggeredOrigins, origin) {
 			if t.DisplayOnly {
 				execTasks := map[string]string{}
 				for _, et := range t.ExecutionTasks {
@@ -395,7 +396,7 @@ func TryResetTask(ctx context.Context, settings *evergreen.Settings, taskId, use
 	}
 
 	caller := origin
-	if utility.StringSliceContains(evergreen.UserTriggeredOrigins, origin) || user == evergreen.AutoRestartActivator {
+	if slices.Contains(evergreen.UserTriggeredOrigins, origin) || user == evergreen.AutoRestartActivator {
 		caller = user
 	}
 	if t.IsPartOfSingleHostTaskGroup() {
@@ -1526,7 +1527,7 @@ func checkUpdateBuildPRStatusPending(ctx context.Context, b *build.Build) error 
 	if p == nil {
 		return errors.Errorf("patch '%s' not found", b.Version)
 	}
-	if p.IsGithubPRPatch() && !evergreen.IsFinishedBuildStatus(b.Status) {
+	if p.IsGithubPRPatch() && !evergreen.IsFinishedBuildStatus(b.Status) && p.GithubPatchData.ShouldSendVariantStatus(b.BuildVariant) {
 		input := thirdparty.SendGithubStatusInput{
 			VersionId: p.Id.Hex(),
 			Owner:     p.GithubPatchData.BaseOwner,
@@ -1971,6 +1972,9 @@ func EmitMergeQueueCompletionMetrics(ctx context.Context, p *patch.Patch, v *Ver
 	if err != nil {
 		return errors.Wrap(err, "finding project ref for merge queue metrics")
 	}
+	if projectRef == nil {
+		return errors.Errorf("project ref '%s' not found", p.Project)
+	}
 
 	queueEntryTime := p.GithubMergeData.HeadCommitDate
 	queueEntrySource := "head_commit_date"
@@ -2092,8 +2096,63 @@ func EmitMergeQueueCompletionMetrics(ctx context.Context, p *patch.Patch, v *Ver
 	return nil
 }
 
-// EmitMergeQueueDestroyedSpans emits OpenTelemetry spans when GitHub sends a "destroyed"
-// MergeGroupEvent webhook. This captures removal reasons (merged, invalidated, dequeued).
+// MergeGroupRemovalOptions describes a merge group that has left the GitHub merge queue.
+type MergeGroupRemovalOptions struct {
+	Org     string
+	Repo    string
+	HeadSHA string
+	HeadRef string
+	// Reason is the removal reason (merged, invalidated, dequeued, or recovered).
+	Reason string
+	// EndTimeSource records what detected the removal.
+	EndTimeSource string
+}
+
+// RemoveMergeGroupFromQueue cancels the merge group's patches that are still in the merge queue, marks them as
+// removed from the queue, and emits their removal spans. It returns the patches it marked. If any patch can't be
+// cancelled, no patch is marked, so calling it again for the same merge group retries the whole removal.
+func RemoveMergeGroupFromQueue(ctx context.Context, opts MergeGroupRemovalOptions) ([]patch.Patch, error) {
+	if opts.HeadSHA == "" {
+		return nil, errors.New("head SHA cannot be empty")
+	}
+	if opts.Reason == "" {
+		return nil, errors.New("reason cannot be empty")
+	}
+
+	patches, err := patch.FindMergeQueuePatchesInQueueByHeadSHA(ctx, opts.Org, opts.Repo, opts.HeadSHA)
+	if err != nil {
+		return nil, errors.Wrap(err, "finding merge queue patches")
+	}
+	catcher := grip.NewBasicCatcher()
+	for i := range patches {
+		p := &patches[i]
+		// A patch has no version when the merge group left the queue before the patch intent was processed.
+		// CancelPatch deletes such patches, so they are only marked as removed.
+		if p.Version == "" {
+			continue
+		}
+		catcher.Wrapf(CancelPatch(ctx, p, task.AbortInfo{User: evergreen.GithubMergeUser}), "cancelling patch '%s'", p.Id.Hex())
+	}
+	if catcher.HasErrors() {
+		return nil, catcher.Resolve()
+	}
+
+	updatedPatches, err := patch.MarkMergeQueuePatchesRemovedFromQueue(ctx, opts.Org, opts.Repo, opts.HeadSHA, opts.Reason)
+	if err != nil {
+		return nil, errors.Wrap(err, "marking patches as removed from queue")
+	}
+
+	updatedPatchIDs := make([]string, 0, len(updatedPatches))
+	for i := range updatedPatches {
+		updatedPatchIDs = append(updatedPatchIDs, updatedPatches[i].Id.Hex())
+	}
+	EmitMergeQueueDestroyedSpans(ctx, updatedPatchIDs, opts.Org, opts.Repo, opts.HeadSHA, opts.HeadRef, opts.Reason)
+	EmitMergeQueueCompletionMetricsOnRemoval(ctx, updatedPatchIDs, opts.EndTimeSource)
+	return updatedPatches, nil
+}
+
+// EmitMergeQueueDestroyedSpans emits OpenTelemetry spans for patches that were removed from the GitHub merge
+// queue. reason is the removal reason (merged, invalidated, dequeued, or recovered).
 func EmitMergeQueueDestroyedSpans(ctx context.Context, updatedPatchIDs []string, org, repo, headSHA, headRef, reason string) {
 	if len(updatedPatchIDs) == 0 || reason == "" {
 		return
@@ -2121,7 +2180,7 @@ func EmitMergeQueueDestroyedSpans(ctx context.Context, updatedPatchIDs []string,
 
 	for rootID, p := range rootPatches {
 		projectRef, err := FindBranchProjectRef(ctx, p.Project)
-		if err != nil {
+		if err != nil || projectRef == nil {
 			continue
 		}
 		baseBranch := p.GithubMergeData.BaseBranch
@@ -2140,8 +2199,9 @@ func EmitMergeQueueDestroyedSpans(ctx context.Context, updatedPatchIDs []string,
 	}
 }
 
-// EmitMergeQueueCompletionMetricsFromWebhook emits the patch_completed span for merge queue patches using the webhook's removal time as the end time.
-func EmitMergeQueueCompletionMetricsFromWebhook(ctx context.Context, updatedPatchIDs []string) {
+// EmitMergeQueueCompletionMetricsOnRemoval emits the patch_completed span for merge queue patches using their removal-from-queue
+// time as the end time. endTimeSource records what detected the removal.
+func EmitMergeQueueCompletionMetricsOnRemoval(ctx context.Context, updatedPatchIDs []string, endTimeSource string) {
 	for _, patchID := range updatedPatchIDs {
 		p, err := patch.FindOneId(ctx, patchID)
 		if err != nil || p == nil {
@@ -2156,10 +2216,10 @@ func EmitMergeQueueCompletionMetricsFromWebhook(ctx context.Context, updatedPatc
 			_ = patch.SetMergeQueueMetricsEmitStatus(ctx, p.Id, patch.MergeQueueMetricsEmitStatusFailed)
 			continue
 		}
-		if err := EmitMergeQueueCompletionMetrics(ctx, p, v, p.Status, p.GithubMergeData.RemovedFromQueueAt, patch.MergeQueueEndTimeSourceGitHubWebhookDestroyed); err != nil {
+		if err := EmitMergeQueueCompletionMetrics(ctx, p, v, p.Status, p.GithubMergeData.RemovedFromQueueAt, endTimeSource); err != nil {
 			_ = patch.SetMergeQueueMetricsEmitStatus(ctx, p.Id, patch.MergeQueueMetricsEmitStatusFailed)
 			grip.Debug(ctx, message.WrapError(err, message.Fields{
-				"message":  "error emitting merge queue completion metrics from webhook",
+				"message":  "error emitting merge queue completion metrics on removal",
 				"patch_id": patchID,
 			}))
 		}
@@ -2635,7 +2695,7 @@ func FixStaleTask(ctx context.Context, settings *evergreen.Settings, t *task.Tas
 			if dbErr != nil {
 				return errors.Wrap(dbErr, "confirming display task status")
 			}
-			if utility.StringSliceContains(evergreen.TaskCompletedStatuses, dt.Status) {
+			if slices.Contains(evergreen.TaskCompletedStatuses, dt.Status) {
 				return errors.Wrap(err, "resetting heartbeat task")
 			}
 		}

@@ -1,8 +1,12 @@
 package thirdparty
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"strings"
 
+	"github.com/google/go-github/v70/github"
 	"github.com/pkg/errors"
 )
 
@@ -88,4 +92,38 @@ type APIRequestError struct {
 
 func (are APIRequestError) Error() string {
 	return fmt.Sprintf("API request error: %v", are.Message)
+}
+
+// IsGitHubUnavailableError returns whether the error indicates that GitHub
+// failed to serve a request (e.g. it timed out, returned a server error, or
+// rate limited the request), as opposed to a problem with the requested
+// content itself. These failures are typically transient.
+func IsGitHubUnavailableError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	var respErr APIResponseError
+	var readErr ResponseReadError
+	if errors.As(err, &respErr) || errors.As(err, &readErr) {
+		return true
+	}
+
+	var reqErr APIRequestError
+	if errors.As(err, &reqErr) {
+		if reqErr.StatusCode >= http.StatusInternalServerError || reqErr.StatusCode == http.StatusTooManyRequests {
+			return true
+		}
+		if reqErr.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(reqErr.Message), "rate limit") {
+			return true
+		}
+	}
+
+	var githubErr *github.ErrorResponse
+	if errors.As(err, &githubErr) && githubErr.Response != nil &&
+		githubErr.Response.StatusCode >= http.StatusInternalServerError {
+		return true
+	}
+
+	return errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), Github502Error)
 }

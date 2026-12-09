@@ -3,6 +3,7 @@ package evergreen
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,11 +108,6 @@ const (
 	// a linked issue in the task annotations. This is a display status, so it's
 	// only used in the UI.
 	TaskKnownIssue = "known-issue"
-
-	// TaskStatusPending is a special state that's used for one specific return
-	// value. Generally do not use this status as it is neither a meaningful
-	// status in the UI nor in the back end.
-	TaskStatusPending = "pending"
 
 	// TaskAll is not a status, but rather a UI filter indicating that it should
 	// select all tasks regardless of their status.
@@ -407,7 +403,6 @@ var TaskStatuses = []string{
 	TaskSetupFailed,
 	TaskAborted,
 	TaskStatusBlocked,
-	TaskStatusPending,
 	TaskKnownIssue,
 	TaskSystemUnresponse,
 	TaskSystemTimedOut,
@@ -453,7 +448,7 @@ var TaskUnstartedStatuses = []string{
 }
 
 func IsUnstartedTaskStatus(status string) bool {
-	return utility.StringSliceContains(TaskUnstartedStatuses, status)
+	return slices.Contains(TaskUnstartedStatuses, status)
 }
 
 func IsFinishedTaskStatus(status string) bool {
@@ -466,7 +461,7 @@ func IsFinishedTaskStatus(status string) bool {
 }
 
 func IsFailedTaskStatus(status string) bool {
-	return utility.StringSliceContains(TaskFailureStatuses, status)
+	return slices.Contains(TaskFailureStatuses, status)
 }
 
 func IsValidTaskEndStatus(status string) bool {
@@ -672,6 +667,7 @@ const (
 	ArtifactSignOtelSpanName                    = "artifact.sign"
 	ArtifactCredentialsLoadOtelSpanName         = "artifact.credentials.load"
 	ArtifactPresignBucketOtelAttribute          = "evergreen.artifact.presign.bucket"
+	ArtifactPresignRegionOtelAttribute          = "evergreen.artifact.presign.region"
 	ArtifactPresignDurationSecondsOtelAttribute = "evergreen.artifact.presign.duration_seconds"
 	ArtifactPresignCredsSourceOtelAttribute     = "evergreen.artifact.presign.creds_source"
 	ArtifactSignStatusCodeOtelAttribute         = "evergreen.artifact.sign.status_code"
@@ -863,7 +859,7 @@ type UserRequester string
 
 // Validate checks that the user-facing requester type is valid.
 func (r UserRequester) Validate() error {
-	if !utility.StringSliceContains(AllRequesterTypes, UserRequesterToInternalRequester(r)) {
+	if !slices.Contains(AllRequesterTypes, UserRequesterToInternalRequester(r)) {
 		return errors.Errorf("invalid user requester '%s'", r)
 	}
 	return nil
@@ -1249,7 +1245,7 @@ func FindEvergreenHome() string {
 
 // IsSystemActivator returns true when the task activator is Evergreen.
 func IsSystemActivator(caller string) bool {
-	return utility.StringSliceContains(SystemActivators, caller)
+	return slices.Contains(SystemActivators, caller)
 }
 
 // IsTimeBasedActivator returns true when the task activator is an automatic

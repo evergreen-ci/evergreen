@@ -314,6 +314,12 @@ func (as *APIServer) updatePatchModule(w http.ResponseWriter, r *http.Request) {
 	moduleName, githash := data.Module, data.Githash
 	var commitMessages []string
 
+	if err := patch.ValidateGithash(githash); err != nil {
+		as.LoggedError(w, r, http.StatusBadRequest,
+			errors.Wrapf(err, "validating githash for module '%s'", moduleName))
+		return
+	}
+
 	summaries, err := thirdparty.GetPatchSummaries(r.Context(), patchContent)
 	if err != nil {
 		as.LoggedError(w, r, http.StatusInternalServerError, err)
