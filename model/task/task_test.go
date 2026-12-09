@@ -6695,3 +6695,112 @@ func TestStepbackQueriesWithPushTriggers(t *testing.T) {
 		})
 	}
 }
+
+func TestSetEngFlowCost(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(Collection, OldCollection))
+	t.Cleanup(func() { assert.NoError(t, db.ClearCollections(Collection, OldCollection)) })
+
+	tsk := Task{
+		Id:        "engflow_task",
+		Execution: 1,
+		TaskCost:  cost.Cost{OnDemandEC2Cost: 5, AdjustedEC2Cost: 4},
+	}
+	require.NoError(t, tsk.Insert(ctx))
+
+	require.NoError(t, tsk.SetEngFlowCost(ctx, 2.5))
+	assert.Equal(t, 2.5, tsk.TaskCost.AdjustedEngFlowCost)
+	require.NoError(t, tsk.SetEngFlowCost(ctx, 1))
+
+	dbTask, err := FindOneId(ctx, tsk.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbTask)
+	assert.Equal(t, cost.Cost{OnDemandEC2Cost: 5, AdjustedEC2Cost: 4, AdjustedEngFlowCost: 1}, dbTask.TaskCost, "setting the EngFlow cost must overwrite it and leave the other cost fields alone")
+
+	stale := Task{Id: tsk.Id, Execution: 0}
+	assert.Error(t, stale.SetEngFlowCost(ctx, 9), "an execution that is not the task's current one must not be written")
+	dbTask, err = FindOneId(ctx, tsk.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 1.0, dbTask.TaskCost.AdjustedEngFlowCost)
+}
+
+func TestMarkEndDoesNotOverwriteEngFlowCostReportedAfterTheTaskWasLoaded(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(Collection, distro.Collection, evergreen.ConfigCollection))
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(Collection, distro.Collection, evergreen.ConfigCollection))
+	})
+
+	costConfig := evergreen.CostConfig{FinanceFormula: 0.6, SavingsPlanDiscount: 0.5, OnDemandDiscount: 0.04}
+	require.NoError(t, costConfig.Set(ctx))
+	d := distro.Distro{Id: "engflow_distro", CostData: distro.CostData{OnDemandRate: 0.20, SavingsPlanRate: 0.10}}
+	require.NoError(t, d.Insert(ctx))
+	tsk := Task{Id: "engflow_race_task", HostId: "i-host", DistroId: d.Id, StartTime: time.Now().Add(-time.Hour)}
+	require.NoError(t, tsk.Insert(ctx))
+
+	// The end handler loads the task, and only then does the task report its cost.
+	loaded, err := FindOneId(ctx, tsk.Id)
+	require.NoError(t, err)
+	require.NotNil(t, loaded)
+	require.NoError(t, tsk.SetEngFlowCost(ctx, 3.5))
+
+	require.NoError(t, loaded.MarkEnd(ctx, time.Now(), &apimodels.TaskEndDetail{Status: evergreen.TaskSucceeded}))
+
+	dbTask, err := FindOneId(ctx, tsk.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbTask)
+	assert.Equal(t, 3.5, dbTask.TaskCost.AdjustedEngFlowCost, "markEnd must not write its stale copy of the EngFlow cost")
+	assert.Positive(t, dbTask.TaskCost.AdjustedEC2Cost, "the runtime cost must still be calculated for the test to be meaningful")
+}
+
+func TestMarkEndPreservesEngFlowCost(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(Collection, distro.Collection, evergreen.ConfigCollection))
+	t.Cleanup(func() {
+		assert.NoError(t, db.ClearCollections(Collection, distro.Collection, evergreen.ConfigCollection))
+	})
+
+	costConfig := evergreen.CostConfig{
+		FinanceFormula:      0.6,
+		SavingsPlanDiscount: 0.5,
+		OnDemandDiscount:    0.04,
+	}
+	require.NoError(t, costConfig.Set(ctx))
+	d := distro.Distro{
+		Id:       "engflow_distro",
+		CostData: distro.CostData{OnDemandRate: 0.20, SavingsPlanRate: 0.10},
+	}
+	require.NoError(t, d.Insert(ctx))
+
+	// A host task has a host, so MarkEnd recalculates its runtime cost.
+	tsk := Task{
+		Id:        "engflow_host_task",
+		HostId:    "i-host",
+		DistroId:  d.Id,
+		StartTime: time.Now().Add(-time.Hour),
+	}
+	require.NoError(t, tsk.Insert(ctx))
+
+	// The task reports its EngFlow cost while it is running, then the end handler loads the task
+	// fresh and marks it finished.
+	require.NoError(t, tsk.SetEngFlowCost(ctx, 3.5))
+	running, err := FindOneId(ctx, tsk.Id)
+	require.NoError(t, err)
+	require.NotNil(t, running)
+	require.NoError(t, running.MarkEnd(ctx, time.Now(), &apimodels.TaskEndDetail{Status: evergreen.TaskSucceeded}))
+	assert.Equal(t, 3.5, running.TaskCost.AdjustedEngFlowCost)
+	assert.Positive(t, running.TaskCost.AdjustedEC2Cost, "the runtime cost must still be calculated for the test to be meaningful")
+
+	dbTask, err := FindOneId(ctx, tsk.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbTask)
+	assert.Equal(t, 3.5, dbTask.TaskCost.AdjustedEngFlowCost, "MarkEnd must not wipe the EngFlow cost the task reported")
+	assert.Positive(t, dbTask.TaskCost.AdjustedEC2Cost)
+
+	// A report that arrives after the task finished is kept too.
+	require.NoError(t, dbTask.SetEngFlowCost(ctx, 4.5))
+	dbTask, err = FindOneId(ctx, tsk.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 4.5, dbTask.TaskCost.AdjustedEngFlowCost)
+	assert.Positive(t, dbTask.TaskCost.AdjustedEC2Cost)
+}

@@ -83,3 +83,38 @@ While virtual tasks are default inactive, they can be activated manually (e.g.
 by a user scheduling it), by stepback, or if it's a dependency of another
 activated task. If a virtual task is restarted, the new execution is activated
 to run. Virtual tasks ignore cron/batchtime activation.
+
+## Reporting EngFlow Cost From a Host Task
+
+A virtual task reports the EngFlow cost of its results when it is push-completed (the `estimated_cost_usd` of its
+`external_metadata`). A regular host task that runs its own EngFlow invocations, such as a compile or unit test task,
+can report the cost of those invocations for its own execution instead:
+
+```text
+POST /rest/v2/task/{task_id}/engflow_cost
+```
+
+```json
+{
+  "execution": 0,
+  "engflow_invocation_ids": ["inv-xyz"],
+  "estimated_cost_usd": 1.25,
+  "worker_hours": 10,
+  "rate_usd_per_worker_hour": 0.125
+}
+```
+
+The cost is stored as the task's EngFlow cost, and so is part of the cost of its version. A later report overwrites an
+earlier one, so a task should report the total of all of its invocations, and it may report while it runs or after it
+finished. If the task's version already finished, the version's costs are recalculated to include the report. A report for
+an execution other than the task's current one no-ops, including when the task restarts while the report is being stored.
+A report may name at most 100 invocation IDs of at most 128 characters each, and its amounts must be finite and at most
+1,000,000 for `estimated_cost_usd`, 10,000,000 for `worker_hours` and 10,000 for `rate_usd_per_worker_hour`. The route
+accepts task auth, where a task may only report its own cost, or service user auth, where the user must have task admin
+permissions on the project. Virtual tasks cannot use it.
+
+A runner should not report the invocations whose cost it already pushed onto its virtual tasks, because the version
+would count that cost twice.
+
+See the
+[REST route](../API/REST-V2-Usage#tag/tasks/paths/~1task~1{task_id}~1engflow_cost/post) for the full route specification.
