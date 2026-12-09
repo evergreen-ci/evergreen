@@ -1009,6 +1009,12 @@ func mergeIncludes(ctx context.Context, projectID string, intermediateProject *P
 		return errors.Wrapf(err, LoadProjectError)
 	}
 
+	// Resolve the patch's auto-update module revisions now so that module
+	// includes are fetched at those revisions.
+	if opts.PatchOpts != nil && opts.PatchOpts.patch != nil {
+		setAutoUpdateModuleRevisions(ctx, opts, intermediateProject.Modules)
+	}
+
 	// Be polite. Don't make more than 10 concurrent requests to GitHub.
 	const maxWorkers = 10
 	workers := util.Min(maxWorkers, len(intermediateProject.Include))
