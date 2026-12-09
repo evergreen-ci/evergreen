@@ -1100,16 +1100,18 @@ func logTaskEndStats(ctx context.Context, t *task.Task) error {
 	return nil
 }
 
-// getVersionCtxForTracing returns a context with version attributes for tracing
-func getVersionCtxForTracing(ctx context.Context, v *Version, project string, p *patch.Patch) (context.Context, error) {
+// startVersionCompletionSpan starts a version-completion root span with the
+// version's attributes.
+func startVersionCompletionSpan(ctx context.Context, v *Version, project string, p *patch.Patch) (trace.Span, error) {
 	if v == nil {
 		return nil, errors.New("version is nil")
 	}
 
-	timeTaken, makespan, err := v.GetTimeSpent(ctx)
+	tasks, err := v.getTasksForTimeSpent(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "getting time spent")
 	}
+	timeTaken, makespan := task.GetTimeSpent(tasks)
 
 	highestExecutionTask, err := v.GetHighestTaskExecution(ctx)
 	if err != nil {
@@ -1130,6 +1132,10 @@ func getVersionCtxForTracing(ctx context.Context, v *Version, project string, p 
 		attribute.String(evergreen.VersionAuthorOtelAttribute, v.Author),
 		attribute.String(evergreen.VersionBranchOtelAttribute, v.Branch),
 		attribute.Int(evergreen.VersionHighestExecutionTaskOtelAttribute, highestExecutionTask),
+	}
+
+	if monitoredMakespan, ok := task.GetMonitoredWorkloadMakespan(tasks); ok {
+		attrs = append(attrs, attribute.Int(evergreen.VersionMonitoredWorkloadMakespanSecondsOtelAttribute, int(monitoredMakespan.Seconds())))
 	}
 
 	if !v.Cost.IsZero() {
@@ -1193,7 +1199,8 @@ func getVersionCtxForTracing(ctx context.Context, v *Version, project string, p 
 
 	ctx = utility.ContextWithAttributes(ctx, attrs)
 
-	return ctx, nil
+	_, span := tracer.Start(ctx, "version-completion", trace.WithNewRoot())
+	return span, nil
 }
 
 // UpdateBlockedDependencies traverses the dependency graph and recursively sets
@@ -1857,12 +1864,10 @@ func UpdateBuildAndVersionStatusForTask(ctx context.Context, t *task.Task) error
 
 	if versionStatusChanged && evergreen.IsFinishedVersionStatus(newVersionStatus) && !evergreen.IsPatchRequester(taskVersion.Requester) {
 		// only add tracing for versions, patches need to wait for child patches
-		traceContext, err := getVersionCtxForTracing(ctx, taskVersion, t.Project, nil)
+		span, err := startVersionCompletionSpan(ctx, taskVersion, t.Project, nil)
 		if err != nil {
-			return errors.Wrap(err, "getting context for tracing")
+			return errors.Wrap(err, "starting version-completion span")
 		}
-		// use a new root span so that it logs it every time instead of only logging a small sample set as an http call span
-		_, span := tracer.Start(traceContext, "version-completion", trace.WithNewRoot())
 		defer span.End()
 
 		return nil
@@ -1889,11 +1894,10 @@ func UpdateBuildAndVersionStatusForTask(ctx context.Context, t *task.Task) error
 
 			event.LogVersionChildrenCompletionEvent(ctx, rootPatch.Id.Hex(), psu.patchFamilyFinishedCollectiveStatus, rootPatch.Author)
 
-			traceContext, err := getVersionCtxForTracing(ctx, taskVersion, t.Project, rootPatch)
+			span, err := startVersionCompletionSpan(ctx, taskVersion, t.Project, rootPatch)
 			if err != nil {
-				return errors.Wrap(err, "getting context for tracing")
+				return errors.Wrap(err, "starting version-completion span")
 			}
-			_, span := tracer.Start(traceContext, "version-completion", trace.WithNewRoot())
 			defer span.End()
 		}
 	}

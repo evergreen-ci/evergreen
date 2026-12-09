@@ -2163,6 +2163,63 @@ func TestGetTimeSpent(t *testing.T) {
 	assert.EqualValues(0, makespan)
 }
 
+func TestGetMonitoredWorkloadMakespan(t *testing.T) {
+	start := time.Unix(1136239445, 0)
+	monitored := func(offset, duration time.Duration) Task {
+		return Task{
+			Tags:       []string{evergreen.MonitoredWorkloadTag},
+			StartTime:  start.Add(offset),
+			FinishTime: start.Add(offset + duration),
+		}
+	}
+
+	t.Run("TaggedTasksDetermineMakespan", func(t *testing.T) {
+		tasks := []Task{
+			monitored(0, 40*time.Minute),
+			monitored(10*time.Minute, time.Hour),
+			{
+				StartTime:  start.Add(-time.Hour),
+				FinishTime: start.Add(3 * time.Hour),
+			},
+		}
+
+		makespan, ok := GetMonitoredWorkloadMakespan(tasks)
+		assert.True(t, ok)
+		assert.Equal(t, 70*time.Minute, makespan)
+	})
+
+	t.Run("DisplayAndInvalidTasksAreExcluded", func(t *testing.T) {
+		display := monitored(-time.Hour, 4*time.Hour)
+		display.DisplayOnly = true
+		unfinished := monitored(-time.Hour, time.Hour)
+		unfinished.FinishTime = utility.ZeroTime
+		notStarted := monitored(-time.Hour, time.Hour)
+		notStarted.StartTime = utility.ZeroTime
+		invalid := monitored(0, -time.Minute)
+
+		makespan, ok := GetMonitoredWorkloadMakespan([]Task{
+			monitored(0, 30*time.Minute),
+			display, unfinished, notStarted, invalid,
+		})
+		assert.True(t, ok)
+		assert.Equal(t, 30*time.Minute, makespan)
+	})
+
+	t.Run("NoEligibleTasksReturnsFalse", func(t *testing.T) {
+		makespan, ok := GetMonitoredWorkloadMakespan(nil)
+		assert.False(t, ok)
+		assert.Zero(t, makespan)
+
+		notTagged := Task{
+			StartTime:  start,
+			FinishTime: start.Add(time.Hour),
+		}
+		makespan, ok = GetMonitoredWorkloadMakespan([]Task{notTagged})
+		assert.False(t, ok)
+		assert.Zero(t, makespan)
+	})
+}
+
 func TestGetFormattedTimeSpent(t *testing.T) {
 	assert := assert.New(t)
 	referenceTime := time.Unix(1136239445, 0)
