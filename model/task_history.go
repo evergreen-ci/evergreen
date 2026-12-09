@@ -18,8 +18,7 @@ import (
 
 const (
 	defaultTaskHistoryLimit = 50
-	// maxTaskHistoryLimit caps the number of active tasks a single task history request can fetch. Each request also
-	// fetches every inactive task between the active bounds, so a large limit can return far more tasks than requested.
+	// The query also fetches every inactive task between the active bounds.
 	maxTaskHistoryLimit = 200
 )
 
@@ -79,8 +78,7 @@ func findActiveTasksForHistory(ctx context.Context, opts FindTaskHistoryOptions)
 	return tasks, err
 }
 
-// getTaskHistoryQueryLimit returns the number of active tasks to fetch for a task history request. A missing or
-// non-positive limit uses the default, since a limit of 0 would otherwise return every matching task.
+// A zero limit would fetch every matching task.
 func getTaskHistoryQueryLimit(limit *int) int {
 	if limit == nil || *limit <= 0 {
 		return defaultTaskHistoryLimit
