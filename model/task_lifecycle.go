@@ -1076,7 +1076,19 @@ func logTaskEndStats(ctx context.Context, t *task.Task) error {
 	return nil
 }
 
-// getVersionCtxForTracing returns a context with version attributes for tracing
+func emitVersionCompletionSpan(ctx context.Context, v *Version, project string, rootPatch *patch.Patch) {
+	traceContext, err := getVersionCtxForTracing(ctx, v, project, rootPatch)
+	if err != nil {
+		grip.Error(ctx, errors.Wrapf(err, "getting completion trace context for version '%s'", v.Id))
+		return
+	}
+
+	// Start a root span so completion is sampled independently of the caller.
+	_, span := tracer.Start(traceContext, "version-completion", trace.WithNewRoot())
+	span.End()
+}
+
+// getVersionCtxForTracing returns a context with version attributes for tracing.
 func getVersionCtxForTracing(ctx context.Context, v *Version, project string, p *patch.Patch) (context.Context, error) {
 	if v == nil {
 		return nil, errors.New("version is nil")
@@ -1705,14 +1717,7 @@ func updateVersionStatus(ctx context.Context, v *Version) (versionStatus string,
 	if statusChanged {
 		event.LogVersionStateChangeEvent(ctx, v.Id, versionStatus)
 		if evergreen.IsFinishedVersionStatus(versionStatus) && !evergreen.IsPatchRequester(v.Requester) {
-			traceContext, err := getVersionCtxForTracing(ctx, v, v.Identifier, nil)
-			if err != nil {
-				grip.Error(ctx, errors.Wrapf(err, "getting completion trace context for version '%s'", v.Id))
-			} else {
-				// Start a root span so completion is sampled independently of the caller.
-				_, span := tracer.Start(traceContext, "version-completion", trace.WithNewRoot())
-				span.End()
-			}
+			emitVersionCompletionSpan(ctx, v, v.Identifier, nil)
 		}
 	}
 
@@ -1840,13 +1845,7 @@ func UpdateBuildAndVersionStatusForTask(ctx context.Context, t *task.Task) error
 			}
 
 			event.LogVersionChildrenCompletionEvent(ctx, rootPatch.Id.Hex(), psu.patchFamilyFinishedCollectiveStatus, rootPatch.Author)
-
-			traceContext, err := getVersionCtxForTracing(ctx, taskVersion, t.Project, rootPatch)
-			if err != nil {
-				return errors.Wrap(err, "getting context for tracing")
-			}
-			_, span := tracer.Start(traceContext, "version-completion", trace.WithNewRoot())
-			defer span.End()
+			emitVersionCompletionSpan(ctx, taskVersion, t.Project, rootPatch)
 		}
 	}
 
