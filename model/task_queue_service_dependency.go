@@ -129,6 +129,13 @@ func (d *basicCachedDAGDispatcherImpl) refresh(ctx context.Context, waitForFresh
 		}
 	}
 
+	defer func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.refreshing = nil
+		close(refresh.done)
+	}()
+
 	ctx, span := tracer.Start(ctx, "RefreshTaskDispatchQueue", trace.WithAttributes(attribute.String(evergreen.DistroIDOtelAttribute, d.distroID)))
 	defer span.End()
 	var timing *dispatchLockTiming
@@ -143,14 +150,10 @@ func (d *basicCachedDAGDispatcherImpl) refresh(ctx context.Context, waitForFresh
 		err = errors.Wrapf(replacement.build(ctx, d.distroID, taskQueue.Queue), "building the directed graph for distro '%s'", d.distroID)
 	}
 
-	defer timing.lock(&d.mu)()
-	defer func() {
-		close(refresh.done)
-		d.refreshing = nil
-	}()
 	if err != nil {
 		return errors.WithStack(err)
 	}
+	defer timing.lock(&d.mu)()
 	// The database snapshot can predate claims made while it was being loaded.
 	for id := range refresh.claims {
 		if node := replacement.getNodeByItemID(id); node != nil {
