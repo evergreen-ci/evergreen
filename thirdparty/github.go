@@ -800,9 +800,11 @@ func (e externalAppTokenError) Unwrap() error {
 	return e.error
 }
 
-// isExternalAppError returns whether err from a project's GitHub app is a
+// isExternalAppError returns whether err from a project's GitHub app may be a
 // problem with the app itself, such as a missing installation or permission or
-// a used up rate limit, so Evergreen's app may succeed.
+// a used up rate limit, so Evergreen's app may succeed. This includes 404s,
+// since GitHub returns 404 for repos the app can't see, such as one removed
+// from the app's selected repos.
 func isExternalAppError(err error) bool {
 	var tokenErr externalAppTokenError
 	var rateLimitErr *github.RateLimitError
@@ -821,6 +823,7 @@ func isExternalAppError(err error) bool {
 	}
 	return statusCode == http.StatusUnauthorized ||
 		statusCode == http.StatusForbidden ||
+		statusCode == http.StatusNotFound ||
 		statusCode == http.StatusTooManyRequests ||
 		statusCode >= http.StatusInternalServerError
 }

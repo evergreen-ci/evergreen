@@ -874,8 +874,12 @@ func TestIsExternalAppError(t *testing.T) {
 			err:      APIRequestError{StatusCode: http.StatusBadGateway},
 			expected: true,
 		},
-		"NotFoundShouldNotFallBack": {
-			err: APIRequestError{StatusCode: http.StatusNotFound, Message: "Not Found"},
+		"NotFoundShouldFallBack": {
+			err:      APIRequestError{StatusCode: http.StatusNotFound, Message: "Not Found"},
+			expected: true,
+		},
+		"BranchNotProtectedShouldNotFallBack": {
+			err: github.ErrBranchNotProtected,
 		},
 		"DiffTooLargeShouldNotFallBack": {
 			err: &github.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotAcceptable}, Message: PRDiffTooLargeErrorMessage},
