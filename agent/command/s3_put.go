@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,7 @@ const (
 
 var (
 	s3PutBucketAttribute               = fmt.Sprintf("%s.bucket", s3PutAttribute)
+	s3PutRegionAttribute               = fmt.Sprintf("%s.region", s3PutAttribute)
 	s3PutTemporaryCredentialsAttribute = fmt.Sprintf("%s.temporary_credentials", s3PutAttribute)
 	s3PutVisibilityAttribute           = fmt.Sprintf("%s.visibility", s3PutAttribute)
 	s3PutPermissionsAttribute          = fmt.Sprintf("%s.permissions", s3PutAttribute)
@@ -243,7 +245,7 @@ func (s3pc *s3put) validate() error {
 		catcher.New("visibility: signed should not be combined with permissions: public-read or permissions: public-read-write")
 	}
 
-	if !util.IsExpandable(s3pc.Visibility) && !utility.StringSliceContains(artifact.ValidVisibilities, s3pc.Visibility) {
+	if !util.IsExpandable(s3pc.Visibility) && !slices.Contains(artifact.ValidVisibilities, s3pc.Visibility) {
 		catcher.Errorf("invalid visibility setting '%s', allowed visibilities are: %s", s3pc.Visibility, artifact.ValidVisibilities)
 	}
 
@@ -412,6 +414,7 @@ func (s3pc *s3put) Execute(ctx context.Context, comm client.Communicator, logger
 
 	trace.SpanFromContext(ctx).SetAttributes(
 		attribute.String(s3PutBucketAttribute, s3pc.Bucket),
+		attribute.String(s3PutRegionAttribute, s3pc.Region),
 		attribute.Bool(s3PutTemporaryCredentialsAttribute, s3pc.AwsSessionToken != ""),
 		attribute.String(s3PutVisibilityAttribute, s3pc.Visibility),
 		attribute.String(s3PutPermissionsAttribute, s3pc.Permissions),
@@ -439,17 +442,13 @@ func (s3pc *s3put) Execute(ctx context.Context, comm client.Communicator, logger
 		return nil
 	}
 
-	if s3pc.isPrivate(s3pc.Visibility) {
-		logger.Task().Infof(ctx, "Putting private files into S3.")
+	if s3pc.isMulti() {
+		logger.Task().Infof(ctx, "Putting files matching filter '%s' into path '%s' in S3 bucket '%s'.",
+			s3pc.LocalFilesIncludeFilter, s3pc.RemoteFile, s3pc.Bucket)
+	} else if s3pc.isPublic() {
+		logger.Task().Infof(ctx, "Putting local file '%s' into path '%s/%s' (%s).", s3pc.LocalFile, s3pc.Bucket, s3pc.RemoteFile, agentutil.S3DefaultURL(s3pc.Bucket, s3pc.RemoteFile))
 	} else {
-		if s3pc.isMulti() {
-			logger.Task().Infof(ctx, "Putting files matching filter '%s' into path '%s' in S3 bucket '%s'.",
-				s3pc.LocalFilesIncludeFilter, s3pc.RemoteFile, s3pc.Bucket)
-		} else if s3pc.isPublic() {
-			logger.Task().Infof(ctx, "Putting local file '%s' into path '%s/%s' (%s).", s3pc.LocalFile, s3pc.Bucket, s3pc.RemoteFile, agentutil.S3DefaultURL(s3pc.Bucket, s3pc.RemoteFile))
-		} else {
-			logger.Task().Infof(ctx, "Putting local file '%s' into '%s/%s'.", s3pc.LocalFile, s3pc.Bucket, s3pc.RemoteFile)
-		}
+		logger.Task().Infof(ctx, "Putting local file '%s' into '%s/%s'.", s3pc.LocalFile, s3pc.Bucket, s3pc.RemoteFile)
 	}
 
 	errChan := make(chan error)
@@ -493,13 +492,9 @@ func (s3pc *s3put) putWithRetry(ctx context.Context, comm client.Communicator, l
 
 retryLoop:
 	for i := 1; i <= maxS3OpAttempts; i++ {
-		if s3pc.isPrivate(s3pc.Visibility) {
-			logger.Task().Infof(ctx, "Performing S3 put of a private file.")
-		} else {
-			logger.Task().Infof(ctx, "Performing S3 put to file '%s' in bucket '%s' (attempt %d of %d).",
-				s3pc.RemoteFile, s3pc.Bucket,
-				i, maxS3OpAttempts)
-		}
+		logger.Task().Infof(ctx, "Performing S3 put to file '%s' in bucket '%s' (attempt %d of %d).",
+			s3pc.RemoteFile, s3pc.Bucket,
+			i, maxS3OpAttempts)
 
 		select {
 		case <-ctx.Done():
@@ -689,6 +684,7 @@ func (s3pc *s3put) attachFiles(ctx context.Context, comm client.Communicator, up
 			AWSAccountID:     s3pc.resolvedAWSAccountID,
 			ExternalID:       s3pc.externalID,
 			Bucket:           bucket,
+			Region:           s3pc.Region,
 			FileKey:          fileKey,
 			ContentType:      s3pc.ContentType,
 			FileSize:         uploadInfo.FileSizeBytes,
@@ -737,13 +733,6 @@ func (s3pc *s3put) createPailBucket(ctx context.Context, comm client.Communicato
 	bucket, err := pail.NewS3MultiPartBucketWithHTTPClient(ctx, httpClient, opts)
 	s3pc.bucket = bucket
 	return err
-}
-
-func (s3pc *s3put) isPrivate(visibility string) bool {
-	if visibility == artifact.Signed || visibility == artifact.Private || visibility == artifact.None {
-		return true
-	}
-	return false
 }
 
 func (s3pc *s3put) isPublic() bool {

@@ -1,8 +1,12 @@
 package thirdparty
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"strings"
 
+	"github.com/google/go-github/v70/github"
 	"github.com/pkg/errors"
 )
 
@@ -51,6 +55,23 @@ func IsFileNotFound(err error) bool {
 	return ok || errors.As(err, &fnf)
 }
 
+// RevisionNotFoundError is returned when the requested revision does not exist
+// in the repo.
+type RevisionNotFoundError struct {
+	owner    string
+	repo     string
+	revision string
+}
+
+func (e RevisionNotFoundError) Error() string {
+	return fmt.Sprintf("revision '%s' does not exist in repo '%s/%s'", e.revision, e.owner, e.repo)
+}
+
+func IsRevisionNotFound(err error) bool {
+	var rnf RevisionNotFoundError
+	return errors.As(err, &rnf)
+}
+
 type YAMLFormatError struct {
 	Message string
 }
@@ -71,4 +92,38 @@ type APIRequestError struct {
 
 func (are APIRequestError) Error() string {
 	return fmt.Sprintf("API request error: %v", are.Message)
+}
+
+// IsGitHubUnavailableError returns whether the error indicates that GitHub
+// failed to serve a request (e.g. it timed out, returned a server error, or
+// rate limited the request), as opposed to a problem with the requested
+// content itself. These failures are typically transient.
+func IsGitHubUnavailableError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	var respErr APIResponseError
+	var readErr ResponseReadError
+	if errors.As(err, &respErr) || errors.As(err, &readErr) {
+		return true
+	}
+
+	var reqErr APIRequestError
+	if errors.As(err, &reqErr) {
+		if reqErr.StatusCode >= http.StatusInternalServerError || reqErr.StatusCode == http.StatusTooManyRequests {
+			return true
+		}
+		if reqErr.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(reqErr.Message), "rate limit") {
+			return true
+		}
+	}
+
+	var githubErr *github.ErrorResponse
+	if errors.As(err, &githubErr) && githubErr.Response != nil &&
+		githubErr.Response.StatusCode >= http.StatusInternalServerError {
+		return true
+	}
+
+	return errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), Github502Error)
 }

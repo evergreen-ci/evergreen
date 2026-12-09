@@ -839,6 +839,92 @@ func TestProjectViewPermission(t *testing.T) {
 	assert.Equal(1, counter)
 }
 
+func TestTaskLogRoutesRequireLogsViewPermission(t *testing.T) {
+	collections := []string{
+		evergreen.RoleCollection,
+		evergreen.ScopeCollection,
+		model.ProjectRefCollection,
+		task.Collection,
+	}
+	require.NoError(t, db.ClearCollections(collections...))
+	t.Cleanup(func() {
+		require.NoError(t, db.ClearCollections(collections...))
+	})
+
+	ctx := t.Context()
+	env := testutil.NewEnvironment(ctx, t)
+	assert := assert.New(t)
+	require.NoError(t, db.CreateCollections(evergreen.ScopeCollection))
+
+	projectRef := model.ProjectRef{Id: "myProject"}
+	require.NoError(t, projectRef.Insert(ctx))
+	require.NoError(t, (&task.Task{Id: "task1", Project: "myProject"}).Insert(ctx))
+
+	scope := gimlet.Scope{
+		ID:        "project_scope",
+		Resources: []string{"myProject"},
+		Type:      evergreen.ProjectResourceType,
+	}
+	require.NoError(t, env.RoleManager().AddScope(ctx, scope))
+
+	logsNoneRole := gimlet.Role{
+		ID:          "logs_none_role",
+		Scope:       scope.ID,
+		Permissions: map[string]int{evergreen.PermissionTasks: evergreen.TasksView.Value},
+	}
+	require.NoError(t, env.RoleManager().UpdateRole(ctx, logsNoneRole))
+	logsViewRole := gimlet.Role{
+		ID:          "logs_view_role",
+		Scope:       scope.ID,
+		Permissions: map[string]int{evergreen.PermissionTasks: evergreen.TasksView.Value, evergreen.PermissionLogs: evergreen.LogsView.Value},
+	}
+	require.NoError(t, env.RoleManager().UpdateRole(ctx, logsViewRole))
+
+	counter := 0
+	counterFunc := func(rw http.ResponseWriter, r *http.Request) {
+		counter++
+		rw.WriteHeader(http.StatusOK)
+	}
+	logMiddleware := RequiresProjectPermission(evergreen.PermissionLogs, evergreen.LogsView)
+	checkPermission := func(rw http.ResponseWriter, r *http.Request) {
+		logMiddleware.ServeHTTP(rw, r, counterFunc)
+	}
+	authenticator := gimlet.NewBasicAuthenticator(nil, nil)
+	um, err := gimlet.NewBasicUserManager([]gimlet.BasicUser{}, env.RoleManager())
+	require.NoError(t, err)
+	authHandler := gimlet.NewAuthenticationHandler(authenticator, um)
+
+	mkReq := func(taskID string, roles ...string) *http.Request {
+		opts, err := gimlet.NewBasicUserOptions("user")
+		require.NoError(t, err)
+		usr := gimlet.NewBasicUser(opts.Name("name").Email("email").Password("password").Key("key").
+			Roles(roles...).RoleManager(env.RoleManager()))
+		_, err = um.GetOrCreateUser(ctx, usr)
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodGet, "http://foo.com/bar", nil)
+		req = gimlet.SetURLVars(req, map[string]string{"task_id": taskID})
+		return req.WithContext(gimlet.AttachUser(req.Context(), usr))
+	}
+
+	// unknown task should 404
+	rw := httptest.NewRecorder()
+	authHandler.ServeHTTP(rw, mkReq("missing", logsNoneRole.ID), checkPermission)
+	assert.Equal(http.StatusNotFound, rw.Code)
+	assert.Equal(0, counter)
+
+	// user with task view but no log view should be denied
+	rw = httptest.NewRecorder()
+	authHandler.ServeHTTP(rw, mkReq("task1", logsNoneRole.ID), checkPermission)
+	assert.Equal(http.StatusUnauthorized, rw.Code)
+	assert.Equal(0, counter)
+
+	// user with task view and log view should be allowed
+	rw = httptest.NewRecorder()
+	authHandler.ServeHTTP(rw, mkReq("task1", logsViewRole.ID), checkPermission)
+	assert.Equal(http.StatusOK, rw.Code)
+	assert.Equal(1, counter)
+}
+
 func TestRequiresRepoPermission(t *testing.T) {
 	collections := []string{
 		model.ProjectRefCollection,

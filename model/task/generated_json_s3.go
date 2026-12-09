@@ -5,21 +5,19 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/pail"
 	"github.com/pkg/errors"
 )
 
-// generatedJSONS3Storage implements the GeneratedJSONFileStorage interface to
-// access generated JSON files stored in S3.
+// generatedJSONS3Storage accesses generated JSON files stored in S3.
 type generatedJSONS3Storage struct {
 	bucket pail.Bucket
 }
 
-// newGeneratedJSONS3Storage sets up access to generated JSON files stored in
-// S3. If this returns a non-nil GeneratedJSONFileStorage, callers are expected
-// to call Close when they are finished with it.
+// newGeneratedJSONS3Storage sets up access to generated JSON files stored in S3.
 func newGeneratedJSONS3Storage(ctx context.Context, ppConf evergreen.ParserProjectS3Config) (*generatedJSONS3Storage, error) {
 	b, err := pail.NewS3MultiPartBucket(ctx, pail.S3Options{
 		Name:   ppConf.Bucket,
@@ -34,6 +32,11 @@ func newGeneratedJSONS3Storage(ctx context.Context, ppConf evergreen.ParserProje
 
 // Find finds the generated JSON files from S3 for the given task.
 func (s *generatedJSONS3Storage) Find(ctx context.Context, t *Task) (GeneratedJSONFiles, error) {
+	// pail's List normalizes the prefix with filepath.Join, which drops any
+	// trailing slash, so S3 lists the bare task ID prefix and can return files
+	// for other tasks whose IDs share this prefix. The exact-prefix filter
+	// below is what restricts results to this task's own files.
+	listPrefix := t.Id + "/"
 	it, err := s.bucket.List(ctx, t.Id)
 	if err != nil {
 		return nil, errors.Wrapf(err, "getting generated JSON files for task '%s'", t.Id)
@@ -42,6 +45,9 @@ func (s *generatedJSONS3Storage) Find(ctx context.Context, t *Task) (GeneratedJS
 	var files GeneratedJSONFiles
 	for it.Next(ctx) {
 		item := it.Item()
+		if !strings.HasPrefix(item.Name(), listPrefix) {
+			continue
+		}
 		file, err := s.downloadFile(ctx, item)
 		if err != nil {
 			return nil, errors.Wrapf(err, "downloading file for task '%s'", t.Id)

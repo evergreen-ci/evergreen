@@ -18,6 +18,37 @@ import (
 	"github.com/pkg/errors"
 )
 
+type reposGetHandler struct{}
+
+// Factory creates an instance of the handler.
+//
+//	@Summary	List repo resources
+//	@Tags		repos
+//	@Router		/repos [get]
+//	@Security	Api-User || Api-Key
+//	@Success	200	{array}	model.APIRepo
+func (h *reposGetHandler) Factory() gimlet.RouteHandler { return &reposGetHandler{} }
+
+func (h *reposGetHandler) Parse(context.Context, *http.Request) error { return nil }
+
+// Run lists the metadata required to discover repo resources, without settings or secrets.
+func (h *reposGetHandler) Run(ctx context.Context) gimlet.Responder {
+	repos, err := dbModel.FindRepoRefsForDiscovery(ctx)
+	if err != nil {
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "finding repo resources"))
+	}
+	result := []model.APIRepo{}
+	for _, repo := range repos {
+		// Repos saved without admins decode to nil, which would serialize as null.
+		admins := repo.Admins
+		if admins == nil {
+			admins = []string{}
+		}
+		result = append(result, model.APIRepo{ID: repo.Id, Name: repo.Owner + "/" + repo.Repo, Admins: admins})
+	}
+	return gimlet.NewJSONResponse(result)
+}
+
 ////////////////////////////////////////////////////////////////////////
 //
 // GET /rest/v2/repos/{repo_id}
@@ -181,6 +212,14 @@ func (h *repoIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 		return gimlet.MakeJSONErrorResponder(errors.Wrap(err, "validating owner and repo"))
 	}
 
+	// Owner and repo fields are immutable.
+	if h.newRepoRef.Owner != h.originalRepoRef.Owner || h.newRepoRef.Repo != h.originalRepoRef.Repo {
+		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+			StatusCode: http.StatusBadRequest,
+			Message:    "owner and repo fields are immutable",
+		})
+	}
+
 	before, err := dbModel.GetProjectSettings(ctx, &h.originalRepoRef.ProjectRef)
 	if err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting original repo settings for repo '%s'", h.repoID))
@@ -205,7 +244,7 @@ func (h *repoIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "updating admins for repo '%s'", h.repoID))
 	}
 
-	if resp := updateProjectOrRepoSettings(ctx, &h.newRepoRef.ProjectRef, h.apiNewRepoRef, h.user.Username(), before); resp != nil {
+	if resp := updateProjectOrRepoSettings(ctx, &h.newRepoRef.ProjectRef, h.apiNewRepoRef, h.user, before); resp != nil {
 		return resp
 	}
 

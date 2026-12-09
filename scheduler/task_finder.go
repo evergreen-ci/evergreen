@@ -2,13 +2,13 @@ package scheduler
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/distro"
 	"github.com/evergreen-ci/evergreen/model/task"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
@@ -79,7 +79,7 @@ func LegacyFindRunnableTasks(ctx context.Context, d distro.Distro) ([]task.Task,
 			continue
 		}
 
-		if len(d.ValidProjects) > 0 && !utility.StringSliceContains(d.ValidProjects, ref.Id) {
+		if len(d.ValidProjects) > 0 && !slices.Contains(d.ValidProjects, ref.Id) {
 			grip.Notice(ctx, message.Fields{
 				"runner":  RunnerName,
 				"message": "project is not valid for distro",
@@ -152,7 +152,7 @@ func AlternateTaskFinder(ctx context.Context, d distro.Distro) ([]task.Task, err
 			continue
 		}
 
-		if len(d.ValidProjects) > 0 && !utility.StringSliceContains(d.ValidProjects, ref.Id) {
+		if len(d.ValidProjects) > 0 && !slices.Contains(d.ValidProjects, ref.Id) {
 			grip.Notice(ctx, message.Fields{
 				"runner":  RunnerName,
 				"message": "project is not valid for distro",
@@ -254,7 +254,7 @@ func ParallelTaskFinder(ctx context.Context, d distro.Distro) ([]task.Task, erro
 			continue
 		}
 
-		if len(d.ValidProjects) > 0 && !utility.StringSliceContains(d.ValidProjects, ref.Id) {
+		if len(d.ValidProjects) > 0 && !slices.Contains(d.ValidProjects, ref.Id) {
 			grip.Notice(ctx, message.Fields{
 				"runner":  RunnerName,
 				"message": "project is not valid for distro",
