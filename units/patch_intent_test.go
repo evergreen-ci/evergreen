@@ -429,6 +429,127 @@ func TestBuildGithubMergeDocOnRetryWithOwnPatchAlreadyInsertedDoesNotSkip(t *tes
 	assert.Equal(t, mergeGroupTestProjectID, patchDoc.Project)
 }
 
+func TestBuildGithubMergeDocTriggerAliasesFromProjectConfig(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		versionControlEnabled bool
+		expectedAliases       []string
+	}{
+		"VersionControlEnabledUsesYAMLAliases": {
+			versionControlEnabled: true,
+			expectedAliases:       []string{"yaml-mq-alias"},
+		},
+		"VersionControlDisabledIgnoresYAMLAliases": {
+			versionControlEnabled: false,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(testutil.TestSpan(t.Context(), t), 30*time.Second)
+			defer cancel()
+			require.NoError(t, db.ClearCollections(model.ProjectConfigCollection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(model.ProjectConfigCollection))
+			})
+			env := setupMergeGroupDedupeTest(t)
+			require.NoError(t, (&model.ProjectConfig{
+				Id:      "project-config",
+				Project: mergeGroupTestProjectID,
+				ProjectConfigFields: model.ProjectConfigFields{
+					GithubMQTriggerAliases: []string{"yaml-mq-alias"},
+				},
+			}).Insert(ctx))
+
+			pRef, err := model.FindBranchProjectRef(ctx, mergeGroupTestProjectID)
+			require.NoError(t, err)
+			require.NotNil(t, pRef)
+			pRef.VersionControlEnabled = utility.ToBoolPtr(tCase.versionControlEnabled)
+			require.NoError(t, pRef.Replace(ctx))
+
+			intent := insertMergeGroupTestIntent(t, "merge-group-webhook")
+			j, ok := NewGitHubPatchIntentProcessor(env, mgobson.NewObjectId(), intent, mergeGroupTestProjectID).(*patchIntentProcessor)
+			require.True(t, ok)
+
+			patchDoc := intent.NewPatch()
+			_, _ = j.buildGithubMergeDoc(ctx, patchDoc)
+			assert.Equal(t, mergeGroupTestProjectID, patchDoc.Project)
+			assert.Equal(t, tCase.expectedAliases, patchDoc.Triggers.Aliases)
+		})
+	}
+}
+
+func TestBuildGithubPatchDocTriggerAliasesFromProjectConfig(t *testing.T) {
+	const projectID = "pr-project"
+	for tName, tCase := range map[string]struct {
+		versionControlEnabled bool
+		expectedAliases       []string
+	}{
+		"VersionControlEnabledUsesYAMLAliases": {
+			versionControlEnabled: true,
+			expectedAliases:       []string{"yaml-pr-alias"},
+		},
+		"VersionControlDisabledIgnoresYAMLAliases": {
+			versionControlEnabled: false,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(testutil.TestSpan(t.Context(), t), 30*time.Second)
+			defer cancel()
+			env := &mock.Environment{}
+			require.NoError(t, env.Configure(ctx))
+			env.EvergreenSettings.GithubPRCreatorOrg = "evergreen-ci"
+
+			collections := []string{model.ProjectRefCollection, model.ProjectConfigCollection, patch.IntentCollection}
+			require.NoError(t, db.ClearCollections(collections...))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(collections...))
+			})
+			require.NoError(t, (&model.ProjectConfig{
+				Id:      "project-config",
+				Project: projectID,
+				ProjectConfigFields: model.ProjectConfigFields{
+					GithubPRTriggerAliases: []string{"yaml-pr-alias"},
+				},
+			}).Insert(ctx))
+			require.NoError(t, (&model.ProjectRef{
+				Id:                    projectID,
+				Enabled:               true,
+				Owner:                 "evergreen-ci",
+				Repo:                  "commit-queue-sandbox",
+				Branch:                "main",
+				PRTestingEnabled:      utility.TruePtr(),
+				VersionControlEnabled: utility.ToBoolPtr(tCase.versionControlEnabled),
+			}).Replace(ctx))
+
+			pr := &github.PullRequest{
+				Title: utility.ToStringPtr("Test title"),
+				Base: &github.PullRequestBranch{
+					SHA:  utility.ToStringPtr("ed42b5e51e81724c5258686a0b9d515a99696eac"),
+					Repo: &github.Repository{FullName: utility.ToStringPtr("evergreen-ci/commit-queue-sandbox")},
+					Ref:  utility.ToStringPtr("main"),
+				},
+				Head: &github.PullRequestBranch{
+					SHA:  utility.ToStringPtr("ed42b5e51e81724c5258686a0b9d515a99696eac"),
+					Repo: &github.Repository{FullName: utility.ToStringPtr("evergreen-ci/commit-queue-sandbox")},
+					Ref:  utility.ToStringPtr("feature"),
+				},
+				User: &github.User{
+					ID:    github.Int64(1),
+					Login: utility.ToStringPtr("octocat"),
+				},
+				Number: github.Int(1),
+			}
+			intent, err := patch.NewGithubIntent(ctx, "delivery-id", "", patch.AutomatedCaller, "", "", pr)
+			require.NoError(t, err)
+			require.NoError(t, intent.Insert(ctx))
+			j, ok := NewPatchIntentProcessor(env, mgobson.NewObjectId(), intent).(*patchIntentProcessor)
+			require.True(t, ok)
+
+			patchDoc := intent.NewPatch()
+			_, _ = j.buildGithubPatchDoc(ctx, patchDoc)
+			assert.Equal(t, tCase.expectedAliases, patchDoc.Triggers.Aliases)
+		})
+	}
+}
+
 // fetchDiffContent returns the vendored fixture diff, so the suite does not
 // depend on GitHub's diff endpoint, whose 503s broke CI.
 func (s *PatchIntentUnitsSuite) fetchDiffContent() string {

@@ -1187,6 +1187,9 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 			patchDoc.GithubPatchData.BaseBranch)
 	}
 
+	if err = projectRef.MergeWithVersionControlledConfig(ctx, ""); err != nil {
+		return false, err
+	}
 	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 {
 		patchDoc.Triggers = patch.TriggerInfo{Aliases: triggerAliases}
 	}
@@ -1383,6 +1386,9 @@ func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc
 	j.ProjectID = projectRef.Id
 	patchDoc.Description = makeMergeQueueDescription(patchDoc.GithubMergeData)
 
+	if err = projectRef.MergeWithVersionControlledConfig(ctx, ""); err != nil {
+		return false, err
+	}
 	if len(projectRef.GithubMQTriggerAliases) > 0 {
 		patchDoc.Triggers = patch.TriggerInfo{Aliases: projectRef.GithubMQTriggerAliases}
 	}
