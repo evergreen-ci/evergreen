@@ -15,6 +15,23 @@ Evergreen uses `make` for building/testing/linting. Read the makefile as needed 
 make gqlgen         # Regenerate GraphQL code after schema changes
 ```
 
+Use the `make` targets instead of running `go test`, `go run`, or `go tool` directly. The makefile sets
+`CGO_ENABLED=0` and `EVGHOME`; without them, binaries segfault at startup on Apple Silicon (in `go-m1cpu`) and
+DB-backed tests fail.
+
+### Go Toolchain
+
+CI uses the `GOTOOLCHAIN` in the `go-toolchain` anchor in `self-tests.yml`. Run local `make` targets with that same
+toolchain:
+
+```bash
+GOTOOLCHAIN=$(grep -m1 'GOTOOLCHAIN:' self-tests.yml | awk '{print $2}') make gqlgen
+```
+
+A newer local Go breaks things: `make gqlgen` can fail with no
+message and delete `graphql/generated.go`, and golangci-lint reports `typecheck` errors or uses several GB of memory.
+If `make gqlgen` fails silently, rerun `go tool github.com/99designs/gqlgen generate --verbose` to see why.
+
 ### Testing
 
 ```bash
@@ -39,9 +56,30 @@ TEST_TIMEOUT=5m     # Override default 10m timeout.
 RUN_COUNT=5         # Run tests N times.
 ```
 
+Most tests need a local mongod replica set named `evg` on `localhost:27017`. If `pgrep mongod` finds nothing, start
+one in the background (macOS doesn't support `--fork`), then initialize the replica set:
+
+```bash
+mongod --dbpath <tmpdir> --port 27017 --replSet evg --oplogSize 10   # in the background
+mongosh --quiet --eval 'try { rs.status().ok } catch (e) { rs.initiate().ok }'
+```
+
+Integration tests (those that call `testutil.GetIntegrationFile`) need a settings file. Locally, use the test one:
+`SETTINGS_OVERRIDE=$PWD/config_test/evg_settings.yml`. Tests that call real third-party services still only pass in CI.
+
+GraphQL query tests (`graphql/tests/<area>/<field>/`) run from `service/graphql`, not `graphql`:
+
+```bash
+SETTINGS_OVERRIDE=$PWD/config_test/evg_settings.yml make test-service-graphql RUN_TEST='TestAtomicGQLQueries/<area>/<field>'
+```
+
+`make test-graphql RUN_TEST=TestAtomicGQLQueries...` matches nothing and passes.
+
 ### Linting
 
-After making changes, run `make lint-<package>` for each affected package and verify there are no new errors beyond any pre-existing golangci-lint toolchain crashes.
+After making changes, run `make lint-<package>` for each affected package and verify there are no new errors. If
+golangci-lint reports `typecheck` errors, your Go toolchain doesn't match CI's (see Go Toolchain); fix that and rerun
+rather than treating them as pre-existing.
 
 Adding a `ServiceFlags` field requires running `make test-service-graphql`.
 
@@ -52,6 +90,11 @@ make modernize                        # check-modernize-*: gopls modernizers, e.
 make swaggo-install swaggo-format     # verify-swaggo-fmt: realigns swagger comment tabs (or check only: bash scripts/verify-swaggo-fmt.sh)
 make test-rest-openapi                # response fields in rest/model that are pointers/slices/maps without omitempty need extensions:"x-nullable" or "!x-nullable"
 ```
+
+### Database Indexes
+
+`scripts/indexes.js` isn't the source of truth for prod indexes. Check the indexes that actually exist in prod before
+relying on one for a query.
 
 ### CLI Changes
 
