@@ -46,10 +46,7 @@ func TestAliasDispatcherRefreshUsesSecondaryQueue(t *testing.T) {
 	}
 	require.NoError(t, d.Insert(ctx))
 	t.Cleanup(func() {
-		cleanupCtx := context.WithoutCancel(ctx)
-		require.NoError(t, distro.Remove(cleanupCtx, distroID))
-		require.NoError(t, RemoveTaskQueues(cleanupCtx, distroID))
-		require.NoError(t, db.RemoveAll(cleanupCtx, task.Collection, bson.M{task.DistroIdKey: distroID}))
+		require.NoError(t, db.ClearCollections(distro.Collection, task.Collection, TaskQueuesCollection, TaskSecondaryQueuesCollection))
 	})
 
 	primaryItem := TaskQueueItem{Id: "alias-refresh-primary-task", DependenciesMet: true}
