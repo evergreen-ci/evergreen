@@ -35,7 +35,7 @@ func TestDAGDispatcherRefreshServesCurrentQueueAndPreservesClaims(t *testing.T) 
 		{Id: "new-only", DependenciesMet: true},
 	}})
 
-	require.NoError(t, dispatcher.refresh(ctx, func(context.Context, string) (TaskQueue, error) {
+	require.NoError(t, dispatcher.refresh(ctx, false, func(context.Context, string) (TaskQueue, error) {
 		return TaskQueue{}, errors.New("started a concurrent load")
 	}))
 	require.Same(t, oldQueue, dispatcher.currentQueue(nil))
@@ -76,7 +76,7 @@ func TestDAGDispatcherRefreshPrefersTaskGroupContinuation(t *testing.T) {
 	dispatcher, err := newDistroTaskDAGDispatchService(ctx, initial, time.Minute)
 	require.NoError(t, err)
 	finishRefresh := holdDAGDispatcherRefresh(ctx, t, dispatcher, replacement)
-	require.NoError(t, dispatcher.Refresh(ctx))
+	require.NoError(t, dispatcher.Refresh(ctx, false))
 
 	spec := TaskSpec{Group: grouped.Group, GroupMaxHosts: 1, BuildVariant: grouped.BuildVariant, Project: grouped.Project, Version: grouped.Version}
 	lookedUp := make(chan *TaskQueueItem, 1)
@@ -130,11 +130,11 @@ func TestDAGDispatcherFailedRefreshKeepsQueueAndAllowsRetry(t *testing.T) {
 	oldQueue := dispatcher.dagDispatchQueue
 	dispatcher.lastUpdated = time.Time{}
 	loadErr := errors.New("load failed")
-	require.ErrorIs(t, dispatcher.refresh(ctx, func(context.Context, string) (TaskQueue, error) {
+	require.ErrorIs(t, dispatcher.refresh(ctx, false, func(context.Context, string) (TaskQueue, error) {
 		return TaskQueue{}, loadErr
 	}), loadErr)
 	assert.Same(t, oldQueue, dispatcher.currentQueue(nil))
-	require.NoError(t, dispatcher.refresh(ctx, func(context.Context, string) (TaskQueue, error) {
+	require.NoError(t, dispatcher.refresh(ctx, false, func(context.Context, string) (TaskQueue, error) {
 		return TaskQueue{Queue: []TaskQueueItem{{Id: "new"}}}, nil
 	}))
 	assert.NotNil(t, dispatcher.getNodeByItemID("new"))
@@ -146,7 +146,7 @@ func holdDAGDispatcherRefresh(ctx context.Context, t *testing.T, dispatcher *bas
 	started, release := make(chan struct{}), make(chan struct{})
 	finished := make(chan error, 1)
 	go func() {
-		finished <- dispatcher.refresh(ctx, func(context.Context, string) (TaskQueue, error) {
+		finished <- dispatcher.refresh(ctx, false, func(context.Context, string) (TaskQueue, error) {
 			close(started)
 			select {
 			case <-release:

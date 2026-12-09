@@ -84,15 +84,15 @@ func (d *basicCachedDAGDispatcherImpl) Type() string {
 	return evergreen.DispatcherVersionRevisedWithDependencies
 }
 
-func (d *basicCachedDAGDispatcherImpl) Refresh(ctx context.Context) error {
+func (d *basicCachedDAGDispatcherImpl) Refresh(ctx context.Context, waitForFresh bool) error {
 	loadQueue := FindDistroTaskQueue
 	if d.useAliases {
 		loadQueue = FindDistroSecondaryTaskQueue
 	}
-	return d.refresh(ctx, loadQueue)
+	return d.refresh(ctx, waitForFresh, loadQueue)
 }
 
-func (d *basicCachedDAGDispatcherImpl) refresh(ctx context.Context, loadQueue func(context.Context, string) (TaskQueue, error)) error {
+func (d *basicCachedDAGDispatcherImpl) refresh(ctx context.Context, waitForFresh bool, loadQueue func(context.Context, string) (TaskQueue, error)) error {
 	d.mu.RLock()
 	fresh := !shouldRefreshCached(d.ttl, d.lastUpdated)
 	d.mu.RUnlock()
@@ -119,7 +119,7 @@ func (d *basicCachedDAGDispatcherImpl) refresh(ctx context.Context, loadQueue fu
 		done := d.refreshing.done
 		hasQueue := len(d.sorted) != 0
 		d.mu.Unlock()
-		if hasQueue {
+		if hasQueue && !waitForFresh {
 			return nil
 		}
 		select {
