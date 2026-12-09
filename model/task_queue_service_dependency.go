@@ -27,8 +27,8 @@ const (
 )
 
 type basicCachedDAGDispatcherImpl struct {
-	mu sync.RWMutex
-	*dagDispatchQueue
+	mu          sync.RWMutex
+	queue       *dagDispatchQueue
 	distroID    string
 	useAliases  bool
 	ttl         time.Duration
@@ -66,9 +66,9 @@ type schedulableUnit struct {
 // newDistroTaskDAGDispatchService creates a basicCachedDAGDispatcherImpl from a slice of TaskQueueItems.
 func newDistroTaskDAGDispatchService(ctx context.Context, taskQueue TaskQueue, ttl time.Duration) (*basicCachedDAGDispatcherImpl, error) {
 	d := &basicCachedDAGDispatcherImpl{
-		dagDispatchQueue: &dagDispatchQueue{replaced: make(chan struct{})},
-		distroID:         taskQueue.Distro,
-		ttl:              ttl,
+		queue:    &dagDispatchQueue{replaced: make(chan struct{})},
+		distroID: taskQueue.Distro,
+		ttl:      ttl,
 	}
 
 	if taskQueue.Length() != 0 {
@@ -117,7 +117,7 @@ func (d *basicCachedDAGDispatcherImpl) refresh(ctx context.Context, waitForFresh
 			break
 		}
 		done := d.refreshing.done
-		hasQueue := len(d.sorted) != 0
+		hasQueue := len(d.queue.sorted) != 0
 		d.mu.Unlock()
 		if hasQueue && !waitForFresh {
 			return nil
@@ -229,9 +229,10 @@ func (d *basicCachedDAGDispatcherImpl) rebuild(ctx context.Context, items []Task
 	return nil
 }
 
+// installQueue requires the dispatcher write lock.
 func (d *basicCachedDAGDispatcherImpl) installQueue(queue *dagDispatchQueue) {
-	close(d.replaced)
-	d.dagDispatchQueue = queue
+	close(d.queue.replaced)
+	d.queue = queue
 	d.lastUpdated = time.Now()
 }
 
@@ -376,7 +377,7 @@ func (d *basicCachedDAGDispatcherImpl) FindNextTask(ctx context.Context, spec Ta
 
 func (d *basicCachedDAGDispatcherImpl) currentQueue(timing *dispatchLockTiming) *dagDispatchQueue {
 	defer timing.lock(d.mu.RLocker())()
-	return d.dagDispatchQueue
+	return d.queue
 }
 
 func (d *basicCachedDAGDispatcherImpl) waitForReplacement(ctx context.Context, queue *dagDispatchQueue, timing *dispatchLockTiming) bool {
@@ -576,7 +577,7 @@ func (d *basicCachedDAGDispatcherImpl) findNextTask(ctx context.Context, queue *
 // tryReserveStandaloneTask keeps other requests on this snapshot from repeating the eligibility checks.
 func (d *basicCachedDAGDispatcherImpl) tryReserveStandaloneTask(ctx context.Context, queue *dagDispatchQueue, item *TaskQueueItem, timing *dispatchLockTiming) bool {
 	defer timing.lock(&d.mu)()
-	if ctx.Err() != nil || queue != d.dagDispatchQueue || item.IsDispatched {
+	if ctx.Err() != nil || queue != d.queue || item.IsDispatched {
 		return false
 	}
 	item.IsDispatched = true
@@ -586,7 +587,7 @@ func (d *basicCachedDAGDispatcherImpl) tryReserveStandaloneTask(ctx context.Cont
 // tryClaimStandaloneTask records a reserved task that passed eligibility checks.
 func (d *basicCachedDAGDispatcherImpl) tryClaimStandaloneTask(ctx context.Context, queue *dagDispatchQueue, item *TaskQueueItem, waitForRefresh bool, timing *dispatchLockTiming) (*TaskQueueItem, <-chan struct{}) {
 	defer timing.lock(&d.mu)()
-	if ctx.Err() != nil || queue != d.dagDispatchQueue || !item.IsDispatched {
+	if ctx.Err() != nil || queue != d.queue || !item.IsDispatched {
 		return nil, nil
 	}
 	if waitForRefresh && d.refreshing != nil {
@@ -705,7 +706,7 @@ func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, qu
 		// This count is advisory. The route enforces the host limit after assignment.
 		if numHosts >= unit.maxHosts {
 			unlock := timing.lock(&d.mu)
-			if queue == d.dagDispatchQueue {
+			if queue == d.queue {
 				unit.runningHosts = numHosts
 			}
 			unlock()
@@ -723,7 +724,7 @@ func (d *basicCachedDAGDispatcherImpl) findTaskGroupTask(ctx context.Context, qu
 
 // taskGroupCandidates requires the dispatcher lock.
 func (d *basicCachedDAGDispatcherImpl) taskGroupCandidates(queue *dagDispatchQueue, unit *schedulableUnit, newHost bool) []*TaskQueueItem {
-	if unit == nil || queue != d.dagDispatchQueue || queue.taskGroups[unit.id] != unit || (newHost && unit.runningHosts >= unit.maxHosts) {
+	if unit == nil || queue != d.queue || queue.taskGroups[unit.id] != unit || (newHost && unit.runningHosts >= unit.maxHosts) {
 		return nil
 	}
 	var candidates []*TaskQueueItem

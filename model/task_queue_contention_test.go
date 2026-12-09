@@ -29,7 +29,7 @@ func TestDAGDispatcherRefreshServesCurrentQueueAndPreservesClaims(t *testing.T) 
 	}}
 	dispatcher, err := newDistroTaskDAGDispatchService(ctx, initial, time.Minute)
 	require.NoError(t, err)
-	oldQueue := dispatcher.dagDispatchQueue
+	oldQueue := dispatcher.currentQueue(nil)
 	finishRefresh := holdDAGDispatcherRefresh(ctx, t, dispatcher, TaskQueue{Queue: []TaskQueueItem{
 		shared,
 		{Id: "new-only", DependenciesMet: true},
@@ -127,7 +127,7 @@ func TestDAGDispatcherFailedRefreshKeepsQueueAndAllowsRetry(t *testing.T) {
 	ctx := t.Context()
 	dispatcher, err := newDistroTaskDAGDispatchService(ctx, TaskQueue{Queue: []TaskQueueItem{{Id: "old"}}}, time.Minute)
 	require.NoError(t, err)
-	oldQueue := dispatcher.dagDispatchQueue
+	oldQueue := dispatcher.currentQueue(nil)
 	dispatcher.lastUpdated = time.Time{}
 	loadErr := errors.New("load failed")
 	require.ErrorIs(t, dispatcher.refresh(ctx, false, func(context.Context, string) (TaskQueue, error) {
@@ -137,7 +137,7 @@ func TestDAGDispatcherFailedRefreshKeepsQueueAndAllowsRetry(t *testing.T) {
 	require.NoError(t, dispatcher.refresh(ctx, false, func(context.Context, string) (TaskQueue, error) {
 		return TaskQueue{Queue: []TaskQueueItem{{Id: "new"}}}, nil
 	}))
-	assert.NotNil(t, dispatcher.getNodeByItemID("new"))
+	assert.NotNil(t, dispatcher.currentQueue(nil).getNodeByItemID("new"))
 }
 
 func holdDAGDispatcherRefresh(ctx context.Context, t *testing.T, dispatcher *basicCachedDAGDispatcherImpl, replacement TaskQueue) func() {
