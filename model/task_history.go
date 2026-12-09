@@ -12,10 +12,15 @@ import (
 	"github.com/evergreen-ci/utility"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
-	maxTaskHistoryLimit = 50
+	defaultTaskHistoryLimit = 50
+	// maxTaskHistoryLimit caps the number of active tasks a single task history request can fetch. Each request also
+	// fetches every inactive task between the active bounds, so a large limit can return far more tasks than requested.
+	maxTaskHistoryLimit = 200
 )
 
 // FindTaskHistoryOptions defines options that can be passed to queries for task history.
@@ -62,12 +67,7 @@ func findActiveTasksForHistory(ctx context.Context, opts FindTaskHistoryOptions)
 		isSortedAsc = false
 	}
 
-	queryLimit := maxTaskHistoryLimit
-	if opts.Limit != nil {
-		queryLimit = utility.FromIntPtr(opts.Limit)
-	}
-
-	q := db.Query(filter).Sort(querySort).Limit(queryLimit)
+	q := db.Query(filter).Sort(querySort).Limit(getTaskHistoryQueryLimit(opts.Limit))
 	tasks, err := task.FindAll(ctx, q)
 
 	// We want the result to be sorted in descending order numbers. If it's currently sorted in ascending order,
@@ -77,6 +77,15 @@ func findActiveTasksForHistory(ctx context.Context, opts FindTaskHistoryOptions)
 	}
 
 	return tasks, err
+}
+
+// getTaskHistoryQueryLimit returns the number of active tasks to fetch for a task history request. A missing or
+// non-positive limit uses the default, since a limit of 0 would otherwise return every matching task.
+func getTaskHistoryQueryLimit(limit *int) int {
+	if limit == nil || *limit <= 0 {
+		return defaultTaskHistoryLimit
+	}
+	return min(*limit, maxTaskHistoryLimit)
 }
 
 // findInactiveTasksForHistory finds all inactive tasks with the given task name, build variant, and project ID between the specified bounds.
@@ -141,6 +150,11 @@ func FindTasksForHistory(ctx context.Context, opts FindTaskHistoryOptions) ([]ta
 	if err != nil {
 		return nil, errors.Wrapf(err, "finding inactive tasks for history")
 	}
+
+	trace.SpanFromContext(ctx).SetAttributes(
+		attribute.Int("evergreen.task_history.num_active_tasks", len(activeTasks)),
+		attribute.Int("evergreen.task_history.num_inactive_tasks", len(inactiveTasks)),
+	)
 
 	tasks := append(activeTasks, inactiveTasks...)
 	sort.Slice(tasks, func(i, j int) bool { return tasks[i].RevisionOrderNumber > tasks[j].RevisionOrderNumber })
