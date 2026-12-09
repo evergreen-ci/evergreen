@@ -1219,6 +1219,91 @@ func TestWaterfallVersionCompletionSpansAfterSystemFailureAndRestart(t *testing.
 	assert.Equal(t, []string{evergreen.VersionFailed, evergreen.VersionSucceeded}, statuses)
 }
 
+func TestPatchVersionCompletionSpanWaitsForChildPatch(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(build.Collection, task.Collection, task.OldCollection, VersionCollection, patch.Collection, ProjectRefCollection, ParserProjectCollection))
+
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	previousTracer := tracer
+	tracer = provider.Tracer("test")
+	t.Cleanup(func() { tracer = previousTracer })
+
+	parentID := mgobson.NewObjectId()
+	childID := mgobson.NewObjectId()
+	parent := patch.Patch{
+		Id:      parentID,
+		Version: parentID.Hex(),
+		Status:  evergreen.VersionStarted,
+		Triggers: patch.TriggerInfo{
+			ChildPatches: []string{childID.Hex()},
+		},
+	}
+	child := patch.Patch{
+		Id:      childID,
+		Version: childID.Hex(),
+		Status:  evergreen.VersionStarted,
+		Triggers: patch.TriggerInfo{
+			ParentPatch: parentID.Hex(),
+		},
+	}
+	project := ProjectRef{Id: "project", Identifier: "project"}
+	require.NoError(t, project.Insert(ctx))
+
+	insertRunningPatchTask := func(p *patch.Patch) *task.Task {
+		t.Helper()
+		v := Version{
+			Id:            p.Version,
+			Status:        p.Status,
+			Requester:     evergreen.PatchVersionRequester,
+			Identifier:    project.Id,
+			ParentPatchID: p.Triggers.ParentPatch,
+		}
+		b := build.Build{Id: v.Id + "-build", Version: v.Id, Status: evergreen.BuildStarted, Activated: true}
+		patchTask := &task.Task{
+			Id:                v.Id + "-task",
+			Version:           v.Id,
+			BuildId:           b.Id,
+			Project:           v.Identifier,
+			Requester:         v.Requester,
+			Status:            evergreen.TaskStarted,
+			Activated:         true,
+			StartTime:         time.Now().Add(-time.Minute),
+			ExecutionPlatform: task.ExecutionPlatformContainer,
+		}
+		parserProject := ParserProject{Id: v.Id, Identifier: &v.Identifier}
+		require.NoError(t, parserProject.Insert(ctx))
+		require.NoError(t, p.Insert(ctx))
+		require.NoError(t, v.Insert(ctx))
+		require.NoError(t, b.Insert(ctx))
+		require.NoError(t, patchTask.Insert(ctx))
+		return patchTask
+	}
+	parentTask := insertRunningPatchTask(&parent)
+	childTask := insertRunningPatchTask(&child)
+
+	countCompletionSpans := func() int {
+		count := 0
+		for _, span := range recorder.Ended() {
+			if span.Name() == "version-completion" {
+				count++
+			}
+		}
+		return count
+	}
+	settings := testutil.TestConfig()
+	success := apimodels.TaskEndDetail{Status: evergreen.TaskSucceeded, ExecutionPlatform: string(task.ExecutionPlatformContainer)}
+	require.NoError(t, MarkEnd(ctx, settings, parentTask, "test-user", time.Now(), &success))
+	dbParent, err := patch.FindOneId(ctx, parent.Version)
+	require.NoError(t, err)
+	require.NotNil(t, dbParent)
+	require.Equal(t, evergreen.VersionSucceeded, dbParent.Status)
+	assert.Zero(t, countCompletionSpans())
+
+	require.NoError(t, MarkEnd(ctx, settings, childTask, "test-user", time.Now(), &success))
+	assert.Equal(t, 1, countCompletionSpans())
+}
+
 func TestUpdateBuildStatusForTaskReset(t *testing.T) {
 	ctx := t.Context()
 
