@@ -44,7 +44,7 @@ func TestArtifactSignHandler(t *testing.T) {
 	}
 	require.NoError(t, entry.Upsert(t.Context()))
 
-	handler := artifactSignHandler()
+	handler := artifactSignHandler(evergreen.GetEnvironment())
 
 	validToken, validExpiry := artifact.GenerateSignToken([]byte(testSecret), "task1", 0, "signed_report", time.Hour)
 
