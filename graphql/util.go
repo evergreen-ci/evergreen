@@ -51,7 +51,7 @@ const (
 	gitHashLength = 40 // A git hash contains 40 characters.
 )
 
-func (r *Resolver) buildViewableAPIDistros(ctx context.Context, usr *user.DBUser, distros []distro.Distro) ([]*distro.Distro, error) {
+func (r *Resolver) filterViewableDistros(ctx context.Context, usr *user.DBUser, distros []distro.Distro) ([]*distro.Distro, error) {
 	viewableDistroIDs, err := usr.GetViewableDistroSettings(ctx, evergreen.GetEnvironment().RoleManager())
 	if err != nil {
 		return nil, errors.Wrapf(err, "getting viewable distros for user '%s'", usr.Username())
