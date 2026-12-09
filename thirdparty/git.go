@@ -266,13 +266,13 @@ func GetGitHubFileFromGit(ctx context.Context, owner, repo, ref, file, worktree 
 		dir = worktree
 	}
 
-	fileContent, err := getGitHubFileWithCache(ctx, span, owner, repo, ref, dir, file)
+	fileContent, err = getGitHubFileWithCache(ctx, span, owner, repo, ref, dir, file)
 	return fileContent, errors.Wrap(err, "restoring git file")
 }
 
 // GitOperationTimeout is the maximum time to wait for a git operation to
 // complete.
-const GitOperationTimeout = 15 * time.Second
+const GitOperationTimeout = 10 * time.Second
 
 // gitOperationWaitDelay bounds how long to wait for a single git command to
 // return after the command times out. This is intentionally short because git

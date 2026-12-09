@@ -478,6 +478,7 @@ func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *pat
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "getting patched project file as YAML")
 	}
+	setAutoUpdateModuleRevisions(ctx, p, projectRef, opts, projectFileBytes)
 
 	project := &Project{}
 	pp, err := LoadProjectInto(ctx, projectFileBytes, opts, p.Project, project)
@@ -552,6 +553,7 @@ func GetPatchedProjectConfig(ctx context.Context, p *patch.Patch) (string, error
 	if err != nil {
 		return "", errors.Wrap(err, "getting patched project file as YAML")
 	}
+	setAutoUpdateModuleRevisions(ctx, p, projectRef, opts, projectFileBytes)
 
 	// Parse the config directly instead of going through LoadProjectInto to
 	// avoid paying for project translation, which isn't needed for the config.
@@ -1233,26 +1235,30 @@ func getLoadProjectOptsForPatch(ctx context.Context, p *patch.Patch) (*ProjectRe
 		moduleRepoChecker: newPatchModuleRepoChecker(projectRef, p),
 	}
 
-	autoUpdateRevisions, err := prefetchAutoUpdateModuleRevisions(ctx, p, projectRef, &opts)
-	if err != nil {
-		grip.Warning(ctx, message.WrapError(err, message.Fields{
-			"message":  "failed to pre-fetch auto-update module revisions",
-			"patch_id": p.Id.Hex(),
-			"project":  p.Project,
-		}))
-	} else if len(autoUpdateRevisions) > 0 {
-		opts.AutoUpdateModuleRevisions = autoUpdateRevisions
-	}
-
 	return projectRef, &opts, nil
 }
 
-// prefetchAutoUpdateModuleRevisions fetches the latest revisions for modules with auto_update set
-func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, projectRef *ProjectRef, opts *GetProjectOpts) (map[string]string, error) {
-	projectFileBytes, err := getPatchedProjectYAML(ctx, projectRef, opts, p)
+// setAutoUpdateModuleRevisions sets the latest revisions for modules with
+// auto_update set in the project YAML. It must be called before loading the
+// project's included files.
+func setAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, projectRef *ProjectRef, opts *GetProjectOpts, projectFileBytes []byte) {
+	autoUpdateRevisions, err := getAutoUpdateModuleRevisions(ctx, p, projectRef, opts, projectFileBytes)
 	if err != nil {
-		return nil, errors.Wrap(err, "getting patched project file as YAML")
+		grip.Warning(ctx, message.WrapError(err, message.Fields{
+			"message":  "failed to get auto-update module revisions",
+			"patch_id": p.Id.Hex(),
+			"project":  p.Project,
+		}))
+		return
 	}
+	if len(autoUpdateRevisions) > 0 {
+		opts.AutoUpdateModuleRevisions = autoUpdateRevisions
+	}
+}
+
+// getAutoUpdateModuleRevisions gets the latest revisions for modules with
+// auto_update set in the project YAML.
+func getAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, projectRef *ProjectRef, opts *GetProjectOpts, projectFileBytes []byte) (map[string]string, error) {
 	type modules struct {
 		Modules []Module `yaml:"modules"`
 	}
