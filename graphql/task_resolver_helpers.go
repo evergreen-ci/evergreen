@@ -13,9 +13,7 @@ func shouldDecorateTestQuarantineStatus(ctx context.Context) bool {
 	return collectedFieldPathContains(gqlgen.GetOperationContext(ctx), gqlgen.CollectFieldsCtx(ctx, nil), []string{"testResults", "isManuallyQuarantined"})
 }
 
-// shouldPreloadTaskHistoryVersions returns whether the task history query selects any task field that resolves a
-// version. Preloading versions is only an optimization for those fields, and it is expensive for projects with many
-// inactive tasks, so it should be skipped for callers that only want task fields.
+// Preloading can read hundreds of versions for inactive tasks.
 func shouldPreloadTaskHistoryVersions(ctx context.Context) bool {
 	if !gqlgen.HasOperationContext(ctx) {
 		return true
