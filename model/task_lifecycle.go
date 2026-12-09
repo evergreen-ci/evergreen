@@ -1100,6 +1100,15 @@ func logTaskEndStats(ctx context.Context, t *task.Task) error {
 	return nil
 }
 
+func emitVersionCompletionSpan(ctx context.Context, v *Version, project string, rootPatch *patch.Patch) {
+	span, err := startVersionCompletionSpan(ctx, v, project, rootPatch)
+	if err != nil {
+		grip.Error(ctx, errors.Wrapf(err, "starting completion span for version '%s'", v.Id))
+		return
+	}
+	span.End()
+}
+
 // startVersionCompletionSpan starts a version-completion root span with the
 // version's attributes.
 func startVersionCompletionSpan(ctx context.Context, v *Version, project string, p *patch.Patch) (trace.Span, error) {
@@ -1756,6 +1765,9 @@ func updateVersionStatus(ctx context.Context, v *Version) (versionStatus string,
 
 	if statusChanged {
 		event.LogVersionStateChangeEvent(ctx, v.Id, versionStatus)
+		if evergreen.IsFinishedVersionStatus(versionStatus) && !evergreen.IsPatchRequester(v.Requester) {
+			emitVersionCompletionSpan(ctx, v, v.Identifier, nil)
+		}
 	}
 
 	return versionStatus, statusChanged, nil
@@ -1851,7 +1863,7 @@ func UpdateBuildAndVersionStatusForTask(ctx context.Context, t *task.Task) error
 		return errors.Errorf("no version '%s' found for task '%s'", t.Version, t.Id)
 	}
 
-	newVersionStatus, versionStatusChanged, err := updateVersionStatus(ctx, taskVersion)
+	newVersionStatus, _, err := updateVersionStatus(ctx, taskVersion)
 	if err != nil {
 		return errors.Wrapf(err, "updating version '%s' status", taskVersion.Id)
 	}
@@ -1860,17 +1872,6 @@ func UpdateBuildAndVersionStatusForTask(ctx context.Context, t *task.Task) error
 		if err = checkUpdateBuildPRStatusPending(ctx, taskBuild); err != nil {
 			return errors.Wrapf(err, "updating build '%s' PR status", taskBuild.Id)
 		}
-	}
-
-	if versionStatusChanged && evergreen.IsFinishedVersionStatus(newVersionStatus) && !evergreen.IsPatchRequester(taskVersion.Requester) {
-		// only add tracing for versions, patches need to wait for child patches
-		span, err := startVersionCompletionSpan(ctx, taskVersion, t.Project, nil)
-		if err != nil {
-			return errors.Wrap(err, "starting version-completion span")
-		}
-		defer span.End()
-
-		return nil
 	}
 
 	if evergreen.IsPatchRequester(taskVersion.Requester) {
@@ -1893,12 +1894,7 @@ func UpdateBuildAndVersionStatusForTask(ctx context.Context, t *task.Task) error
 			}
 
 			event.LogVersionChildrenCompletionEvent(ctx, rootPatch.Id.Hex(), psu.patchFamilyFinishedCollectiveStatus, rootPatch.Author)
-
-			span, err := startVersionCompletionSpan(ctx, taskVersion, t.Project, rootPatch)
-			if err != nil {
-				return errors.Wrap(err, "starting version-completion span")
-			}
-			defer span.End()
+			emitVersionCompletionSpan(ctx, taskVersion, t.Project, rootPatch)
 		}
 	}
 
