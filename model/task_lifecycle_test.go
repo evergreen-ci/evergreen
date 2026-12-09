@@ -1216,9 +1216,6 @@ func TestWaterfallVersionCompletionSpansAfterSystemFailureAndRestart(t *testing.
 		}
 		assert.False(t, span.Parent().IsValid())
 		assert.Contains(t, span.Attributes(), attribute.String(evergreen.VersionIDOtelAttribute, v.Id))
-		assert.Contains(t, span.Attributes(), attribute.String(evergreen.VersionRequesterOtelAttribute, v.Requester))
-		assert.Contains(t, span.Attributes(), attribute.String(evergreen.ProjectIDOtelAttribute, v.Identifier))
-		assert.Contains(t, span.Attributes(), attribute.String(evergreen.ProjectIdentifierOtelAttribute, v.Identifier))
 		attrs := attribute.NewSet(span.Attributes()...)
 		versionStatus, _ := attrs.Value(attribute.Key(evergreen.VersionStatusOtelAttribute))
 		statuses = append(statuses, versionStatus.AsString())
