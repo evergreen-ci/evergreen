@@ -604,6 +604,7 @@ func FindAndTranslateProjectForPatch(ctx context.Context, settings *evergreen.Se
 }
 
 const (
+	numIncludesOtelAttribute = "evergreen.parser_project.num_includes"
 	// ppPreGenerationOtelAttribute records whether a translation used the
 	// pre-generation parser project copy.
 	ppPreGenerationOtelAttribute = "evergreen.parser_project.pre_generation"
@@ -1097,6 +1098,17 @@ func mergeIncludes(ctx context.Context, projectID string, intermediateProject *P
 	if catcher.HasErrors() {
 		return errors.Wrap(catcher.Resolve(), "getting includes")
 	}
+
+	return parseAndMergeIncludeYAMLs(ctx, intermediateProject, yamlMap, anchorRegistry, opts)
+}
+
+// parseAndMergeIncludeYAMLs parses the YAML for each included file and merges
+// it into intermediateProject in the order that the includes are defined.
+func parseAndMergeIncludeYAMLs(ctx context.Context, intermediateProject *ParserProject, yamlMap map[string][]byte, anchorRegistry *anchorRegistry, opts *GetProjectOpts) error {
+	_, span := tracer.Start(ctx, "parseAndMergeIncludeYAMLs", trace.WithAttributes(
+		attribute.Int(numIncludesOtelAttribute, len(intermediateProject.Include)),
+	))
+	defer span.End()
 
 	// We promise to iterate over includes in the order they are defined.
 	for _, path := range intermediateProject.Include {

@@ -319,7 +319,6 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		}
 	}
 
-	validationCatcher := grip.NewBasicCatcher()
 	// Get and validate patched config
 	var patchedProjectConfig string
 	if patchedParserProject != nil {
@@ -342,21 +341,8 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		patchedParserProject = patchConfig.PatchedParserProject
 		patchedProjectConfig = patchConfig.PatchedProjectConfig
 	}
-	vErrs := validator.CheckProjectErrors(ctx, patchedProject)
-	vErrs = append(vErrs, validator.CheckProjectMixedValidations(ctx, patchedProject).AtLevel(validator.Error)...)
-	if len(vErrs) != 0 {
-		validationCatcher.Errorf("invalid patched config syntax: %s", validator.ValidationErrorsToString(vErrs))
-	}
-	if errs := validator.CheckProjectSettings(ctx, j.env.Settings(), patchedProject, pref, false).AtLevel(validator.Error); len(errs) != 0 {
-		validationCatcher.Errorf("invalid patched config for current project settings: %s", validator.ValidationErrorsToString(errs))
-	}
-
-	if errs := validator.CheckPatchedProjectConfigErrors(ctx, patchedProjectConfig).AtLevel(validator.Error); len(errs) != 0 {
-		validationCatcher.Errorf("invalid patched project config syntax: %s", validator.ValidationErrorsToString(errs))
-	}
-	if validationCatcher.HasErrors() {
-		j.gitHubError = ProjectFailsValidation
-		return errors.Wrapf(validationCatcher.Resolve(), "invalid patched project config")
+	if err = j.validatePatchedProject(ctx, patchedProject, patchedProjectConfig, pref); err != nil {
+		return err
 	}
 	if err = model.ValidatePatchModuleRepos(ctx, patchDoc, pref, patchedProject.Modules); err != nil {
 		if model.IsUntrustedModuleReposError(err) {
@@ -526,6 +512,32 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 	}
 
 	return catcher.Resolve()
+}
+
+// validatePatchedProject checks that the patched project and project config
+// are valid.
+func (j *patchIntentProcessor) validatePatchedProject(ctx context.Context, patchedProject *model.Project, patchedProjectConfig string, pref *model.ProjectRef) error {
+	ctx, span := tracer.Start(ctx, "validate-patched-project")
+	defer span.End()
+
+	catcher := grip.NewBasicCatcher()
+	vErrs := validator.CheckProjectErrors(ctx, patchedProject)
+	vErrs = append(vErrs, validator.CheckProjectMixedValidations(ctx, patchedProject).AtLevel(validator.Error)...)
+	if len(vErrs) != 0 {
+		catcher.Errorf("invalid patched config syntax: %s", validator.ValidationErrorsToString(vErrs))
+	}
+	if errs := validator.CheckProjectSettings(ctx, j.env.Settings(), patchedProject, pref, false).AtLevel(validator.Error); len(errs) != 0 {
+		catcher.Errorf("invalid patched config for current project settings: %s", validator.ValidationErrorsToString(errs))
+	}
+	if errs := validator.CheckPatchedProjectConfigErrors(ctx, patchedProjectConfig).AtLevel(validator.Error); len(errs) != 0 {
+		catcher.Errorf("invalid patched project config syntax: %s", validator.ValidationErrorsToString(errs))
+	}
+	if !catcher.HasErrors() {
+		return nil
+	}
+
+	j.gitHubError = ProjectFailsValidation
+	return errors.Wrapf(catcher.Resolve(), "invalid patched project config")
 }
 
 // setGitHubPatchingError sets the GitHub error message and returns it if

@@ -436,6 +436,12 @@ func getPatchedProjectYAML(ctx context.Context, projectRef *ProjectRef, opts *Ge
 // configuration. Also returns the condensed yaml string for storage. The error
 // returned can be a validation error.
 func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *patch.Patch) (*Project, *PatchConfig, error) {
+	ctx, span := tracer.Start(ctx, "get-patched-project", trace.WithAttributes(
+		attribute.String(evergreen.PatchIDOtelAttribute, p.Id.Hex()),
+		attribute.String(evergreen.ProjectIDOtelAttribute, p.Project),
+	))
+	defer span.End()
+
 	if p.Version != "" {
 		return nil, nil, errors.Errorf("patch '%s' already finalized", p.Version)
 	}
@@ -510,6 +516,12 @@ func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *pat
 // latest commit information from GitHub and applying the patch to the latest
 // remote configuration. The error returned can be a validation error.
 func GetPatchedProjectConfig(ctx context.Context, p *patch.Patch) (string, error) {
+	ctx, span := tracer.Start(ctx, "get-patched-project-config", trace.WithAttributes(
+		attribute.String(evergreen.PatchIDOtelAttribute, p.Id.Hex()),
+		attribute.String(evergreen.ProjectIDOtelAttribute, p.Project),
+	))
+	defer span.End()
+
 	if p.Version != "" {
 		return "", errors.Errorf("patch '%s' already finalized", p.Version)
 	}
