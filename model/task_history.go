@@ -110,6 +110,8 @@ func findInactiveTasksForHistory(ctx context.Context, opts FindTaskHistoryOption
 
 // FindTasksForHistory finds tasks with the given task name, build variant, and project ID between the specified bounds.
 // The result is sorted by order numbers, descending (e.g. 100, 99, 98, 97, ...).
+// When there is no older active task, inactive history stops at the oldest returned active task.
+// If no active tasks match, only inactive tasks are returned.
 func FindTasksForHistory(ctx context.Context, opts FindTaskHistoryOptions) ([]task.Task, error) {
 	// Active tasks must be fetched with either a lower bound or upper bound (not both), so we check for valid
 	// arguments here.
@@ -122,10 +124,8 @@ func FindTasksForHistory(ctx context.Context, opts FindTaskHistoryOptions) ([]ta
 		return nil, errors.Wrapf(err, "finding active tasks for history")
 	}
 
-	// Adjust the bounds because we want to fetch all inactive tasks that appear between the active tasks. This typically
-	// means that both the lower bound and upper bound should be defined.
-	// However, if all tasks are inactive, then one bound is sufficient, as we'll just fetch all inactive tasks. Note that
-	// this is an uncommon edge case.
+	// Include the inactive gap up to the next active task outside the page.
+	// Leave the newer end open so the leading inactive tasks are included.
 	if len(activeTasks) > 0 && opts.UpperBound == nil {
 		newerActiveTask, err := getNewerActiveMainlineTask(ctx, activeTasks[0])
 		if err != nil {
@@ -137,12 +137,15 @@ func FindTasksForHistory(ctx context.Context, opts FindTaskHistoryOptions) ([]ta
 	}
 
 	if len(activeTasks) > 0 && opts.LowerBound == nil {
-		olderActiveTask, err := getOlderActiveMainlineTask(ctx, activeTasks[len(activeTasks)-1])
+		oldestActiveTask := activeTasks[len(activeTasks)-1]
+		olderActiveTask, err := getOlderActiveMainlineTask(ctx, oldestActiveTask)
 		if err != nil {
 			return nil, errors.Wrapf(err, "fetching older activated mainline task")
 		}
 		if olderActiveTask != nil {
 			opts.LowerBound = utility.ToIntPtr(olderActiveTask.RevisionOrderNumber + 1)
+		} else {
+			opts.LowerBound = utility.ToIntPtr(oldestActiveTask.RevisionOrderNumber)
 		}
 	}
 
