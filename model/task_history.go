@@ -18,7 +18,8 @@ import (
 
 const (
 	defaultTaskHistoryLimit = 50
-	// The query also fetches every inactive task between the active bounds.
+	// maxTaskHistoryLimit caps the number of active tasks fetched per request.
+	// The history can also include all inactive tasks in the resulting revision range.
 	maxTaskHistoryLimit = 200
 )
 
@@ -78,7 +79,8 @@ func findActiveTasksForHistory(ctx context.Context, opts FindTaskHistoryOptions)
 	return tasks, err
 }
 
-// A zero limit would fetch every matching task.
+// getTaskHistoryQueryLimit uses the default for omitted or non-positive limits
+// and caps larger requests. A zero MongoDB limit would fetch all matching tasks.
 func getTaskHistoryQueryLimit(limit *int) int {
 	if limit == nil || *limit <= 0 {
 		return defaultTaskHistoryLimit
