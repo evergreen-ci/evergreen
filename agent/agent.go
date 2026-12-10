@@ -488,6 +488,13 @@ func (a *Agent) finishPrevTask(ctx context.Context, nextTask *apimodels.NextTask
 	if tc.logger != nil {
 		grip.Error(ctx, errors.Wrap(tc.logger.Close(), "closing the previous logger producer"))
 	}
+	if !shouldSetupGroup {
+		// The previous task is continuing on to another task in the same task
+		// group, so teardown group won't run to report its S3 usage. Its task
+		// context is about to be discarded, so report it now that the logger
+		// is closed and its log uploads are counted.
+		a.reportS3Usage(ctx, tc)
+	}
 	a.jasper.Clear(ctx)
 	return shouldSetupGroup, taskDirectory
 }
@@ -1166,8 +1173,7 @@ func (a *Agent) runTeardownGroupCommands(ctx context.Context, tc *taskContext) {
 			cancel()
 			grip.Error(ctx, tc.logger.Close())
 		}
-		// Snapshot avoids racing with senders still shutting down.
-		grip.Error(ctx, errors.Wrap(a.comm.ReportS3Usage(ctx, tc.task, tc.s3Usage.Snapshot(ctx), true), "reporting S3 usage"))
+		a.reportS3Usage(ctx, tc)
 	}()
 	defer a.clearGlobalFiles(ctx, tc)
 
@@ -1193,6 +1199,11 @@ func (a *Agent) runTeardownGroupCommands(ctx context.Context, tc *taskContext) {
 		tc.runTaskCommandCleanups(ctx, tc.logger, a.tracer)
 		tc.runSetupGroupCommandCleanups(ctx, tc.logger, a.tracer)
 	}
+}
+
+// reportS3Usage reports the task's final accumulated S3 usage.
+func (a *Agent) reportS3Usage(ctx context.Context, tc *taskContext) {
+	grip.Error(ctx, errors.Wrap(a.comm.ReportS3Usage(ctx, tc.task, tc.s3Usage.Snapshot(ctx), true), "reporting S3 usage"))
 }
 
 func (a *Agent) handleTaskResponse(ctx context.Context, tc *taskContext, detail *apimodels.TaskEndDetail) (bool, error) {
