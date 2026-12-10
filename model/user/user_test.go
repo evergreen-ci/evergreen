@@ -1568,3 +1568,61 @@ func TestUpdateTokenExchangeTokenNilClears(t *testing.T) {
 	assert.Nil(t, dbUser.TokenExchangeToken)
 	assert.Nil(t, u.TokenExchangeToken)
 }
+
+func TestAddOrUpdateServiceUser(t *testing.T) {
+	const meshID = "spiffe://cluster.local/ns/backstage/sa/backstage-sa"
+
+	t.Run("UpdateWithoutAPIKeyShouldKeepExistingKey", func(t *testing.T) {
+		require.NoError(t, db.Clear(Collection))
+		u := DBUser{Id: "backstage", OnlyAPI: true}
+		require.NoError(t, AddOrUpdateServiceUser(t.Context(), u))
+		created, err := FindOneById(t.Context(), u.Id)
+		require.NoError(t, err)
+		require.NotNil(t, created)
+		require.NotEmpty(t, created.APIKey)
+
+		u.DispName = "Backstage"
+		require.NoError(t, AddOrUpdateServiceUser(t.Context(), u))
+		updated, err := FindOneById(t.Context(), u.Id)
+		require.NoError(t, err)
+		require.NotNil(t, updated)
+		assert.Equal(t, "Backstage", updated.DispName)
+		assert.Equal(t, created.APIKey, updated.APIKey)
+	})
+
+	t.Run("MeshIDLinkedToAnotherUserShouldError", func(t *testing.T) {
+		require.NoError(t, db.Clear(Collection))
+		require.NoError(t, AddOrUpdateServiceUser(t.Context(), DBUser{Id: "other", OnlyAPI: true, MeshIDs: []string{meshID}}))
+		err := AddOrUpdateServiceUser(t.Context(), DBUser{Id: "backstage", OnlyAPI: true, MeshIDs: []string{meshID}})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "already linked to user 'other'")
+	})
+
+	t.Run("NonSPIFFEMeshIDShouldError", func(t *testing.T) {
+		require.NoError(t, db.Clear(Collection))
+		err := AddOrUpdateServiceUser(t.Context(), DBUser{Id: "backstage", OnlyAPI: true, MeshIDs: []string{"backstage-sa"}})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must start with 'spiffe://'")
+	})
+}
+
+func TestFindOneServiceUserByMeshID(t *testing.T) {
+	const meshID = "spiffe://cluster.local/ns/backstage/sa/backstage-sa"
+	const humanMeshID = "spiffe://cluster.local/ns/someone/sa/someone-sa"
+	require.NoError(t, db.Clear(Collection))
+	require.NoError(t, (&DBUser{Id: "backstage", OnlyAPI: true, MeshIDs: []string{"spiffe://cluster.local/ns/backstage/sa/treebeard-sa", meshID}}).Insert(t.Context()))
+	require.NoError(t, (&DBUser{Id: "someone", MeshIDs: []string{humanMeshID}}).Insert(t.Context()))
+
+	t.Run("LinkedMeshIDShouldReturnServiceUser", func(t *testing.T) {
+		u, err := FindOneServiceUserByMeshID(t.Context(), meshID)
+		require.NoError(t, err)
+		require.NotNil(t, u)
+		assert.Equal(t, "backstage", u.Id)
+	})
+
+	t.Run("UnlinkedMeshIDShouldReturnNil", func(t *testing.T) {
+		u, err := FindOneServiceUserByMeshID(t.Context(), "spiffe://cluster.local/ns/other/sa/other-sa")
+		require.NoError(t, err)
+		assert.Nil(t, u)
+	})
+}

@@ -39,6 +39,7 @@ var (
 	TokenExchangeStateKey        = bsonutil.MustHaveTag(DBUser{}, "TokenExchangeState")
 	TokenExchangeTokenKey        = bsonutil.MustHaveTag(DBUser{}, "TokenExchangeToken")
 	OnlyAPIKey                   = bsonutil.MustHaveTag(DBUser{}, "OnlyAPI")
+	MeshIDsKey                   = bsonutil.MustHaveTag(DBUser{}, "MeshIDs")
 	PubKeysKey                   = bsonutil.MustHaveTag(DBUser{}, "PubKeys")
 	LoginCacheKey                = bsonutil.MustHaveTag(DBUser{}, "LoginCache")
 	RolesKey                     = bsonutil.MustHaveTag(DBUser{}, "SystemRoles")
@@ -209,30 +210,68 @@ func FindByRole(ctx context.Context, role string) ([]DBUser, error) {
 	return res, errors.Wrapf(err, "finding users with role '%s'", role)
 }
 
-// AddOrUpdateServiceUser upserts a service user by ID. If it's a new user, it
-// generates a new API key for the user.
+// AddOrUpdateServiceUser upserts a service user by ID. If it's a new user and
+// no API key is given, it generates a new API key for the user.
 func AddOrUpdateServiceUser(ctx context.Context, u DBUser) error {
 	if !u.OnlyAPI {
 		return errors.New("cannot update a non-service user")
 	}
+	if err := checkMeshIDs(ctx, u.Id, u.MeshIDs); err != nil {
+		return err
+	}
 	query := bson.M{
 		IdKey: u.Id,
 	}
-	apiKey := u.APIKey
-	if apiKey == "" {
-		apiKey = utility.RandomString()
+	setFields := bson.M{
+		DispNameKey:     u.DispName,
+		RolesKey:        u.SystemRoles,
+		OnlyAPIKey:      true,
+		EmailAddressKey: u.EmailAddress,
+		MeshIDsKey:      u.MeshIDs,
 	}
-	update := bson.M{
-		"$set": bson.M{
-			DispNameKey:     u.DispName,
-			RolesKey:        u.SystemRoles,
-			OnlyAPIKey:      true,
-			APIKeyKey:       apiKey,
-			EmailAddressKey: u.EmailAddress,
-		},
+	update := bson.M{"$set": setFields}
+	if u.APIKey != "" {
+		setFields[APIKeyKey] = u.APIKey
+	} else {
+		update["$setOnInsert"] = bson.M{APIKeyKey: utility.RandomString()}
 	}
 	_, err := UpsertOne(ctx, query, update)
 	return err
+}
+
+func checkMeshIDs(ctx context.Context, userID string, meshIDs []string) error {
+	if len(meshIDs) == 0 {
+		return nil
+	}
+	for _, meshID := range meshIDs {
+		if !strings.HasPrefix(meshID, "spiffe://") {
+			return errors.Errorf("mesh ID '%s' must start with 'spiffe://'", meshID)
+		}
+	}
+	linkedUser, err := FindOne(ctx, db.Query(bson.M{
+		MeshIDsKey: bson.M{"$in": meshIDs},
+		IdKey:      bson.M{"$ne": userID},
+	}))
+	if err != nil {
+		return errors.Wrap(err, "finding users linked to mesh IDs")
+	}
+	if linkedUser != nil {
+		return errors.Errorf("mesh IDs are already linked to user '%s'", linkedUser.Id)
+	}
+	return nil
+}
+
+// FindOneServiceUserByMeshID returns the service user linked to the given
+// Kanopy mesh identity (SPIFFE ID).
+func FindOneServiceUserByMeshID(ctx context.Context, meshID string) (*DBUser, error) {
+	u, err := FindOne(ctx, db.Query(bson.M{
+		MeshIDsKey: meshID,
+		OnlyAPIKey: true,
+	}))
+	if err != nil {
+		return nil, errors.Wrapf(err, "finding service user with mesh ID '%s'", meshID)
+	}
+	return u, nil
 }
 
 // FindHumanUsersByRoles returns human users that have any of the given roles.
