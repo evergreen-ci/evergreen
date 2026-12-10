@@ -29,6 +29,7 @@ const (
 type basicCachedDAGDispatcherImpl struct {
 	mu          sync.RWMutex
 	distroID    string
+	useAliases  bool
 	graph       *multi.DirectedGraph
 	sorted      []graph.Node
 	itemNodeMap map[string]graph.Node      // map[TaskQueueItem.Id]Node
@@ -80,7 +81,11 @@ func (d *basicCachedDAGDispatcherImpl) Refresh(ctx context.Context) error {
 		return nil
 	}
 
-	taskQueue, err := FindDistroTaskQueue(ctx, d.distroID)
+	loadQueue := FindDistroTaskQueue
+	if d.useAliases {
+		loadQueue = FindDistroSecondaryTaskQueue
+	}
+	taskQueue, err := loadQueue(ctx, d.distroID)
 	if err != nil {
 		return errors.WithStack(err)
 	}
@@ -323,7 +328,7 @@ func (d *basicCachedDAGDispatcherImpl) FindNextTask(ctx context.Context, spec Ta
 			}
 			nextTaskFromDB, err := task.FindOneId(ctx, item.Id)
 			if err != nil {
-				grip.WarningWhen(ctx, !errors.Is(context.Canceled, err), message.WrapError(err, message.Fields{
+				grip.WarningWhen(ctx, !errors.Is(err, context.Canceled), message.WrapError(err, message.Fields{
 					"dispatcher": DAGDispatcher,
 					"function":   "FindNextTask",
 					"message":    "problem finding task in db",
@@ -431,7 +436,7 @@ func (d *basicCachedDAGDispatcherImpl) FindNextTask(ctx context.Context, spec Ta
 		if taskGroupUnit.runningHosts < taskGroupUnit.maxHosts {
 			numHosts, err := host.NumHostsByTaskSpec(ctx, item.Group, item.BuildVariant, item.Project, item.Version)
 			if err != nil {
-				grip.WarningWhen(ctx, !errors.Is(context.Canceled, err), message.WrapError(err, message.Fields{
+				grip.WarningWhen(ctx, !errors.Is(err, context.Canceled), message.WrapError(err, message.Fields{
 					"dispatcher": DAGDispatcher,
 					"function":   "FindNextTask",
 					"message":    "problem running NumHostsByTaskSpec query - returning nil",
@@ -455,7 +460,7 @@ func (d *basicCachedDAGDispatcherImpl) FindNextTask(ctx context.Context, spec Ta
 				if next := d.tryMarkNextTaskGroupTaskDispatched(ctx, taskGroupUnit); next != nil {
 					nextTaskFromDB, err := task.FindOneId(ctx, next.Id)
 					if err != nil {
-						grip.WarningWhen(ctx, !errors.Is(context.Canceled, err), message.WrapError(err, message.Fields{
+						grip.WarningWhen(ctx, !errors.Is(err, context.Canceled), message.WrapError(err, message.Fields{
 							"dispatcher": DAGDispatcher,
 							"function":   "FindNextTask",
 							"message":    "problem finding task in db",
@@ -621,7 +626,7 @@ func (d *basicCachedDAGDispatcherImpl) nextTaskGroupTask(ctx context.Context, un
 
 		nextTaskFromDB, err := task.FindOneId(ctx, nextTaskQueueItem.Id)
 		if err != nil {
-			grip.WarningWhen(ctx, !errors.Is(context.Canceled, err), message.WrapError(err, message.Fields{
+			grip.WarningWhen(ctx, !errors.Is(err, context.Canceled), message.WrapError(err, message.Fields{
 				"dispatcher": DAGDispatcher,
 				"function":   "nextTaskGroupTask",
 				"message":    "problem finding task in db",

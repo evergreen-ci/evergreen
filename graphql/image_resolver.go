@@ -13,7 +13,7 @@ import (
 )
 
 // Distros is the resolver for the distros field.
-func (r *imageResolver) Distros(ctx context.Context, obj *model.APIImage) ([]*model.APIDistro, error) {
+func (r *imageResolver) Distros(ctx context.Context, obj *model.APIImage) ([]*distro.Distro, error) {
 	usr := mustHaveUser(ctx)
 	imageID := utility.FromStringPtr(obj.ID)
 	distros, err := distro.GetDistrosForImage(ctx, imageID)
@@ -21,11 +21,11 @@ func (r *imageResolver) Distros(ctx context.Context, obj *model.APIImage) ([]*mo
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("finding distros for image '%s': %s", imageID, err.Error()))
 	}
 
-	apiDistros, err := r.buildViewableAPIDistros(ctx, usr, distros)
+	viewableDistros, err := r.buildViewableAPIDistros(ctx, usr, distros)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
-	return apiDistros, nil
+	return viewableDistros, nil
 }
 
 // Events is the resolver for the events field.

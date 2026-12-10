@@ -3,11 +3,13 @@ package route
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
+	dbModel "github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/rest/data"
 	"github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/gimlet"
@@ -55,7 +57,10 @@ func (t *selectTestsHandler) Parse(ctx context.Context, r *http.Request) error {
 	catcher.NewWhen(t.selectTests.BuildVariant == "", "build variant is required")
 	catcher.NewWhen(t.selectTests.TaskID == "", "task ID is required")
 	catcher.NewWhen(t.selectTests.TaskName == "", "task name is required")
-	return catcher.Resolve()
+	if catcher.HasErrors() {
+		return catcher.Resolve()
+	}
+	return t.authorize(ctx)
 }
 
 func (t *selectTestsHandler) Run(ctx context.Context) gimlet.Responder {
@@ -64,11 +69,12 @@ func (t *selectTestsHandler) Run(ctx context.Context) gimlet.Responder {
 		return makeSelectTestsErrorResponse(err)
 	}
 
-	// The quarantined-tests snapshot is best effort and shouldn't fail test selection
+	// Recording the test selection results is best effort and shouldn't fail
+	// test selection.
 	startAt := time.Now()
-	if err := data.RecordQuarantinedTestsSkipped(ctx, t.env, t.selectTests, selectedTests); err != nil {
+	if err := data.RecordTestSelection(ctx, t.env, t.selectTests, selectedTests); err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
-			"message":       "error recording quarantined tests skipped by test selection",
+			"message":       "error recording test selection results",
 			"project_id":    t.selectTests.Project,
 			"requester":     t.selectTests.Requester,
 			"build_variant": t.selectTests.BuildVariant,
@@ -81,6 +87,40 @@ func (t *selectTestsHandler) Run(ctx context.Context) gimlet.Responder {
 	rhResp := t.selectTests
 	rhResp.Tests = selectedTests
 	return gimlet.NewJSONResponse(rhResp)
+}
+
+// authorize checks that a user caller can view tasks in the requested project,
+// or that a task caller is selecting tests for itself.
+func (t *selectTestsHandler) authorize(ctx context.Context) error {
+	projectID, err := dbModel.GetIdForProject(ctx, t.selectTests.Project)
+	if err != nil {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusNotFound,
+			Message:    errors.Wrapf(err, "finding project '%s'", t.selectTests.Project).Error(),
+		}
+	}
+
+	if tsk := GetTask(ctx); tsk != nil {
+		if tsk.Id != t.selectTests.TaskID || tsk.Project != projectID {
+			return gimlet.ErrorResponse{
+				StatusCode: http.StatusBadRequest,
+				Message:    fmt.Sprintf("task ID and project must match the requesting task '%s'", tsk.Id),
+			}
+		}
+		return nil
+	}
+	if !MustHaveUser(ctx).HasPermission(ctx, gimlet.PermissionOpts{
+		Resource:      projectID,
+		ResourceType:  evergreen.ProjectResourceType,
+		Permission:    evergreen.PermissionTasks,
+		RequiredLevel: evergreen.TasksView.Value,
+	}) {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusUnauthorized,
+			Message:    "not authorized",
+		}
+	}
+	return nil
 }
 
 func makeSelectTestsErrorResponse(err error) gimlet.Responder {

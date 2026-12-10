@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"runtime/debug"
 	"slices"
@@ -149,6 +150,7 @@ type Task struct {
 	DistroId                string       `bson:"distro" json:"distro"`
 	BuildVariant            string       `bson:"build_variant" json:"build_variant"`
 	BuildVariantDisplayName string       `bson:"build_variant_display_name" json:"-"`
+	BuildVariantTags        []string     `bson:"build_variant_tags,omitempty" json:"-"`
 	DependsOn               []Dependency `bson:"depends_on" json:"depends_on"`
 	// UnattainableDependency caches the contents of DependsOn for more
 	// efficient querying. It is true if any of its dependencies is unattainable
@@ -302,6 +304,11 @@ type Task struct {
 	// they're currently running. This and ResetWhenFinished are mutually
 	// exclusive settings.
 	ResetFailedWhenFinished bool `bson:"reset_failed_when_finished,omitempty" json:"reset_failed_when_finished,omitempty"`
+	// ExecutionTasksToRestart, if set on a display task, restricts a
+	// restart-when-finished to only the listed execution tasks. Unlike
+	// ResetFailedWhenFinished, the listed execution tasks
+	// are restarted regardless of whether they failed.
+	ExecutionTasksToRestart []string `bson:"execution_tasks_to_restart,omitempty" json:"execution_tasks_to_restart,omitempty"`
 	// NumAutomaticRestarts is the number of times the task has been programmatically restarted via a failed agent command.
 	NumAutomaticRestarts int `bson:"num_automatic_restarts,omitempty" json:"num_automatic_restarts,omitempty"`
 	// IsAutomaticRestart indicates that the task was restarted via a failing agent command that was set to retry on failure.
@@ -322,17 +329,7 @@ type Task struct {
 	GeneratedTasks bool `bson:"generated_tasks,omitempty" json:"generated_tasks,omitempty"`
 	// GeneratedBy, if present, is the ID of the task that generated this task.
 	GeneratedBy string `bson:"generated_by,omitempty" json:"generated_by,omitempty"`
-	// GeneratedJSONAsString is the configuration information to update the
-	// project YAML for generate.tasks. This is only used to store the
-	// configuration if GeneratedJSONStorageMethod is unset or is explicitly set
-	// to "db".
-	//
-	// TODO (DEVPROD-41456): delete this field. Only tasks written before the
-	// switch to S3 still store their generated JSON here.
-	GeneratedJSONAsString GeneratedJSONFiles `bson:"generated_json,omitempty" json:"generated_json,omitempty"`
-	// GeneratedJSONStorageMethod describes how the generated JSON for
-	// generate.tasks is stored for this task before it's merged with the
-	// existing project YAML.
+	// GeneratedJSONStorageMethod now indicates if the generated JSON has been stored in S3 or not.
 	GeneratedJSONStorageMethod evergreen.ParserProjectStorageMethod `bson:"generated_json_storage_method,omitempty" json:"generated_json_storage_method,omitempty"`
 	// GenerateTasksError any encountered while generating tasks.
 	GenerateTasksError string `bson:"generate_error,omitempty" json:"generate_error,omitempty"`
@@ -568,7 +565,7 @@ func (t *Task) SatisfiesDependency(depTask *Task) bool {
 }
 
 func (t *Task) IsPatchRequest() bool {
-	return utility.StringSliceContains(evergreen.PatchRequesters, t.Requester)
+	return slices.Contains(evergreen.PatchRequesters, t.Requester)
 }
 
 // IsUnfinishedSystemUnresponsive returns true only if this is an unfinished system unresponsive task (i.e. not on max execution)
@@ -887,7 +884,7 @@ func (t *Task) FindTaskOnBaseCommit(ctx context.Context) (*Task, error) {
 }
 
 func (t *Task) FindTaskOnPreviousCommit(ctx context.Context) (*Task, error) {
-	return FindOne(ctx, db.Query(ByPreviousCommit(t.BuildVariant, t.DisplayName, t.Project, evergreen.RepotrackerVersionRequester, t.RevisionOrderNumber)).Sort([]string{"-" + RevisionOrderNumberKey}))
+	return FindOne(ctx, db.Query(ByPreviousCommit(t.BuildVariant, t.DisplayName, t.Project, t.RevisionOrderNumber)).Sort([]string{"-" + RevisionOrderNumberKey}))
 }
 
 // Find the previously completed task for the same project +
@@ -899,6 +896,28 @@ func (t *Task) PreviousCompletedTask(ctx context.Context, project string, status
 	query := db.Query(ByBeforeRevisionWithStatusesAndRequesters(t.RevisionOrderNumber, statuses, t.BuildVariant,
 		t.DisplayName, project, evergreen.SystemVersionRequesterTypes)).Sort([]string{"-" + RevisionOrderNumberKey})
 	return FindOne(ctx, query)
+}
+
+// PreviousCompletedStepbackTask is the same as PreviousCompletedTask in the
+// task's project, except that if includePushTriggers is set and the task is in
+// a mainline or push-triggered version, it only matches tasks in mainline and
+// push-triggered versions.
+func (t *Task) PreviousCompletedStepbackTask(ctx context.Context, statuses []string, includePushTriggers bool) (*Task, error) {
+	if !includePushTriggers || !t.isMainlineOrPushTriggered() {
+		return t.PreviousCompletedTask(ctx, t.Project, statuses)
+	}
+	if len(statuses) == 0 {
+		statuses = evergreen.TaskCompletedStatuses
+	}
+	q := ByBeforeRevisionWithStatusesAndRequesters(t.RevisionOrderNumber, statuses, t.BuildVariant, t.DisplayName, t.Project, nil)
+	delete(q, RequesterKey)
+	maps.Copy(q, mainlineAndPushTriggeredQuery())
+	return FindOne(ctx, db.Query(q).Sort([]string{"-" + RevisionOrderNumberKey}))
+}
+
+func (t *Task) isMainlineOrPushTriggered() bool {
+	return t.Requester == evergreen.RepotrackerVersionRequester ||
+		(t.Requester == evergreen.TriggerRequester && t.TriggerType == evergreen.ProjectTriggerLevelPush)
 }
 
 // NextCompletedTask finds the next completed task for the same project +
@@ -954,7 +973,7 @@ func (t *Task) MarkAsHostDispatched(ctx context.Context, hostID, distroID, agent
 // push-completed.
 func (t *Task) MarkAsHostDispatchedWithEnv(ctx context.Context, env evergreen.Environment, hostID, distroID, agentRevision string, dispatchTime time.Time) error {
 	doUpdate := func(update []bson.M) error {
-		res, err := env.DB().Collection(Collection).UpdateOne(ctx, hostDispatchQuery(t.Id), update)
+		res, err := env.DB().Collection(Collection).UpdateOne(ctx, hostDispatchQuery(t.Id), db.StampUpdatedAt(Collection, update))
 		if err != nil {
 			return err
 		}
@@ -1261,8 +1280,10 @@ func setDependenciesMetTimeForTasks(ctx context.Context, uniqueIDsToSetDependenc
 // gets is out of bounds, it returns the given lower order revision task.
 //
 // It verifies that the tasks are from the same project, requester,
-// build variant, and display name.
-func ByBeforeMidwayTaskFromIds(ctx context.Context, t1Id, t2Id string) (*Task, error) {
+// build variant, and display name. If includePushTriggers is set, tasks in
+// mainline and push-triggered versions count as having the same requester, and
+// the midway task can be in either kind of version.
+func ByBeforeMidwayTaskFromIds(ctx context.Context, t1Id, t2Id string, includePushTriggers bool) (*Task, error) {
 	t1, err := FindOneId(ctx, t1Id)
 	if err != nil {
 		return nil, errors.Wrapf(err, "finding task id '%s'", t1Id)
@@ -1283,13 +1304,14 @@ func ByBeforeMidwayTaskFromIds(ctx context.Context, t1Id, t2Id string) (*Task, e
 	catcher.ErrorfWhen(t1.BuildVariant != t2.BuildVariant, "given tasks have differing build variants '%s' and '%s'", t1.BuildVariant, t2.BuildVariant)
 	catcher.ErrorfWhen(t1.DisplayName != t2.DisplayName, "given tasks have differing display name '%s' and '%s'", t1.DisplayName, t2.DisplayName)
 	catcher.ErrorfWhen(t1.Project != t2.Project, "given tasks have differing project '%s' and '%s'", t1.Project, t2.Project)
-	catcher.ErrorfWhen(t1.Requester != t2.Requester, "given tasks have differing requester '%s' and '%s'", t1.Requester, t2.Requester)
+	bothMainlineOrPushTriggered := includePushTriggers && t1.isMainlineOrPushTriggered() && t2.isMainlineOrPushTriggered()
+	catcher.ErrorfWhen(!bothMainlineOrPushTriggered && t1.Requester != t2.Requester, "given tasks have differing requester '%s' and '%s'", t1.Requester, t2.Requester)
 	if catcher.HasErrors() {
 		return nil, catcher.Resolve()
 	}
 
 	middleOrderNumber := (t1.RevisionOrderNumber + t2.RevisionOrderNumber) / 2
-	filter, sort := ByBeforeRevision(middleOrderNumber+1, t1.BuildVariant, t1.DisplayName, t1.Project, t1.Requester)
+	filter, sort := ByBeforeRevisionForStepback(middleOrderNumber+1, t1, includePushTriggers)
 	query := db.Query(filter).Sort(sort)
 
 	task, err := FindOne(ctx, query)
@@ -1422,9 +1444,24 @@ func (t *Task) EstimatedFinishTime(now time.Time) time.Time {
 	return t.LastHeartbeat
 }
 
-func (t *Task) MarkSystemFailed(ctx context.Context, description string) error {
+func (t *Task) MarkSystemFailed(ctx context.Context, description, reason string) error {
+	return t.markSystemFailed(ctx, description, reason, false)
+}
+
+// MarkSystemFailedIfUnchanged is the same as MarkSystemFailed, but only
+// updates the task if its status and host haven't changed since it was read.
+func (t *Task) MarkSystemFailedIfUnchanged(ctx context.Context, description, reason string) error {
+	return t.markSystemFailed(ctx, description, reason, true)
+}
+
+func (t *Task) markSystemFailed(ctx context.Context, description, reason string, requireUnchanged bool) error {
+	prevStatus := t.Status
 	t.FinishTime = t.EstimatedFinishTime(time.Now())
-	t.Details = GetSystemFailureDetails(description)
+	t.Details = GetSystemFailureDetails(description, reason)
+
+	if err := t.markEnd(ctx, t.FinishTime, &t.Details, requireUnchanged); err != nil {
+		return err
+	}
 
 	switch t.ExecutionPlatform {
 	case ExecutionPlatformHost:
@@ -1437,21 +1474,24 @@ func (t *Task) MarkSystemFailed(ctx context.Context, description string) error {
 		"included_on":        evergreen.ContainerHealthDashboard,
 		"task_id":            t.Id,
 		"execution":          t.Execution,
-		"status":             t.Status,
+		"status":             prevStatus,
 		"host_id":            t.HostId,
 		"description":        description,
+		"reason":             reason,
 		"execution_platform": t.ExecutionPlatform,
 	})
 
-	return t.MarkEnd(ctx, t.FinishTime, &t.Details)
+	return nil
 }
 
-// GetSystemFailureDetails returns a task's end details based on an input description.
-func GetSystemFailureDetails(description string) apimodels.TaskEndDetail {
+// GetSystemFailureDetails returns a task's end details based on an input
+// description and a human-readable reason for the system failure.
+func GetSystemFailureDetails(description, reason string) apimodels.TaskEndDetail {
 	details := apimodels.TaskEndDetail{
-		Status:      evergreen.TaskFailed,
-		Type:        evergreen.CommandTypeSystem,
-		Description: description,
+		Status:              evergreen.TaskFailed,
+		Type:                evergreen.CommandTypeSystem,
+		Description:         description,
+		SystemFailureReason: reason,
 	}
 	if description == evergreen.TaskDescriptionHeartbeat {
 		details.TimedOut = true
@@ -1596,9 +1636,11 @@ func (t *Task) GetTaskOutputSafe() (*TaskOutput, bool) {
 
 	if t.TaskOutputInfo == nil {
 		// Return the zero value for tasks that do not have the task
-		// output metadata saved in the database. This is for backwards
-		// compatibility. We can safely assume version zero for each
-		// task output type.
+		// output metadata saved in the database. This is for two cases:
+		// * Backwards compatibility with old tasks. We can safely assume
+		//   version zero for each task output type.
+		// * Virtual tasks that were not push-completed by the runner task. They
+		//   may have test results but they won't have task logs.
 		return &TaskOutput{}, true
 	}
 
@@ -1966,6 +2008,7 @@ func activateDeactivatedDependencies(ctx context.Context, tasksToActivate map[st
 		}
 
 		if len(writes) > 0 {
+			db.StampBulkUpdatedAt(Collection, writes)
 			_, err := coll.BulkWrite(ctx, writes)
 			if err != nil {
 				return errors.Wrap(err, "bulk updating dependent tasks with new predictions")
@@ -2178,9 +2221,10 @@ func DeactivateDependencies(ctx context.Context, tasks []string, caller string) 
 func (t *Task) SetCompletedBy(ctx context.Context, completedBy string) error {
 	if err := UpdateOne(ctx,
 		bson.M{
-			IdKey:        t.Id,
-			ExecutionKey: t.Execution,
-			StatusKey:    evergreen.TaskUndispatched,
+			IdKey:          t.Id,
+			ExecutionKey:   t.Execution,
+			StatusKey:      evergreen.TaskUndispatched,
+			CompletedByKey: bson.M{"$exists": false},
 		},
 		bson.M{"$set": bson.M{CompletedByKey: completedBy}},
 	); err != nil {
@@ -2193,6 +2237,18 @@ func (t *Task) SetCompletedBy(ctx context.Context, completedBy string) error {
 // MarkEnd handles the Task updates associated with ending a task. If the task
 // never reported that it started, its start time is estimated.
 func (t *Task) MarkEnd(ctx context.Context, finishTime time.Time, detail *apimodels.TaskEndDetail) error {
+	return t.markEnd(ctx, finishTime, detail, false)
+}
+
+// MarkEndIfUnchanged is the same as MarkEnd, but only updates the task if its
+// status and host haven't changed since it was read.
+func (t *Task) MarkEndIfUnchanged(ctx context.Context, finishTime time.Time, detail *apimodels.TaskEndDetail) error {
+	return t.markEnd(ctx, finishTime, detail, true)
+}
+
+func (t *Task) markEnd(ctx context.Context, finishTime time.Time, detail *apimodels.TaskEndDetail, requireUnchanged bool) error {
+	query := t.currentExecutionQuery(requireUnchanged)
+
 	if utility.IsZeroTime(t.StartTime) {
 		timedOutStart := finishTime.Add(-2 * time.Hour)
 		if !utility.IsZeroTime(t.DispatchTime) {
@@ -2241,6 +2297,13 @@ func (t *Task) MarkEnd(ctx context.Context, finishTime time.Time, detail *apimod
 		// Calculate EC2 runtime costs now that we have the actual runtime.
 		t.UpdateTaskCost(ctx)
 	}
+	// A push-completed task's cost comes from the producer since it never ran on an Evergreen host.
+	// Gate on the push-completed condition so the estimate can never double-count on top of host runtime costs.
+	setEngFlowCost := false
+	if md := detail.ExternalExecutionMetadata; md != nil && t.IsVirtual && t.CompletedBy != "" {
+		t.TaskCost.AdjustedEngFlowCost = md.EstimatedCostUSD
+		setEngFlowCost = true
+	}
 
 	// record that the task has finished, in memory and in the db
 	t.Status = detail.Status
@@ -2272,8 +2335,30 @@ func (t *Task) MarkEnd(ctx context.Context, finishTime time.Time, detail *apimod
 		setFields[ActivatedKey] = true
 		setFields[ActivatedTimeKey] = t.ActivatedTime
 	}
-	ec2EBSSetFields(TaskCostKey, t.TaskCost, setFields)
-	return UpdateOne(ctx, bson.M{IdKey: t.Id}, bson.M{"$set": setFields})
+	taskCostSetFields(TaskCostKey, t.TaskCost, setFields)
+	if setEngFlowCost {
+		// Only a push-completed virtual task's estimate is written here. A host task reports its own
+		// EngFlow cost through SetEngFlowCost, possibly after this in-memory copy of the task was
+		// loaded, so writing the copy's value would overwrite that report with a stale zero.
+		setFields[bsonutil.GetDottedKeyName(TaskCostKey, cost.AdjustedEngFlowCostKey)] = t.TaskCost.AdjustedEngFlowCost
+	}
+	return UpdateOne(ctx, query, bson.M{"$set": setFields})
+}
+
+// currentExecutionQuery matches the task's execution and, if requireUnchanged
+// is set, its status and host.
+func (t *Task) currentExecutionQuery(requireUnchanged bool) bson.M {
+	query := bson.M{
+		IdKey:        t.Id,
+		ExecutionKey: t.Execution,
+	}
+	if requireUnchanged {
+		query[StatusKey] = t.Status
+		if t.HostId != "" {
+			query[HostIdKey] = t.HostId
+		}
+	}
+	return query
 }
 
 // GetDisplayStatus finds and sets DisplayStatus to the task. It should reflect
@@ -2430,6 +2515,7 @@ func ResetTasks(ctx context.Context, tasks []Task, caller string) error {
 	}
 
 	if len(writes) > 0 {
+		db.StampBulkUpdatedAt(Collection, writes)
 		_, err := coll.BulkWrite(ctx, writes)
 		if err != nil {
 			return errors.Wrap(err, "bulk resetting tasks")
@@ -2466,6 +2552,7 @@ func resetTaskUpdate(t *Task, caller string, prediction *CostPredictionResult) [
 		t.NumQuarantinedTestsSkipped = 0
 		t.ResetWhenFinished = false
 		t.ResetFailedWhenFinished = false
+		t.ExecutionTasksToRestart = nil
 		t.AgentVersion = ""
 		t.HostCreateDetails = []HostCreateDetail{}
 		t.OverrideDependencies = false
@@ -2513,6 +2600,7 @@ func resetTaskUpdate(t *Task, caller string, prediction *CostPredictionResult) [
 				ResetWhenFinishedKey,
 				IsAutomaticRestartKey,
 				ResetFailedWhenFinishedKey,
+				ExecutionTasksToRestartKey,
 				AgentVersionKey,
 				HostIdKey,
 				ExecutionPlatformKey,
@@ -2705,7 +2793,8 @@ func getRecursiveDependenciesDownHelper(ctx context.Context, tasks []string, tas
 	return append(newDeps, recurseTasks...), nil
 }
 
-// MarkStart updates the task's start time and sets the status to started
+// MarkStart updates the task's start time and sets the status to started. The
+// task must be dispatched.
 func (t *Task) MarkStart(ctx context.Context, startTime time.Time) error {
 	// record the start time in the in-memory task
 	t.StartTime = startTime
@@ -2715,7 +2804,9 @@ func (t *Task) MarkStart(ctx context.Context, startTime time.Time) error {
 	return UpdateOne(
 		ctx,
 		bson.M{
-			IdKey: t.Id,
+			IdKey:        t.Id,
+			ExecutionKey: t.Execution,
+			StatusKey:    evergreen.TaskDispatched,
 		},
 		bson.M{
 			"$set": bson.M{
@@ -2728,15 +2819,15 @@ func (t *Task) MarkStart(ctx context.Context, startTime time.Time) error {
 	)
 }
 
-// MarkUnscheduled marks the task as undispatched and updates it in the database
+// MarkUnscheduled marks the task as undispatched if it hasn't changed since it
+// was read.
 func (t *Task) MarkUnscheduled(ctx context.Context) error {
+	query := t.currentExecutionQuery(true)
 	t.Status = evergreen.TaskUndispatched
 	t.DisplayStatusCache = t.DetermineDisplayStatus()
 	return UpdateOne(
 		ctx,
-		bson.M{
-			IdKey: t.Id,
-		},
+		query,
 		bson.M{
 			"$set": bson.M{
 				StatusKey:             evergreen.TaskUndispatched,
@@ -2943,6 +3034,19 @@ func AbortVersionTasks(ctx context.Context, versionId string, reason AbortInfo) 
 	return errors.Wrapf(abortTasksByQuery(ctx, q, reason), "aborting tasks for version '%s'", versionId)
 }
 
+// AbortTasksByIDs sets the abort flag on the tasks with the given IDs, and on the execution tasks of any display
+// tasks among them, that are in an abortable status.
+func AbortTasksByIDs(ctx context.Context, taskIDs []string, reason AbortInfo) error {
+	q := bson.M{
+		"$or": []bson.M{
+			{IdKey: bson.M{"$in": taskIDs}},
+			{DisplayTaskIdKey: bson.M{"$in": taskIDs}},
+		},
+		StatusKey: bson.M{"$in": evergreen.TaskInProgressStatuses},
+	}
+	return errors.Wrap(abortTasksByQuery(ctx, q, reason), "aborting tasks by IDs")
+}
+
 func abortTasksByQuery(ctx context.Context, q bson.M, reason AbortInfo) error {
 	ids, err := findAllTaskIDs(ctx, db.Query(q))
 	if err != nil {
@@ -2994,7 +3098,7 @@ func (t *Task) Insert(ctx context.Context) error {
 // into the old_tasks collection. If this is a display task, its execution tasks
 // are also archived.
 func (t *Task) Archive(ctx context.Context) error {
-	if !utility.StringSliceContains(evergreen.TaskCompletedStatuses, t.Status) {
+	if !slices.Contains(evergreen.TaskCompletedStatuses, t.Status) {
 		return nil
 	}
 	if t.CanReset {
@@ -3052,7 +3156,7 @@ func ArchiveMany(ctx context.Context, tasks []Task) error {
 	archivedTasks := []any{}          // Contains all archived tasks (task, display, and execution). Created by Task.makeArchivedTask()
 
 	for _, t := range tasks {
-		if !utility.StringSliceContains(evergreen.TaskCompletedStatuses, t.Status) {
+		if !slices.Contains(evergreen.TaskCompletedStatuses, t.Status) {
 			continue
 		}
 		if t.CanReset {
@@ -3065,15 +3169,7 @@ func ArchiveMany(ctx context.Context, tasks []Task) error {
 		allTaskIds = append(allTaskIds, t.Id)
 		archivedTasks = append(archivedTasks, t.makeArchivedTask())
 		if t.DisplayOnly && len(t.ExecutionTasks) > 0 {
-			var execTasks []Task
-			var err error
-
-			if t.IsRestartFailedOnly() {
-				execTasks, err = Find(ctx, FailedTasksByIds(t.ExecutionTasks))
-			} else {
-				execTasks, err = FindAll(ctx, db.Query(ByIdsAndStatus(t.ExecutionTasks, evergreen.TaskCompletedStatuses)))
-			}
-
+			execTasks, err := execTasksToRestart(ctx, &t, true)
 			if err != nil {
 				return errors.Wrapf(err, "finding execution tasks for display task '%s'", t.Id)
 			}
@@ -3095,7 +3191,7 @@ func ArchiveMany(ctx context.Context, tasks []Task) error {
 				}
 			}
 			for _, et := range execTasks {
-				if !utility.StringSliceContains(evergreen.TaskCompletedStatuses, et.Status) {
+				if !slices.Contains(evergreen.TaskCompletedStatuses, et.Status) {
 					grip.Debug(ctx, message.Fields{
 						"message":   "execution task is in incomplete state, skipping archiving",
 						"task_id":   et.Id,
@@ -3129,8 +3225,7 @@ func archiveAll(ctx context.Context, taskIds, execTaskIds, toRestartExecTaskIds 
 	txFunc := func(ctx mongo.SessionContext) (any, error) {
 		var err error
 		if len(archivedTasks) > 0 {
-			oldTaskColl := evergreen.GetEnvironment().DB().Collection(OldCollection)
-			_, err = oldTaskColl.InsertMany(ctx, archivedTasks)
+			err = db.InsertMany(ctx, OldCollection, archivedTasks...)
 			if err != nil {
 				return nil, errors.Wrap(err, "archiving tasks")
 			}
@@ -3149,11 +3244,11 @@ func archiveAll(ctx context.Context, taskIds, execTaskIds, toRestartExecTaskIds 
 						},
 					},
 				},
-				[]bson.M{
+				db.StampUpdatedAt(Collection, []bson.M{
 					updateDisplayTasksAndTasksSet,
 					updateDisplayTasksAndTasksUnset,
 					addDisplayStatusCache,
-				},
+				}),
 			)
 			if err != nil {
 				return nil, errors.Wrap(err, "archiving tasks")
@@ -3162,14 +3257,14 @@ func archiveAll(ctx context.Context, taskIds, execTaskIds, toRestartExecTaskIds 
 		if len(execTaskIds) > 0 {
 			_, err = evergreen.GetEnvironment().DB().Collection(Collection).UpdateMany(ctx,
 				bson.M{IdKey: bson.M{"$in": execTaskIds}}, // Query all execution tasks
-				bson.A{ // Pipeline
+				db.StampUpdatedAt(Collection, bson.A{ // Pipeline
 					bson.M{"$set": bson.M{ // Sets LatestParentExecution (LPE) = LPE + 1
 						LatestParentExecutionKey: bson.M{"$add": bson.A{
 							"$" + LatestParentExecutionKey, 1,
 						}},
 					}},
 					addDisplayStatusCache,
-				})
+				}))
 
 			if err != nil {
 				return nil, errors.Wrap(err, "updating latest parent executions")
@@ -3178,7 +3273,7 @@ func archiveAll(ctx context.Context, taskIds, execTaskIds, toRestartExecTaskIds 
 			// Call to update all tasks that are actually restarting
 			_, err = evergreen.GetEnvironment().DB().Collection(Collection).UpdateMany(ctx,
 				bson.M{IdKey: bson.M{"$in": toRestartExecTaskIds}}, // Query all archiving/restarting execution tasks
-				bson.A{ // Pipeline
+				db.StampUpdatedAt(Collection, bson.A{ // Pipeline
 					bson.M{"$set": bson.M{ // Execution = LPE
 						ExecutionKey: "$" + LatestParentExecutionKey,
 						CanResetKey:  true,
@@ -3189,7 +3284,7 @@ func archiveAll(ctx context.Context, taskIds, execTaskIds, toRestartExecTaskIds 
 						OverrideDependenciesKey,
 					}},
 					addDisplayStatusCache,
-				})
+				}))
 
 			return nil, errors.Wrap(err, "updating restarting exec tasks")
 		}
@@ -3307,14 +3402,67 @@ func (t *Task) GetTestResultsTasks(ctx context.Context) ([]Task, error) {
 // SetResetWhenFinished requests that a display task or single-host task group
 // reset itself when finished. Will mark itself as system failed.
 func (t *Task) SetResetWhenFinished(ctx context.Context, caller, repoRefID string) error {
-	if t.ResetWhenFinished {
+	// If a full reset is already pending, this is a no-op. A pending scoped
+	// reset is superseded below because a full reset restarts every execution
+	// task.
+	if t.ResetWhenFinished && len(t.ExecutionTasksToRestart) == 0 {
 		return nil
 	}
-	if err := updateSchedulingLimitForResetWhenFinished(ctx, t, caller, repoRefID, true); err != nil {
+	// Execution tasks in a pending scoped reset were already counted against
+	// the scheduling limit.
+	execTasksToCount := t.ExecutionTasks
+	if len(t.ExecutionTasksToRestart) > 0 {
+		execTasksToCount = utility.GetSetDifference(t.ExecutionTasks, t.ExecutionTasksToRestart)
+	}
+	if err := updateSchedulingLimitForResetWhenFinished(ctx, t, caller, repoRefID, execTasksToCount, true); err != nil {
 		return errors.Wrapf(err, "updating user '%s' patch task scheduling limit", caller)
 	}
 	t.ResetFailedWhenFinished = false
 	t.ResetWhenFinished = true
+	t.ExecutionTasksToRestart = nil
+	return UpdateOne(
+		ctx,
+		bson.M{
+			IdKey: t.Id,
+		},
+		bson.M{
+			"$unset": bson.M{
+				ResetFailedWhenFinishedKey: 1,
+				ExecutionTasksToRestartKey: 1,
+			},
+			"$set": bson.M{
+				ResetWhenFinishedKey: true,
+			},
+		},
+	)
+}
+
+// AddExecutionTasksToResetWhenFinished requests that a display task restart only
+// the given execution tasks when it finishes. Unlike SetResetFailedWhenFinished,
+// the listed execution tasks are restarted regardless of whether they failed.
+// If the display task is already marked to reset a set of execution tasks, the
+// given execution tasks are added to that set so that concurrent restart
+// requests for different execution tasks are merged into a single reset rather
+// than overwriting each other.
+func (t *Task) AddExecutionTasksToResetWhenFinished(ctx context.Context, caller, repoRefID string, execTaskIDs []string) error {
+	execTaskIDs = utility.UniqueStrings(execTaskIDs)
+	if len(execTaskIDs) == 0 {
+		return nil
+	}
+	// If a full reset is already pending, every execution task is already going
+	// to restart, so there's nothing to scope.
+	if t.ResetWhenFinished && len(t.ExecutionTasksToRestart) == 0 {
+		return nil
+	}
+	// Only count execution tasks that aren't already pending so that merged
+	// requests don't double-count against the scheduling limit.
+	newExecTaskIDs := utility.GetSetDifference(execTaskIDs, t.ExecutionTasksToRestart)
+	if err := updateSchedulingLimitForResetWhenFinished(ctx, t, caller, repoRefID, newExecTaskIDs, true); err != nil {
+		return errors.Wrapf(err, "updating user '%s' patch task scheduling limit", caller)
+	}
+	t.ResetFailedWhenFinished = false
+	t.ResetWhenFinished = true
+	t.ExecutionTasksToRestart = utility.UniqueStrings(append(t.ExecutionTasksToRestart, execTaskIDs...))
 	return UpdateOne(
 		ctx,
 		bson.M{
@@ -3326,6 +3474,11 @@ func (t *Task) SetResetWhenFinished(ctx context.Context, caller, repoRefID strin
 			},
 			"$set": bson.M{
 				ResetWhenFinishedKey: true,
+			},
+			// Use $addToSet so that concurrent requests for different execution
+			// tasks don't clobber each other's pending restart set.
+			"$addToSet": bson.M{
+				ExecutionTasksToRestartKey: bson.M{"$each": execTaskIDs},
 			},
 		},
 	)
@@ -3352,6 +3505,7 @@ func (t *Task) SetResetWhenFinishedWithInc(ctx context.Context) error {
 		bson.M{
 			"$unset": bson.M{
 				ResetFailedWhenFinishedKey: 1,
+				ExecutionTasksToRestartKey: 1,
 			},
 			"$set": bson.M{
 				ResetWhenFinishedKey:  true,
@@ -3371,11 +3525,12 @@ func (t *Task) SetResetFailedWhenFinished(ctx context.Context, caller, repoRefID
 	if t.ResetFailedWhenFinished {
 		return nil
 	}
-	if err := updateSchedulingLimitForResetWhenFinished(ctx, t, caller, repoRefID, false); err != nil {
+	if err := updateSchedulingLimitForResetWhenFinished(ctx, t, caller, repoRefID, t.ExecutionTasks, false); err != nil {
 		return errors.Wrapf(err, "updating user '%s' patch task scheduling limit", caller)
 	}
 	t.ResetWhenFinished = false
 	t.ResetFailedWhenFinished = true
+	t.ExecutionTasksToRestart = nil
 	return UpdateOne(
 		ctx,
 		bson.M{
@@ -3383,7 +3538,8 @@ func (t *Task) SetResetFailedWhenFinished(ctx context.Context, caller, repoRefID
 		},
 		bson.M{
 			"$unset": bson.M{
-				ResetWhenFinishedKey: 1,
+				ResetWhenFinishedKey:       1,
+				ExecutionTasksToRestartKey: 1,
 			},
 			"$set": bson.M{
 				ResetFailedWhenFinishedKey: true,
@@ -3394,15 +3550,18 @@ func (t *Task) SetResetFailedWhenFinished(ctx context.Context, caller, repoRefID
 
 // updateSchedulingLimitForResetWhenFinished is the same as
 // UpdateSchedulingLimit but only applies if the task is being reset when
-// finished.
-func updateSchedulingLimitForResetWhenFinished(ctx context.Context, t *Task, caller, repoRefID string, countUnscheduled bool) error {
+// finished. For a display task, only the given execution tasks are counted.
+func updateSchedulingLimitForResetWhenFinished(ctx context.Context, t *Task, caller, repoRefID string, execTaskIDs []string, countUnscheduled bool) error {
 	if !(t.Requester == evergreen.PatchVersionRequester || t.Requester == evergreen.GithubPRRequester) || evergreen.IsSystemActivator(caller) {
 		return nil
 	}
 	var tasks []Task
 	var err error
 	if t.DisplayOnly {
-		tasks, err = Find(ctx, ByIds(t.ExecutionTasks))
+		if len(execTaskIDs) == 0 {
+			return nil
+		}
+		tasks, err = Find(ctx, ByIds(execTaskIDs))
 		if err != nil {
 			return errors.Wrapf(err, "finding execution tasks for '%s'", t.Id)
 		}
@@ -3457,19 +3616,62 @@ func CheckUsersPatchTaskLimit(ctx context.Context, requester, username, repoRefI
 }
 
 func FindExecTasksToReset(ctx context.Context, t *Task) ([]string, error) {
-	if !t.IsRestartFailedOnly() {
+	if len(t.ExecutionTasksToRestart) == 0 && !t.IsRestartFailedOnly() {
 		return t.ExecutionTasks, nil
 	}
 
-	failedExecTasks, err := FindWithFields(ctx, FailedTasksByIds(t.ExecutionTasks), IdKey)
+	query := execTasksToRestartQuery(t, false)
+	if query == nil {
+		return []string{}, nil
+	}
+	execTasks, err := FindWithFields(ctx, query, IdKey)
 	if err != nil {
-		return nil, errors.Wrap(err, "retrieving failed execution tasks")
+		return nil, errors.Wrap(err, "retrieving execution tasks to restart")
 	}
-	failedExecTaskIds := []string{}
-	for _, et := range failedExecTasks {
-		failedExecTaskIds = append(failedExecTaskIds, et.Id)
+	execTaskIDs := []string{}
+	for _, et := range execTasks {
+		execTaskIDs = append(execTaskIDs, et.Id)
 	}
-	return failedExecTaskIds, nil
+	return execTaskIDs, nil
+}
+
+// execTasksToRestart returns the execution tasks of a display task that should
+// be restarted (or archived) when the display task resets. See
+// execTasksToRestartQuery for which execution tasks are returned.
+func execTasksToRestart(ctx context.Context, t *Task, onlyCompleted bool) ([]Task, error) {
+	query := execTasksToRestartQuery(t, onlyCompleted)
+	if query == nil {
+		return nil, nil
+	}
+	return FindAll(ctx, db.Query(query))
+}
+
+// execTasksToRestartQuery returns the query for the execution tasks of a
+// display task that should be restarted when the display task resets. If the
+// display task is only restarting failed tasks, it matches only failed
+// execution tasks. Otherwise, if the display task has an explicit list of
+// execution tasks to restart, it matches only those. Otherwise, it matches all
+// execution tasks. When onlyCompleted is set, it matches only completed
+// execution tasks. It returns nil if no execution tasks can match.
+func execTasksToRestartQuery(t *Task, onlyCompleted bool) bson.M {
+	if t.IsRestartFailedOnly() {
+		return FailedTasksByIds(t.ExecutionTasks)
+	}
+
+	var execTaskIDs []string
+	if len(t.ExecutionTasksToRestart) > 0 {
+		execTaskIDs = utility.StringSliceIntersection(t.ExecutionTasks, t.ExecutionTasksToRestart)
+	} else {
+		execTaskIDs = t.ExecutionTasks
+	}
+	if len(execTaskIDs) == 0 {
+		return nil
+	}
+
+	if onlyCompleted {
+		return ByIdsAndStatus(execTaskIDs, evergreen.TaskCompletedStatuses)
+	}
+	return ByIds(execTaskIDs)
 }
 
 // FindHostSchedulable finds all tasks that can be scheduled for a distro
@@ -3603,6 +3805,20 @@ func (t *Task) GetDisplayTask(ctx context.Context) (*Task, error) {
 
 	t.DisplayTask = dt
 	return dt, nil
+}
+
+// GetDisplayTaskName returns the name of the display task that contains the
+// task, or the empty string if the task is not an execution task of a display
+// task.
+func (t *Task) GetDisplayTaskName(ctx context.Context) (string, error) {
+	dt, err := t.GetDisplayTask(ctx)
+	if err != nil {
+		return "", errors.Wrap(err, "getting display task")
+	}
+	if dt == nil {
+		return "", nil
+	}
+	return dt.DisplayName, nil
 }
 
 // GetAllDependencies returns all the dependencies the tasks in taskIDs rely on
@@ -3794,13 +4010,13 @@ func (t *Task) GetJQL(searchProjects []string) string {
 		if testResult.Status == evergreen.TestFailedStatus {
 			testName := testResult.GetDisplayTestName()
 			fileParts := eitherSlash.Split(testName, -1)
-			jqlParts = append(jqlParts, fmt.Sprintf("text~\"%v\"", util.EscapeJQLReservedChars(fileParts[len(fileParts)-1])))
+			jqlParts = append(jqlParts, fmt.Sprintf("text~\"\\\"%v\\\"\"", util.EscapeJQLReservedChars(fileParts[len(fileParts)-1])))
 		}
 	}
 	if jqlParts != nil {
 		jqlClause = strings.Join(jqlParts, " or ")
 	} else {
-		jqlClause = fmt.Sprintf("text~\"%v\"", util.EscapeJQLReservedChars(t.DisplayName))
+		jqlClause = fmt.Sprintf("text~\"\\\"%v\\\"\"", util.EscapeJQLReservedChars(t.DisplayName))
 	}
 
 	return fmt.Sprintf(jqlBFQuery, strings.Join(searchProjects, ", "), jqlClause)
@@ -3837,7 +4053,7 @@ func (t *Task) IsUnscheduled() bool {
 // IsInProgress returns true if the task has been dispatched and is about to
 // run, or is already running.
 func (t *Task) IsInProgress() bool {
-	return utility.StringSliceContains(evergreen.TaskInProgressStatuses, t.Status)
+	return slices.Contains(evergreen.TaskInProgressStatuses, t.Status)
 }
 
 func (t *Task) ToTaskNode() TaskNode {
@@ -3911,6 +4127,33 @@ func GetTimeSpent(tasks []Task) (time.Duration, time.Duration) {
 	}
 
 	return timeTaken, latestFinishTime.Sub(earliestStartTime)
+}
+
+// GetMonitoredWorkloadMakespan returns the makespan of the tasks carrying the
+// monitored_workload tag. It returns false if no tagged task has valid
+// completed timings. Display-only tasks and tasks with missing or invalid
+// timings are excluded.
+func GetMonitoredWorkloadMakespan(tasks []Task) (time.Duration, bool) {
+	var earliestStart, latestFinish time.Time
+	found := false
+	for _, t := range tasks {
+		if t.DisplayOnly || !slices.Contains(t.Tags, evergreen.MonitoredWorkloadTag) ||
+			utility.IsZeroTime(t.StartTime) || utility.IsZeroTime(t.FinishTime) ||
+			t.FinishTime.Before(t.StartTime) {
+			continue
+		}
+		if !found || t.StartTime.Before(earliestStart) {
+			earliestStart = t.StartTime
+		}
+		if !found || t.FinishTime.After(latestFinish) {
+			latestFinish = t.FinishTime
+		}
+		found = true
+	}
+	if !found {
+		return 0, false
+	}
+	return latestFinish.Sub(earliestStart), true
 }
 
 // GetFormattedTimeSpent returns the total time_taken and makespan of tasks as a formatted string
@@ -4221,6 +4464,9 @@ type RankValueBreakdown struct {
 	// StepbackImpact represents how much of the total rank value can be attributed to
 	// a task being activated by the stepback process.
 	StepbackImpact int64
+	// GitTagImpact represents how much of the total rank value can be attributed to
+	// a task being part of a version triggered by a git tag.
+	GitTagImpact int64
 	// PatchImpact represents how much of the total rank value can be attributed to a task
 	// being part of a patch.
 	PatchImpact int64
@@ -4255,6 +4501,7 @@ func (t *Task) SetSortingValueBreakdownAttributes(ctx context.Context, breakdown
 		attribute.Int64(fmt.Sprintf("%s.patch_wait_time", rankBreakdownAttributePrefix), breakdown.RankValueBreakdown.PatchWaitTimeImpact),
 		attribute.Int64(fmt.Sprintf("%s.mainline_wait_time", rankBreakdownAttributePrefix), breakdown.RankValueBreakdown.MainlineWaitTimeImpact),
 		attribute.Int64(fmt.Sprintf("%s.stepback", rankBreakdownAttributePrefix), breakdown.RankValueBreakdown.StepbackImpact),
+		attribute.Int64(fmt.Sprintf("%s.git_tag", rankBreakdownAttributePrefix), breakdown.RankValueBreakdown.GitTagImpact),
 		attribute.Int64(fmt.Sprintf("%s.num_dependents", rankBreakdownAttributePrefix), breakdown.RankValueBreakdown.NumDependentsImpact),
 		attribute.Int64(fmt.Sprintf("%s.estimated_runtime", rankBreakdownAttributePrefix), breakdown.RankValueBreakdown.EstimatedRuntimeImpact),
 		// Priority percentage values
@@ -4268,6 +4515,7 @@ func (t *Task) SetSortingValueBreakdownAttributes(ctx context.Context, breakdown
 		attribute.Float64(fmt.Sprintf("%s.commit_queue_pct", rankBreakdownAttributePrefix), float64(breakdown.RankValueBreakdown.CommitQueueImpact/breakdown.TotalValue*100)),
 		attribute.Float64(fmt.Sprintf("%s.mainline_wait_time_pct", rankBreakdownAttributePrefix), float64(breakdown.RankValueBreakdown.MainlineWaitTimeImpact/breakdown.TotalValue*100)),
 		attribute.Float64(fmt.Sprintf("%s.stepback_pct", rankBreakdownAttributePrefix), float64(breakdown.RankValueBreakdown.StepbackImpact/breakdown.TotalValue*100)),
+		attribute.Float64(fmt.Sprintf("%s.git_tag_pct", rankBreakdownAttributePrefix), float64(breakdown.RankValueBreakdown.GitTagImpact/breakdown.TotalValue*100)),
 		attribute.Float64(fmt.Sprintf("%s.num_dependents_pct", rankBreakdownAttributePrefix), float64(breakdown.RankValueBreakdown.NumDependentsImpact/breakdown.TotalValue*100)),
 		attribute.Float64(fmt.Sprintf("%s.estimated_runtime_pct", rankBreakdownAttributePrefix), float64(breakdown.RankValueBreakdown.EstimatedRuntimeImpact/breakdown.TotalValue*100)),
 	)
@@ -4510,9 +4758,10 @@ func (t *Task) UpdateTaskCost(ctx context.Context) {
 	t.calculateEBSThroughputCost(ctx, financeConfig, d)
 }
 
-// ec2EBSSetFields populates m with dotted-path $set entries for the EC2 and EBS cost fields under prefix.
-// S3 cost fields are intentionally excluded — they are owned by SaveS3Usage.
-func ec2EBSSetFields(prefix string, c cost.Cost, m bson.M) {
+// taskCostSetFields populates m with dotted-path $set entries for the EC2 and EBS cost fields under prefix.
+// S3 cost fields are intentionally excluded — they are owned by SaveS3Usage. So is the EngFlow cost: a host
+// task reports it through SetEngFlowCost at any time, so writing an in-memory copy's value could wipe it.
+func taskCostSetFields(prefix string, c cost.Cost, m bson.M) {
 	m[bsonutil.GetDottedKeyName(prefix, cost.OnDemandEC2CostKey)] = c.OnDemandEC2Cost
 	m[bsonutil.GetDottedKeyName(prefix, cost.AdjustedEC2CostKey)] = c.AdjustedEC2Cost
 	m[bsonutil.GetDottedKeyName(prefix, cost.OnDemandEBSThroughputCostKey)] = c.OnDemandEBSThroughputCost
@@ -4523,7 +4772,25 @@ func ec2EBSSetFields(prefix string, c cost.Cost, m bson.M) {
 
 // calculateRuntimeCost sets the EC2 cost fields on TaskCost based on the task's runtime and distro pricing.
 func (t *Task) calculateRuntimeCost(financeConfig evergreen.CostConfig, costData distro.CostData) {
+	// The EngFlow cost is reported by the task itself, so it is not part of the runtime cost. Keep it
+	// on the in-memory copy when the runtime cost is recalculated; markEnd does not write it to the database.
+	engFlowCost := t.TaskCost.AdjustedEngFlowCost
 	t.TaskCost = CalculateTaskCost(t.TimeTaken.Seconds(), costData, financeConfig)
+	t.TaskCost.AdjustedEngFlowCost = engFlowCost
+}
+
+// SetEngFlowCost overwrites the EngFlow cost of the task's current execution. Only the EngFlow cost
+// field is written, so the task's other cost fields are untouched, and it can be called while the
+// task is running or after it finished.
+func (t *Task) SetEngFlowCost(ctx context.Context, engFlowCost float64) error {
+	update := bson.M{"$set": bson.M{
+		bsonutil.GetDottedKeyName(TaskCostKey, cost.AdjustedEngFlowCostKey): engFlowCost,
+	}}
+	if err := UpdateOne(ctx, t.currentExecutionQuery(false), update); err != nil {
+		return errors.Wrapf(err, "setting EngFlow cost of task '%s' execution %d", t.Id, t.Execution)
+	}
+	t.TaskCost.AdjustedEngFlowCost = engFlowCost
+	return nil
 }
 
 // bucketExpirationLookup resolves the S3 lifecycle expiration days for a given bucket and file key.

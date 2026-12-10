@@ -1,6 +1,88 @@
 {
   "tests": [
     {
+      "query_file": "project_permissions.graphql",
+      "test_user_id": "regular_user",
+      "data": {
+        "patches": [
+          {
+            "_id": { "$oid": "6e4ff3abe3c3317e352062e1" },
+            "branch": "evergreen",
+            "author": "admin_user",
+            "create_time": { "$date": "2020-01-01T00:00:03Z" }
+          },
+          {
+            "_id": { "$oid": "6e4ff3abe3c3317e352062e2" },
+            "branch": "spruce",
+            "author": "admin_user",
+            "create_time": { "$date": "2020-01-01T00:00:02Z" },
+            "version": "6e4ff3abe3c3317e352062e2"
+          },
+          {
+            "_id": { "$oid": "6e4ff3abe3c3317e352062e3" },
+            "branch": "spruce",
+            "author": "admin_user",
+            "create_time": { "$date": "2020-01-01T00:00:01Z" }
+          },
+          {
+            "_id": { "$oid": "6e4ff3abe3c3317e352062e4" },
+            "branch": "evergreen",
+            "author": "regular_user",
+            "desc": "permission fixture",
+            "create_time": { "$date": "2020-01-01T00:00:03Z" }
+          },
+          {
+            "_id": { "$oid": "6e4ff3abe3c3317e352062e5" },
+            "branch": "spruce",
+            "author": "regular_user",
+            "desc": "permission fixture",
+            "create_time": { "$date": "2020-01-01T00:00:02Z" }
+          }
+        ],
+        "versions": [
+          {
+            "_id": "6e4ff3abe3c3317e352062e2",
+            "identifier": "spruce"
+          }
+        ]
+      },
+      "result": {
+        "data": {
+          "user": {
+            "firstPage": {
+              "filteredPatchCount": 2,
+              "patches": [
+                {
+                  "id": "6e4ff3abe3c3317e352062e2",
+                  "version": { "id": "6e4ff3abe3c3317e352062e2" }
+                }
+              ]
+            },
+            "secondPage": {
+              "filteredPatchCount": 2,
+              "patches": [
+                {
+                  "id": "6e4ff3abe3c3317e352062e3",
+                  "version": null
+                }
+              ]
+            }
+          },
+          "ownUser": {
+            "patches": {
+              "filteredPatchCount": 1,
+              "patches": [
+                {
+                  "id": "6e4ff3abe3c3317e352062e5",
+                  "version": null
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
       "query_file": "all_params.graphql",
       "test_user_id": "regular_user",
       "result": {
@@ -280,6 +362,38 @@
                   "id": "5e4ff3abe3c3317e352062e9"
                 }
               ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "query_file": "other_user.graphql",
+      "test_user_id": "regular_user",
+      "result": {
+        "data": {
+          "user": {
+            "patches": {
+              "patches": [],
+              "filteredPatchCount": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "query_file": "other_user.graphql",
+      "test_user_id": "admin_user",
+      "result": {
+        "data": {
+          "user": {
+            "patches": {
+              "patches": [
+                {
+                  "id": "5e4ff3abe3c3317e352062f1"
+                }
+              ],
+              "filteredPatchCount": 1
             }
           }
         }

@@ -55,11 +55,15 @@ type Config struct {
 type ResolverRoot interface {
 	AdminSettings() AdminSettingsResolver
 	Annotation() AnnotationResolver
+	BootstrapSettings() BootstrapSettingsResolver
 	ContainerIsolationSettings() ContainerIsolationSettingsResolver
 	ContainerPool() ContainerPoolResolver
 	Cost() CostResolver
+	DispatcherSettings() DispatcherSettingsResolver
 	Distro() DistroResolver
+	FinderSettings() FinderSettingsResolver
 	Host() HostResolver
+	HostAllocatorSettings() HostAllocatorSettingsResolver
 	Image() ImageResolver
 	IssueLink() IssueLinkResolver
 	JiraNotificationsConfig() JiraNotificationsConfigResolver
@@ -67,6 +71,7 @@ type ResolverRoot interface {
 	Patch() PatchResolver
 	Patches() PatchesResolver
 	Permissions() PermissionsResolver
+	PlannerSettings() PlannerSettingsResolver
 	Project() ProjectResolver
 	ProjectLite() ProjectLiteResolver
 	ProjectSettings() ProjectSettingsResolver
@@ -104,7 +109,9 @@ type DirectiveRoot struct {
 	RequireDistroAccess          func(ctx context.Context, obj any, next graphql.Resolver, access DistroSettingsAccess) (res any, err error)
 	RequireHostAccess            func(ctx context.Context, obj any, next graphql.Resolver, access HostAccessLevel) (res any, err error)
 	RequirePatchOwner            func(ctx context.Context, obj any, next graphql.Resolver) (res any, err error)
+	RequirePatchSubmitAccess     func(ctx context.Context, obj any, next graphql.Resolver) (res any, err error)
 	RequireProjectAccess         func(ctx context.Context, obj any, next graphql.Resolver, permission ProjectPermission, access AccessLevel) (res any, err error)
+	RequireProjectAccessForTasks func(ctx context.Context, obj any, next graphql.Resolver, permission ProjectPermission, access AccessLevel) (res any, err error)
 	RequireProjectCreate         func(ctx context.Context, obj any, next graphql.Resolver) (res any, err error)
 	RequireProjectSettingsAccess func(ctx context.Context, obj any, next graphql.Resolver) (res any, err error)
 	RequireRepoAccess            func(ctx context.Context, obj any, next graphql.Resolver, access AccessLevel) (res any, err error)
@@ -187,6 +194,7 @@ type ComplexityRoot struct {
 		Expansions              func(childComplexity int) int
 		FWS                     func(childComplexity int) int
 		GitHubCheckRun          func(childComplexity int) int
+		GitHubRecoveryApp       func(childComplexity int) int
 		GithubOrgs              func(childComplexity int) int
 		GithubPRCreatorOrg      func(childComplexity int) int
 		GithubWebhookSecret     func(childComplexity int) int
@@ -338,6 +346,7 @@ type ComplexityRoot struct {
 
 	BucketsConfig struct {
 		Credentials                      func(childComplexity int) int
+		GitHubFileCacheBucket            func(childComplexity int) int
 		InternalBuckets                  func(childComplexity int) int
 		LogBucket                        func(childComplexity int) int
 		LogBucketFailedTasks             func(childComplexity int) int
@@ -347,6 +356,7 @@ type ComplexityRoot struct {
 		RetryFailedLogMoveLookbackMonths func(childComplexity int) int
 		RetryFailedLogMoveMaxJobsPerRun  func(childComplexity int) int
 		SourceCacheBucket                func(childComplexity int) int
+		SourceCacheOptOutProjects        func(childComplexity int) int
 		TestResultsBucket                func(childComplexity int) int
 	}
 
@@ -359,6 +369,11 @@ type ComplexityRoot struct {
 	BuildVariantTuple struct {
 		BuildVariant func(childComplexity int) int
 		DisplayName  func(childComplexity int) int
+	}
+
+	BulkTaskOperationResult struct {
+		ModifiedTasks func(childComplexity int) int
+		TaskErrors    func(childComplexity int) int
 	}
 
 	CedarConfig struct {
@@ -417,6 +432,7 @@ type ComplexityRoot struct {
 		AdjustedEBSStorageCost        func(childComplexity int) int
 		AdjustedEBSThroughputCost     func(childComplexity int) int
 		AdjustedEC2Cost               func(childComplexity int) int
+		AdjustedEngFlowCost           func(childComplexity int) int
 		AdjustedS3ArtifactPutCost     func(childComplexity int) int
 		AdjustedS3ArtifactStorageCost func(childComplexity int) int
 		AdjustedS3LogPutCost          func(childComplexity int) int
@@ -486,14 +502,14 @@ type ComplexityRoot struct {
 		FinderSettings        func(childComplexity int) int
 		HomeVolumeSettings    func(childComplexity int) int
 		HostAllocatorSettings func(childComplexity int) int
-		IcecreamSettings      func(childComplexity int) int
+		IceCreamSettings      func(childComplexity int) int
+		Id                    func(childComplexity int) int
 		ImageID               func(childComplexity int) int
 		IsCluster             func(childComplexity int) int
 		IsIaCManaged          func(childComplexity int) int
 		IsVirtualWorkstation  func(childComplexity int) int
 		IsWindows             func(childComplexity int) int
 		Mountpoints           func(childComplexity int) int
-		Name                  func(childComplexity int) int
 		Note                  func(childComplexity int) int
 		PlannerSettings       func(childComplexity int) int
 		Provider              func(childComplexity int) int
@@ -503,9 +519,9 @@ type ComplexityRoot struct {
 		Setup                 func(childComplexity int) int
 		SetupAsSudo           func(childComplexity int) int
 		SingleTaskDistro      func(childComplexity int) int
+		SpawnAllowed          func(childComplexity int) int
 		TaskHostOverrides     func(childComplexity int) int
 		User                  func(childComplexity int) int
-		UserSpawnAllowed      func(childComplexity int) int
 		ValidProjects         func(childComplexity int) int
 		WarningNote           func(childComplexity int) int
 		WorkDir               func(childComplexity int) int
@@ -630,6 +646,11 @@ type ComplexityRoot struct {
 	GitHubDynamicTokenPermissionGroup struct {
 		Name        func(childComplexity int) int
 		Permissions func(childComplexity int) int
+	}
+
+	GitHubRecoveryAppConfig struct {
+		AppID      func(childComplexity int) int
+		PrivateKey func(childComplexity int) int
 	}
 
 	GitTag struct {
@@ -981,13 +1002,23 @@ type ComplexityRoot struct {
 	}
 
 	Manifest struct {
-		Branch          func(childComplexity int) int
-		ID              func(childComplexity int) int
-		IsBase          func(childComplexity int) int
-		ModuleOverrides func(childComplexity int) int
-		Modules         func(childComplexity int) int
-		Project         func(childComplexity int) int
-		Revision        func(childComplexity int) int
+		Branch            func(childComplexity int) int
+		ChangedModules    func(childComplexity int) int
+		ID                func(childComplexity int) int
+		IsBase            func(childComplexity int) int
+		ModuleOverrides   func(childComplexity int) int
+		Modules           func(childComplexity int) int
+		PreviousVersionID func(childComplexity int) int
+		Project           func(childComplexity int) int
+		Revision          func(childComplexity int) int
+	}
+
+	MergeQueueStats struct {
+		EndTime               func(childComplexity int) int
+		Failed                func(childComplexity int) int
+		InvalidatedByUpstream func(childComplexity int) int
+		StartTime             func(childComplexity int) int
+		Succeeded             func(childComplexity int) int
 	}
 
 	MetadataLink struct {
@@ -1010,12 +1041,12 @@ type ComplexityRoot struct {
 
 	Mutation struct {
 		AbortTask                     func(childComplexity int, taskID string) int
-		AddAnnotationIssue            func(childComplexity int, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) int
+		AddAnnotationIssue            func(childComplexity int, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *AddAnnotationIssueInput) int
 		AddFavoriteProject            func(childComplexity int, opts AddFavoriteProjectInput) int
 		AttachProjectToNewRepo        func(childComplexity int, project MoveProjectInput) int
 		AttachProjectToRepo           func(childComplexity int, projectID string) int
 		AttachVolumeToHost            func(childComplexity int, volumeAndHost VolumeHost) int
-		BbCreateTicket                func(childComplexity int, taskID string, execution *int) int
+		BbCreateTicket                func(childComplexity int, taskID *string, execution *int, opts *BbCreateTicketInput) int
 		ClearMySubscriptions          func(childComplexity int) int
 		CopyDistro                    func(childComplexity int, opts model.CopyDistroOpts) int
 		CopyProject                   func(childComplexity int, project model.CopyProjectOpts) int
@@ -1030,25 +1061,25 @@ type ComplexityRoot struct {
 		DeleteSubscriptions           func(childComplexity int, subscriptionIds []string) int
 		DetachProjectFromRepo         func(childComplexity int, projectID string) int
 		DetachVolumeFromHost          func(childComplexity int, volumeID string) int
-		EditAnnotationNote            func(childComplexity int, taskID string, execution int, originalMessage string, newMessage string) int
+		EditAnnotationNote            func(childComplexity int, taskID *string, execution *int, originalMessage *string, newMessage *string, opts *EditAnnotationNoteInput) int
 		EditSpawnHost                 func(childComplexity int, spawnHost *EditSpawnHostInput) int
 		ForceRepotrackerRun           func(childComplexity int, projectID string) int
 		MigrateVolume                 func(childComplexity int, volumeID string, spawnHostInput *SpawnHostInput) int
-		MoveAnnotationIssue           func(childComplexity int, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) int
+		MoveAnnotationIssue           func(childComplexity int, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *MoveAnnotationIssueInput) int
 		OverrideTaskDependencies      func(childComplexity int, taskID string) int
 		PromoteVarsToRepo             func(childComplexity int, opts PromoteVarsToRepoInput) int
 		QuarantineTask                func(childComplexity int, opts QuarantineTaskInput) int
 		QuarantineTest                func(childComplexity int, opts QuarantineTestInput) int
 		QuarantineVariant             func(childComplexity int, opts QuarantineVariantInput) int
 		RefreshGitHubStatuses         func(childComplexity int, opts RefreshGitHubStatusesInput) int
-		RemoveAnnotationIssue         func(childComplexity int, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) int
+		RemoveAnnotationIssue         func(childComplexity int, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *RemoveAnnotationIssueInput) int
 		RemoveFavoriteProject         func(childComplexity int, opts RemoveFavoriteProjectInput) int
 		RemovePublicKey               func(childComplexity int, keyName string) int
 		RemoveVolume                  func(childComplexity int, volumeID string) int
 		ReprovisionToNew              func(childComplexity int, hostIds []string) int
 		RestartAdminTasks             func(childComplexity int, opts model1.RestartOptions) int
 		RestartJasper                 func(childComplexity int, hostIds []string) int
-		RestartTask                   func(childComplexity int, taskID string, failedOnly bool) int
+		RestartTask                   func(childComplexity int, taskID string, failedOnly bool, executionTaskIds []string) int
 		RestartVersions               func(childComplexity int, versionID string, abort bool, versionsToRestart []*model1.VersionToRestart) int
 		SaveAdminSettings             func(childComplexity int, adminSettings model.APIAdminSettings) int
 		SaveDistro                    func(childComplexity int, opts SaveDistroInput) int
@@ -1057,8 +1088,10 @@ type ComplexityRoot struct {
 		SaveSubscription              func(childComplexity int, subscription model.APISubscription) int
 		SchedulePatch                 func(childComplexity int, patchID string, configure PatchConfigure) int
 		ScheduleTasks                 func(childComplexity int, versionID string, taskIds []string) int
+		ScheduleTasksByFilter         func(childComplexity int, versionID string, filter TaskFilterOptions) int
+		ScheduleTasksByIds            func(childComplexity int, taskIds []string) int
 		ScheduleUndispatchedBaseTasks func(childComplexity int, versionID string) int
-		SetAnnotationMetadataLinks    func(childComplexity int, taskID string, execution int, metadataLinks []*model.APIMetadataLink) int
+		SetAnnotationMetadataLinks    func(childComplexity int, taskID *string, execution *int, metadataLinks []*model.APIMetadataLink, opts *SetAnnotationMetadataLinksInput) int
 		SetLastRevision               func(childComplexity int, opts SetLastRevisionInput) int
 		SetPatchVisibility            func(childComplexity int, patchIds []string, hidden bool) int
 		SetServiceFlags               func(childComplexity int, updatedFlags []*ServiceFlagInput) int
@@ -1071,6 +1104,8 @@ type ComplexityRoot struct {
 		UnquarantineTest              func(childComplexity int, opts UnquarantineTestInput) int
 		UnquarantineVariant           func(childComplexity int, opts UnquarantineVariantInput) int
 		UnscheduleTask                func(childComplexity int, taskID string) int
+		UnscheduleTasksByFilter       func(childComplexity int, versionID string, filter TaskFilterOptions, abort bool) int
+		UnscheduleTasksByIds          func(childComplexity int, taskIds []string, abort bool) int
 		UnscheduleVersionTasks        func(childComplexity int, versionID string, abort bool) int
 		UpdateBetaFeatures            func(childComplexity int, opts UpdateBetaFeaturesInput) int
 		UpdateHostStatus              func(childComplexity int, hostIds []string, status string, notes *string) int
@@ -1227,6 +1262,7 @@ type ComplexityRoot struct {
 		ChildProjectIdentifier func(childComplexity int) int
 		DownstreamRevision     func(childComplexity int) int
 		ParentAsModule         func(childComplexity int) int
+		RequiredLabels         func(childComplexity int) int
 		Status                 func(childComplexity int) int
 		TaskSpecifiers         func(childComplexity int) int
 		VariantsTasks          func(childComplexity int) int
@@ -1266,12 +1302,12 @@ type ComplexityRoot struct {
 		CommitQueueFactor         func(childComplexity int) int
 		ExpectedRuntimeFactor     func(childComplexity int) int
 		GenerateTaskFactor        func(childComplexity int) int
-		GroupVersions             func(childComplexity int) int
 		MainlineTimeInQueueFactor func(childComplexity int) int
 		MergeQueueTargetTime      func(childComplexity int) int
 		NumDependentsFactor       func(childComplexity int) int
 		PatchFactor               func(childComplexity int) int
 		PatchTimeInQueueFactor    func(childComplexity int) int
+		ShouldGroupVersions       func(childComplexity int) int
 		TargetTime                func(childComplexity int) int
 		Version                   func(childComplexity int) int
 	}
@@ -1288,6 +1324,7 @@ type ComplexityRoot struct {
 		Branch                             func(childComplexity int) int
 		BuildBaronSettings                 func(childComplexity int) int
 		CommitQueue                        func(childComplexity int) int
+		Commits                            func(childComplexity int, options ProjectCommitsOptions) int
 		DeactivatePrevious                 func(childComplexity int) int
 		DebugSpawnHostsDisabled            func(childComplexity int) int
 		DisabledStatsCache                 func(childComplexity int) int
@@ -1308,6 +1345,7 @@ type ComplexityRoot struct {
 		Identifier                         func(childComplexity int) int
 		IsFavorite                         func(childComplexity int) int
 		ManualPRTestingEnabled             func(childComplexity int) int
+		MergeQueueStats                    func(childComplexity int, days int) int
 		NotifyOnBuildFailure               func(childComplexity int) int
 		OldestAllowedMergeBase             func(childComplexity int) int
 		Owner                              func(childComplexity int) int
@@ -1326,16 +1364,15 @@ type ComplexityRoot struct {
 		RepotrackerError                   func(childComplexity int) int
 		Restricted                         func(childComplexity int) int
 		RunEveryMainlineCommit             func(childComplexity int) int
-		SourceCacheMode                    func(childComplexity int) int
 		SpawnHostScriptPath                func(childComplexity int) int
 		StepbackBisect                     func(childComplexity int) int
 		StepbackDisabled                   func(childComplexity int) int
+		StepbackPushTriggers               func(childComplexity int) int
 		TaskAnnotationSettings             func(childComplexity int) int
 		TaskOwnership                      func(childComplexity int) int
 		TestSelection                      func(childComplexity int) int
 		Triggers                           func(childComplexity int) int
 		VersionControlEnabled              func(childComplexity int) int
-		VirtualTasksEnabled                func(childComplexity int) int
 		WaterfallDisabled                  func(childComplexity int) int
 		WorkstationConfig                  func(childComplexity int) int
 	}
@@ -1365,10 +1402,19 @@ type ComplexityRoot struct {
 		Tasks       func(childComplexity int) int
 	}
 
+	ProjectCommits struct {
+		Pagination func(childComplexity int) int
+		Versions   func(childComplexity int) int
+	}
+
+	ProjectCommitsPagination struct {
+		HasNextPage   func(childComplexity int) int
+		NextPageOrder func(childComplexity int) int
+	}
+
 	ProjectCreationConfig struct {
-		RepoExceptions    func(childComplexity int) int
-		RepoProjectLimit  func(childComplexity int) int
-		TotalProjectLimit func(childComplexity int) int
+		RepoExceptions   func(childComplexity int) int
+		RepoProjectLimit func(childComplexity int) int
 	}
 
 	ProjectEventLogEntry struct {
@@ -1429,6 +1475,7 @@ type ComplexityRoot struct {
 		SpawnHostScriptPath     func(childComplexity int) int
 		StepbackBisect          func(childComplexity int) int
 		StepbackDisabled        func(childComplexity int) int
+		StepbackPushTriggers    func(childComplexity int) int
 		VersionControlEnabled   func(childComplexity int) int
 		WaterfallDisabled       func(childComplexity int) int
 	}
@@ -1594,16 +1641,15 @@ type ComplexityRoot struct {
 		RepotrackerDisabled                func(childComplexity int) int
 		Restricted                         func(childComplexity int) int
 		RunEveryMainlineCommit             func(childComplexity int) int
-		SourceCacheMode                    func(childComplexity int) int
 		SpawnHostScriptPath                func(childComplexity int) int
 		StepbackBisect                     func(childComplexity int) int
 		StepbackDisabled                   func(childComplexity int) int
+		StepbackPushTriggers               func(childComplexity int) int
 		TaskAnnotationSettings             func(childComplexity int) int
 		TaskOwnership                      func(childComplexity int) int
 		TestSelection                      func(childComplexity int) int
 		Triggers                           func(childComplexity int) int
 		VersionControlEnabled              func(childComplexity int) int
-		VirtualTasksEnabled                func(childComplexity int) int
 		WaterfallDisabled                  func(childComplexity int) int
 		WorkstationConfig                  func(childComplexity int) int
 	}
@@ -1618,14 +1664,18 @@ type ComplexityRoot struct {
 	}
 
 	RepoTaskOwnershipSettings struct {
+		BlockTaskGenerationOnTagValidation func(childComplexity int) int
 		DefaultMothraTeam                  func(childComplexity int) int
 		DefaultMothraTeamForBreakingCommit func(childComplexity int) int
+		GeneratedTaskValidationPrefix      func(childComplexity int) int
+		TrackGeneratedTaskTagValidation    func(childComplexity int) int
 	}
 
 	RepoTestSelectionSettings struct {
-		Allowed                func(childComplexity int) int
-		DefaultEnabled         func(childComplexity int) int
-		MainlineDefaultEnabled func(childComplexity int) int
+		Allowed                       func(childComplexity int) int
+		DefaultEnabled                func(childComplexity int) int
+		MainlineDefaultEnabled        func(childComplexity int) int
+		QuarantineJiraTicketsRequired func(childComplexity int) int
 	}
 
 	RepoWorkstationConfig struct {
@@ -1721,6 +1771,7 @@ type ComplexityRoot struct {
 		ExpectedRuntimeFactor            func(childComplexity int) int
 		FutureHostFraction               func(childComplexity int) int
 		GenerateTaskFactor               func(childComplexity int) int
+		GitTagFactor                     func(childComplexity int) int
 		GroupVersions                    func(childComplexity int) int
 		HostAllocator                    func(childComplexity int) int
 		HostAllocatorFeedbackRule        func(childComplexity int) int
@@ -1907,7 +1958,7 @@ type ComplexityRoot struct {
 		ExecutionPlatform            func(childComplexity int) int
 		ExecutionSteps               func(childComplexity int) int
 		ExecutionTasks               func(childComplexity int) int
-		ExecutionTasksFull           func(childComplexity int, options *ExecutionTasksFilterOptions) int
+		ExecutionTasksFull           func(childComplexity int) int
 		ExpectedDuration             func(childComplexity int) int
 		FailedTestCount              func(childComplexity int) int
 		Files                        func(childComplexity int) int
@@ -2001,10 +2052,16 @@ type ComplexityRoot struct {
 		OOMTracker           func(childComplexity int) int
 		OtherFailingCommands func(childComplexity int) int
 		Status               func(childComplexity int) int
+		SystemFailureReason  func(childComplexity int) int
 		TimedOut             func(childComplexity int) int
 		TimeoutType          func(childComplexity int) int
 		TraceID              func(childComplexity int) int
 		Type                 func(childComplexity int) int
+	}
+
+	TaskError struct {
+		Reason func(childComplexity int) int
+		TaskID func(childComplexity int) int
 	}
 
 	TaskEventLogData struct {
@@ -2108,8 +2165,11 @@ type ComplexityRoot struct {
 	}
 
 	TaskOwnershipSettings struct {
+		BlockTaskGenerationOnTagValidation func(childComplexity int) int
 		DefaultMothraTeam                  func(childComplexity int) int
 		DefaultMothraTeamForBreakingCommit func(childComplexity int) int
+		GeneratedTaskValidationPrefix      func(childComplexity int) int
+		TrackGeneratedTaskTagValidation    func(childComplexity int) int
 	}
 
 	TaskQuarantineEntry struct {
@@ -2194,6 +2254,7 @@ type ComplexityRoot struct {
 
 	TestResult struct {
 		BaseStatus            func(childComplexity int) int
+		CanQuarantine         func(childComplexity int) int
 		Duration              func(childComplexity int) int
 		EndTime               func(childComplexity int) int
 		Execution             func(childComplexity int) int
@@ -2213,9 +2274,10 @@ type ComplexityRoot struct {
 	}
 
 	TestSelectionSettings struct {
-		Allowed                func(childComplexity int) int
-		DefaultEnabled         func(childComplexity int) int
-		MainlineDefaultEnabled func(childComplexity int) int
+		Allowed                       func(childComplexity int) int
+		DefaultEnabled                func(childComplexity int) int
+		MainlineDefaultEnabled        func(childComplexity int) int
+		QuarantineJiraTicketsRequired func(childComplexity int) int
 	}
 
 	TicketFields struct {
@@ -2259,6 +2321,14 @@ type ComplexityRoot struct {
 		GenerateTaskDistro func(childComplexity int) int
 	}
 
+	TriggerModule struct {
+		Branch   func(childComplexity int) int
+		Name     func(childComplexity int) int
+		Owner    func(childComplexity int) int
+		Repo     func(childComplexity int) int
+		Revision func(childComplexity int) int
+	}
+
 	UIConfig struct {
 		BetaFeatures              func(childComplexity int) int
 		CORSOrigins               func(childComplexity int) int
@@ -2282,6 +2352,7 @@ type ComplexityRoot struct {
 	}
 
 	UpstreamProject struct {
+		BaseVersion func(childComplexity int) int
 		Owner       func(childComplexity int) int
 		Project     func(childComplexity int) int
 		Repo        func(childComplexity int) int
@@ -2353,7 +2424,7 @@ type ComplexityRoot struct {
 		Activated                    func(childComplexity int) int
 		Author                       func(childComplexity int) int
 		AuthorEmail                  func(childComplexity int) int
-		BaseVersion                  func(childComplexity int) int
+		BaseVersion                  func(childComplexity int, repotrackerOnly *bool) int
 		Branch                       func(childComplexity int) int
 		BuildVariantStats            func(childComplexity int, options BuildVariantOptions) int
 		BuildVariants                func(childComplexity int, options BuildVariantOptions) int
@@ -2389,6 +2460,7 @@ type ComplexityRoot struct {
 		TaskStatusStats              func(childComplexity int) int
 		TaskStatuses                 func(childComplexity int) int
 		Tasks                        func(childComplexity int, options TaskFilterOptions) int
+		TriggerModule                func(childComplexity int) int
 		UpstreamProject              func(childComplexity int) int
 		User                         func(childComplexity int) int
 		VersionTiming                func(childComplexity int) int
@@ -2489,8 +2561,13 @@ type AdminSettingsResolver interface {
 type AnnotationResolver interface {
 	WebhookConfigured(ctx context.Context, obj *model.APITaskAnnotation) (bool, error)
 }
+type BootstrapSettingsResolver interface {
+	Communication(ctx context.Context, obj *distro.BootstrapSettings) (string, error)
+
+	Method(ctx context.Context, obj *distro.BootstrapSettings) (string, error)
+}
 type ContainerIsolationSettingsResolver interface {
-	Image(ctx context.Context, obj *model.APIContainerIsolationSettings) (string, error)
+	Image(ctx context.Context, obj *distro.ContainerIsolationSettings) (string, error)
 }
 type ContainerPoolResolver interface {
 	Port(ctx context.Context, obj *model.APIContainerPool) (int, error)
@@ -2498,18 +2575,21 @@ type ContainerPoolResolver interface {
 type CostResolver interface {
 	Total(ctx context.Context, obj *cost.Cost) (*float64, error)
 }
+type DispatcherSettingsResolver interface {
+	Version(ctx context.Context, obj *distro.DispatcherSettings) (string, error)
+}
 type DistroResolver interface {
-	AvailableRegions(ctx context.Context, obj *model.APIDistro) ([]string, error)
-	BootstrapMethod(ctx context.Context, obj *model.APIDistro) (string, error)
+	AvailableRegions(ctx context.Context, obj *distro.Distro) ([]string, error)
+	BootstrapMethod(ctx context.Context, obj *distro.Distro) (string, error)
 
-	IsWindows(ctx context.Context, obj *model.APIDistro) (bool, error)
-
-	ProviderSettingsList(ctx context.Context, obj *model.APIDistro) ([]map[string]any, error)
+	ProviderSettingsList(ctx context.Context, obj *distro.Distro) ([]map[string]any, error)
+}
+type FinderSettingsResolver interface {
+	Version(ctx context.Context, obj *distro.FinderSettings) (string, error)
 }
 type HostResolver interface {
 	Ami(ctx context.Context, obj *host.Host) (*string, error)
 
-	Distro(ctx context.Context, obj *host.Host) (*model.APIDistro, error)
 	DistroID(ctx context.Context, obj *host.Host) (*string, error)
 	Elapsed(ctx context.Context, obj *host.Host) (*time.Time, error)
 	Events(ctx context.Context, obj *host.Host, opts HostEventsInput) (*HostEvents, error)
@@ -2523,8 +2603,13 @@ type HostResolver interface {
 
 	Volumes(ctx context.Context, obj *host.Host) ([]*host.Volume, error)
 }
+type HostAllocatorSettingsResolver interface {
+	AcceptableHostIdleTime(ctx context.Context, obj *distro.HostAllocatorSettings) (model.APIDuration, error)
+
+	Version(ctx context.Context, obj *distro.HostAllocatorSettings) (string, error)
+}
 type ImageResolver interface {
-	Distros(ctx context.Context, obj *model.APIImage) ([]*model.APIDistro, error)
+	Distros(ctx context.Context, obj *model.APIImage) ([]*distro.Distro, error)
 	Events(ctx context.Context, obj *model.APIImage, limit int, page int) (*ImageEventsPayload, error)
 	Files(ctx context.Context, obj *model.APIImage, opts thirdparty.FileFilterOptions) (*ImageFilesPayload, error)
 
@@ -2540,12 +2625,12 @@ type JiraNotificationsConfigResolver interface {
 	CustomFields(ctx context.Context, obj *model.APIJIRANotificationsConfig) ([]*JiraNotificationsProjectEntry, error)
 }
 type MutationResolver interface {
-	BbCreateTicket(ctx context.Context, taskID string, execution *int) (bool, error)
-	AddAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) (bool, error)
-	EditAnnotationNote(ctx context.Context, taskID string, execution int, originalMessage string, newMessage string) (bool, error)
-	MoveAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) (bool, error)
-	RemoveAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue model.APIIssueLink, isIssue bool) (bool, error)
-	SetAnnotationMetadataLinks(ctx context.Context, taskID string, execution int, metadataLinks []*model.APIMetadataLink) (bool, error)
+	BbCreateTicket(ctx context.Context, taskID *string, execution *int, opts *BbCreateTicketInput) (bool, error)
+	AddAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *AddAnnotationIssueInput) (bool, error)
+	EditAnnotationNote(ctx context.Context, taskID *string, execution *int, originalMessage *string, newMessage *string, opts *EditAnnotationNoteInput) (bool, error)
+	MoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *MoveAnnotationIssueInput) (bool, error)
+	RemoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *model.APIIssueLink, isIssue *bool, opts *RemoveAnnotationIssueInput) (bool, error)
+	SetAnnotationMetadataLinks(ctx context.Context, taskID *string, execution *int, metadataLinks []*model.APIMetadataLink, opts *SetAnnotationMetadataLinksInput) (bool, error)
 	SaveAdminSettings(ctx context.Context, adminSettings model.APIAdminSettings) (*model.APIAdminSettings, error)
 	SetServiceFlags(ctx context.Context, updatedFlags []*ServiceFlagInput) ([]*ServiceFlag, error)
 	RestartAdminTasks(ctx context.Context, opts model1.RestartOptions) (*RestartAdminTasksPayload, error)
@@ -2583,7 +2668,7 @@ type MutationResolver interface {
 	UpdateVolume(ctx context.Context, updateVolumeInput UpdateVolumeInput) (bool, error)
 	AbortTask(ctx context.Context, taskID string) (*model.APITask, error)
 	OverrideTaskDependencies(ctx context.Context, taskID string) (*model.APITask, error)
-	RestartTask(ctx context.Context, taskID string, failedOnly bool) (*model.APITask, error)
+	RestartTask(ctx context.Context, taskID string, failedOnly bool, executionTaskIds []string) (*model.APITask, error)
 	ScheduleTasks(ctx context.Context, versionID string, taskIds []string) ([]*model.APITask, error)
 	SetTaskPriority(ctx context.Context, taskID string, priority int) (*model.APITask, error)
 	SetTaskPriorities(ctx context.Context, taskPriorities []*TaskPriority) ([]*model.APITask, error)
@@ -2607,7 +2692,11 @@ type MutationResolver interface {
 	RefreshGitHubStatuses(ctx context.Context, opts RefreshGitHubStatusesInput) (*RefreshGitHubStatusesPayload, error)
 	RestartVersions(ctx context.Context, versionID string, abort bool, versionsToRestart []*model1.VersionToRestart) ([]*model1.Version, error)
 	ScheduleUndispatchedBaseTasks(ctx context.Context, versionID string) ([]*model.APITask, error)
+	ScheduleTasksByIds(ctx context.Context, taskIds []string) (*BulkTaskOperationResult, error)
+	ScheduleTasksByFilter(ctx context.Context, versionID string, filter TaskFilterOptions) (*BulkTaskOperationResult, error)
 	SetVersionPriority(ctx context.Context, versionID string, priority int) (*string, error)
+	UnscheduleTasksByIds(ctx context.Context, taskIds []string, abort bool) (*BulkTaskOperationResult, error)
+	UnscheduleTasksByFilter(ctx context.Context, versionID string, filter TaskFilterOptions, abort bool) (*BulkTaskOperationResult, error)
 	UnscheduleVersionTasks(ctx context.Context, versionID string, abort bool) (*string, error)
 }
 type PatchResolver interface {
@@ -2642,8 +2731,18 @@ type PermissionsResolver interface {
 	ProjectPermissions(ctx context.Context, obj *Permissions, options ProjectPermissionsOptions) (*ProjectPermissions, error)
 	RepoPermissions(ctx context.Context, obj *Permissions, options RepoPermissionsOptions) (*RepoPermissions, error)
 }
+type PlannerSettingsResolver interface {
+	MergeQueueTargetTime(ctx context.Context, obj *distro.PlannerSettings) (model.APIDuration, error)
+
+	TargetTime(ctx context.Context, obj *distro.PlannerSettings) (model.APIDuration, error)
+	Version(ctx context.Context, obj *distro.PlannerSettings) (string, error)
+}
 type ProjectResolver interface {
+	Commits(ctx context.Context, obj *model.APIProjectRef, options ProjectCommitsOptions) (*ProjectCommits, error)
+
 	IsFavorite(ctx context.Context, obj *model.APIProjectRef) (bool, error)
+
+	MergeQueueStats(ctx context.Context, obj *model.APIProjectRef, days int) ([]*patch.MergeQueueStatsPeriod, error)
 
 	ParsleyFilters(ctx context.Context, obj *model.APIProjectRef) ([]*parsley.Filter, error)
 	Patches(ctx context.Context, obj *model.APIProjectRef, patchesInput PatchesInput) (*Patches, error)
@@ -2675,9 +2774,9 @@ type QueryResolver interface {
 	InstanceTypes(ctx context.Context) ([]string, error)
 	SpruceConfig(ctx context.Context) (*model.APIAdminSettings, error)
 	SubnetAvailabilityZones(ctx context.Context) ([]string, error)
-	Distro(ctx context.Context, distroID string) (*model.APIDistro, error)
+	Distro(ctx context.Context, distroID string) (*distro.Distro, error)
 	DistroEvents(ctx context.Context, opts DistroEventsInput) (*DistroEventsPayload, error)
-	Distros(ctx context.Context, onlySpawnable bool) ([]*model.APIDistro, error)
+	Distros(ctx context.Context, onlySpawnable bool) ([]*distro.Distro, error)
 	DistroTaskQueue(ctx context.Context, distroID string) ([]*model.APITaskQueueItem, error)
 	Host(ctx context.Context, hostID string) (*host.Host, error)
 	Hosts(ctx context.Context, hostID *string, distroID *string, currentTaskID *string, statuses []string, startedBy *string, sortBy *HostSortBy, sortDir *SortDirection, page *int, limit *int) (*HostsResponse, error)
@@ -2765,7 +2864,7 @@ type TaskResolver interface {
 	ExecutionPlatform(ctx context.Context, obj *model.APITask) (task.ExecutionPlatform, error)
 	ExecutionSteps(ctx context.Context, obj *model.APITask) ([]*model1.TaskExecutionStep, error)
 
-	ExecutionTasksFull(ctx context.Context, obj *model.APITask, options *ExecutionTasksFilterOptions) ([]*model.APITask, error)
+	ExecutionTasksFull(ctx context.Context, obj *model.APITask) ([]*model.APITask, error)
 
 	FailedTestCount(ctx context.Context, obj *model.APITask) (int, error)
 	Files(ctx context.Context, obj *model.APITask) (*TaskFiles, error)
@@ -2839,7 +2938,7 @@ type UserResolver interface {
 	TokenAccessTokenExpiresAt(ctx context.Context, obj *user.DBUser) (*time.Time, error)
 }
 type VersionResolver interface {
-	BaseVersion(ctx context.Context, obj *model1.Version) (*model1.Version, error)
+	BaseVersion(ctx context.Context, obj *model1.Version, repotrackerOnly *bool) (*model1.Version, error)
 
 	BuildVariants(ctx context.Context, obj *model1.Version, options BuildVariantOptions) ([]*GroupedBuildVariant, error)
 	BuildVariantStats(ctx context.Context, obj *model1.Version, options BuildVariantOptions) ([]*task.GroupedTaskStatusCount, error)
@@ -2867,6 +2966,7 @@ type VersionResolver interface {
 	Tasks(ctx context.Context, obj *model1.Version, options TaskFilterOptions) (*VersionTasks, error)
 	TaskStatuses(ctx context.Context, obj *model1.Version) ([]string, error)
 	TaskStatusStats(ctx context.Context, obj *model1.Version) (*task.TaskStats, error)
+	TriggerModule(ctx context.Context, obj *model1.Version) (*TriggerModule, error)
 	UpstreamProject(ctx context.Context, obj *model1.Version) (*UpstreamProject, error)
 	User(ctx context.Context, obj *model1.Version) (*user.DBUser, error)
 	VersionTiming(ctx context.Context, obj *model1.Version) (*VersionTiming, error)
@@ -2884,18 +2984,18 @@ type ContainerPoolInputResolver interface {
 	Port(ctx context.Context, obj *model.APIContainerPool, data int) error
 }
 type DistroInputResolver interface {
-	ProviderSettingsList(ctx context.Context, obj *model.APIDistro, data []map[string]any) error
+	ProviderSettingsList(ctx context.Context, obj *distro.Distro, data []map[string]any) error
 }
 type HostAllocatorSettingsInputResolver interface {
-	AcceptableHostIdleTime(ctx context.Context, obj *model.APIHostAllocatorSettings, data int) error
+	AcceptableHostIdleTime(ctx context.Context, obj *distro.HostAllocatorSettings, data int) error
 }
 type JiraNotificationsConfigInputResolver interface {
 	CustomFields(ctx context.Context, obj *model.APIJIRANotificationsConfig, data []*JiraNotificationsProjectEntryInput) error
 }
 type PlannerSettingsInputResolver interface {
-	MergeQueueTargetTime(ctx context.Context, obj *model.APIPlannerSettings, data *int) error
+	MergeQueueTargetTime(ctx context.Context, obj *distro.PlannerSettings, data *int) error
 
-	TargetTime(ctx context.Context, obj *model.APIPlannerSettings, data int) error
+	TargetTime(ctx context.Context, obj *distro.PlannerSettings, data int) error
 }
 type ProjectSettingsInputResolver interface {
 	ProjectID(ctx context.Context, obj *model.APIProjectSettings, data string) error
@@ -3254,6 +3354,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.AdminSettings.GitHubCheckRun(childComplexity), true
+	case "AdminSettings.githubRecoveryApp":
+		if e.complexity.AdminSettings.GitHubRecoveryApp == nil {
+			break
+		}
+
+		return e.complexity.AdminSettings.GitHubRecoveryApp(childComplexity), true
 	case "AdminSettings.githubOrgs":
 		if e.complexity.AdminSettings.GithubOrgs == nil {
 			break
@@ -3939,6 +4045,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.BucketsConfig.Credentials(childComplexity), true
+	case "BucketsConfig.githubFileCacheBucket":
+		if e.complexity.BucketsConfig.GitHubFileCacheBucket == nil {
+			break
+		}
+
+		return e.complexity.BucketsConfig.GitHubFileCacheBucket(childComplexity), true
 	case "BucketsConfig.internalBuckets":
 		if e.complexity.BucketsConfig.InternalBuckets == nil {
 			break
@@ -3993,6 +4105,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.BucketsConfig.SourceCacheBucket(childComplexity), true
+	case "BucketsConfig.sourceCacheOptOutProjects":
+		if e.complexity.BucketsConfig.SourceCacheOptOutProjects == nil {
+			break
+		}
+
+		return e.complexity.BucketsConfig.SourceCacheOptOutProjects(childComplexity), true
 	case "BucketsConfig.testResultsBucket":
 		if e.complexity.BucketsConfig.TestResultsBucket == nil {
 			break
@@ -4031,6 +4149,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.BuildVariantTuple.DisplayName(childComplexity), true
+
+	case "BulkTaskOperationResult.modifiedTasks":
+		if e.complexity.BulkTaskOperationResult.ModifiedTasks == nil {
+			break
+		}
+
+		return e.complexity.BulkTaskOperationResult.ModifiedTasks(childComplexity), true
+	case "BulkTaskOperationResult.taskErrors":
+		if e.complexity.BulkTaskOperationResult.TaskErrors == nil {
+			break
+		}
+
+		return e.complexity.BulkTaskOperationResult.TaskErrors(childComplexity), true
 
 	case "CedarConfig.dbName":
 		if e.complexity.CedarConfig.DBName == nil {
@@ -4209,6 +4340,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Cost.AdjustedEC2Cost(childComplexity), true
+	case "Cost.adjustedEngFlowCost":
+		if e.complexity.Cost.AdjustedEngFlowCost == nil {
+			break
+		}
+
+		return e.complexity.Cost.AdjustedEngFlowCost(childComplexity), true
 	case "Cost.adjustedS3ArtifactPutCost":
 		if e.complexity.Cost.AdjustedS3ArtifactPutCost == nil {
 			break
@@ -4471,11 +4608,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.Distro.HostAllocatorSettings(childComplexity), true
 	case "Distro.iceCreamSettings":
-		if e.complexity.Distro.IcecreamSettings == nil {
+		if e.complexity.Distro.IceCreamSettings == nil {
 			break
 		}
 
-		return e.complexity.Distro.IcecreamSettings(childComplexity), true
+		return e.complexity.Distro.IceCreamSettings(childComplexity), true
+	case "Distro.id", "Distro.name":
+		if e.complexity.Distro.Id == nil {
+			break
+		}
+
+		return e.complexity.Distro.Id(childComplexity), true
 	case "Distro.imageId":
 		if e.complexity.Distro.ImageID == nil {
 			break
@@ -4512,12 +4655,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Distro.Mountpoints(childComplexity), true
-	case "Distro.id", "Distro.name":
-		if e.complexity.Distro.Name == nil {
-			break
-		}
-
-		return e.complexity.Distro.Name(childComplexity), true
 	case "Distro.note":
 		if e.complexity.Distro.Note == nil {
 			break
@@ -4572,6 +4709,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Distro.SingleTaskDistro(childComplexity), true
+	case "Distro.userSpawnAllowed":
+		if e.complexity.Distro.SpawnAllowed == nil {
+			break
+		}
+
+		return e.complexity.Distro.SpawnAllowed(childComplexity), true
 	case "Distro.taskHostOverrides":
 		if e.complexity.Distro.TaskHostOverrides == nil {
 			break
@@ -4584,12 +4727,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Distro.User(childComplexity), true
-	case "Distro.userSpawnAllowed":
-		if e.complexity.Distro.UserSpawnAllowed == nil {
-			break
-		}
-
-		return e.complexity.Distro.UserSpawnAllowed(childComplexity), true
 	case "Distro.validProjects":
 		if e.complexity.Distro.ValidProjects == nil {
 			break
@@ -4994,6 +5131,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.GitHubDynamicTokenPermissionGroup.Permissions(childComplexity), true
+
+	case "GitHubRecoveryAppConfig.appId":
+		if e.complexity.GitHubRecoveryAppConfig.AppID == nil {
+			break
+		}
+
+		return e.complexity.GitHubRecoveryAppConfig.AppID(childComplexity), true
+	case "GitHubRecoveryAppConfig.privateKey":
+		if e.complexity.GitHubRecoveryAppConfig.PrivateKey == nil {
+			break
+		}
+
+		return e.complexity.GitHubRecoveryAppConfig.PrivateKey(childComplexity), true
 
 	case "GitTag.pusher":
 		if e.complexity.GitTag.Pusher == nil {
@@ -6303,6 +6453,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Manifest.Branch(childComplexity), true
+	case "Manifest.changedModules":
+		if e.complexity.Manifest.ChangedModules == nil {
+			break
+		}
+
+		return e.complexity.Manifest.ChangedModules(childComplexity), true
 	case "Manifest.id":
 		if e.complexity.Manifest.ID == nil {
 			break
@@ -6327,6 +6483,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Manifest.Modules(childComplexity), true
+	case "Manifest.previousVersionId":
+		if e.complexity.Manifest.PreviousVersionID == nil {
+			break
+		}
+
+		return e.complexity.Manifest.PreviousVersionID(childComplexity), true
 	case "Manifest.project":
 		if e.complexity.Manifest.Project == nil {
 			break
@@ -6339,6 +6501,37 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Manifest.Revision(childComplexity), true
+
+	case "MergeQueueStats.endTime":
+		if e.complexity.MergeQueueStats.EndTime == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueStats.EndTime(childComplexity), true
+	case "MergeQueueStats.failed":
+		if e.complexity.MergeQueueStats.Failed == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueStats.Failed(childComplexity), true
+	case "MergeQueueStats.invalidatedByUpstream":
+		if e.complexity.MergeQueueStats.InvalidatedByUpstream == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueStats.InvalidatedByUpstream(childComplexity), true
+	case "MergeQueueStats.startTime":
+		if e.complexity.MergeQueueStats.StartTime == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueStats.StartTime(childComplexity), true
+	case "MergeQueueStats.succeeded":
+		if e.complexity.MergeQueueStats.Succeeded == nil {
+			break
+		}
+
+		return e.complexity.MergeQueueStats.Succeeded(childComplexity), true
 
 	case "MetadataLink.source":
 		if e.complexity.MetadataLink.Source == nil {
@@ -6418,7 +6611,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.AddAnnotationIssue(childComplexity, args["taskId"].(string), args["execution"].(int), args["apiIssue"].(model.APIIssueLink), args["isIssue"].(bool)), true
+		return e.complexity.Mutation.AddAnnotationIssue(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["apiIssue"].(*model.APIIssueLink), args["isIssue"].(*bool), args["opts"].(*AddAnnotationIssueInput)), true
 	case "Mutation.addFavoriteProject":
 		if e.complexity.Mutation.AddFavoriteProject == nil {
 			break
@@ -6473,7 +6666,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.BbCreateTicket(childComplexity, args["taskId"].(string), args["execution"].(*int)), true
+		return e.complexity.Mutation.BbCreateTicket(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["opts"].(*BbCreateTicketInput)), true
 	case "Mutation.clearMySubscriptions":
 		if e.complexity.Mutation.ClearMySubscriptions == nil {
 			break
@@ -6633,7 +6826,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.EditAnnotationNote(childComplexity, args["taskId"].(string), args["execution"].(int), args["originalMessage"].(string), args["newMessage"].(string)), true
+		return e.complexity.Mutation.EditAnnotationNote(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["originalMessage"].(*string), args["newMessage"].(*string), args["opts"].(*EditAnnotationNoteInput)), true
 	case "Mutation.editSpawnHost":
 		if e.complexity.Mutation.EditSpawnHost == nil {
 			break
@@ -6677,7 +6870,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.MoveAnnotationIssue(childComplexity, args["taskId"].(string), args["execution"].(int), args["apiIssue"].(model.APIIssueLink), args["isIssue"].(bool)), true
+		return e.complexity.Mutation.MoveAnnotationIssue(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["apiIssue"].(*model.APIIssueLink), args["isIssue"].(*bool), args["opts"].(*MoveAnnotationIssueInput)), true
 	case "Mutation.overrideTaskDependencies":
 		if e.complexity.Mutation.OverrideTaskDependencies == nil {
 			break
@@ -6754,7 +6947,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.RemoveAnnotationIssue(childComplexity, args["taskId"].(string), args["execution"].(int), args["apiIssue"].(model.APIIssueLink), args["isIssue"].(bool)), true
+		return e.complexity.Mutation.RemoveAnnotationIssue(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["apiIssue"].(*model.APIIssueLink), args["isIssue"].(*bool), args["opts"].(*RemoveAnnotationIssueInput)), true
 	case "Mutation.removeFavoriteProject":
 		if e.complexity.Mutation.RemoveFavoriteProject == nil {
 			break
@@ -6831,7 +7024,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.RestartTask(childComplexity, args["taskId"].(string), args["failedOnly"].(bool)), true
+		return e.complexity.Mutation.RestartTask(childComplexity, args["taskId"].(string), args["failedOnly"].(bool), args["executionTaskIds"].([]string)), true
 	case "Mutation.restartVersions":
 		if e.complexity.Mutation.RestartVersions == nil {
 			break
@@ -6920,6 +7113,28 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Mutation.ScheduleTasks(childComplexity, args["versionId"].(string), args["taskIds"].([]string)), true
+	case "Mutation.scheduleTasksByFilter":
+		if e.complexity.Mutation.ScheduleTasksByFilter == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_scheduleTasksByFilter_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.ScheduleTasksByFilter(childComplexity, args["versionId"].(string), args["filter"].(TaskFilterOptions)), true
+	case "Mutation.scheduleTasksByIds":
+		if e.complexity.Mutation.ScheduleTasksByIds == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_scheduleTasksByIds_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.ScheduleTasksByIds(childComplexity, args["taskIds"].([]string)), true
 	case "Mutation.scheduleUndispatchedBaseTasks":
 		if e.complexity.Mutation.ScheduleUndispatchedBaseTasks == nil {
 			break
@@ -6941,7 +7156,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.complexity.Mutation.SetAnnotationMetadataLinks(childComplexity, args["taskId"].(string), args["execution"].(int), args["metadataLinks"].([]*model.APIMetadataLink)), true
+		return e.complexity.Mutation.SetAnnotationMetadataLinks(childComplexity, args["taskId"].(*string), args["execution"].(*int), args["metadataLinks"].([]*model.APIMetadataLink), args["opts"].(*SetAnnotationMetadataLinksInput)), true
 	case "Mutation.setLastRevision":
 		if e.complexity.Mutation.SetLastRevision == nil {
 			break
@@ -7074,6 +7289,28 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Mutation.UnscheduleTask(childComplexity, args["taskId"].(string)), true
+	case "Mutation.unscheduleTasksByFilter":
+		if e.complexity.Mutation.UnscheduleTasksByFilter == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_unscheduleTasksByFilter_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.UnscheduleTasksByFilter(childComplexity, args["versionId"].(string), args["filter"].(TaskFilterOptions), args["abort"].(bool)), true
+	case "Mutation.unscheduleTasksByIds":
+		if e.complexity.Mutation.UnscheduleTasksByIds == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_unscheduleTasksByIds_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.UnscheduleTasksByIds(childComplexity, args["taskIds"].([]string), args["abort"].(bool)), true
 	case "Mutation.unscheduleVersionTasks":
 		if e.complexity.Mutation.UnscheduleVersionTasks == nil {
 			break
@@ -7705,6 +7942,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PatchTriggerAlias.ParentAsModule(childComplexity), true
+	case "PatchTriggerAlias.requiredLabels":
+		if e.complexity.PatchTriggerAlias.RequiredLabels == nil {
+			break
+		}
+
+		return e.complexity.PatchTriggerAlias.RequiredLabels(childComplexity), true
 	case "PatchTriggerAlias.status":
 		if e.complexity.PatchTriggerAlias.Status == nil {
 			break
@@ -7869,12 +8112,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PlannerSettings.GenerateTaskFactor(childComplexity), true
-	case "PlannerSettings.groupVersions":
-		if e.complexity.PlannerSettings.GroupVersions == nil {
-			break
-		}
-
-		return e.complexity.PlannerSettings.GroupVersions(childComplexity), true
 	case "PlannerSettings.mainlineTimeInQueueFactor":
 		if e.complexity.PlannerSettings.MainlineTimeInQueueFactor == nil {
 			break
@@ -7905,6 +8142,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.PlannerSettings.PatchTimeInQueueFactor(childComplexity), true
+	case "PlannerSettings.groupVersions":
+		if e.complexity.PlannerSettings.ShouldGroupVersions == nil {
+			break
+		}
+
+		return e.complexity.PlannerSettings.ShouldGroupVersions(childComplexity), true
 	case "PlannerSettings.targetTime":
 		if e.complexity.PlannerSettings.TargetTime == nil {
 			break
@@ -7967,6 +8210,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Project.CommitQueue(childComplexity), true
+	case "Project.commits":
+		if e.complexity.Project.Commits == nil {
+			break
+		}
+
+		args, err := ec.field_Project_commits_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Project.Commits(childComplexity, args["options"].(ProjectCommitsOptions)), true
 	case "Project.deactivatePrevious":
 		if e.complexity.Project.DeactivatePrevious == nil {
 			break
@@ -8087,6 +8341,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Project.ManualPRTestingEnabled(childComplexity), true
+	case "Project.mergeQueueStats":
+		if e.complexity.Project.MergeQueueStats == nil {
+			break
+		}
+
+		args, err := ec.field_Project_mergeQueueStats_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Project.MergeQueueStats(childComplexity, args["days"].(int)), true
 	case "Project.notifyOnBuildFailure":
 		if e.complexity.Project.NotifyOnBuildFailure == nil {
 			break
@@ -8200,12 +8465,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Project.RunEveryMainlineCommit(childComplexity), true
-	case "Project.sourceCacheMode":
-		if e.complexity.Project.SourceCacheMode == nil {
-			break
-		}
-
-		return e.complexity.Project.SourceCacheMode(childComplexity), true
 	case "Project.spawnHostScriptPath":
 		if e.complexity.Project.SpawnHostScriptPath == nil {
 			break
@@ -8224,6 +8483,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Project.StepbackDisabled(childComplexity), true
+	case "Project.stepbackPushTriggers":
+		if e.complexity.Project.StepbackPushTriggers == nil {
+			break
+		}
+
+		return e.complexity.Project.StepbackPushTriggers(childComplexity), true
 	case "Project.taskAnnotationSettings":
 		if e.complexity.Project.TaskAnnotationSettings == nil {
 			break
@@ -8254,12 +8519,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Project.VersionControlEnabled(childComplexity), true
-	case "Project.virtualTasksEnabled":
-		if e.complexity.Project.VirtualTasksEnabled == nil {
-			break
-		}
-
-		return e.complexity.Project.VirtualTasksEnabled(childComplexity), true
 	case "Project.waterfallDisabled":
 		if e.complexity.Project.WaterfallDisabled == nil {
 			break
@@ -8372,6 +8631,32 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.ProjectBuildVariant.Tasks(childComplexity), true
 
+	case "ProjectCommits.pagination":
+		if e.complexity.ProjectCommits.Pagination == nil {
+			break
+		}
+
+		return e.complexity.ProjectCommits.Pagination(childComplexity), true
+	case "ProjectCommits.versions":
+		if e.complexity.ProjectCommits.Versions == nil {
+			break
+		}
+
+		return e.complexity.ProjectCommits.Versions(childComplexity), true
+
+	case "ProjectCommitsPagination.hasNextPage":
+		if e.complexity.ProjectCommitsPagination.HasNextPage == nil {
+			break
+		}
+
+		return e.complexity.ProjectCommitsPagination.HasNextPage(childComplexity), true
+	case "ProjectCommitsPagination.nextPageOrder":
+		if e.complexity.ProjectCommitsPagination.NextPageOrder == nil {
+			break
+		}
+
+		return e.complexity.ProjectCommitsPagination.NextPageOrder(childComplexity), true
+
 	case "ProjectCreationConfig.repoExceptions":
 		if e.complexity.ProjectCreationConfig.RepoExceptions == nil {
 			break
@@ -8384,12 +8669,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ProjectCreationConfig.RepoProjectLimit(childComplexity), true
-	case "ProjectCreationConfig.totalProjectLimit":
-		if e.complexity.ProjectCreationConfig.TotalProjectLimit == nil {
-			break
-		}
-
-		return e.complexity.ProjectCreationConfig.TotalProjectLimit(childComplexity), true
 
 	case "ProjectEventLogEntry.after":
 		if e.complexity.ProjectEventLogEntry.After == nil {
@@ -8682,6 +8961,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ProjectLite.StepbackDisabled(childComplexity), true
+	case "ProjectLite.stepbackPushTriggers":
+		if e.complexity.ProjectLite.StepbackPushTriggers == nil {
+			break
+		}
+
+		return e.complexity.ProjectLite.StepbackPushTriggers(childComplexity), true
 	case "ProjectLite.versionControlEnabled":
 		if e.complexity.ProjectLite.VersionControlEnabled == nil {
 			break
@@ -9596,12 +9881,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.RepoRef.RunEveryMainlineCommit(childComplexity), true
-	case "RepoRef.sourceCacheMode":
-		if e.complexity.RepoRef.SourceCacheMode == nil {
-			break
-		}
-
-		return e.complexity.RepoRef.SourceCacheMode(childComplexity), true
 	case "RepoRef.spawnHostScriptPath":
 		if e.complexity.RepoRef.SpawnHostScriptPath == nil {
 			break
@@ -9620,6 +9899,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.RepoRef.StepbackDisabled(childComplexity), true
+	case "RepoRef.stepbackPushTriggers":
+		if e.complexity.RepoRef.StepbackPushTriggers == nil {
+			break
+		}
+
+		return e.complexity.RepoRef.StepbackPushTriggers(childComplexity), true
 	case "RepoRef.taskAnnotationSettings":
 		if e.complexity.RepoRef.TaskAnnotationSettings == nil {
 			break
@@ -9650,12 +9935,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.RepoRef.VersionControlEnabled(childComplexity), true
-	case "RepoRef.virtualTasksEnabled":
-		if e.complexity.RepoRef.VirtualTasksEnabled == nil {
-			break
-		}
-
-		return e.complexity.RepoRef.VirtualTasksEnabled(childComplexity), true
 	case "RepoRef.waterfallDisabled":
 		if e.complexity.RepoRef.WaterfallDisabled == nil {
 			break
@@ -9706,6 +9985,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.RepoSettings.Vars(childComplexity), true
 
+	case "RepoTaskOwnershipSettings.blockTaskGenerationOnTagValidation":
+		if e.complexity.RepoTaskOwnershipSettings.BlockTaskGenerationOnTagValidation == nil {
+			break
+		}
+
+		return e.complexity.RepoTaskOwnershipSettings.BlockTaskGenerationOnTagValidation(childComplexity), true
 	case "RepoTaskOwnershipSettings.defaultMothraTeam":
 		if e.complexity.RepoTaskOwnershipSettings.DefaultMothraTeam == nil {
 			break
@@ -9718,6 +10003,18 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.RepoTaskOwnershipSettings.DefaultMothraTeamForBreakingCommit(childComplexity), true
+	case "RepoTaskOwnershipSettings.generatedTaskValidationPrefix":
+		if e.complexity.RepoTaskOwnershipSettings.GeneratedTaskValidationPrefix == nil {
+			break
+		}
+
+		return e.complexity.RepoTaskOwnershipSettings.GeneratedTaskValidationPrefix(childComplexity), true
+	case "RepoTaskOwnershipSettings.trackGeneratedTaskTagValidation":
+		if e.complexity.RepoTaskOwnershipSettings.TrackGeneratedTaskTagValidation == nil {
+			break
+		}
+
+		return e.complexity.RepoTaskOwnershipSettings.TrackGeneratedTaskTagValidation(childComplexity), true
 
 	case "RepoTestSelectionSettings.allowed":
 		if e.complexity.RepoTestSelectionSettings.Allowed == nil {
@@ -9737,6 +10034,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.RepoTestSelectionSettings.MainlineDefaultEnabled(childComplexity), true
+	case "RepoTestSelectionSettings.quarantineJiraTicketsRequired":
+		if e.complexity.RepoTestSelectionSettings.QuarantineJiraTicketsRequired == nil {
+			break
+		}
+
+		return e.complexity.RepoTestSelectionSettings.QuarantineJiraTicketsRequired(childComplexity), true
 
 	case "RepoWorkstationConfig.gitClone":
 		if e.complexity.RepoWorkstationConfig.GitClone == nil {
@@ -10018,6 +10321,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.SchedulerConfig.GenerateTaskFactor(childComplexity), true
+	case "SchedulerConfig.gitTagFactor":
+		if e.complexity.SchedulerConfig.GitTagFactor == nil {
+			break
+		}
+
+		return e.complexity.SchedulerConfig.GitTagFactor(childComplexity), true
 	case "SchedulerConfig.groupVersions":
 		if e.complexity.SchedulerConfig.GroupVersions == nil {
 			break
@@ -10799,12 +11108,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			break
 		}
 
-		args, err := ec.field_Task_executionTasksFull_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.complexity.Task.ExecutionTasksFull(childComplexity, args["options"].(*ExecutionTasksFilterOptions)), true
+		return e.complexity.Task.ExecutionTasksFull(childComplexity), true
 	case "Task.expectedDuration":
 		if e.complexity.Task.ExpectedDuration == nil {
 			break
@@ -11322,6 +11626,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.TaskEndDetail.Status(childComplexity), true
+	case "TaskEndDetail.systemFailureReason":
+		if e.complexity.TaskEndDetail.SystemFailureReason == nil {
+			break
+		}
+
+		return e.complexity.TaskEndDetail.SystemFailureReason(childComplexity), true
 	case "TaskEndDetail.timedOut":
 		if e.complexity.TaskEndDetail.TimedOut == nil {
 			break
@@ -11346,6 +11656,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.TaskEndDetail.Type(childComplexity), true
+
+	case "TaskError.reason":
+		if e.complexity.TaskError.Reason == nil {
+			break
+		}
+
+		return e.complexity.TaskError.Reason(childComplexity), true
+	case "TaskError.taskId":
+		if e.complexity.TaskError.TaskID == nil {
+			break
+		}
+
+		return e.complexity.TaskError.TaskID(childComplexity), true
 
 	case "TaskEventLogData.blockedOn":
 		if e.complexity.TaskEventLogData.BlockedOn == nil {
@@ -11743,6 +12066,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.TaskOwnerTeam.TeamName(childComplexity), true
 
+	case "TaskOwnershipSettings.blockTaskGenerationOnTagValidation":
+		if e.complexity.TaskOwnershipSettings.BlockTaskGenerationOnTagValidation == nil {
+			break
+		}
+
+		return e.complexity.TaskOwnershipSettings.BlockTaskGenerationOnTagValidation(childComplexity), true
 	case "TaskOwnershipSettings.defaultMothraTeam":
 		if e.complexity.TaskOwnershipSettings.DefaultMothraTeam == nil {
 			break
@@ -11755,6 +12084,18 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.TaskOwnershipSettings.DefaultMothraTeamForBreakingCommit(childComplexity), true
+	case "TaskOwnershipSettings.generatedTaskValidationPrefix":
+		if e.complexity.TaskOwnershipSettings.GeneratedTaskValidationPrefix == nil {
+			break
+		}
+
+		return e.complexity.TaskOwnershipSettings.GeneratedTaskValidationPrefix(childComplexity), true
+	case "TaskOwnershipSettings.trackGeneratedTaskTagValidation":
+		if e.complexity.TaskOwnershipSettings.TrackGeneratedTaskTagValidation == nil {
+			break
+		}
+
+		return e.complexity.TaskOwnershipSettings.TrackGeneratedTaskTagValidation(childComplexity), true
 
 	case "TaskQuarantineEntry.taskName":
 		if e.complexity.TaskQuarantineEntry.TaskName == nil {
@@ -12055,6 +12396,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.TestResult.BaseStatus(childComplexity), true
+	case "TestResult.canQuarantine":
+		if e.complexity.TestResult.CanQuarantine == nil {
+			break
+		}
+
+		return e.complexity.TestResult.CanQuarantine(childComplexity), true
 	case "TestResult.duration":
 		if e.complexity.TestResult.Duration == nil {
 			break
@@ -12153,6 +12500,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.TestSelectionSettings.MainlineDefaultEnabled(childComplexity), true
+	case "TestSelectionSettings.quarantineJiraTicketsRequired":
+		if e.complexity.TestSelectionSettings.QuarantineJiraTicketsRequired == nil {
+			break
+		}
+
+		return e.complexity.TestSelectionSettings.QuarantineJiraTicketsRequired(childComplexity), true
 
 	case "TicketFields.assignedTeam":
 		if e.complexity.TicketFields.AssignedTeam == nil {
@@ -12315,6 +12668,37 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.TriggerConfig.GenerateTaskDistro(childComplexity), true
 
+	case "TriggerModule.branch":
+		if e.complexity.TriggerModule.Branch == nil {
+			break
+		}
+
+		return e.complexity.TriggerModule.Branch(childComplexity), true
+	case "TriggerModule.name":
+		if e.complexity.TriggerModule.Name == nil {
+			break
+		}
+
+		return e.complexity.TriggerModule.Name(childComplexity), true
+	case "TriggerModule.owner":
+		if e.complexity.TriggerModule.Owner == nil {
+			break
+		}
+
+		return e.complexity.TriggerModule.Owner(childComplexity), true
+	case "TriggerModule.repo":
+		if e.complexity.TriggerModule.Repo == nil {
+			break
+		}
+
+		return e.complexity.TriggerModule.Repo(childComplexity), true
+	case "TriggerModule.revision":
+		if e.complexity.TriggerModule.Revision == nil {
+			break
+		}
+
+		return e.complexity.TriggerModule.Revision(childComplexity), true
+
 	case "UIConfig.betaFeatures":
 		if e.complexity.UIConfig.BetaFeatures == nil {
 			break
@@ -12413,6 +12797,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.UpdateBetaFeaturesPayload.BetaFeatures(childComplexity), true
 
+	case "UpstreamProject.baseVersion":
+		if e.complexity.UpstreamProject.BaseVersion == nil {
+			break
+		}
+
+		return e.complexity.UpstreamProject.BaseVersion(childComplexity), true
 	case "UpstreamProject.owner":
 		if e.complexity.UpstreamProject.Owner == nil {
 			break
@@ -12713,7 +13103,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			break
 		}
 
-		return e.complexity.Version.BaseVersion(childComplexity), true
+		args, err := ec.field_Version_baseVersion_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Version.BaseVersion(childComplexity, args["repotrackerOnly"].(*bool)), true
 	case "Version.branch":
 		if e.complexity.Version.Branch == nil {
 			break
@@ -12949,6 +13344,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Version.Tasks(childComplexity, args["options"].(TaskFilterOptions)), true
+	case "Version.triggerModule":
+		if e.complexity.Version.TriggerModule == nil {
+			break
+		}
+
+		return e.complexity.Version.TriggerModule(childComplexity), true
 	case "Version.upstreamProject":
 		if e.complexity.Version.UpstreamProject == nil {
 			break
@@ -13292,6 +13693,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputAWSAccountRoleMappingInput,
 		ec.unmarshalInputAWSConfigInput,
 		ec.unmarshalInputAWSVPCConfigInput,
+		ec.unmarshalInputAddAnnotationIssueInput,
 		ec.unmarshalInputAddFavoriteProjectInput,
 		ec.unmarshalInputAdminEventsInput,
 		ec.unmarshalInputAdminSettingsInput,
@@ -13301,6 +13703,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputAmboyRetryConfigInput,
 		ec.unmarshalInputAuthConfigInput,
 		ec.unmarshalInputAuthUserInput,
+		ec.unmarshalInputBbCreateTicketInput,
 		ec.unmarshalInputBetaFeaturesInput,
 		ec.unmarshalInputBootstrapSettingsInput,
 		ec.unmarshalInputBucketConfigInput,
@@ -13333,9 +13736,9 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputDistroPermissionsOptions,
 		ec.unmarshalInputDockerConfigInput,
 		ec.unmarshalInputEBSCostConfigInput,
+		ec.unmarshalInputEditAnnotationNoteInput,
 		ec.unmarshalInputEditSpawnHostInput,
 		ec.unmarshalInputEnvVarInput,
-		ec.unmarshalInputExecutionTasksFilterOptions,
 		ec.unmarshalInputExpansionInput,
 		ec.unmarshalInputExternalLinkInput,
 		ec.unmarshalInputFWSConfigInput,
@@ -13343,6 +13746,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputGitHubAuthConfigInput,
 		ec.unmarshalInputGitHubCheckRunConfigInput,
 		ec.unmarshalInputGitHubDynamicTokenPermissionGroupInput,
+		ec.unmarshalInputGitHubRecoveryAppConfigInput,
 		ec.unmarshalInputGithubAppAuthInput,
 		ec.unmarshalInputGithubUserInput,
 		ec.unmarshalInputGraphiteConfigInput,
@@ -13366,6 +13770,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputLoggerConfigInput,
 		ec.unmarshalInputMainlineCommitsOptions,
 		ec.unmarshalInputMetadataLinkInput,
+		ec.unmarshalInputMoveAnnotationIssueInput,
 		ec.unmarshalInputMoveProjectInput,
 		ec.unmarshalInputMultiAuthConfigInput,
 		ec.unmarshalInputNaiveAuthConfigInput,
@@ -13391,6 +13796,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputPrevTaskOptions,
 		ec.unmarshalInputProjectAliasInput,
 		ec.unmarshalInputProjectBannerInput,
+		ec.unmarshalInputProjectCommitsOptions,
 		ec.unmarshalInputProjectCreationConfigInput,
 		ec.unmarshalInputProjectInput,
 		ec.unmarshalInputProjectPermissionsOptions,
@@ -13405,6 +13811,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputRateLimitConfigInput,
 		ec.unmarshalInputRefreshGitHubStatusesInput,
 		ec.unmarshalInputReleaseModeConfigInput,
+		ec.unmarshalInputRemoveAnnotationIssueInput,
 		ec.unmarshalInputRemoveFavoriteProjectInput,
 		ec.unmarshalInputRepoPermissionsOptions,
 		ec.unmarshalInputRepoRefInput,
@@ -13427,6 +13834,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputSchedulerConfigInput,
 		ec.unmarshalInputSelectorInput,
 		ec.unmarshalInputServiceFlagInput,
+		ec.unmarshalInputSetAnnotationMetadataLinksInput,
 		ec.unmarshalInputSetLastRevisionInput,
 		ec.unmarshalInputSingleTaskDistroConfigInput,
 		ec.unmarshalInputSlackConfigInput,
@@ -13655,6 +14063,22 @@ func (ec *executionContext) dir_requireHostAccess_args(ctx context.Context, rawA
 	return args, nil
 }
 
+func (ec *executionContext) dir_requireProjectAccessForTasks_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "permission", ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission)
+	if err != nil {
+		return nil, err
+	}
+	args["permission"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "access", ec.unmarshalNAccessLevel2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAccessLevel)
+	if err != nil {
+		return nil, err
+	}
+	args["access"] = arg1
+	return args, nil
+}
+
 func (ec *executionContext) dir_requireProjectAccess_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -13818,26 +14242,31 @@ func (ec *executionContext) field_Mutation_abortTask_argsTaskID(
 func (ec *executionContext) field_Mutation_addAnnotationIssue_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["taskId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalNInt2int)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
 	args["execution"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalNIssueLinkInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalOIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
 	if err != nil {
 		return nil, err
 	}
 	args["apiIssue"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalNBoolean2bool)
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalOBoolean2ᚖbool)
 	if err != nil {
 		return nil, err
 	}
 	args["isIssue"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalOAddAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAddAnnotationIssueInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg4
 	return args, nil
 }
 
@@ -13951,7 +14380,7 @@ func (ec *executionContext) field_Mutation_attachVolumeToHost_args(ctx context.C
 func (ec *executionContext) field_Mutation_bbCreateTicket_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
@@ -13961,6 +14390,11 @@ func (ec *executionContext) field_Mutation_bbCreateTicket_args(ctx context.Conte
 		return nil, err
 	}
 	args["execution"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalOBbCreateTicketInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBbCreateTicketInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg2
 	return args, nil
 }
 
@@ -14386,26 +14820,31 @@ func (ec *executionContext) field_Mutation_detachVolumeFromHost_argsVolumeID(
 func (ec *executionContext) field_Mutation_editAnnotationNote_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["taskId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalNInt2int)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
 	args["execution"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "originalMessage", ec.unmarshalNString2string)
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "originalMessage", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["originalMessage"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "newMessage", ec.unmarshalNString2string)
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "newMessage", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["newMessage"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalOEditAnnotationNoteInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐEditAnnotationNoteInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg4
 	return args, nil
 }
 
@@ -14542,26 +14981,31 @@ func (ec *executionContext) field_Mutation_migrateVolume_argsVolumeID(
 func (ec *executionContext) field_Mutation_moveAnnotationIssue_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["taskId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalNInt2int)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
 	args["execution"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalNIssueLinkInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalOIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
 	if err != nil {
 		return nil, err
 	}
 	args["apiIssue"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalNBoolean2bool)
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalOBoolean2ᚖbool)
 	if err != nil {
 		return nil, err
 	}
 	args["isIssue"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalOMoveAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMoveAnnotationIssueInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg4
 	return args, nil
 }
 
@@ -14685,26 +15129,31 @@ func (ec *executionContext) field_Mutation_refreshGitHubStatuses_args(ctx contex
 func (ec *executionContext) field_Mutation_removeAnnotationIssue_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["taskId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalNInt2int)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
 	args["execution"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalNIssueLinkInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apiIssue", ec.unmarshalOIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink)
 	if err != nil {
 		return nil, err
 	}
 	args["apiIssue"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalNBoolean2bool)
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "isIssue", ec.unmarshalOBoolean2ᚖbool)
 	if err != nil {
 		return nil, err
 	}
 	args["isIssue"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalORemoveAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐRemoveAnnotationIssueInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg4
 	return args, nil
 }
 
@@ -14927,6 +15376,11 @@ func (ec *executionContext) field_Mutation_restartTask_args(ctx context.Context,
 		return nil, err
 	}
 	args["failedOnly"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "executionTaskIds", ec.unmarshalOString2ᚕstringᚄ)
+	if err != nil {
+		return nil, err
+	}
+	args["executionTaskIds"] = arg2
 	return args, nil
 }
 
@@ -15154,14 +15608,64 @@ func (ec *executionContext) field_Mutation_schedulePatch_argsPatchID(
 	}
 
 	directive1 := func(ctx context.Context) (any, error) {
-		if ec.directives.RequirePatchOwner == nil {
+		if ec.directives.RequirePatchSubmitAccess == nil {
 			var zeroVal string
-			return zeroVal, errors.New("directive requirePatchOwner is not implemented")
+			return zeroVal, errors.New("directive requirePatchSubmitAccess is not implemented")
 		}
-		return ec.directives.RequirePatchOwner(ctx, rawArgs, directive0)
+		return ec.directives.RequirePatchSubmitAccess(ctx, rawArgs, directive0)
 	}
-	directive2 := func(ctx context.Context) (any, error) {
-		permission, err := ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission(ctx, "PATCHES")
+
+	tmp, err := directive1(ctx)
+	if err != nil {
+		var zeroVal string
+		return zeroVal, graphql.ErrorOnPath(ctx, err)
+	}
+	if data, ok := tmp.(string); ok {
+		return data, nil
+	} else {
+		var zeroVal string
+		return zeroVal, graphql.ErrorOnPath(ctx, fmt.Errorf(`unexpected type %T from directive, should be string`, tmp))
+	}
+}
+
+func (ec *executionContext) field_Mutation_scheduleTasksByFilter_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+
+	arg0, err := ec.field_Mutation_scheduleTasksByFilter_argsVersionID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["versionId"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "filter", ec.unmarshalNTaskFilterOptions2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐTaskFilterOptions)
+	if err != nil {
+		return nil, err
+	}
+	args["filter"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_scheduleTasksByFilter_argsVersionID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	if _, ok := rawArgs["versionId"]; !ok {
+		var zeroVal string
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("versionId"))
+	directive0 := func(ctx context.Context) (any, error) {
+		tmp, ok := rawArgs["versionId"]
+		if !ok {
+			var zeroVal string
+			return zeroVal, nil
+		}
+		return ec.unmarshalNString2string(ctx, tmp)
+	}
+
+	directive1 := func(ctx context.Context) (any, error) {
+		permission, err := ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission(ctx, "TASKS")
 		if err != nil {
 			var zeroVal string
 			return zeroVal, err
@@ -15175,10 +15679,10 @@ func (ec *executionContext) field_Mutation_schedulePatch_argsPatchID(
 			var zeroVal string
 			return zeroVal, errors.New("directive requireProjectAccess is not implemented")
 		}
-		return ec.directives.RequireProjectAccess(ctx, rawArgs, directive1, permission, access)
+		return ec.directives.RequireProjectAccess(ctx, rawArgs, directive0, permission, access)
 	}
 
-	tmp, err := directive2(ctx)
+	tmp, err := directive1(ctx)
 	if err != nil {
 		var zeroVal string
 		return zeroVal, graphql.ErrorOnPath(ctx, err)
@@ -15188,6 +15692,71 @@ func (ec *executionContext) field_Mutation_schedulePatch_argsPatchID(
 	} else {
 		var zeroVal string
 		return zeroVal, graphql.ErrorOnPath(ctx, fmt.Errorf(`unexpected type %T from directive, should be string`, tmp))
+	}
+}
+
+func (ec *executionContext) field_Mutation_scheduleTasksByIds_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+
+	arg0, err := ec.field_Mutation_scheduleTasksByIds_argsTaskIds(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["taskIds"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_scheduleTasksByIds_argsTaskIds(
+	ctx context.Context,
+	rawArgs map[string]any,
+) ([]string, error) {
+	if _, ok := rawArgs["taskIds"]; !ok {
+		var zeroVal []string
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("taskIds"))
+	directive0 := func(ctx context.Context) (any, error) {
+		tmp, ok := rawArgs["taskIds"]
+		if !ok {
+			var zeroVal []string
+			return zeroVal, nil
+		}
+		return ec.unmarshalNString2ᚕstringᚄ(ctx, tmp)
+	}
+
+	directive1 := func(ctx context.Context) (any, error) {
+		permission, err := ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission(ctx, "TASKS")
+		if err != nil {
+			var zeroVal []string
+			return zeroVal, err
+		}
+		access, err := ec.unmarshalNAccessLevel2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAccessLevel(ctx, "EDIT")
+		if err != nil {
+			var zeroVal []string
+			return zeroVal, err
+		}
+		if ec.directives.RequireProjectAccessForTasks == nil {
+			var zeroVal []string
+			return zeroVal, errors.New("directive requireProjectAccessForTasks is not implemented")
+		}
+		return ec.directives.RequireProjectAccessForTasks(ctx, rawArgs, directive0, permission, access)
+	}
+
+	tmp, err := directive1(ctx)
+	if err != nil {
+		var zeroVal []string
+		return zeroVal, graphql.ErrorOnPath(ctx, err)
+	}
+	if data, ok := tmp.([]string); ok {
+		return data, nil
+	} else if tmp == nil {
+		var zeroVal []string
+		return zeroVal, nil
+	} else {
+		var zeroVal []string
+		return zeroVal, graphql.ErrorOnPath(ctx, fmt.Errorf(`unexpected type %T from directive, should be []string`, tmp))
 	}
 }
 
@@ -15323,21 +15892,26 @@ func (ec *executionContext) field_Mutation_scheduleUndispatchedBaseTasks_argsVer
 func (ec *executionContext) field_Mutation_setAnnotationMetadataLinks_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalNString2string)
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "taskId", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
 	args["taskId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalNInt2int)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "execution", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
 	args["execution"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "metadataLinks", ec.unmarshalNMetadataLinkInput2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMetadataLinkᚄ)
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "metadataLinks", ec.unmarshalOMetadataLinkInput2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMetadataLinkᚄ)
 	if err != nil {
 		return nil, err
 	}
 	args["metadataLinks"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "opts", ec.unmarshalOSetAnnotationMetadataLinksInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐSetAnnotationMetadataLinksInput)
+	if err != nil {
+		return nil, err
+	}
+	args["opts"] = arg3
 	return args, nil
 }
 
@@ -15685,6 +16259,148 @@ func (ec *executionContext) field_Mutation_unscheduleTask_argsTaskID(
 	}
 }
 
+func (ec *executionContext) field_Mutation_unscheduleTasksByFilter_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+
+	arg0, err := ec.field_Mutation_unscheduleTasksByFilter_argsVersionID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["versionId"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "filter", ec.unmarshalNTaskFilterOptions2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐTaskFilterOptions)
+	if err != nil {
+		return nil, err
+	}
+	args["filter"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "abort", ec.unmarshalNBoolean2bool)
+	if err != nil {
+		return nil, err
+	}
+	args["abort"] = arg2
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_unscheduleTasksByFilter_argsVersionID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	if _, ok := rawArgs["versionId"]; !ok {
+		var zeroVal string
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("versionId"))
+	directive0 := func(ctx context.Context) (any, error) {
+		tmp, ok := rawArgs["versionId"]
+		if !ok {
+			var zeroVal string
+			return zeroVal, nil
+		}
+		return ec.unmarshalNString2string(ctx, tmp)
+	}
+
+	directive1 := func(ctx context.Context) (any, error) {
+		permission, err := ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission(ctx, "TASKS")
+		if err != nil {
+			var zeroVal string
+			return zeroVal, err
+		}
+		access, err := ec.unmarshalNAccessLevel2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAccessLevel(ctx, "EDIT")
+		if err != nil {
+			var zeroVal string
+			return zeroVal, err
+		}
+		if ec.directives.RequireProjectAccess == nil {
+			var zeroVal string
+			return zeroVal, errors.New("directive requireProjectAccess is not implemented")
+		}
+		return ec.directives.RequireProjectAccess(ctx, rawArgs, directive0, permission, access)
+	}
+
+	tmp, err := directive1(ctx)
+	if err != nil {
+		var zeroVal string
+		return zeroVal, graphql.ErrorOnPath(ctx, err)
+	}
+	if data, ok := tmp.(string); ok {
+		return data, nil
+	} else {
+		var zeroVal string
+		return zeroVal, graphql.ErrorOnPath(ctx, fmt.Errorf(`unexpected type %T from directive, should be string`, tmp))
+	}
+}
+
+func (ec *executionContext) field_Mutation_unscheduleTasksByIds_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+
+	arg0, err := ec.field_Mutation_unscheduleTasksByIds_argsTaskIds(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["taskIds"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "abort", ec.unmarshalNBoolean2bool)
+	if err != nil {
+		return nil, err
+	}
+	args["abort"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_unscheduleTasksByIds_argsTaskIds(
+	ctx context.Context,
+	rawArgs map[string]any,
+) ([]string, error) {
+	if _, ok := rawArgs["taskIds"]; !ok {
+		var zeroVal []string
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("taskIds"))
+	directive0 := func(ctx context.Context) (any, error) {
+		tmp, ok := rawArgs["taskIds"]
+		if !ok {
+			var zeroVal []string
+			return zeroVal, nil
+		}
+		return ec.unmarshalNString2ᚕstringᚄ(ctx, tmp)
+	}
+
+	directive1 := func(ctx context.Context) (any, error) {
+		permission, err := ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission(ctx, "TASKS")
+		if err != nil {
+			var zeroVal []string
+			return zeroVal, err
+		}
+		access, err := ec.unmarshalNAccessLevel2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAccessLevel(ctx, "EDIT")
+		if err != nil {
+			var zeroVal []string
+			return zeroVal, err
+		}
+		if ec.directives.RequireProjectAccessForTasks == nil {
+			var zeroVal []string
+			return zeroVal, errors.New("directive requireProjectAccessForTasks is not implemented")
+		}
+		return ec.directives.RequireProjectAccessForTasks(ctx, rawArgs, directive0, permission, access)
+	}
+
+	tmp, err := directive1(ctx)
+	if err != nil {
+		var zeroVal []string
+		return zeroVal, graphql.ErrorOnPath(ctx, err)
+	}
+	if data, ok := tmp.([]string); ok {
+		return data, nil
+	} else if tmp == nil {
+		var zeroVal []string
+		return zeroVal, nil
+	} else {
+		var zeroVal []string
+		return zeroVal, graphql.ErrorOnPath(ctx, fmt.Errorf(`unexpected type %T from directive, should be []string`, tmp))
+	}
+}
+
 func (ec *executionContext) field_Mutation_unscheduleVersionTasks_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -15912,6 +16628,28 @@ func (ec *executionContext) field_Permissions_repoPermissions_args(ctx context.C
 		return nil, err
 	}
 	args["options"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Project_commits_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "options", ec.unmarshalNProjectCommitsOptions2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectCommitsOptions)
+	if err != nil {
+		return nil, err
+	}
+	args["options"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Project_mergeQueueStats_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "days", ec.unmarshalNInt2int)
+	if err != nil {
+		return nil, err
+	}
+	args["days"] = arg0
 	return args, nil
 }
 
@@ -17157,17 +17895,6 @@ func (ec *executionContext) field_Query_waterfall_args(ctx context.Context, rawA
 	return args, nil
 }
 
-func (ec *executionContext) field_Task_executionTasksFull_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "options", ec.unmarshalOExecutionTasksFilterOptions2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐExecutionTasksFilterOptions)
-	if err != nil {
-		return nil, err
-	}
-	args["options"] = arg0
-	return args, nil
-}
-
 func (ec *executionContext) field_Task_prevTaskCompleted_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -17198,6 +17925,17 @@ func (ec *executionContext) field_User_patches_args(ctx context.Context, rawArgs
 		return nil, err
 	}
 	args["patchesInput"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Version_baseVersion_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "repotrackerOnly", ec.unmarshalOBoolean2ᚖbool)
+	if err != nil {
+		return nil, err
+	}
+	args["repotrackerOnly"] = arg0
 	return args, nil
 }
 
@@ -18773,6 +19511,10 @@ func (ec *executionContext) fieldContext_AdminSettings_buckets(_ context.Context
 				return ec.fieldContext_BucketsConfig_testResultsBucket(ctx, field)
 			case "sourceCacheBucket":
 				return ec.fieldContext_BucketsConfig_sourceCacheBucket(ctx, field)
+			case "githubFileCacheBucket":
+				return ec.fieldContext_BucketsConfig_githubFileCacheBucket(ctx, field)
+			case "sourceCacheOptOutProjects":
+				return ec.fieldContext_BucketsConfig_sourceCacheOptOutProjects(ctx, field)
 			case "internalBuckets":
 				return ec.fieldContext_BucketsConfig_internalBuckets(ctx, field)
 			case "credentials":
@@ -19175,6 +19917,41 @@ func (ec *executionContext) fieldContext_AdminSettings_githubCheckRun(_ context.
 				return ec.fieldContext_GitHubCheckRunConfig_checkRunLimit(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type GitHubCheckRunConfig", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _AdminSettings_githubRecoveryApp(ctx context.Context, field graphql.CollectedField, obj *model.APIAdminSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_AdminSettings_githubRecoveryApp,
+		func(ctx context.Context) (any, error) {
+			return obj.GitHubRecoveryApp, nil
+		},
+		nil,
+		ec.marshalOGitHubRecoveryAppConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIGitHubRecoveryAppConfig,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_AdminSettings_githubRecoveryApp(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AdminSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "appId":
+				return ec.fieldContext_GitHubRecoveryAppConfig_appId(ctx, field)
+			case "privateKey":
+				return ec.fieldContext_GitHubRecoveryAppConfig_privateKey(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type GitHubRecoveryAppConfig", field.Name)
 		},
 	}
 	return fc, nil
@@ -19710,8 +20487,6 @@ func (ec *executionContext) fieldContext_AdminSettings_projectCreation(_ context
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			switch field.Name {
-			case "totalProjectLimit":
-				return ec.fieldContext_ProjectCreationConfig_totalProjectLimit(ctx, field)
 			case "repoProjectLimit":
 				return ec.fieldContext_ProjectCreationConfig_repoProjectLimit(ctx, field)
 			case "repoExceptions":
@@ -19988,6 +20763,8 @@ func (ec *executionContext) fieldContext_AdminSettings_scheduler(_ context.Conte
 				return ec.fieldContext_SchedulerConfig_numDependentsFactor(ctx, field)
 			case "stepbackTaskFactor":
 				return ec.fieldContext_SchedulerConfig_stepbackTaskFactor(ctx, field)
+			case "gitTagFactor":
+				return ec.fieldContext_SchedulerConfig_gitTagFactor(ctx, field)
 			case "translateProjectConcurrencyLimit":
 				return ec.fieldContext_SchedulerConfig_translateProjectConcurrencyLimit(ctx, field)
 			case "translateProjectCacheBytesLimit":
@@ -22490,7 +23267,7 @@ func (ec *executionContext) fieldContext_BetaFeatures_spruceWaterfallEnabled(_ c
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_clientDir(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_clientDir(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -22500,7 +23277,7 @@ func (ec *executionContext) _BootstrapSettings_clientDir(ctx context.Context, fi
 			return obj.ClientDir, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -22519,17 +23296,17 @@ func (ec *executionContext) fieldContext_BootstrapSettings_clientDir(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_communication(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_communication(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_BootstrapSettings_communication,
 		func(ctx context.Context) (any, error) {
-			return obj.Communication, nil
+			return ec.resolvers.BootstrapSettings().Communication(ctx, obj)
 		},
 		nil,
-		ec.marshalNCommunicationMethod2ᚖstring,
+		ec.marshalNCommunicationMethod2string,
 		true,
 		true,
 	)
@@ -22539,8 +23316,8 @@ func (ec *executionContext) fieldContext_BootstrapSettings_communication(_ conte
 	fc = &graphql.FieldContext{
 		Object:     "BootstrapSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type CommunicationMethod does not have child fields")
 		},
@@ -22548,7 +23325,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_communication(_ conte
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_containerIsolation(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_containerIsolation(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -22558,7 +23335,7 @@ func (ec *executionContext) _BootstrapSettings_containerIsolation(ctx context.Co
 			return obj.ContainerIsolation, nil
 		},
 		nil,
-		ec.marshalNContainerIsolationSettings2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerIsolationSettings,
+		ec.marshalNContainerIsolationSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐContainerIsolationSettings,
 		true,
 		true,
 	)
@@ -22589,7 +23366,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_containerIsolation(_ 
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_env(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_env(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -22599,7 +23376,7 @@ func (ec *executionContext) _BootstrapSettings_env(ctx context.Context, field gr
 			return obj.Env, nil
 		},
 		nil,
-		ec.marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVarᚄ,
+		ec.marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVarᚄ,
 		true,
 		true,
 	)
@@ -22624,7 +23401,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_env(_ context.Context
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_jasperBinaryDir(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_jasperBinaryDir(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -22634,7 +23411,7 @@ func (ec *executionContext) _BootstrapSettings_jasperBinaryDir(ctx context.Conte
 			return obj.JasperBinaryDir, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -22653,7 +23430,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_jasperBinaryDir(_ con
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_jasperCredentialsPath(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_jasperCredentialsPath(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -22663,7 +23440,7 @@ func (ec *executionContext) _BootstrapSettings_jasperCredentialsPath(ctx context
 			return obj.JasperCredentialsPath, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -22682,17 +23459,17 @@ func (ec *executionContext) fieldContext_BootstrapSettings_jasperCredentialsPath
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_method(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_method(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_BootstrapSettings_method,
 		func(ctx context.Context) (any, error) {
-			return obj.Method, nil
+			return ec.resolvers.BootstrapSettings().Method(ctx, obj)
 		},
 		nil,
-		ec.marshalNBootstrapMethod2ᚖstring,
+		ec.marshalNBootstrapMethod2string,
 		true,
 		true,
 	)
@@ -22702,8 +23479,8 @@ func (ec *executionContext) fieldContext_BootstrapSettings_method(_ context.Cont
 	fc = &graphql.FieldContext{
 		Object:     "BootstrapSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type BootstrapMethod does not have child fields")
 		},
@@ -22711,7 +23488,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_method(_ context.Cont
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_preconditionScripts(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_preconditionScripts(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -22721,7 +23498,7 @@ func (ec *executionContext) _BootstrapSettings_preconditionScripts(ctx context.C
 			return obj.PreconditionScripts, nil
 		},
 		nil,
-		ec.marshalNPreconditionScript2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScriptᚄ,
+		ec.marshalNPreconditionScript2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScriptᚄ,
 		true,
 		true,
 	)
@@ -22746,7 +23523,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_preconditionScripts(_
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_resourceLimits(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_resourceLimits(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -22756,7 +23533,7 @@ func (ec *executionContext) _BootstrapSettings_resourceLimits(ctx context.Contex
 			return obj.ResourceLimits, nil
 		},
 		nil,
-		ec.marshalNResourceLimits2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIResourceLimits,
+		ec.marshalNResourceLimits2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐResourceLimits,
 		true,
 		true,
 	)
@@ -22787,7 +23564,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_resourceLimits(_ cont
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_rootDir(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_rootDir(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -22797,7 +23574,7 @@ func (ec *executionContext) _BootstrapSettings_rootDir(ctx context.Context, fiel
 			return obj.RootDir, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -22816,7 +23593,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_rootDir(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_serviceUser(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_serviceUser(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -22826,7 +23603,7 @@ func (ec *executionContext) _BootstrapSettings_serviceUser(ctx context.Context, 
 			return obj.ServiceUser, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -22845,7 +23622,7 @@ func (ec *executionContext) fieldContext_BootstrapSettings_serviceUser(_ context
 	return fc, nil
 }
 
-func (ec *executionContext) _BootstrapSettings_shellPath(ctx context.Context, field graphql.CollectedField, obj *model.APIBootstrapSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _BootstrapSettings_shellPath(ctx context.Context, field graphql.CollectedField, obj *distro.BootstrapSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -22855,7 +23632,7 @@ func (ec *executionContext) _BootstrapSettings_shellPath(ctx context.Context, fi
 			return obj.ShellPath, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -23509,6 +24286,84 @@ func (ec *executionContext) fieldContext_BucketsConfig_sourceCacheBucket(_ conte
 	return fc, nil
 }
 
+func (ec *executionContext) _BucketsConfig_githubFileCacheBucket(ctx context.Context, field graphql.CollectedField, obj *model.APIBucketsConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_BucketsConfig_githubFileCacheBucket,
+		func(ctx context.Context) (any, error) {
+			return obj.GitHubFileCacheBucket, nil
+		},
+		nil,
+		ec.marshalOBucketConfig2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIBucketConfig,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_BucketsConfig_githubFileCacheBucket(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "BucketsConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "name":
+				return ec.fieldContext_BucketConfig_name(ctx, field)
+			case "testResultsPrefix":
+				return ec.fieldContext_BucketConfig_testResultsPrefix(ctx, field)
+			case "roleARN":
+				return ec.fieldContext_BucketConfig_roleARN(ctx, field)
+			case "type":
+				return ec.fieldContext_BucketConfig_type(ctx, field)
+			case "expirationDays":
+				return ec.fieldContext_BucketConfig_expirationDays(ctx, field)
+			case "transitionToIADays":
+				return ec.fieldContext_BucketConfig_transitionToIADays(ctx, field)
+			case "transitionToGlacierDays":
+				return ec.fieldContext_BucketConfig_transitionToGlacierDays(ctx, field)
+			case "lifecycleLastSyncedAt":
+				return ec.fieldContext_BucketConfig_lifecycleLastSyncedAt(ctx, field)
+			case "lifecycleSyncError":
+				return ec.fieldContext_BucketConfig_lifecycleSyncError(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type BucketConfig", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _BucketsConfig_sourceCacheOptOutProjects(ctx context.Context, field graphql.CollectedField, obj *model.APIBucketsConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_BucketsConfig_sourceCacheOptOutProjects,
+		func(ctx context.Context) (any, error) {
+			return obj.SourceCacheOptOutProjects, nil
+		},
+		nil,
+		ec.marshalOString2ᚕstringᚄ,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_BucketsConfig_sourceCacheOptOutProjects(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "BucketsConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _BucketsConfig_internalBuckets(ctx context.Context, field graphql.CollectedField, obj *model.APIBucketsConfig) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -23728,6 +24583,264 @@ func (ec *executionContext) fieldContext_BuildVariantTuple_displayName(_ context
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _BulkTaskOperationResult_modifiedTasks(ctx context.Context, field graphql.CollectedField, obj *BulkTaskOperationResult) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_BulkTaskOperationResult_modifiedTasks,
+		func(ctx context.Context) (any, error) {
+			return obj.ModifiedTasks, nil
+		},
+		nil,
+		ec.marshalNTask2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_BulkTaskOperationResult_modifiedTasks(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "BulkTaskOperationResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "aborted":
+				return ec.fieldContext_Task_aborted(ctx, field)
+			case "abortInfo":
+				return ec.fieldContext_Task_abortInfo(ctx, field)
+			case "activated":
+				return ec.fieldContext_Task_activated(ctx, field)
+			case "activatedBy":
+				return ec.fieldContext_Task_activatedBy(ctx, field)
+			case "activatedTime":
+				return ec.fieldContext_Task_activatedTime(ctx, field)
+			case "ami":
+				return ec.fieldContext_Task_ami(ctx, field)
+			case "annotation":
+				return ec.fieldContext_Task_annotation(ctx, field)
+			case "id":
+				return ec.fieldContext_Task_id(ctx, field)
+			case "baseStatus":
+				return ec.fieldContext_Task_baseStatus(ctx, field)
+			case "baseTask":
+				return ec.fieldContext_Task_baseTask(ctx, field)
+			case "blocked":
+				return ec.fieldContext_Task_blocked(ctx, field)
+			case "buildId":
+				return ec.fieldContext_Task_buildId(ctx, field)
+			case "buildBaronCreatedTickets":
+				return ec.fieldContext_Task_buildBaronCreatedTickets(ctx, field)
+			case "buildBaronSuggestions":
+				return ec.fieldContext_Task_buildBaronSuggestions(ctx, field)
+			case "buildVariant":
+				return ec.fieldContext_Task_buildVariant(ctx, field)
+			case "buildVariantDisplayName":
+				return ec.fieldContext_Task_buildVariantDisplayName(ctx, field)
+			case "canAbort":
+				return ec.fieldContext_Task_canAbort(ctx, field)
+			case "canDisable":
+				return ec.fieldContext_Task_canDisable(ctx, field)
+			case "canModifyAnnotation":
+				return ec.fieldContext_Task_canModifyAnnotation(ctx, field)
+			case "canOverrideDependencies":
+				return ec.fieldContext_Task_canOverrideDependencies(ctx, field)
+			case "canRestart":
+				return ec.fieldContext_Task_canRestart(ctx, field)
+			case "canSchedule":
+				return ec.fieldContext_Task_canSchedule(ctx, field)
+			case "canSetPriority":
+				return ec.fieldContext_Task_canSetPriority(ctx, field)
+			case "canUnschedule":
+				return ec.fieldContext_Task_canUnschedule(ctx, field)
+			case "completedBy":
+				return ec.fieldContext_Task_completedBy(ctx, field)
+			case "config":
+				return ec.fieldContext_Task_config(ctx, field)
+			case "createTime":
+				return ec.fieldContext_Task_createTime(ctx, field)
+			case "dependsOn":
+				return ec.fieldContext_Task_dependsOn(ctx, field)
+			case "details":
+				return ec.fieldContext_Task_details(ctx, field)
+			case "dispatchTime":
+				return ec.fieldContext_Task_dispatchTime(ctx, field)
+			case "displayName":
+				return ec.fieldContext_Task_displayName(ctx, field)
+			case "displayOnly":
+				return ec.fieldContext_Task_displayOnly(ctx, field)
+			case "displayStatus":
+				return ec.fieldContext_Task_displayStatus(ctx, field)
+			case "displayTask":
+				return ec.fieldContext_Task_displayTask(ctx, field)
+			case "distroId":
+				return ec.fieldContext_Task_distroId(ctx, field)
+			case "errors":
+				return ec.fieldContext_Task_errors(ctx, field)
+			case "estimatedStart":
+				return ec.fieldContext_Task_estimatedStart(ctx, field)
+			case "execution":
+				return ec.fieldContext_Task_execution(ctx, field)
+			case "executionPlatform":
+				return ec.fieldContext_Task_executionPlatform(ctx, field)
+			case "executionSteps":
+				return ec.fieldContext_Task_executionSteps(ctx, field)
+			case "executionTasks":
+				return ec.fieldContext_Task_executionTasks(ctx, field)
+			case "executionTasksFull":
+				return ec.fieldContext_Task_executionTasksFull(ctx, field)
+			case "expectedDuration":
+				return ec.fieldContext_Task_expectedDuration(ctx, field)
+			case "failedTestCount":
+				return ec.fieldContext_Task_failedTestCount(ctx, field)
+			case "files":
+				return ec.fieldContext_Task_files(ctx, field)
+			case "finishTime":
+				return ec.fieldContext_Task_finishTime(ctx, field)
+			case "generatedBy":
+				return ec.fieldContext_Task_generatedBy(ctx, field)
+			case "generatedByName":
+				return ec.fieldContext_Task_generatedByName(ctx, field)
+			case "generateTask":
+				return ec.fieldContext_Task_generateTask(ctx, field)
+			case "generator":
+				return ec.fieldContext_Task_generator(ctx, field)
+			case "hasTestResults":
+				return ec.fieldContext_Task_hasTestResults(ctx, field)
+			case "hostId":
+				return ec.fieldContext_Task_hostId(ctx, field)
+			case "imageId":
+				return ec.fieldContext_Task_imageId(ctx, field)
+			case "ingestTime":
+				return ec.fieldContext_Task_ingestTime(ctx, field)
+			case "isAutomaticRestart":
+				return ec.fieldContext_Task_isAutomaticRestart(ctx, field)
+			case "isPerfPluginEnabled":
+				return ec.fieldContext_Task_isPerfPluginEnabled(ctx, field)
+			case "isVirtual":
+				return ec.fieldContext_Task_isVirtual(ctx, field)
+			case "latestExecution":
+				return ec.fieldContext_Task_latestExecution(ctx, field)
+			case "logs":
+				return ec.fieldContext_Task_logs(ctx, field)
+			case "minQueuePosition":
+				return ec.fieldContext_Task_minQueuePosition(ctx, field)
+			case "nextTask":
+				return ec.fieldContext_Task_nextTask(ctx, field)
+			case "nextTaskCompleted":
+				return ec.fieldContext_Task_nextTaskCompleted(ctx, field)
+			case "nextTaskFailing":
+				return ec.fieldContext_Task_nextTaskFailing(ctx, field)
+			case "nextTaskPassing":
+				return ec.fieldContext_Task_nextTaskPassing(ctx, field)
+			case "order":
+				return ec.fieldContext_Task_order(ctx, field)
+			case "invalidatedByUpstream":
+				return ec.fieldContext_Task_invalidatedByUpstream(ctx, field)
+			case "patch":
+				return ec.fieldContext_Task_patch(ctx, field)
+			case "patchNumber":
+				return ec.fieldContext_Task_patchNumber(ctx, field)
+			case "prevTask":
+				return ec.fieldContext_Task_prevTask(ctx, field)
+			case "prevTaskCompleted":
+				return ec.fieldContext_Task_prevTaskCompleted(ctx, field)
+			case "prevTaskFailing":
+				return ec.fieldContext_Task_prevTaskFailing(ctx, field)
+			case "prevTaskPassing":
+				return ec.fieldContext_Task_prevTaskPassing(ctx, field)
+			case "priority":
+				return ec.fieldContext_Task_priority(ctx, field)
+			case "project":
+				return ec.fieldContext_Task_project(ctx, field)
+			case "quarantinedTestsSkippedCount":
+				return ec.fieldContext_Task_quarantinedTestsSkippedCount(ctx, field)
+			case "requester":
+				return ec.fieldContext_Task_requester(ctx, field)
+			case "resetWhenFinished":
+				return ec.fieldContext_Task_resetWhenFinished(ctx, field)
+			case "revision":
+				return ec.fieldContext_Task_revision(ctx, field)
+			case "scheduledTime":
+				return ec.fieldContext_Task_scheduledTime(ctx, field)
+			case "spawnHostLink":
+				return ec.fieldContext_Task_spawnHostLink(ctx, field)
+			case "startTime":
+				return ec.fieldContext_Task_startTime(ctx, field)
+			case "status":
+				return ec.fieldContext_Task_status(ctx, field)
+			case "tags":
+				return ec.fieldContext_Task_tags(ctx, field)
+			case "taskGroup":
+				return ec.fieldContext_Task_taskGroup(ctx, field)
+			case "taskGroupMaxHosts":
+				return ec.fieldContext_Task_taskGroupMaxHosts(ctx, field)
+			case "stepbackInfo":
+				return ec.fieldContext_Task_stepbackInfo(ctx, field)
+			case "taskLogs":
+				return ec.fieldContext_Task_taskLogs(ctx, field)
+			case "taskCost":
+				return ec.fieldContext_Task_taskCost(ctx, field)
+			case "predictedTaskCost":
+				return ec.fieldContext_Task_predictedTaskCost(ctx, field)
+			case "taskOwnerTeam":
+				return ec.fieldContext_Task_taskOwnerTeam(ctx, field)
+			case "tests":
+				return ec.fieldContext_Task_tests(ctx, field)
+			case "testSelectionEnabled":
+				return ec.fieldContext_Task_testSelectionEnabled(ctx, field)
+			case "timeTaken":
+				return ec.fieldContext_Task_timeTaken(ctx, field)
+			case "totalTestCount":
+				return ec.fieldContext_Task_totalTestCount(ctx, field)
+			case "version":
+				return ec.fieldContext_Task_version(ctx, field)
+			case "versionMetadata":
+				return ec.fieldContext_Task_versionMetadata(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Task", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _BulkTaskOperationResult_taskErrors(ctx context.Context, field graphql.CollectedField, obj *BulkTaskOperationResult) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_BulkTaskOperationResult_taskErrors,
+		func(ctx context.Context) (any, error) {
+			return obj.TaskErrors, nil
+		},
+		nil,
+		ec.marshalNTaskError2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐTaskErrorᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_BulkTaskOperationResult_taskErrors(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "BulkTaskOperationResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "taskId":
+				return ec.fieldContext_TaskError_taskId(ctx, field)
+			case "reason":
+				return ec.fieldContext_TaskError_reason(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TaskError", field.Name)
 		},
 	}
 	return fc, nil
@@ -24227,7 +25340,7 @@ func (ec *executionContext) fieldContext_CommitQueueParams_message(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _ContainerIsolationSettings_enabled(ctx context.Context, field graphql.CollectedField, obj *model.APIContainerIsolationSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _ContainerIsolationSettings_enabled(ctx context.Context, field graphql.CollectedField, obj *distro.ContainerIsolationSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -24256,7 +25369,7 @@ func (ec *executionContext) fieldContext_ContainerIsolationSettings_enabled(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _ContainerIsolationSettings_image(ctx context.Context, field graphql.CollectedField, obj *model.APIContainerIsolationSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _ContainerIsolationSettings_image(ctx context.Context, field graphql.CollectedField, obj *distro.ContainerIsolationSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -24285,7 +25398,7 @@ func (ec *executionContext) fieldContext_ContainerIsolationSettings_image(_ cont
 	return fc, nil
 }
 
-func (ec *executionContext) _ContainerIsolationSettings_memoryMb(ctx context.Context, field graphql.CollectedField, obj *model.APIContainerIsolationSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _ContainerIsolationSettings_memoryMb(ctx context.Context, field graphql.CollectedField, obj *distro.ContainerIsolationSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -24314,7 +25427,7 @@ func (ec *executionContext) fieldContext_ContainerIsolationSettings_memoryMb(_ c
 	return fc, nil
 }
 
-func (ec *executionContext) _ContainerIsolationSettings_cpus(ctx context.Context, field graphql.CollectedField, obj *model.APIContainerIsolationSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _ContainerIsolationSettings_cpus(ctx context.Context, field graphql.CollectedField, obj *distro.ContainerIsolationSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -24343,7 +25456,7 @@ func (ec *executionContext) fieldContext_ContainerIsolationSettings_cpus(_ conte
 	return fc, nil
 }
 
-func (ec *executionContext) _ContainerIsolationSettings_requireIsolation(ctx context.Context, field graphql.CollectedField, obj *model.APIContainerIsolationSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _ContainerIsolationSettings_requireIsolation(ctx context.Context, field graphql.CollectedField, obj *distro.ContainerIsolationSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -24788,6 +25901,35 @@ func (ec *executionContext) fieldContext_Cost_adjustedS3LogStorageCost(_ context
 	return fc, nil
 }
 
+func (ec *executionContext) _Cost_adjustedEngFlowCost(ctx context.Context, field graphql.CollectedField, obj *cost.Cost) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Cost_adjustedEngFlowCost,
+		func(ctx context.Context) (any, error) {
+			return obj.AdjustedEngFlowCost, nil
+		},
+		nil,
+		ec.marshalOFloat2float64,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Cost_adjustedEngFlowCost(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Cost",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _CostConfig_financeFormula(ctx context.Context, field graphql.CollectedField, obj *model.APICostConfig) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -24972,7 +26114,7 @@ func (ec *executionContext) fieldContext_CostConfig_hiddenCostProjects(_ context
 	return fc, nil
 }
 
-func (ec *executionContext) _CostData_onDemandRate(ctx context.Context, field graphql.CollectedField, obj *model.APICostData) (ret graphql.Marshaler) {
+func (ec *executionContext) _CostData_onDemandRate(ctx context.Context, field graphql.CollectedField, obj *distro.CostData) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25001,7 +26143,7 @@ func (ec *executionContext) fieldContext_CostData_onDemandRate(_ context.Context
 	return fc, nil
 }
 
-func (ec *executionContext) _CostData_savingsPlanRate(ctx context.Context, field graphql.CollectedField, obj *model.APICostData) (ret graphql.Marshaler) {
+func (ec *executionContext) _CostData_savingsPlanRate(ctx context.Context, field graphql.CollectedField, obj *distro.CostData) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25320,17 +26462,17 @@ func (ec *executionContext) fieldContext_DiagnosticsConfig_s3Prefix(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _DispatcherSettings_version(ctx context.Context, field graphql.CollectedField, obj *model.APIDispatcherSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _DispatcherSettings_version(ctx context.Context, field graphql.CollectedField, obj *distro.DispatcherSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_DispatcherSettings_version,
 		func(ctx context.Context) (any, error) {
-			return obj.Version, nil
+			return ec.resolvers.DispatcherSettings().Version(ctx, obj)
 		},
 		nil,
-		ec.marshalNDispatcherVersion2ᚖstring,
+		ec.marshalNDispatcherVersion2string,
 		true,
 		true,
 	)
@@ -25340,8 +26482,8 @@ func (ec *executionContext) fieldContext_DispatcherSettings_version(_ context.Co
 	fc = &graphql.FieldContext{
 		Object:     "DispatcherSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type DispatcherVersion does not have child fields")
 		},
@@ -25349,17 +26491,17 @@ func (ec *executionContext) fieldContext_DispatcherSettings_version(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_id(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_id(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_Distro_id,
 		func(ctx context.Context) (any, error) {
-			return obj.Name, nil
+			return obj.Id, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -25378,7 +26520,7 @@ func (ec *executionContext) fieldContext_Distro_id(_ context.Context, field grap
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_adminOnly(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_adminOnly(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25407,7 +26549,7 @@ func (ec *executionContext) fieldContext_Distro_adminOnly(_ context.Context, fie
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_aliases(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_aliases(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25436,7 +26578,7 @@ func (ec *executionContext) fieldContext_Distro_aliases(_ context.Context, field
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_arch(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_arch(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25446,7 +26588,7 @@ func (ec *executionContext) _Distro_arch(ctx context.Context, field graphql.Coll
 			return obj.Arch, nil
 		},
 		nil,
-		ec.marshalNArch2ᚖstring,
+		ec.marshalNArch2string,
 		true,
 		true,
 	)
@@ -25465,7 +26607,7 @@ func (ec *executionContext) fieldContext_Distro_arch(_ context.Context, field gr
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_authorizedKeysFile(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_authorizedKeysFile(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25475,7 +26617,7 @@ func (ec *executionContext) _Distro_authorizedKeysFile(ctx context.Context, fiel
 			return obj.AuthorizedKeysFile, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -25494,7 +26636,7 @@ func (ec *executionContext) fieldContext_Distro_authorizedKeysFile(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_availableRegions(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_availableRegions(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25523,7 +26665,7 @@ func (ec *executionContext) fieldContext_Distro_availableRegions(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_bootstrapMethod(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_bootstrapMethod(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25552,7 +26694,7 @@ func (ec *executionContext) fieldContext_Distro_bootstrapMethod(_ context.Contex
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_bootstrapSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_bootstrapSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25562,7 +26704,7 @@ func (ec *executionContext) _Distro_bootstrapSettings(ctx context.Context, field
 			return obj.BootstrapSettings, nil
 		},
 		nil,
-		ec.marshalNBootstrapSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIBootstrapSettings,
+		ec.marshalNBootstrapSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐBootstrapSettings,
 		true,
 		true,
 	)
@@ -25607,7 +26749,7 @@ func (ec *executionContext) fieldContext_Distro_bootstrapSettings(_ context.Cont
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_containerPool(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_containerPool(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25617,7 +26759,7 @@ func (ec *executionContext) _Distro_containerPool(ctx context.Context, field gra
 			return obj.ContainerPool, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -25636,7 +26778,7 @@ func (ec *executionContext) fieldContext_Distro_containerPool(_ context.Context,
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_disabled(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_disabled(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25665,7 +26807,7 @@ func (ec *executionContext) fieldContext_Distro_disabled(_ context.Context, fiel
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_disableShallowClone(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_disableShallowClone(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25694,7 +26836,7 @@ func (ec *executionContext) fieldContext_Distro_disableShallowClone(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_dispatcherSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_dispatcherSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25704,7 +26846,7 @@ func (ec *executionContext) _Distro_dispatcherSettings(ctx context.Context, fiel
 			return obj.DispatcherSettings, nil
 		},
 		nil,
-		ec.marshalNDispatcherSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDispatcherSettings,
+		ec.marshalNDispatcherSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDispatcherSettings,
 		true,
 		true,
 	)
@@ -25727,7 +26869,7 @@ func (ec *executionContext) fieldContext_Distro_dispatcherSettings(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_execUser(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_execUser(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25737,7 +26879,7 @@ func (ec *executionContext) _Distro_execUser(ctx context.Context, field graphql.
 			return obj.ExecUser, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -25756,7 +26898,7 @@ func (ec *executionContext) fieldContext_Distro_execUser(_ context.Context, fiel
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_expansions(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_expansions(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25766,7 +26908,7 @@ func (ec *executionContext) _Distro_expansions(ctx context.Context, field graphq
 			return obj.Expansions, nil
 		},
 		nil,
-		ec.marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansionᚄ,
+		ec.marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansionᚄ,
 		true,
 		true,
 	)
@@ -25791,7 +26933,7 @@ func (ec *executionContext) fieldContext_Distro_expansions(_ context.Context, fi
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_finderSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_finderSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25801,7 +26943,7 @@ func (ec *executionContext) _Distro_finderSettings(ctx context.Context, field gr
 			return obj.FinderSettings, nil
 		},
 		nil,
-		ec.marshalNFinderSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIFinderSettings,
+		ec.marshalNFinderSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐFinderSettings,
 		true,
 		true,
 	)
@@ -25824,7 +26966,7 @@ func (ec *executionContext) fieldContext_Distro_finderSettings(_ context.Context
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_homeVolumeSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_homeVolumeSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25834,7 +26976,7 @@ func (ec *executionContext) _Distro_homeVolumeSettings(ctx context.Context, fiel
 			return obj.HomeVolumeSettings, nil
 		},
 		nil,
-		ec.marshalNHomeVolumeSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHomeVolumeSettings,
+		ec.marshalNHomeVolumeSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHomeVolumeSettings,
 		true,
 		true,
 	)
@@ -25857,7 +26999,7 @@ func (ec *executionContext) fieldContext_Distro_homeVolumeSettings(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_hostAllocatorSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_hostAllocatorSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25867,7 +27009,7 @@ func (ec *executionContext) _Distro_hostAllocatorSettings(ctx context.Context, f
 			return obj.HostAllocatorSettings, nil
 		},
 		nil,
-		ec.marshalNHostAllocatorSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHostAllocatorSettings,
+		ec.marshalNHostAllocatorSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHostAllocatorSettings,
 		true,
 		true,
 	)
@@ -25906,17 +27048,17 @@ func (ec *executionContext) fieldContext_Distro_hostAllocatorSettings(_ context.
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_iceCreamSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_iceCreamSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_Distro_iceCreamSettings,
 		func(ctx context.Context) (any, error) {
-			return obj.IcecreamSettings, nil
+			return obj.IceCreamSettings, nil
 		},
 		nil,
-		ec.marshalNIceCreamSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIceCreamSettings,
+		ec.marshalNIceCreamSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐIceCreamSettings,
 		true,
 		true,
 	)
@@ -25941,7 +27083,7 @@ func (ec *executionContext) fieldContext_Distro_iceCreamSettings(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_imageId(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_imageId(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25951,7 +27093,7 @@ func (ec *executionContext) _Distro_imageId(ctx context.Context, field graphql.C
 			return obj.ImageID, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -25970,7 +27112,7 @@ func (ec *executionContext) fieldContext_Distro_imageId(_ context.Context, field
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_isCluster(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_isCluster(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -25999,7 +27141,7 @@ func (ec *executionContext) fieldContext_Distro_isCluster(_ context.Context, fie
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_isIaCManaged(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_isIaCManaged(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26028,14 +27170,14 @@ func (ec *executionContext) fieldContext_Distro_isIaCManaged(_ context.Context, 
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_isWindows(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_isWindows(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_Distro_isWindows,
 		func(ctx context.Context) (any, error) {
-			return ec.resolvers.Distro().IsWindows(ctx, obj)
+			return obj.IsWindows(), nil
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -26049,7 +27191,7 @@ func (ec *executionContext) fieldContext_Distro_isWindows(_ context.Context, fie
 		Object:     "Distro",
 		Field:      field,
 		IsMethod:   true,
-		IsResolver: true,
+		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Boolean does not have child fields")
 		},
@@ -26057,7 +27199,7 @@ func (ec *executionContext) fieldContext_Distro_isWindows(_ context.Context, fie
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_isVirtualWorkStation(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_isVirtualWorkStation(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26086,7 +27228,7 @@ func (ec *executionContext) fieldContext_Distro_isVirtualWorkStation(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_mountpoints(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_mountpoints(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26115,17 +27257,17 @@ func (ec *executionContext) fieldContext_Distro_mountpoints(_ context.Context, f
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_name(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_name(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_Distro_name,
 		func(ctx context.Context) (any, error) {
-			return obj.Name, nil
+			return obj.Id, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26144,7 +27286,7 @@ func (ec *executionContext) fieldContext_Distro_name(_ context.Context, field gr
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_note(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_note(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26154,7 +27296,7 @@ func (ec *executionContext) _Distro_note(ctx context.Context, field graphql.Coll
 			return obj.Note, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26173,7 +27315,7 @@ func (ec *executionContext) fieldContext_Distro_note(_ context.Context, field gr
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_plannerSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_plannerSettings(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26183,7 +27325,7 @@ func (ec *executionContext) _Distro_plannerSettings(ctx context.Context, field g
 			return obj.PlannerSettings, nil
 		},
 		nil,
-		ec.marshalNPlannerSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPlannerSettings,
+		ec.marshalNPlannerSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPlannerSettings,
 		true,
 		true,
 	)
@@ -26226,7 +27368,7 @@ func (ec *executionContext) fieldContext_Distro_plannerSettings(_ context.Contex
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_provider(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_provider(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26236,7 +27378,7 @@ func (ec *executionContext) _Distro_provider(ctx context.Context, field graphql.
 			return obj.Provider, nil
 		},
 		nil,
-		ec.marshalNProvider2ᚖstring,
+		ec.marshalNProvider2string,
 		true,
 		true,
 	)
@@ -26255,7 +27397,7 @@ func (ec *executionContext) fieldContext_Distro_provider(_ context.Context, fiel
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_providerAccount(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_providerAccount(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26265,7 +27407,7 @@ func (ec *executionContext) _Distro_providerAccount(ctx context.Context, field g
 			return obj.ProviderAccount, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26284,7 +27426,7 @@ func (ec *executionContext) fieldContext_Distro_providerAccount(_ context.Contex
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_providerSettingsList(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_providerSettingsList(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26313,7 +27455,7 @@ func (ec *executionContext) fieldContext_Distro_providerSettingsList(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_setup(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_setup(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26323,7 +27465,7 @@ func (ec *executionContext) _Distro_setup(ctx context.Context, field graphql.Col
 			return obj.Setup, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26342,7 +27484,7 @@ func (ec *executionContext) fieldContext_Distro_setup(_ context.Context, field g
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_setupAsSudo(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_setupAsSudo(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26371,7 +27513,7 @@ func (ec *executionContext) fieldContext_Distro_setupAsSudo(_ context.Context, f
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_singleTaskDistro(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_singleTaskDistro(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26400,7 +27542,7 @@ func (ec *executionContext) fieldContext_Distro_singleTaskDistro(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_sshOptions(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_sshOptions(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26429,7 +27571,7 @@ func (ec *executionContext) fieldContext_Distro_sshOptions(_ context.Context, fi
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_taskHostOverrides(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_taskHostOverrides(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26439,7 +27581,7 @@ func (ec *executionContext) _Distro_taskHostOverrides(ctx context.Context, field
 			return obj.TaskHostOverrides, nil
 		},
 		nil,
-		ec.marshalOTaskHostOverrides2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskHostOverrides,
+		ec.marshalOTaskHostOverrides2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐTaskHostOverrides,
 		true,
 		false,
 	)
@@ -26470,7 +27612,7 @@ func (ec *executionContext) fieldContext_Distro_taskHostOverrides(_ context.Cont
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_user(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_user(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26480,7 +27622,7 @@ func (ec *executionContext) _Distro_user(ctx context.Context, field graphql.Coll
 			return obj.User, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26499,14 +27641,14 @@ func (ec *executionContext) fieldContext_Distro_user(_ context.Context, field gr
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_userSpawnAllowed(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_userSpawnAllowed(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_Distro_userSpawnAllowed,
 		func(ctx context.Context) (any, error) {
-			return obj.UserSpawnAllowed, nil
+			return obj.SpawnAllowed, nil
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -26528,7 +27670,7 @@ func (ec *executionContext) fieldContext_Distro_userSpawnAllowed(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_validProjects(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_validProjects(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26538,7 +27680,7 @@ func (ec *executionContext) _Distro_validProjects(ctx context.Context, field gra
 			return obj.ValidProjects, nil
 		},
 		nil,
-		ec.marshalNString2ᚕᚖstringᚄ,
+		ec.marshalNString2ᚕstringᚄ,
 		true,
 		true,
 	)
@@ -26557,7 +27699,7 @@ func (ec *executionContext) fieldContext_Distro_validProjects(_ context.Context,
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_warningNote(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_warningNote(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26567,7 +27709,7 @@ func (ec *executionContext) _Distro_warningNote(ctx context.Context, field graph
 			return obj.WarningNote, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26586,7 +27728,7 @@ func (ec *executionContext) fieldContext_Distro_warningNote(_ context.Context, f
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_workDir(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_workDir(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26596,7 +27738,7 @@ func (ec *executionContext) _Distro_workDir(ctx context.Context, field graphql.C
 			return obj.WorkDir, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -26615,7 +27757,7 @@ func (ec *executionContext) fieldContext_Distro_workDir(_ context.Context, field
 	return fc, nil
 }
 
-func (ec *executionContext) _Distro_costData(ctx context.Context, field graphql.CollectedField, obj *model.APIDistro) (ret graphql.Marshaler) {
+func (ec *executionContext) _Distro_costData(ctx context.Context, field graphql.CollectedField, obj *distro.Distro) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -26625,7 +27767,7 @@ func (ec *executionContext) _Distro_costData(ctx context.Context, field graphql.
 			return obj.CostData, nil
 		},
 		nil,
-		ec.marshalOCostData2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPICostData,
+		ec.marshalOCostData2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐCostData,
 		true,
 		false,
 	)
@@ -27139,7 +28281,7 @@ func (ec *executionContext) fieldContext_EC2Key_secret(_ context.Context, field 
 	return fc, nil
 }
 
-func (ec *executionContext) _EnvVar_key(ctx context.Context, field graphql.CollectedField, obj *model.APIEnvVar) (ret graphql.Marshaler) {
+func (ec *executionContext) _EnvVar_key(ctx context.Context, field graphql.CollectedField, obj *distro.EnvVar) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27149,7 +28291,7 @@ func (ec *executionContext) _EnvVar_key(ctx context.Context, field graphql.Colle
 			return obj.Key, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27168,7 +28310,7 @@ func (ec *executionContext) fieldContext_EnvVar_key(_ context.Context, field gra
 	return fc, nil
 }
 
-func (ec *executionContext) _EnvVar_value(ctx context.Context, field graphql.CollectedField, obj *model.APIEnvVar) (ret graphql.Marshaler) {
+func (ec *executionContext) _EnvVar_value(ctx context.Context, field graphql.CollectedField, obj *distro.EnvVar) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27178,7 +28320,7 @@ func (ec *executionContext) _EnvVar_value(ctx context.Context, field graphql.Col
 			return obj.Value, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27197,7 +28339,7 @@ func (ec *executionContext) fieldContext_EnvVar_value(_ context.Context, field g
 	return fc, nil
 }
 
-func (ec *executionContext) _Expansion_key(ctx context.Context, field graphql.CollectedField, obj *model.APIExpansion) (ret graphql.Marshaler) {
+func (ec *executionContext) _Expansion_key(ctx context.Context, field graphql.CollectedField, obj *distro.Expansion) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27207,7 +28349,7 @@ func (ec *executionContext) _Expansion_key(ctx context.Context, field graphql.Co
 			return obj.Key, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27226,7 +28368,7 @@ func (ec *executionContext) fieldContext_Expansion_key(_ context.Context, field 
 	return fc, nil
 }
 
-func (ec *executionContext) _Expansion_value(ctx context.Context, field graphql.CollectedField, obj *model.APIExpansion) (ret graphql.Marshaler) {
+func (ec *executionContext) _Expansion_value(ctx context.Context, field graphql.CollectedField, obj *distro.Expansion) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -27236,7 +28378,7 @@ func (ec *executionContext) _Expansion_value(ctx context.Context, field graphql.
 			return obj.Value, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -27783,17 +28925,17 @@ func (ec *executionContext) fieldContext_FileDiff_fileName(_ context.Context, fi
 	return fc, nil
 }
 
-func (ec *executionContext) _FinderSettings_version(ctx context.Context, field graphql.CollectedField, obj *model.APIFinderSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _FinderSettings_version(ctx context.Context, field graphql.CollectedField, obj *distro.FinderSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_FinderSettings_version,
 		func(ctx context.Context) (any, error) {
-			return obj.Version, nil
+			return ec.resolvers.FinderSettings().Version(ctx, obj)
 		},
 		nil,
-		ec.marshalNFinderVersion2ᚖstring,
+		ec.marshalNFinderVersion2string,
 		true,
 		true,
 	)
@@ -27803,8 +28945,8 @@ func (ec *executionContext) fieldContext_FinderSettings_version(_ context.Contex
 	fc = &graphql.FieldContext{
 		Object:     "FinderSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type FinderVersion does not have child fields")
 		},
@@ -28541,6 +29683,90 @@ func (ec *executionContext) fieldContext_GitHubDynamicTokenPermissionGroup_permi
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type StringMap does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _GitHubRecoveryAppConfig_appId(ctx context.Context, field graphql.CollectedField, obj *model.APIGitHubRecoveryAppConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_GitHubRecoveryAppConfig_appId,
+		func(ctx context.Context) (any, error) {
+			return obj.AppID, nil
+		},
+		func(ctx context.Context, next graphql.Resolver) graphql.Resolver {
+			directive0 := next
+
+			directive1 := func(ctx context.Context) (any, error) {
+				if ec.directives.RequireAdmin == nil {
+					var zeroVal *int64
+					return zeroVal, errors.New("directive requireAdmin is not implemented")
+				}
+				return ec.directives.RequireAdmin(ctx, obj, directive0)
+			}
+
+			next = directive1
+			return next
+		},
+		ec.marshalOInt2ᚖint64,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_GitHubRecoveryAppConfig_appId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "GitHubRecoveryAppConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _GitHubRecoveryAppConfig_privateKey(ctx context.Context, field graphql.CollectedField, obj *model.APIGitHubRecoveryAppConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_GitHubRecoveryAppConfig_privateKey,
+		func(ctx context.Context) (any, error) {
+			return obj.PrivateKey, nil
+		},
+		func(ctx context.Context, next graphql.Resolver) graphql.Resolver {
+			directive0 := next
+
+			directive1 := func(ctx context.Context) (any, error) {
+				if ec.directives.RequireAdmin == nil {
+					var zeroVal *string
+					return zeroVal, errors.New("directive requireAdmin is not implemented")
+				}
+				return ec.directives.RequireAdmin(ctx, obj, directive0)
+			}
+
+			next = directive1
+			return next
+		},
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_GitHubRecoveryAppConfig_privateKey(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "GitHubRecoveryAppConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -29789,14 +31015,14 @@ func (ec *executionContext) fieldContext_GroupedProjects_projects(_ context.Cont
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -29831,6 +31057,8 @@ func (ec *executionContext) fieldContext_GroupedProjects_projects(_ context.Cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -29873,14 +31101,14 @@ func (ec *executionContext) fieldContext_GroupedProjects_projects(_ context.Cont
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -29932,8 +31160,6 @@ func (ec *executionContext) fieldContext_GroupedProjects_repo(_ context.Context,
 				return ec.fieldContext_RepoRef_deactivatePrevious(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_RepoRef_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_RepoRef_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_RepoRef_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -29996,14 +31222,14 @@ func (ec *executionContext) fieldContext_GroupedProjects_repo(_ context.Context,
 				return ec.fieldContext_RepoRef_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_RepoRef_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_RepoRef_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_RepoRef_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_RepoRef_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_RepoRef_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_RepoRef_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_RepoRef_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -30112,7 +31338,7 @@ func (ec *executionContext) fieldContext_GroupedTaskStatusCount_variant(_ contex
 	return fc, nil
 }
 
-func (ec *executionContext) _HomeVolumeSettings_formatCommand(ctx context.Context, field graphql.CollectedField, obj *model.APIHomeVolumeSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HomeVolumeSettings_formatCommand(ctx context.Context, field graphql.CollectedField, obj *distro.HomeVolumeSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -30122,7 +31348,7 @@ func (ec *executionContext) _HomeVolumeSettings_formatCommand(ctx context.Contex
 			return obj.FormatCommand, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -30293,10 +31519,10 @@ func (ec *executionContext) _Host_distro(ctx context.Context, field graphql.Coll
 		field,
 		ec.fieldContext_Host_distro,
 		func(ctx context.Context) (any, error) {
-			return ec.resolvers.Host().Distro(ctx, obj)
+			return obj.Distro, nil
 		},
 		nil,
-		ec.marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro,
+		ec.marshalODistro2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro,
 		true,
 		false,
 	)
@@ -30306,8 +31532,8 @@ func (ec *executionContext) fieldContext_Host_distro(_ context.Context, field gr
 	fc = &graphql.FieldContext{
 		Object:     "Host",
 		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
+		IsMethod:   false,
+		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			switch field.Name {
 			case "id":
@@ -31174,14 +32400,14 @@ func (ec *executionContext) fieldContext_Host_volumes(_ context.Context, field g
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_acceptableHostIdleTime(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_acceptableHostIdleTime(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_HostAllocatorSettings_acceptableHostIdleTime,
 		func(ctx context.Context) (any, error) {
-			return obj.AcceptableHostIdleTime, nil
+			return ec.resolvers.HostAllocatorSettings().AcceptableHostIdleTime(ctx, obj)
 		},
 		nil,
 		ec.marshalNDuration2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDuration,
@@ -31194,8 +32420,8 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_acceptableHostIdl
 	fc = &graphql.FieldContext{
 		Object:     "HostAllocatorSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Duration does not have child fields")
 		},
@@ -31203,7 +32429,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_acceptableHostIdl
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_autoTuneMaximumHosts(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_autoTuneMaximumHosts(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -31232,7 +32458,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_autoTuneMaximumHo
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_feedbackRule(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_feedbackRule(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -31242,7 +32468,7 @@ func (ec *executionContext) _HostAllocatorSettings_feedbackRule(ctx context.Cont
 			return obj.FeedbackRule, nil
 		},
 		nil,
-		ec.marshalNFeedbackRule2ᚖstring,
+		ec.marshalNFeedbackRule2string,
 		true,
 		true,
 	)
@@ -31261,7 +32487,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_feedbackRule(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_futureHostFraction(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_futureHostFraction(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -31290,7 +32516,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_futureHostFractio
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_hostsOverallocatedRule(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_hostsOverallocatedRule(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -31300,7 +32526,7 @@ func (ec *executionContext) _HostAllocatorSettings_hostsOverallocatedRule(ctx co
 			return obj.HostsOverallocatedRule, nil
 		},
 		nil,
-		ec.marshalNOverallocatedRule2ᚖstring,
+		ec.marshalNOverallocatedRule2string,
 		true,
 		true,
 	)
@@ -31319,7 +32545,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_hostsOverallocate
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_maximumHosts(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_maximumHosts(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -31348,7 +32574,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_maximumHosts(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_minimumHosts(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_minimumHosts(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -31377,7 +32603,7 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_minimumHosts(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_roundingRule(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_roundingRule(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -31387,7 +32613,7 @@ func (ec *executionContext) _HostAllocatorSettings_roundingRule(ctx context.Cont
 			return obj.RoundingRule, nil
 		},
 		nil,
-		ec.marshalNRoundingRule2ᚖstring,
+		ec.marshalNRoundingRule2string,
 		true,
 		true,
 	)
@@ -31406,17 +32632,17 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_roundingRule(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _HostAllocatorSettings_version(ctx context.Context, field graphql.CollectedField, obj *model.APIHostAllocatorSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _HostAllocatorSettings_version(ctx context.Context, field graphql.CollectedField, obj *distro.HostAllocatorSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_HostAllocatorSettings_version,
 		func(ctx context.Context) (any, error) {
-			return obj.Version, nil
+			return ec.resolvers.HostAllocatorSettings().Version(ctx, obj)
 		},
 		nil,
-		ec.marshalNHostAllocatorVersion2ᚖstring,
+		ec.marshalNHostAllocatorVersion2string,
 		true,
 		true,
 	)
@@ -31426,8 +32652,8 @@ func (ec *executionContext) fieldContext_HostAllocatorSettings_version(_ context
 	fc = &graphql.FieldContext{
 		Object:     "HostAllocatorSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type HostAllocatorVersion does not have child fields")
 		},
@@ -32676,7 +33902,7 @@ func (ec *executionContext) fieldContext_HourlyPatchTaskOverride_maxHourlyPatchT
 	return fc, nil
 }
 
-func (ec *executionContext) _IceCreamSettings_configPath(ctx context.Context, field graphql.CollectedField, obj *model.APIIceCreamSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _IceCreamSettings_configPath(ctx context.Context, field graphql.CollectedField, obj *distro.IceCreamSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -32686,7 +33912,7 @@ func (ec *executionContext) _IceCreamSettings_configPath(ctx context.Context, fi
 			return obj.ConfigPath, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -32705,7 +33931,7 @@ func (ec *executionContext) fieldContext_IceCreamSettings_configPath(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _IceCreamSettings_schedulerHost(ctx context.Context, field graphql.CollectedField, obj *model.APIIceCreamSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _IceCreamSettings_schedulerHost(ctx context.Context, field graphql.CollectedField, obj *distro.IceCreamSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -32715,7 +33941,7 @@ func (ec *executionContext) _IceCreamSettings_schedulerHost(ctx context.Context,
 			return obj.SchedulerHost, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -32802,7 +34028,7 @@ func (ec *executionContext) _Image_distros(ctx context.Context, field graphql.Co
 			return ec.resolvers.Image().Distros(ctx, obj)
 		},
 		nil,
-		ec.marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistroᚄ,
+		ec.marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistroᚄ,
 		true,
 		true,
 	)
@@ -35688,6 +36914,8 @@ func (ec *executionContext) fieldContext_MainlineCommitVersion_rolledUpVersions(
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -35807,6 +37035,8 @@ func (ec *executionContext) fieldContext_MainlineCommitVersion_version(_ context
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -35975,6 +37205,35 @@ func (ec *executionContext) fieldContext_Manifest_branch(_ context.Context, fiel
 	return fc, nil
 }
 
+func (ec *executionContext) _Manifest_changedModules(ctx context.Context, field graphql.CollectedField, obj *Manifest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Manifest_changedModules,
+		func(ctx context.Context) (any, error) {
+			return obj.ChangedModules, nil
+		},
+		nil,
+		ec.marshalOString2ᚕstringᚄ,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Manifest_changedModules(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Manifest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Manifest_isBase(ctx context.Context, field graphql.CollectedField, obj *Manifest) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -36062,6 +37321,35 @@ func (ec *executionContext) fieldContext_Manifest_modules(_ context.Context, fie
 	return fc, nil
 }
 
+func (ec *executionContext) _Manifest_previousVersionId(ctx context.Context, field graphql.CollectedField, obj *Manifest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Manifest_previousVersionId,
+		func(ctx context.Context) (any, error) {
+			return obj.PreviousVersionID, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Manifest_previousVersionId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Manifest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Manifest_project(ctx context.Context, field graphql.CollectedField, obj *Manifest) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -36115,6 +37403,151 @@ func (ec *executionContext) fieldContext_Manifest_revision(_ context.Context, fi
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MergeQueueStats_endTime(ctx context.Context, field graphql.CollectedField, obj *patch.MergeQueueStatsPeriod) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueStats_endTime,
+		func(ctx context.Context) (any, error) {
+			return obj.EndTime, nil
+		},
+		nil,
+		ec.marshalNTime2timeᚐTime,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueStats_endTime(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MergeQueueStats_failed(ctx context.Context, field graphql.CollectedField, obj *patch.MergeQueueStatsPeriod) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueStats_failed,
+		func(ctx context.Context) (any, error) {
+			return obj.Failed, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueStats_failed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MergeQueueStats_invalidatedByUpstream(ctx context.Context, field graphql.CollectedField, obj *patch.MergeQueueStatsPeriod) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueStats_invalidatedByUpstream,
+		func(ctx context.Context) (any, error) {
+			return obj.InvalidatedByUpstream, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueStats_invalidatedByUpstream(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MergeQueueStats_startTime(ctx context.Context, field graphql.CollectedField, obj *patch.MergeQueueStatsPeriod) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueStats_startTime,
+		func(ctx context.Context) (any, error) {
+			return obj.StartTime, nil
+		},
+		nil,
+		ec.marshalNTime2timeᚐTime,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueStats_startTime(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Time does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _MergeQueueStats_succeeded(ctx context.Context, field graphql.CollectedField, obj *patch.MergeQueueStatsPeriod) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_MergeQueueStats_succeeded,
+		func(ctx context.Context) (any, error) {
+			return obj.Succeeded, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_MergeQueueStats_succeeded(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "MergeQueueStats",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
 		},
 	}
 	return fc, nil
@@ -36409,7 +37842,7 @@ func (ec *executionContext) _Mutation_bbCreateTicket(ctx context.Context, field 
 		ec.fieldContext_Mutation_bbCreateTicket,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().BbCreateTicket(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(*int))
+			return ec.resolvers.Mutation().BbCreateTicket(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["opts"].(*BbCreateTicketInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -36450,7 +37883,7 @@ func (ec *executionContext) _Mutation_addAnnotationIssue(ctx context.Context, fi
 		ec.fieldContext_Mutation_addAnnotationIssue,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().AddAnnotationIssue(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(int), fc.Args["apiIssue"].(model.APIIssueLink), fc.Args["isIssue"].(bool))
+			return ec.resolvers.Mutation().AddAnnotationIssue(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["apiIssue"].(*model.APIIssueLink), fc.Args["isIssue"].(*bool), fc.Args["opts"].(*AddAnnotationIssueInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -36491,7 +37924,7 @@ func (ec *executionContext) _Mutation_editAnnotationNote(ctx context.Context, fi
 		ec.fieldContext_Mutation_editAnnotationNote,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().EditAnnotationNote(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(int), fc.Args["originalMessage"].(string), fc.Args["newMessage"].(string))
+			return ec.resolvers.Mutation().EditAnnotationNote(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["originalMessage"].(*string), fc.Args["newMessage"].(*string), fc.Args["opts"].(*EditAnnotationNoteInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -36532,7 +37965,7 @@ func (ec *executionContext) _Mutation_moveAnnotationIssue(ctx context.Context, f
 		ec.fieldContext_Mutation_moveAnnotationIssue,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().MoveAnnotationIssue(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(int), fc.Args["apiIssue"].(model.APIIssueLink), fc.Args["isIssue"].(bool))
+			return ec.resolvers.Mutation().MoveAnnotationIssue(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["apiIssue"].(*model.APIIssueLink), fc.Args["isIssue"].(*bool), fc.Args["opts"].(*MoveAnnotationIssueInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -36573,7 +38006,7 @@ func (ec *executionContext) _Mutation_removeAnnotationIssue(ctx context.Context,
 		ec.fieldContext_Mutation_removeAnnotationIssue,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().RemoveAnnotationIssue(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(int), fc.Args["apiIssue"].(model.APIIssueLink), fc.Args["isIssue"].(bool))
+			return ec.resolvers.Mutation().RemoveAnnotationIssue(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["apiIssue"].(*model.APIIssueLink), fc.Args["isIssue"].(*bool), fc.Args["opts"].(*RemoveAnnotationIssueInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -36614,7 +38047,7 @@ func (ec *executionContext) _Mutation_setAnnotationMetadataLinks(ctx context.Con
 		ec.fieldContext_Mutation_setAnnotationMetadataLinks,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().SetAnnotationMetadataLinks(ctx, fc.Args["taskId"].(string), fc.Args["execution"].(int), fc.Args["metadataLinks"].([]*model.APIMetadataLink))
+			return ec.resolvers.Mutation().SetAnnotationMetadataLinks(ctx, fc.Args["taskId"].(*string), fc.Args["execution"].(*int), fc.Args["metadataLinks"].([]*model.APIMetadataLink), fc.Args["opts"].(*SetAnnotationMetadataLinksInput))
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -36725,6 +38158,8 @@ func (ec *executionContext) fieldContext_Mutation_saveAdminSettings(ctx context.
 				return ec.fieldContext_AdminSettings_graphite(ctx, field)
 			case "githubCheckRun":
 				return ec.fieldContext_AdminSettings_githubCheckRun(ctx, field)
+			case "githubRecoveryApp":
+				return ec.fieldContext_AdminSettings_githubRecoveryApp(ctx, field)
 			case "githubOrgs":
 				return ec.fieldContext_AdminSettings_githubOrgs(ctx, field)
 			case "githubPRCreatorOrg":
@@ -37471,14 +38906,14 @@ func (ec *executionContext) fieldContext_Mutation_attachProjectToNewRepo(ctx con
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -37513,6 +38948,8 @@ func (ec *executionContext) fieldContext_Mutation_attachProjectToNewRepo(ctx con
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -37555,14 +38992,14 @@ func (ec *executionContext) fieldContext_Mutation_attachProjectToNewRepo(ctx con
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -37626,14 +39063,14 @@ func (ec *executionContext) fieldContext_Mutation_attachProjectToRepo(ctx contex
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -37668,6 +39105,8 @@ func (ec *executionContext) fieldContext_Mutation_attachProjectToRepo(ctx contex
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -37710,14 +39149,14 @@ func (ec *executionContext) fieldContext_Mutation_attachProjectToRepo(ctx contex
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -37781,14 +39220,14 @@ func (ec *executionContext) fieldContext_Mutation_createProject(ctx context.Cont
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -37823,6 +39262,8 @@ func (ec *executionContext) fieldContext_Mutation_createProject(ctx context.Cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -37865,14 +39306,14 @@ func (ec *executionContext) fieldContext_Mutation_createProject(ctx context.Cont
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -37936,14 +39377,14 @@ func (ec *executionContext) fieldContext_Mutation_copyProject(ctx context.Contex
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -37978,6 +39419,8 @@ func (ec *executionContext) fieldContext_Mutation_copyProject(ctx context.Contex
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -38020,14 +39463,14 @@ func (ec *executionContext) fieldContext_Mutation_copyProject(ctx context.Contex
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -38259,14 +39702,14 @@ func (ec *executionContext) fieldContext_Mutation_detachProjectFromRepo(ctx cont
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -38301,6 +39744,8 @@ func (ec *executionContext) fieldContext_Mutation_detachProjectFromRepo(ctx cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -38343,14 +39788,14 @@ func (ec *executionContext) fieldContext_Mutation_detachProjectFromRepo(ctx cont
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -39639,7 +41084,7 @@ func (ec *executionContext) _Mutation_restartTask(ctx context.Context, field gra
 		ec.fieldContext_Mutation_restartTask,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Mutation().RestartTask(ctx, fc.Args["taskId"].(string), fc.Args["failedOnly"].(bool))
+			return ec.resolvers.Mutation().RestartTask(ctx, fc.Args["taskId"].(string), fc.Args["failedOnly"].(bool), fc.Args["executionTaskIds"].([]string))
 		},
 		nil,
 		ec.marshalNTask2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITask,
@@ -40835,6 +42280,8 @@ func (ec *executionContext) fieldContext_Mutation_quarantineTest(ctx context.Con
 				return ec.fieldContext_TestResult_id(ctx, field)
 			case "baseStatus":
 				return ec.fieldContext_TestResult_baseStatus(ctx, field)
+			case "canQuarantine":
+				return ec.fieldContext_TestResult_canQuarantine(ctx, field)
 			case "duration":
 				return ec.fieldContext_TestResult_duration(ctx, field)
 			case "endTime":
@@ -40904,6 +42351,8 @@ func (ec *executionContext) fieldContext_Mutation_unquarantineTest(ctx context.C
 				return ec.fieldContext_TestResult_id(ctx, field)
 			case "baseStatus":
 				return ec.fieldContext_TestResult_baseStatus(ctx, field)
+			case "canQuarantine":
+				return ec.fieldContext_TestResult_canQuarantine(ctx, field)
 			case "duration":
 				return ec.fieldContext_TestResult_duration(ctx, field)
 			case "endTime":
@@ -41551,14 +43000,14 @@ func (ec *executionContext) fieldContext_Mutation_addFavoriteProject(ctx context
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -41593,6 +43042,8 @@ func (ec *executionContext) fieldContext_Mutation_addFavoriteProject(ctx context
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -41635,14 +43086,14 @@ func (ec *executionContext) fieldContext_Mutation_addFavoriteProject(ctx context
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -41823,14 +43274,14 @@ func (ec *executionContext) fieldContext_Mutation_removeFavoriteProject(ctx cont
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -41865,6 +43316,8 @@ func (ec *executionContext) fieldContext_Mutation_removeFavoriteProject(ctx cont
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -41907,14 +43360,14 @@ func (ec *executionContext) fieldContext_Mutation_removeFavoriteProject(ctx cont
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -42308,6 +43761,8 @@ func (ec *executionContext) fieldContext_Mutation_restartVersions(ctx context.Co
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -42571,6 +44026,100 @@ func (ec *executionContext) fieldContext_Mutation_scheduleUndispatchedBaseTasks(
 	return fc, nil
 }
 
+func (ec *executionContext) _Mutation_scheduleTasksByIds(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_scheduleTasksByIds,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().ScheduleTasksByIds(ctx, fc.Args["taskIds"].([]string))
+		},
+		nil,
+		ec.marshalNBulkTaskOperationResult2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBulkTaskOperationResult,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_scheduleTasksByIds(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "modifiedTasks":
+				return ec.fieldContext_BulkTaskOperationResult_modifiedTasks(ctx, field)
+			case "taskErrors":
+				return ec.fieldContext_BulkTaskOperationResult_taskErrors(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type BulkTaskOperationResult", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_scheduleTasksByIds_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_scheduleTasksByFilter(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_scheduleTasksByFilter,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().ScheduleTasksByFilter(ctx, fc.Args["versionId"].(string), fc.Args["filter"].(TaskFilterOptions))
+		},
+		nil,
+		ec.marshalNBulkTaskOperationResult2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBulkTaskOperationResult,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_scheduleTasksByFilter(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "modifiedTasks":
+				return ec.fieldContext_BulkTaskOperationResult_modifiedTasks(ctx, field)
+			case "taskErrors":
+				return ec.fieldContext_BulkTaskOperationResult_taskErrors(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type BulkTaskOperationResult", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_scheduleTasksByFilter_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Mutation_setVersionPriority(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -42606,6 +44155,100 @@ func (ec *executionContext) fieldContext_Mutation_setVersionPriority(ctx context
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_setVersionPriority_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_unscheduleTasksByIds(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_unscheduleTasksByIds,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().UnscheduleTasksByIds(ctx, fc.Args["taskIds"].([]string), fc.Args["abort"].(bool))
+		},
+		nil,
+		ec.marshalNBulkTaskOperationResult2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBulkTaskOperationResult,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_unscheduleTasksByIds(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "modifiedTasks":
+				return ec.fieldContext_BulkTaskOperationResult_modifiedTasks(ctx, field)
+			case "taskErrors":
+				return ec.fieldContext_BulkTaskOperationResult_taskErrors(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type BulkTaskOperationResult", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_unscheduleTasksByIds_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_unscheduleTasksByFilter(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_unscheduleTasksByFilter,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().UnscheduleTasksByFilter(ctx, fc.Args["versionId"].(string), fc.Args["filter"].(TaskFilterOptions), fc.Args["abort"].(bool))
+		},
+		nil,
+		ec.marshalNBulkTaskOperationResult2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBulkTaskOperationResult,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_unscheduleTasksByFilter(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "modifiedTasks":
+				return ec.fieldContext_BulkTaskOperationResult_modifiedTasks(ctx, field)
+			case "taskErrors":
+				return ec.fieldContext_BulkTaskOperationResult_taskErrors(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type BulkTaskOperationResult", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_unscheduleTasksByFilter_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -45041,6 +46684,8 @@ func (ec *executionContext) fieldContext_Patch_patchTriggerAliases(_ context.Con
 				return ec.fieldContext_PatchTriggerAlias_status(ctx, field)
 			case "downstreamRevision":
 				return ec.fieldContext_PatchTriggerAlias_downstreamRevision(ctx, field)
+			case "requiredLabels":
+				return ec.fieldContext_PatchTriggerAlias_requiredLabels(ctx, field)
 			case "taskSpecifiers":
 				return ec.fieldContext_PatchTriggerAlias_taskSpecifiers(ctx, field)
 			case "variantsTasks":
@@ -45123,14 +46768,14 @@ func (ec *executionContext) fieldContext_Patch_projectMetadata(_ context.Context
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -45165,6 +46810,8 @@ func (ec *executionContext) fieldContext_Patch_projectMetadata(_ context.Context
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -45207,14 +46854,14 @@ func (ec *executionContext) fieldContext_Patch_projectMetadata(_ context.Context
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -45476,6 +47123,8 @@ func (ec *executionContext) fieldContext_Patch_version(_ context.Context, field 
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -45779,6 +47428,35 @@ func (ec *executionContext) _PatchTriggerAlias_downstreamRevision(ctx context.Co
 }
 
 func (ec *executionContext) fieldContext_PatchTriggerAlias_downstreamRevision(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PatchTriggerAlias",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PatchTriggerAlias_requiredLabels(ctx context.Context, field graphql.CollectedField, obj *model.APIPatchTriggerDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_PatchTriggerAlias_requiredLabels,
+		func(ctx context.Context) (any, error) {
+			return obj.RequiredLabels, nil
+		},
+		nil,
+		ec.marshalOString2ᚕᚖstringᚄ,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_PatchTriggerAlias_requiredLabels(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "PatchTriggerAlias",
 		Field:      field,
@@ -46503,7 +48181,7 @@ func (ec *executionContext) fieldContext_PersistentDNSConfig_domain(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_commitQueueFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_commitQueueFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -46532,7 +48210,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_commitQueueFactor(_ con
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_expectedRuntimeFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_expectedRuntimeFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -46561,7 +48239,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_expectedRuntimeFactor(_
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_generateTaskFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_generateTaskFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -46590,7 +48268,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_generateTaskFactor(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_numDependentsFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_numDependentsFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -46619,14 +48297,14 @@ func (ec *executionContext) fieldContext_PlannerSettings_numDependentsFactor(_ c
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_groupVersions(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_groupVersions(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_PlannerSettings_groupVersions,
 		func(ctx context.Context) (any, error) {
-			return obj.GroupVersions, nil
+			return obj.ShouldGroupVersions(), nil
 		},
 		nil,
 		ec.marshalNBoolean2bool,
@@ -46639,7 +48317,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_groupVersions(_ context
 	fc = &graphql.FieldContext{
 		Object:     "PlannerSettings",
 		Field:      field,
-		IsMethod:   false,
+		IsMethod:   true,
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Boolean does not have child fields")
@@ -46648,7 +48326,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_groupVersions(_ context
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_mainlineTimeInQueueFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_mainlineTimeInQueueFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -46677,14 +48355,14 @@ func (ec *executionContext) fieldContext_PlannerSettings_mainlineTimeInQueueFact
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_mergeQueueTargetTime(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_mergeQueueTargetTime(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_PlannerSettings_mergeQueueTargetTime,
 		func(ctx context.Context) (any, error) {
-			return obj.MergeQueueTargetTime, nil
+			return ec.resolvers.PlannerSettings().MergeQueueTargetTime(ctx, obj)
 		},
 		nil,
 		ec.marshalNDuration2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDuration,
@@ -46697,8 +48375,8 @@ func (ec *executionContext) fieldContext_PlannerSettings_mergeQueueTargetTime(_ 
 	fc = &graphql.FieldContext{
 		Object:     "PlannerSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Duration does not have child fields")
 		},
@@ -46706,7 +48384,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_mergeQueueTargetTime(_ 
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_patchFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_patchFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -46735,7 +48413,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_patchFactor(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_patchTimeInQueueFactor(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_patchTimeInQueueFactor(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -46764,14 +48442,14 @@ func (ec *executionContext) fieldContext_PlannerSettings_patchTimeInQueueFactor(
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_targetTime(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_targetTime(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_PlannerSettings_targetTime,
 		func(ctx context.Context) (any, error) {
-			return obj.TargetTime, nil
+			return ec.resolvers.PlannerSettings().TargetTime(ctx, obj)
 		},
 		nil,
 		ec.marshalNDuration2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDuration,
@@ -46784,8 +48462,8 @@ func (ec *executionContext) fieldContext_PlannerSettings_targetTime(_ context.Co
 	fc = &graphql.FieldContext{
 		Object:     "PlannerSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Duration does not have child fields")
 		},
@@ -46793,17 +48471,17 @@ func (ec *executionContext) fieldContext_PlannerSettings_targetTime(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _PlannerSettings_version(ctx context.Context, field graphql.CollectedField, obj *model.APIPlannerSettings) (ret graphql.Marshaler) {
+func (ec *executionContext) _PlannerSettings_version(ctx context.Context, field graphql.CollectedField, obj *distro.PlannerSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		ec.fieldContext_PlannerSettings_version,
 		func(ctx context.Context) (any, error) {
-			return obj.Version, nil
+			return ec.resolvers.PlannerSettings().Version(ctx, obj)
 		},
 		nil,
-		ec.marshalNPlannerVersion2ᚖstring,
+		ec.marshalNPlannerVersion2string,
 		true,
 		true,
 	)
@@ -46813,8 +48491,8 @@ func (ec *executionContext) fieldContext_PlannerSettings_version(_ context.Conte
 	fc = &graphql.FieldContext{
 		Object:     "PlannerSettings",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type PlannerVersion does not have child fields")
 		},
@@ -46822,7 +48500,7 @@ func (ec *executionContext) fieldContext_PlannerSettings_version(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _PreconditionScript_path(ctx context.Context, field graphql.CollectedField, obj *model.APIPreconditionScript) (ret graphql.Marshaler) {
+func (ec *executionContext) _PreconditionScript_path(ctx context.Context, field graphql.CollectedField, obj *distro.PreconditionScript) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -46832,7 +48510,7 @@ func (ec *executionContext) _PreconditionScript_path(ctx context.Context, field 
 			return obj.Path, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -46851,7 +48529,7 @@ func (ec *executionContext) fieldContext_PreconditionScript_path(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _PreconditionScript_script(ctx context.Context, field graphql.CollectedField, obj *model.APIPreconditionScript) (ret graphql.Marshaler) {
+func (ec *executionContext) _PreconditionScript_script(ctx context.Context, field graphql.CollectedField, obj *distro.PreconditionScript) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -46861,7 +48539,7 @@ func (ec *executionContext) _PreconditionScript_script(ctx context.Context, fiel
 			return obj.Script, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -47105,6 +48783,53 @@ func (ec *executionContext) fieldContext_Project_commitQueue(_ context.Context, 
 	return fc, nil
 }
 
+func (ec *executionContext) _Project_commits(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Project_commits,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Project().Commits(ctx, obj, fc.Args["options"].(ProjectCommitsOptions))
+		},
+		nil,
+		ec.marshalNProjectCommits2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectCommits,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Project_commits(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Project",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "pagination":
+				return ec.fieldContext_ProjectCommits_pagination(ctx, field)
+			case "versions":
+				return ec.fieldContext_ProjectCommits_versions(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProjectCommits", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Project_commits_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Project_deactivatePrevious(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -47187,35 +48912,6 @@ func (ec *executionContext) fieldContext_Project_disabledStatsCache(_ context.Co
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Boolean does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Project_sourceCacheMode(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Project_sourceCacheMode,
-		func(ctx context.Context) (any, error) {
-			return obj.SourceCacheMode, nil
-		},
-		nil,
-		ec.marshalOSourceCacheMode2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚐSourceCacheMode,
-		true,
-		false,
-	)
-}
-
-func (ec *executionContext) fieldContext_Project_sourceCacheMode(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Project",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type SourceCacheMode does not have child fields")
 		},
 	}
 	return fc, nil
@@ -47728,6 +49424,59 @@ func (ec *executionContext) fieldContext_Project_manualPrTestingEnabled(_ contex
 	return fc, nil
 }
 
+func (ec *executionContext) _Project_mergeQueueStats(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Project_mergeQueueStats,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Project().MergeQueueStats(ctx, obj, fc.Args["days"].(int))
+		},
+		nil,
+		ec.marshalNMergeQueueStats2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋpatchᚐMergeQueueStatsPeriodᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Project_mergeQueueStats(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Project",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "endTime":
+				return ec.fieldContext_MergeQueueStats_endTime(ctx, field)
+			case "failed":
+				return ec.fieldContext_MergeQueueStats_failed(ctx, field)
+			case "invalidatedByUpstream":
+				return ec.fieldContext_MergeQueueStats_invalidatedByUpstream(ctx, field)
+			case "startTime":
+				return ec.fieldContext_MergeQueueStats_startTime(ctx, field)
+			case "succeeded":
+				return ec.fieldContext_MergeQueueStats_succeeded(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type MergeQueueStats", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Project_mergeQueueStats_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Project_notifyOnBuildFailure(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -47966,6 +49715,8 @@ func (ec *executionContext) fieldContext_Project_patchTriggerAliases(_ context.C
 				return ec.fieldContext_PatchTriggerAlias_status(ctx, field)
 			case "downstreamRevision":
 				return ec.fieldContext_PatchTriggerAlias_downstreamRevision(ctx, field)
+			case "requiredLabels":
+				return ec.fieldContext_PatchTriggerAlias_requiredLabels(ctx, field)
 			case "taskSpecifiers":
 				return ec.fieldContext_PatchTriggerAlias_taskSpecifiers(ctx, field)
 			case "variantsTasks":
@@ -48407,6 +50158,35 @@ func (ec *executionContext) fieldContext_Project_stepbackBisect(_ context.Contex
 	return fc, nil
 }
 
+func (ec *executionContext) _Project_stepbackPushTriggers(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Project_stepbackPushTriggers,
+		func(ctx context.Context) (any, error) {
+			return obj.StepbackPushTriggers, nil
+		},
+		nil,
+		ec.marshalOBoolean2ᚖbool,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Project_stepbackPushTriggers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Project",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Project_taskAnnotationSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -48468,6 +50248,12 @@ func (ec *executionContext) fieldContext_Project_taskOwnership(_ context.Context
 				return ec.fieldContext_TaskOwnershipSettings_defaultMothraTeam(ctx, field)
 			case "defaultMothraTeamForBreakingCommit":
 				return ec.fieldContext_TaskOwnershipSettings_defaultMothraTeamForBreakingCommit(ctx, field)
+			case "generatedTaskValidationPrefix":
+				return ec.fieldContext_TaskOwnershipSettings_generatedTaskValidationPrefix(ctx, field)
+			case "trackGeneratedTaskTagValidation":
+				return ec.fieldContext_TaskOwnershipSettings_trackGeneratedTaskTagValidation(ctx, field)
+			case "blockTaskGenerationOnTagValidation":
+				return ec.fieldContext_TaskOwnershipSettings_blockTaskGenerationOnTagValidation(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type TaskOwnershipSettings", field.Name)
 		},
@@ -48505,37 +50291,10 @@ func (ec *executionContext) fieldContext_Project_testSelection(_ context.Context
 				return ec.fieldContext_TestSelectionSettings_defaultEnabled(ctx, field)
 			case "mainlineDefaultEnabled":
 				return ec.fieldContext_TestSelectionSettings_mainlineDefaultEnabled(ctx, field)
+			case "quarantineJiraTicketsRequired":
+				return ec.fieldContext_TestSelectionSettings_quarantineJiraTicketsRequired(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type TestSelectionSettings", field.Name)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Project_virtualTasksEnabled(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Project_virtualTasksEnabled,
-		func(ctx context.Context) (any, error) {
-			return obj.VirtualTasksEnabled, nil
-		},
-		nil,
-		ec.marshalOBoolean2ᚖbool,
-		true,
-		false,
-	)
-}
-
-func (ec *executionContext) fieldContext_Project_virtualTasksEnabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Project",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type Boolean does not have child fields")
 		},
 	}
 	return fc, nil
@@ -49124,25 +50883,210 @@ func (ec *executionContext) fieldContext_ProjectBuildVariant_tasks(_ context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _ProjectCreationConfig_totalProjectLimit(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectCreationConfig) (ret graphql.Marshaler) {
+func (ec *executionContext) _ProjectCommits_pagination(ctx context.Context, field graphql.CollectedField, obj *ProjectCommits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
-		ec.fieldContext_ProjectCreationConfig_totalProjectLimit,
+		ec.fieldContext_ProjectCommits_pagination,
 		func(ctx context.Context) (any, error) {
-			return obj.TotalProjectLimit, nil
+			return obj.Pagination, nil
 		},
 		nil,
-		ec.marshalOInt2int,
+		ec.marshalNProjectCommitsPagination2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectCommitsPagination,
 		true,
-		false,
+		true,
 	)
 }
 
-func (ec *executionContext) fieldContext_ProjectCreationConfig_totalProjectLimit(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_ProjectCommits_pagination(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
-		Object:     "ProjectCreationConfig",
+		Object:     "ProjectCommits",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "hasNextPage":
+				return ec.fieldContext_ProjectCommitsPagination_hasNextPage(ctx, field)
+			case "nextPageOrder":
+				return ec.fieldContext_ProjectCommitsPagination_nextPageOrder(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProjectCommitsPagination", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProjectCommits_versions(ctx context.Context, field graphql.CollectedField, obj *ProjectCommits) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProjectCommits_versions,
+		func(ctx context.Context) (any, error) {
+			return obj.Versions, nil
+		},
+		nil,
+		ec.marshalNVersion2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚐVersionᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProjectCommits_versions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProjectCommits",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_Version_id(ctx, field)
+			case "activated":
+				return ec.fieldContext_Version_activated(ctx, field)
+			case "author":
+				return ec.fieldContext_Version_author(ctx, field)
+			case "authorEmail":
+				return ec.fieldContext_Version_authorEmail(ctx, field)
+			case "baseVersion":
+				return ec.fieldContext_Version_baseVersion(ctx, field)
+			case "branch":
+				return ec.fieldContext_Version_branch(ctx, field)
+			case "buildVariants":
+				return ec.fieldContext_Version_buildVariants(ctx, field)
+			case "buildVariantStats":
+				return ec.fieldContext_Version_buildVariantStats(ctx, field)
+			case "childVersions":
+				return ec.fieldContext_Version_childVersions(ctx, field)
+			case "cost":
+				return ec.fieldContext_Version_cost(ctx, field)
+			case "createTime":
+				return ec.fieldContext_Version_createTime(ctx, field)
+			case "ingestTime":
+				return ec.fieldContext_Version_ingestTime(ctx, field)
+			case "errors":
+				return ec.fieldContext_Version_errors(ctx, field)
+			case "externalLinksForMetadata":
+				return ec.fieldContext_Version_externalLinksForMetadata(ctx, field)
+			case "finishTime":
+				return ec.fieldContext_Version_finishTime(ctx, field)
+			case "generatedTaskCounts":
+				return ec.fieldContext_Version_generatedTaskCounts(ctx, field)
+			case "gitTags":
+				return ec.fieldContext_Version_gitTags(ctx, field)
+			case "ignored":
+				return ec.fieldContext_Version_ignored(ctx, field)
+			case "isPatch":
+				return ec.fieldContext_Version_isPatch(ctx, field)
+			case "manifest":
+				return ec.fieldContext_Version_manifest(ctx, field)
+			case "message":
+				return ec.fieldContext_Version_message(ctx, field)
+			case "order":
+				return ec.fieldContext_Version_order(ctx, field)
+			case "parameters":
+				return ec.fieldContext_Version_parameters(ctx, field)
+			case "patch":
+				return ec.fieldContext_Version_patch(ctx, field)
+			case "predictedCost":
+				return ec.fieldContext_Version_predictedCost(ctx, field)
+			case "previousVersion":
+				return ec.fieldContext_Version_previousVersion(ctx, field)
+			case "project":
+				return ec.fieldContext_Version_project(ctx, field)
+			case "projectMetadata":
+				return ec.fieldContext_Version_projectMetadata(ctx, field)
+			case "quarantinedTestsSkippedCount":
+				return ec.fieldContext_Version_quarantinedTestsSkippedCount(ctx, field)
+			case "repo":
+				return ec.fieldContext_Version_repo(ctx, field)
+			case "requester":
+				return ec.fieldContext_Version_requester(ctx, field)
+			case "revision":
+				return ec.fieldContext_Version_revision(ctx, field)
+			case "startTime":
+				return ec.fieldContext_Version_startTime(ctx, field)
+			case "status":
+				return ec.fieldContext_Version_status(ctx, field)
+			case "taskCount":
+				return ec.fieldContext_Version_taskCount(ctx, field)
+			case "taskQuarantinedTestsSample":
+				return ec.fieldContext_Version_taskQuarantinedTestsSample(ctx, field)
+			case "tasks":
+				return ec.fieldContext_Version_tasks(ctx, field)
+			case "taskStatuses":
+				return ec.fieldContext_Version_taskStatuses(ctx, field)
+			case "taskStatusStats":
+				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
+			case "upstreamProject":
+				return ec.fieldContext_Version_upstreamProject(ctx, field)
+			case "user":
+				return ec.fieldContext_Version_user(ctx, field)
+			case "versionTiming":
+				return ec.fieldContext_Version_versionTiming(ctx, field)
+			case "warnings":
+				return ec.fieldContext_Version_warnings(ctx, field)
+			case "waterfallBuilds":
+				return ec.fieldContext_Version_waterfallBuilds(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Version", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProjectCommitsPagination_hasNextPage(ctx context.Context, field graphql.CollectedField, obj *ProjectCommitsPagination) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProjectCommitsPagination_hasNextPage,
+		func(ctx context.Context) (any, error) {
+			return obj.HasNextPage, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProjectCommitsPagination_hasNextPage(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProjectCommitsPagination",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProjectCommitsPagination_nextPageOrder(ctx context.Context, field graphql.CollectedField, obj *ProjectCommitsPagination) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProjectCommitsPagination_nextPageOrder,
+		func(ctx context.Context) (any, error) {
+			return obj.NextPageOrder, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProjectCommitsPagination_nextPageOrder(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProjectCommitsPagination",
 		Field:      field,
 		IsMethod:   false,
 		IsResolver: false,
@@ -49516,14 +51460,14 @@ func (ec *executionContext) fieldContext_ProjectEventSettings_projectRef(_ conte
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -49558,6 +51502,8 @@ func (ec *executionContext) fieldContext_ProjectEventSettings_projectRef(_ conte
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -49600,14 +51546,14 @@ func (ec *executionContext) fieldContext_ProjectEventSettings_projectRef(_ conte
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -50848,6 +52794,35 @@ func (ec *executionContext) fieldContext_ProjectLite_stepbackBisect(_ context.Co
 	return fc, nil
 }
 
+func (ec *executionContext) _ProjectLite_stepbackPushTriggers(ctx context.Context, field graphql.CollectedField, obj *model1.ProjectRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProjectLite_stepbackPushTriggers,
+		func(ctx context.Context) (any, error) {
+			return obj.StepbackPushTriggers, nil
+		},
+		nil,
+		ec.marshalOBoolean2ᚖbool,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProjectLite_stepbackPushTriggers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProjectLite",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ProjectLite_versionControlEnabled(ctx context.Context, field graphql.CollectedField, obj *model1.ProjectRef) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -51132,14 +53107,14 @@ func (ec *executionContext) fieldContext_ProjectSettings_projectRef(_ context.Co
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -51174,6 +53149,8 @@ func (ec *executionContext) fieldContext_ProjectSettings_projectRef(_ context.Co
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -51216,14 +53193,14 @@ func (ec *executionContext) fieldContext_ProjectSettings_projectRef(_ context.Co
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -51837,6 +53814,8 @@ func (ec *executionContext) fieldContext_Query_adminSettings(_ context.Context, 
 				return ec.fieldContext_AdminSettings_graphite(ctx, field)
 			case "githubCheckRun":
 				return ec.fieldContext_AdminSettings_githubCheckRun(ctx, field)
+			case "githubRecoveryApp":
+				return ec.fieldContext_AdminSettings_githubRecoveryApp(ctx, field)
 			case "githubOrgs":
 				return ec.fieldContext_AdminSettings_githubOrgs(ctx, field)
 			case "githubPRCreatorOrg":
@@ -52162,7 +54141,7 @@ func (ec *executionContext) _Query_distro(ctx context.Context, field graphql.Col
 			return ec.resolvers.Query().Distro(ctx, fc.Args["distroId"].(string))
 		},
 		nil,
-		ec.marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro,
+		ec.marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro,
 		true,
 		false,
 	)
@@ -52334,7 +54313,7 @@ func (ec *executionContext) _Query_distros(ctx context.Context, field graphql.Co
 			return ec.resolvers.Query().Distros(ctx, fc.Args["onlySpawnable"].(bool))
 		},
 		nil,
-		ec.marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistroᚄ,
+		ec.marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistroᚄ,
 		true,
 		true,
 	)
@@ -52885,14 +54864,14 @@ func (ec *executionContext) fieldContext_Query_project(ctx context.Context, fiel
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -52927,6 +54906,8 @@ func (ec *executionContext) fieldContext_Query_project(ctx context.Context, fiel
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -52969,14 +54950,14 @@ func (ec *executionContext) fieldContext_Query_project(ctx context.Context, fiel
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -54558,6 +56539,8 @@ func (ec *executionContext) fieldContext_Query_version(ctx context.Context, fiel
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -55701,35 +57684,6 @@ func (ec *executionContext) fieldContext_RepoRef_disabledStatsCache(_ context.Co
 	return fc, nil
 }
 
-func (ec *executionContext) _RepoRef_sourceCacheMode(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_RepoRef_sourceCacheMode,
-		func(ctx context.Context) (any, error) {
-			return obj.SourceCacheMode, nil
-		},
-		nil,
-		ec.marshalOSourceCacheMode2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚐSourceCacheMode,
-		true,
-		false,
-	)
-}
-
-func (ec *executionContext) fieldContext_RepoRef_sourceCacheMode(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "RepoRef",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type SourceCacheMode does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
 func (ec *executionContext) _RepoRef_dispatchingDisabled(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -56304,6 +58258,8 @@ func (ec *executionContext) fieldContext_RepoRef_patchTriggerAliases(_ context.C
 				return ec.fieldContext_PatchTriggerAlias_status(ctx, field)
 			case "downstreamRevision":
 				return ec.fieldContext_PatchTriggerAlias_downstreamRevision(ctx, field)
+			case "requiredLabels":
+				return ec.fieldContext_PatchTriggerAlias_requiredLabels(ctx, field)
 			case "taskSpecifiers":
 				return ec.fieldContext_PatchTriggerAlias_taskSpecifiers(ctx, field)
 			case "variantsTasks":
@@ -56679,6 +58635,35 @@ func (ec *executionContext) fieldContext_RepoRef_stepbackBisect(_ context.Contex
 	return fc, nil
 }
 
+func (ec *executionContext) _RepoRef_stepbackPushTriggers(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RepoRef_stepbackPushTriggers,
+		func(ctx context.Context) (any, error) {
+			return obj.StepbackPushTriggers, nil
+		},
+		nil,
+		ec.marshalNBoolean2ᚖbool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RepoRef_stepbackPushTriggers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RepoRef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _RepoRef_taskAnnotationSettings(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -56740,6 +58725,12 @@ func (ec *executionContext) fieldContext_RepoRef_taskOwnership(_ context.Context
 				return ec.fieldContext_RepoTaskOwnershipSettings_defaultMothraTeam(ctx, field)
 			case "defaultMothraTeamForBreakingCommit":
 				return ec.fieldContext_RepoTaskOwnershipSettings_defaultMothraTeamForBreakingCommit(ctx, field)
+			case "generatedTaskValidationPrefix":
+				return ec.fieldContext_RepoTaskOwnershipSettings_generatedTaskValidationPrefix(ctx, field)
+			case "trackGeneratedTaskTagValidation":
+				return ec.fieldContext_RepoTaskOwnershipSettings_trackGeneratedTaskTagValidation(ctx, field)
+			case "blockTaskGenerationOnTagValidation":
+				return ec.fieldContext_RepoTaskOwnershipSettings_blockTaskGenerationOnTagValidation(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RepoTaskOwnershipSettings", field.Name)
 		},
@@ -56777,37 +58768,10 @@ func (ec *executionContext) fieldContext_RepoRef_testSelection(_ context.Context
 				return ec.fieldContext_RepoTestSelectionSettings_defaultEnabled(ctx, field)
 			case "mainlineDefaultEnabled":
 				return ec.fieldContext_RepoTestSelectionSettings_mainlineDefaultEnabled(ctx, field)
+			case "quarantineJiraTicketsRequired":
+				return ec.fieldContext_RepoTestSelectionSettings_quarantineJiraTicketsRequired(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RepoTestSelectionSettings", field.Name)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _RepoRef_virtualTasksEnabled(ctx context.Context, field graphql.CollectedField, obj *model.APIProjectRef) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_RepoRef_virtualTasksEnabled,
-		func(ctx context.Context) (any, error) {
-			return obj.VirtualTasksEnabled, nil
-		},
-		nil,
-		ec.marshalOBoolean2ᚖbool,
-		true,
-		false,
-	)
-}
-
-func (ec *executionContext) fieldContext_RepoRef_virtualTasksEnabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "RepoRef",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type Boolean does not have child fields")
 		},
 	}
 	return fc, nil
@@ -57131,8 +59095,6 @@ func (ec *executionContext) fieldContext_RepoSettings_projectRef(_ context.Conte
 				return ec.fieldContext_RepoRef_deactivatePrevious(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_RepoRef_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_RepoRef_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_RepoRef_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -57195,14 +59157,14 @@ func (ec *executionContext) fieldContext_RepoSettings_projectRef(_ context.Conte
 				return ec.fieldContext_RepoRef_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_RepoRef_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_RepoRef_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_RepoRef_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_RepoRef_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_RepoRef_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_RepoRef_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_RepoRef_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -57362,6 +59324,93 @@ func (ec *executionContext) fieldContext_RepoTaskOwnershipSettings_defaultMothra
 	return fc, nil
 }
 
+func (ec *executionContext) _RepoTaskOwnershipSettings_generatedTaskValidationPrefix(ctx context.Context, field graphql.CollectedField, obj *model.APITaskOwnershipSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RepoTaskOwnershipSettings_generatedTaskValidationPrefix,
+		func(ctx context.Context) (any, error) {
+			return obj.GeneratedTaskValidationPrefix, nil
+		},
+		nil,
+		ec.marshalNString2ᚖstring,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RepoTaskOwnershipSettings_generatedTaskValidationPrefix(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RepoTaskOwnershipSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RepoTaskOwnershipSettings_trackGeneratedTaskTagValidation(ctx context.Context, field graphql.CollectedField, obj *model.APITaskOwnershipSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RepoTaskOwnershipSettings_trackGeneratedTaskTagValidation,
+		func(ctx context.Context) (any, error) {
+			return obj.TrackGeneratedTaskTagValidation, nil
+		},
+		nil,
+		ec.marshalNBoolean2ᚖbool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RepoTaskOwnershipSettings_trackGeneratedTaskTagValidation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RepoTaskOwnershipSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RepoTaskOwnershipSettings_blockTaskGenerationOnTagValidation(ctx context.Context, field graphql.CollectedField, obj *model.APITaskOwnershipSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RepoTaskOwnershipSettings_blockTaskGenerationOnTagValidation,
+		func(ctx context.Context) (any, error) {
+			return obj.BlockTaskGenerationOnTagValidation, nil
+		},
+		nil,
+		ec.marshalNBoolean2ᚖbool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RepoTaskOwnershipSettings_blockTaskGenerationOnTagValidation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RepoTaskOwnershipSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _RepoTestSelectionSettings_allowed(ctx context.Context, field graphql.CollectedField, obj *model.APITestSelectionSettings) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -57437,6 +59486,35 @@ func (ec *executionContext) _RepoTestSelectionSettings_mainlineDefaultEnabled(ct
 }
 
 func (ec *executionContext) fieldContext_RepoTestSelectionSettings_mainlineDefaultEnabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RepoTestSelectionSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RepoTestSelectionSettings_quarantineJiraTicketsRequired(ctx context.Context, field graphql.CollectedField, obj *model.APITestSelectionSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RepoTestSelectionSettings_quarantineJiraTicketsRequired,
+		func(ctx context.Context) (any, error) {
+			return obj.QuarantineJiraTicketsRequired, nil
+		},
+		nil,
+		ec.marshalNBoolean2ᚖbool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RepoTestSelectionSettings_quarantineJiraTicketsRequired(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "RepoTestSelectionSettings",
 		Field:      field,
@@ -57687,7 +59765,7 @@ func (ec *executionContext) fieldContext_RepotrackerError_mergeBaseRevision(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _ResourceLimits_lockedMemoryKb(ctx context.Context, field graphql.CollectedField, obj *model.APIResourceLimits) (ret graphql.Marshaler) {
+func (ec *executionContext) _ResourceLimits_lockedMemoryKb(ctx context.Context, field graphql.CollectedField, obj *distro.ResourceLimits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -57716,7 +59794,7 @@ func (ec *executionContext) fieldContext_ResourceLimits_lockedMemoryKb(_ context
 	return fc, nil
 }
 
-func (ec *executionContext) _ResourceLimits_numFiles(ctx context.Context, field graphql.CollectedField, obj *model.APIResourceLimits) (ret graphql.Marshaler) {
+func (ec *executionContext) _ResourceLimits_numFiles(ctx context.Context, field graphql.CollectedField, obj *distro.ResourceLimits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -57745,7 +59823,7 @@ func (ec *executionContext) fieldContext_ResourceLimits_numFiles(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _ResourceLimits_numProcesses(ctx context.Context, field graphql.CollectedField, obj *model.APIResourceLimits) (ret graphql.Marshaler) {
+func (ec *executionContext) _ResourceLimits_numProcesses(ctx context.Context, field graphql.CollectedField, obj *distro.ResourceLimits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -57774,7 +59852,7 @@ func (ec *executionContext) fieldContext_ResourceLimits_numProcesses(_ context.C
 	return fc, nil
 }
 
-func (ec *executionContext) _ResourceLimits_numTasks(ctx context.Context, field graphql.CollectedField, obj *model.APIResourceLimits) (ret graphql.Marshaler) {
+func (ec *executionContext) _ResourceLimits_numTasks(ctx context.Context, field graphql.CollectedField, obj *distro.ResourceLimits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -57803,7 +59881,7 @@ func (ec *executionContext) fieldContext_ResourceLimits_numTasks(_ context.Conte
 	return fc, nil
 }
 
-func (ec *executionContext) _ResourceLimits_virtualMemoryKb(ctx context.Context, field graphql.CollectedField, obj *model.APIResourceLimits) (ret graphql.Marshaler) {
+func (ec *executionContext) _ResourceLimits_virtualMemoryKb(ctx context.Context, field graphql.CollectedField, obj *distro.ResourceLimits) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -58591,7 +60669,7 @@ func (ec *executionContext) _SaveDistroPayload_distro(ctx context.Context, field
 			return obj.Distro, nil
 		},
 		nil,
-		ec.marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro,
+		ec.marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro,
 		true,
 		true,
 	)
@@ -59262,6 +61340,35 @@ func (ec *executionContext) _SchedulerConfig_stepbackTaskFactor(ctx context.Cont
 }
 
 func (ec *executionContext) fieldContext_SchedulerConfig_stepbackTaskFactor(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "SchedulerConfig",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _SchedulerConfig_gitTagFactor(ctx context.Context, field graphql.CollectedField, obj *model.APISchedulerConfig) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_SchedulerConfig_gitTagFactor,
+		func(ctx context.Context) (any, error) {
+			return obj.GitTagFactor, nil
+		},
+		nil,
+		ec.marshalOInt2int64,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_SchedulerConfig_gitTagFactor(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "SchedulerConfig",
 		Field:      field,
@@ -62785,6 +64892,8 @@ func (ec *executionContext) fieldContext_Task_details(_ context.Context, field g
 				return ec.fieldContext_TaskEndDetail_otherFailingCommands(ctx, field)
 			case "status":
 				return ec.fieldContext_TaskEndDetail_status(ctx, field)
+			case "systemFailureReason":
+				return ec.fieldContext_TaskEndDetail_systemFailureReason(ctx, field)
 			case "timedOut":
 				return ec.fieldContext_TaskEndDetail_timedOut(ctx, field)
 			case "timeoutType":
@@ -63363,8 +65472,7 @@ func (ec *executionContext) _Task_executionTasksFull(ctx context.Context, field 
 		field,
 		ec.fieldContext_Task_executionTasksFull,
 		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.resolvers.Task().ExecutionTasksFull(ctx, obj, fc.Args["options"].(*ExecutionTasksFilterOptions))
+			return ec.resolvers.Task().ExecutionTasksFull(ctx, obj)
 		},
 		nil,
 		ec.marshalOTask2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskᚄ,
@@ -63373,7 +65481,7 @@ func (ec *executionContext) _Task_executionTasksFull(ctx context.Context, field 
 	)
 }
 
-func (ec *executionContext) fieldContext_Task_executionTasksFull(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_Task_executionTasksFull(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "Task",
 		Field:      field,
@@ -63576,17 +65684,6 @@ func (ec *executionContext) fieldContext_Task_executionTasksFull(ctx context.Con
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Task", field.Name)
 		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Task_executionTasksFull_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
 	}
 	return fc, nil
 }
@@ -66358,14 +68455,14 @@ func (ec *executionContext) fieldContext_Task_project(_ context.Context, field g
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -66400,6 +68497,8 @@ func (ec *executionContext) fieldContext_Task_project(_ context.Context, field g
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -66442,14 +68541,14 @@ func (ec *executionContext) fieldContext_Task_project(_ context.Context, field g
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -66908,6 +69007,8 @@ func (ec *executionContext) fieldContext_Task_taskCost(_ context.Context, field 
 				return ec.fieldContext_Cost_adjustedS3LogPutCost(ctx, field)
 			case "adjustedS3LogStorageCost":
 				return ec.fieldContext_Cost_adjustedS3LogStorageCost(ctx, field)
+			case "adjustedEngFlowCost":
+				return ec.fieldContext_Cost_adjustedEngFlowCost(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Cost", field.Name)
 		},
@@ -66957,6 +69058,8 @@ func (ec *executionContext) fieldContext_Task_predictedTaskCost(_ context.Contex
 				return ec.fieldContext_Cost_adjustedS3LogPutCost(ctx, field)
 			case "adjustedS3LogStorageCost":
 				return ec.fieldContext_Cost_adjustedS3LogStorageCost(ctx, field)
+			case "adjustedEngFlowCost":
+				return ec.fieldContext_Cost_adjustedEngFlowCost(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Cost", field.Name)
 		},
@@ -67241,6 +69344,8 @@ func (ec *executionContext) fieldContext_Task_version(_ context.Context, field g
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -67360,6 +69465,8 @@ func (ec *executionContext) fieldContext_Task_versionMetadata(_ context.Context,
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -68248,6 +70355,35 @@ func (ec *executionContext) fieldContext_TaskEndDetail_status(_ context.Context,
 	return fc, nil
 }
 
+func (ec *executionContext) _TaskEndDetail_systemFailureReason(ctx context.Context, field graphql.CollectedField, obj *model.ApiTaskEndDetail) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TaskEndDetail_systemFailureReason,
+		func(ctx context.Context) (any, error) {
+			return obj.SystemFailureReason, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_TaskEndDetail_systemFailureReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TaskEndDetail",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _TaskEndDetail_timedOut(ctx context.Context, field graphql.CollectedField, obj *model.ApiTaskEndDetail) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -68354,6 +70490,64 @@ func (ec *executionContext) _TaskEndDetail_type(ctx context.Context, field graph
 func (ec *executionContext) fieldContext_TaskEndDetail_type(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "TaskEndDetail",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TaskError_taskId(ctx context.Context, field graphql.CollectedField, obj *TaskError) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TaskError_taskId,
+		func(ctx context.Context) (any, error) {
+			return obj.TaskID, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TaskError_taskId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TaskError",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TaskError_reason(ctx context.Context, field graphql.CollectedField, obj *TaskError) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TaskError_reason,
+		func(ctx context.Context) (any, error) {
+			return obj.Reason, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TaskError_reason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TaskError",
 		Field:      field,
 		IsMethod:   false,
 		IsResolver: false,
@@ -69375,7 +71569,7 @@ func (ec *executionContext) fieldContext_TaskHistoryPagination_oldestTaskOrder(_
 	return fc, nil
 }
 
-func (ec *executionContext) _TaskHostOverrides_doNotAssignPublicIpv4Address(ctx context.Context, field graphql.CollectedField, obj *model.APITaskHostOverrides) (ret graphql.Marshaler) {
+func (ec *executionContext) _TaskHostOverrides_doNotAssignPublicIpv4Address(ctx context.Context, field graphql.CollectedField, obj *distro.TaskHostOverrides) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -69404,7 +71598,7 @@ func (ec *executionContext) fieldContext_TaskHostOverrides_doNotAssignPublicIpv4
 	return fc, nil
 }
 
-func (ec *executionContext) _TaskHostOverrides_iamInstanceProfileArn(ctx context.Context, field graphql.CollectedField, obj *model.APITaskHostOverrides) (ret graphql.Marshaler) {
+func (ec *executionContext) _TaskHostOverrides_iamInstanceProfileArn(ctx context.Context, field graphql.CollectedField, obj *distro.TaskHostOverrides) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -69414,7 +71608,7 @@ func (ec *executionContext) _TaskHostOverrides_iamInstanceProfileArn(ctx context
 			return obj.IAMInstanceProfileARN, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -69433,7 +71627,7 @@ func (ec *executionContext) fieldContext_TaskHostOverrides_iamInstanceProfileArn
 	return fc, nil
 }
 
-func (ec *executionContext) _TaskHostOverrides_providerAccount(ctx context.Context, field graphql.CollectedField, obj *model.APITaskHostOverrides) (ret graphql.Marshaler) {
+func (ec *executionContext) _TaskHostOverrides_providerAccount(ctx context.Context, field graphql.CollectedField, obj *distro.TaskHostOverrides) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -69443,7 +71637,7 @@ func (ec *executionContext) _TaskHostOverrides_providerAccount(ctx context.Conte
 			return obj.ProviderAccount, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -69462,7 +71656,7 @@ func (ec *executionContext) fieldContext_TaskHostOverrides_providerAccount(_ con
 	return fc, nil
 }
 
-func (ec *executionContext) _TaskHostOverrides_securityGroupIds(ctx context.Context, field graphql.CollectedField, obj *model.APITaskHostOverrides) (ret graphql.Marshaler) {
+func (ec *executionContext) _TaskHostOverrides_securityGroupIds(ctx context.Context, field graphql.CollectedField, obj *distro.TaskHostOverrides) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -69491,7 +71685,7 @@ func (ec *executionContext) fieldContext_TaskHostOverrides_securityGroupIds(_ co
 	return fc, nil
 }
 
-func (ec *executionContext) _TaskHostOverrides_subnetId(ctx context.Context, field graphql.CollectedField, obj *model.APITaskHostOverrides) (ret graphql.Marshaler) {
+func (ec *executionContext) _TaskHostOverrides_subnetId(ctx context.Context, field graphql.CollectedField, obj *distro.TaskHostOverrides) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -69501,7 +71695,7 @@ func (ec *executionContext) _TaskHostOverrides_subnetId(ctx context.Context, fie
 			return obj.SubnetID, nil
 		},
 		nil,
-		ec.marshalNString2ᚖstring,
+		ec.marshalNString2string,
 		true,
 		true,
 	)
@@ -70576,6 +72770,93 @@ func (ec *executionContext) fieldContext_TaskOwnershipSettings_defaultMothraTeam
 	return fc, nil
 }
 
+func (ec *executionContext) _TaskOwnershipSettings_generatedTaskValidationPrefix(ctx context.Context, field graphql.CollectedField, obj *model.APITaskOwnershipSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TaskOwnershipSettings_generatedTaskValidationPrefix,
+		func(ctx context.Context) (any, error) {
+			return obj.GeneratedTaskValidationPrefix, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_TaskOwnershipSettings_generatedTaskValidationPrefix(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TaskOwnershipSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TaskOwnershipSettings_trackGeneratedTaskTagValidation(ctx context.Context, field graphql.CollectedField, obj *model.APITaskOwnershipSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TaskOwnershipSettings_trackGeneratedTaskTagValidation,
+		func(ctx context.Context) (any, error) {
+			return obj.TrackGeneratedTaskTagValidation, nil
+		},
+		nil,
+		ec.marshalOBoolean2ᚖbool,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_TaskOwnershipSettings_trackGeneratedTaskTagValidation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TaskOwnershipSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TaskOwnershipSettings_blockTaskGenerationOnTagValidation(ctx context.Context, field graphql.CollectedField, obj *model.APITaskOwnershipSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TaskOwnershipSettings_blockTaskGenerationOnTagValidation,
+		func(ctx context.Context) (any, error) {
+			return obj.BlockTaskGenerationOnTagValidation, nil
+		},
+		nil,
+		ec.marshalOBoolean2ᚖbool,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_TaskOwnershipSettings_blockTaskGenerationOnTagValidation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TaskOwnershipSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _TaskQuarantineEntry_taskName(ctx context.Context, field graphql.CollectedField, obj *model.APITaskQuarantineEntry) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -71347,6 +73628,8 @@ func (ec *executionContext) fieldContext_TaskTestResult_testResults(_ context.Co
 				return ec.fieldContext_TestResult_id(ctx, field)
 			case "baseStatus":
 				return ec.fieldContext_TestResult_baseStatus(ctx, field)
+			case "canQuarantine":
+				return ec.fieldContext_TestResult_canQuarantine(ctx, field)
 			case "duration":
 				return ec.fieldContext_TestResult_duration(ctx, field)
 			case "endTime":
@@ -72043,6 +74326,35 @@ func (ec *executionContext) fieldContext_TestResult_baseStatus(_ context.Context
 	return fc, nil
 }
 
+func (ec *executionContext) _TestResult_canQuarantine(ctx context.Context, field graphql.CollectedField, obj *model.APITest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TestResult_canQuarantine,
+		func(ctx context.Context) (any, error) {
+			return obj.CanQuarantine, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TestResult_canQuarantine(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _TestResult_duration(ctx context.Context, field graphql.CollectedField, obj *model.APITest) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -72484,6 +74796,35 @@ func (ec *executionContext) _TestSelectionSettings_mainlineDefaultEnabled(ctx co
 }
 
 func (ec *executionContext) fieldContext_TestSelectionSettings_mainlineDefaultEnabled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TestSelectionSettings",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TestSelectionSettings_quarantineJiraTicketsRequired(ctx context.Context, field graphql.CollectedField, obj *model.APITestSelectionSettings) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TestSelectionSettings_quarantineJiraTicketsRequired,
+		func(ctx context.Context) (any, error) {
+			return obj.QuarantineJiraTicketsRequired, nil
+		},
+		nil,
+		ec.marshalOBoolean2ᚖbool,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_TestSelectionSettings_quarantineJiraTicketsRequired(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "TestSelectionSettings",
 		Field:      field,
@@ -73269,6 +75610,151 @@ func (ec *executionContext) fieldContext_TriggerConfig_generateTaskDistro(_ cont
 	return fc, nil
 }
 
+func (ec *executionContext) _TriggerModule_branch(ctx context.Context, field graphql.CollectedField, obj *TriggerModule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TriggerModule_branch,
+		func(ctx context.Context) (any, error) {
+			return obj.Branch, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TriggerModule_branch(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TriggerModule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TriggerModule_name(ctx context.Context, field graphql.CollectedField, obj *TriggerModule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TriggerModule_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TriggerModule_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TriggerModule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TriggerModule_owner(ctx context.Context, field graphql.CollectedField, obj *TriggerModule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TriggerModule_owner,
+		func(ctx context.Context) (any, error) {
+			return obj.Owner, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TriggerModule_owner(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TriggerModule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TriggerModule_repo(ctx context.Context, field graphql.CollectedField, obj *TriggerModule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TriggerModule_repo,
+		func(ctx context.Context) (any, error) {
+			return obj.Repo, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TriggerModule_repo(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TriggerModule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TriggerModule_revision(ctx context.Context, field graphql.CollectedField, obj *TriggerModule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TriggerModule_revision,
+		func(ctx context.Context) (any, error) {
+			return obj.Revision, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TriggerModule_revision(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TriggerModule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _UIConfig_betaFeatures(ctx context.Context, field graphql.CollectedField, obj *model.APIUIConfig) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -73762,6 +76248,127 @@ func (ec *executionContext) fieldContext_UpdateBetaFeaturesPayload_betaFeatures(
 				return ec.fieldContext_BetaFeatures_spruceWaterfallEnabled(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type BetaFeatures", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _UpstreamProject_baseVersion(ctx context.Context, field graphql.CollectedField, obj *UpstreamProject) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_UpstreamProject_baseVersion,
+		func(ctx context.Context) (any, error) {
+			return obj.BaseVersion, nil
+		},
+		nil,
+		ec.marshalOVersion2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚐVersion,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_UpstreamProject_baseVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "UpstreamProject",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_Version_id(ctx, field)
+			case "activated":
+				return ec.fieldContext_Version_activated(ctx, field)
+			case "author":
+				return ec.fieldContext_Version_author(ctx, field)
+			case "authorEmail":
+				return ec.fieldContext_Version_authorEmail(ctx, field)
+			case "baseVersion":
+				return ec.fieldContext_Version_baseVersion(ctx, field)
+			case "branch":
+				return ec.fieldContext_Version_branch(ctx, field)
+			case "buildVariants":
+				return ec.fieldContext_Version_buildVariants(ctx, field)
+			case "buildVariantStats":
+				return ec.fieldContext_Version_buildVariantStats(ctx, field)
+			case "childVersions":
+				return ec.fieldContext_Version_childVersions(ctx, field)
+			case "cost":
+				return ec.fieldContext_Version_cost(ctx, field)
+			case "createTime":
+				return ec.fieldContext_Version_createTime(ctx, field)
+			case "ingestTime":
+				return ec.fieldContext_Version_ingestTime(ctx, field)
+			case "errors":
+				return ec.fieldContext_Version_errors(ctx, field)
+			case "externalLinksForMetadata":
+				return ec.fieldContext_Version_externalLinksForMetadata(ctx, field)
+			case "finishTime":
+				return ec.fieldContext_Version_finishTime(ctx, field)
+			case "generatedTaskCounts":
+				return ec.fieldContext_Version_generatedTaskCounts(ctx, field)
+			case "gitTags":
+				return ec.fieldContext_Version_gitTags(ctx, field)
+			case "ignored":
+				return ec.fieldContext_Version_ignored(ctx, field)
+			case "isPatch":
+				return ec.fieldContext_Version_isPatch(ctx, field)
+			case "manifest":
+				return ec.fieldContext_Version_manifest(ctx, field)
+			case "message":
+				return ec.fieldContext_Version_message(ctx, field)
+			case "order":
+				return ec.fieldContext_Version_order(ctx, field)
+			case "parameters":
+				return ec.fieldContext_Version_parameters(ctx, field)
+			case "patch":
+				return ec.fieldContext_Version_patch(ctx, field)
+			case "predictedCost":
+				return ec.fieldContext_Version_predictedCost(ctx, field)
+			case "previousVersion":
+				return ec.fieldContext_Version_previousVersion(ctx, field)
+			case "project":
+				return ec.fieldContext_Version_project(ctx, field)
+			case "projectMetadata":
+				return ec.fieldContext_Version_projectMetadata(ctx, field)
+			case "quarantinedTestsSkippedCount":
+				return ec.fieldContext_Version_quarantinedTestsSkippedCount(ctx, field)
+			case "repo":
+				return ec.fieldContext_Version_repo(ctx, field)
+			case "requester":
+				return ec.fieldContext_Version_requester(ctx, field)
+			case "revision":
+				return ec.fieldContext_Version_revision(ctx, field)
+			case "startTime":
+				return ec.fieldContext_Version_startTime(ctx, field)
+			case "status":
+				return ec.fieldContext_Version_status(ctx, field)
+			case "taskCount":
+				return ec.fieldContext_Version_taskCount(ctx, field)
+			case "taskQuarantinedTestsSample":
+				return ec.fieldContext_Version_taskQuarantinedTestsSample(ctx, field)
+			case "tasks":
+				return ec.fieldContext_Version_tasks(ctx, field)
+			case "taskStatuses":
+				return ec.fieldContext_Version_taskStatuses(ctx, field)
+			case "taskStatusStats":
+				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
+			case "upstreamProject":
+				return ec.fieldContext_Version_upstreamProject(ctx, field)
+			case "user":
+				return ec.fieldContext_Version_user(ctx, field)
+			case "versionTiming":
+				return ec.fieldContext_Version_versionTiming(ctx, field)
+			case "warnings":
+				return ec.fieldContext_Version_warnings(ctx, field)
+			case "waterfallBuilds":
+				return ec.fieldContext_Version_waterfallBuilds(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Version", field.Name)
 		},
 	}
 	return fc, nil
@@ -74295,6 +76902,8 @@ func (ec *executionContext) fieldContext_UpstreamProject_version(_ context.Conte
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -75574,7 +78183,8 @@ func (ec *executionContext) _Version_baseVersion(ctx context.Context, field grap
 		field,
 		ec.fieldContext_Version_baseVersion,
 		func(ctx context.Context) (any, error) {
-			return ec.resolvers.Version().BaseVersion(ctx, obj)
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Version().BaseVersion(ctx, obj, fc.Args["repotrackerOnly"].(*bool))
 		},
 		nil,
 		ec.marshalOVersion2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚐVersion,
@@ -75583,7 +78193,7 @@ func (ec *executionContext) _Version_baseVersion(ctx context.Context, field grap
 	)
 }
 
-func (ec *executionContext) fieldContext_Version_baseVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_Version_baseVersion(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "Version",
 		Field:      field,
@@ -75669,6 +78279,8 @@ func (ec *executionContext) fieldContext_Version_baseVersion(_ context.Context, 
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -75682,6 +78294,17 @@ func (ec *executionContext) fieldContext_Version_baseVersion(_ context.Context, 
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Version", field.Name)
 		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Version_baseVersion_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
 	}
 	return fc, nil
 }
@@ -75915,6 +78538,8 @@ func (ec *executionContext) fieldContext_Version_childVersions(_ context.Context
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -75974,6 +78599,8 @@ func (ec *executionContext) fieldContext_Version_cost(_ context.Context, field g
 				return ec.fieldContext_Cost_adjustedS3LogPutCost(ctx, field)
 			case "adjustedS3LogStorageCost":
 				return ec.fieldContext_Cost_adjustedS3LogStorageCost(ctx, field)
+			case "adjustedEngFlowCost":
+				return ec.fieldContext_Cost_adjustedEngFlowCost(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Cost", field.Name)
 		},
@@ -76292,12 +78919,16 @@ func (ec *executionContext) fieldContext_Version_manifest(_ context.Context, fie
 				return ec.fieldContext_Manifest_id(ctx, field)
 			case "branch":
 				return ec.fieldContext_Manifest_branch(ctx, field)
+			case "changedModules":
+				return ec.fieldContext_Manifest_changedModules(ctx, field)
 			case "isBase":
 				return ec.fieldContext_Manifest_isBase(ctx, field)
 			case "moduleOverrides":
 				return ec.fieldContext_Manifest_moduleOverrides(ctx, field)
 			case "modules":
 				return ec.fieldContext_Manifest_modules(ctx, field)
+			case "previousVersionId":
+				return ec.fieldContext_Manifest_previousVersionId(ctx, field)
 			case "project":
 				return ec.fieldContext_Manifest_project(ctx, field)
 			case "revision":
@@ -76529,6 +79160,8 @@ func (ec *executionContext) fieldContext_Version_predictedCost(_ context.Context
 				return ec.fieldContext_Cost_adjustedS3LogPutCost(ctx, field)
 			case "adjustedS3LogStorageCost":
 				return ec.fieldContext_Cost_adjustedS3LogStorageCost(ctx, field)
+			case "adjustedEngFlowCost":
+				return ec.fieldContext_Cost_adjustedEngFlowCost(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type Cost", field.Name)
 		},
@@ -76638,6 +79271,8 @@ func (ec *executionContext) fieldContext_Version_previousVersion(_ context.Conte
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -76753,6 +79388,8 @@ func (ec *executionContext) fieldContext_Version_project(_ context.Context, fiel
 				return ec.fieldContext_ProjectLite_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_ProjectLite_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_ProjectLite_stepbackPushTriggers(ctx, field)
 			case "versionControlEnabled":
 				return ec.fieldContext_ProjectLite_versionControlEnabled(ctx, field)
 			}
@@ -76800,14 +79437,14 @@ func (ec *executionContext) fieldContext_Version_projectMetadata(_ context.Conte
 				return ec.fieldContext_Project_buildBaronSettings(ctx, field)
 			case "commitQueue":
 				return ec.fieldContext_Project_commitQueue(ctx, field)
+			case "commits":
+				return ec.fieldContext_Project_commits(ctx, field)
 			case "deactivatePrevious":
 				return ec.fieldContext_Project_deactivatePrevious(ctx, field)
 			case "debugSpawnHostsDisabled":
 				return ec.fieldContext_Project_debugSpawnHostsDisabled(ctx, field)
 			case "disabledStatsCache":
 				return ec.fieldContext_Project_disabledStatsCache(ctx, field)
-			case "sourceCacheMode":
-				return ec.fieldContext_Project_sourceCacheMode(ctx, field)
 			case "dispatchingDisabled":
 				return ec.fieldContext_Project_dispatchingDisabled(ctx, field)
 			case "waterfallDisabled":
@@ -76842,6 +79479,8 @@ func (ec *executionContext) fieldContext_Version_projectMetadata(_ context.Conte
 				return ec.fieldContext_Project_isFavorite(ctx, field)
 			case "manualPrTestingEnabled":
 				return ec.fieldContext_Project_manualPrTestingEnabled(ctx, field)
+			case "mergeQueueStats":
+				return ec.fieldContext_Project_mergeQueueStats(ctx, field)
 			case "notifyOnBuildFailure":
 				return ec.fieldContext_Project_notifyOnBuildFailure(ctx, field)
 			case "oldestAllowedMergeBase":
@@ -76884,14 +79523,14 @@ func (ec *executionContext) fieldContext_Version_projectMetadata(_ context.Conte
 				return ec.fieldContext_Project_stepbackDisabled(ctx, field)
 			case "stepbackBisect":
 				return ec.fieldContext_Project_stepbackBisect(ctx, field)
+			case "stepbackPushTriggers":
+				return ec.fieldContext_Project_stepbackPushTriggers(ctx, field)
 			case "taskAnnotationSettings":
 				return ec.fieldContext_Project_taskAnnotationSettings(ctx, field)
 			case "taskOwnership":
 				return ec.fieldContext_Project_taskOwnership(ctx, field)
 			case "testSelection":
 				return ec.fieldContext_Project_testSelection(ctx, field)
-			case "virtualTasksEnabled":
-				return ec.fieldContext_Project_virtualTasksEnabled(ctx, field)
 			case "triggers":
 				return ec.fieldContext_Project_triggers(ctx, field)
 			case "versionControlEnabled":
@@ -77282,6 +79921,47 @@ func (ec *executionContext) fieldContext_Version_taskStatusStats(_ context.Conte
 	return fc, nil
 }
 
+func (ec *executionContext) _Version_triggerModule(ctx context.Context, field graphql.CollectedField, obj *model1.Version) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Version_triggerModule,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.Version().TriggerModule(ctx, obj)
+		},
+		nil,
+		ec.marshalOTriggerModule2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐTriggerModule,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Version_triggerModule(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Version",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "branch":
+				return ec.fieldContext_TriggerModule_branch(ctx, field)
+			case "name":
+				return ec.fieldContext_TriggerModule_name(ctx, field)
+			case "owner":
+				return ec.fieldContext_TriggerModule_owner(ctx, field)
+			case "repo":
+				return ec.fieldContext_TriggerModule_repo(ctx, field)
+			case "revision":
+				return ec.fieldContext_TriggerModule_revision(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TriggerModule", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Version_upstreamProject(ctx context.Context, field graphql.CollectedField, obj *model1.Version) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -77306,6 +79986,8 @@ func (ec *executionContext) fieldContext_Version_upstreamProject(_ context.Conte
 		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			switch field.Name {
+			case "baseVersion":
+				return ec.fieldContext_UpstreamProject_baseVersion(ctx, field)
 			case "owner":
 				return ec.fieldContext_UpstreamProject_owner(ctx, field)
 			case "project":
@@ -78383,6 +81065,8 @@ func (ec *executionContext) fieldContext_Waterfall_versions(_ context.Context, f
 				return ec.fieldContext_Version_taskStatuses(ctx, field)
 			case "taskStatusStats":
 				return ec.fieldContext_Version_taskStatusStats(ctx, field)
+			case "triggerModule":
+				return ec.fieldContext_Version_triggerModule(ctx, field)
 			case "upstreamProject":
 				return ec.fieldContext_Version_upstreamProject(ctx, field)
 			case "user":
@@ -81078,6 +83762,54 @@ func (ec *executionContext) unmarshalInputAWSVPCConfigInput(ctx context.Context,
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputAddAnnotationIssueInput(ctx context.Context, obj any) (AddAnnotationIssueInput, error) {
+	var it AddAnnotationIssueInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution", "issue", "isIssue"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		case "issue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("issue"))
+			data, err := ec.unmarshalNIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Issue = data
+		case "isIssue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("isIssue"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IsIssue = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputAddFavoriteProjectInput(ctx context.Context, obj any) (AddFavoriteProjectInput, error) {
 	var it AddFavoriteProjectInput
 	asMap := map[string]any{}
@@ -81094,11 +83826,36 @@ func (ec *executionContext) unmarshalInputAddFavoriteProjectInput(ctx context.Co
 		switch k {
 		case "projectIdentifier":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("projectIdentifier"))
-			data, err := ec.unmarshalNString2string(ctx, v)
-			if err != nil {
-				return it, err
+			directive0 := func(ctx context.Context) (any, error) { return ec.unmarshalNString2string(ctx, v) }
+
+			directive1 := func(ctx context.Context) (any, error) {
+				permission, err := ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission(ctx, "TASKS")
+				if err != nil {
+					var zeroVal string
+					return zeroVal, err
+				}
+				access, err := ec.unmarshalNAccessLevel2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAccessLevel(ctx, "VIEW")
+				if err != nil {
+					var zeroVal string
+					return zeroVal, err
+				}
+				if ec.directives.RequireProjectAccess == nil {
+					var zeroVal string
+					return zeroVal, errors.New("directive requireProjectAccess is not implemented")
+				}
+				return ec.directives.RequireProjectAccess(ctx, obj, directive0, permission, access)
 			}
-			it.ProjectIdentifier = data
+
+			tmp, err := directive1(ctx)
+			if err != nil {
+				return it, graphql.ErrorOnPath(ctx, err)
+			}
+			if data, ok := tmp.(string); ok {
+				it.ProjectIdentifier = data
+			} else {
+				err := fmt.Errorf(`unexpected type %T from directive, should be string`, tmp)
+				return it, graphql.ErrorOnPath(ctx, err)
+			}
 		}
 	}
 
@@ -81150,7 +83907,7 @@ func (ec *executionContext) unmarshalInputAdminSettingsInput(ctx context.Context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"amboy", "amboyDB", "api", "authConfig", "oktaServiceConfig", "banner", "bannerTheme", "buckets", "cedar", "configDir", "containerPools", "cost", "debugSpawnHosts", "diagnostics", "disabledGQLQueries", "domainName", "expansions", "fws", "graphite", "githubCheckRun", "githubOrgs", "githubPRCreatorOrg", "githubWebhookSecret", "hostInit", "hostJasper", "jira", "jiraNotifications", "logPath", "loggerConfig", "notify", "oldestAllowedCLIVersion", "parameterStore", "perfMonitoringKanopyURL", "perfMonitoringURL", "pprofPort", "projectCreation", "providers", "rateLimit", "releaseMode", "repotracker", "runtimeEnvironments", "scheduler", "shutdownWaitSeconds", "singleTaskDistro", "slack", "sleepSchedule", "spawnhost", "splunk", "ssh", "taskLimits", "testSelection", "tracer", "triggers", "ui", "sage"}
+	fieldsInOrder := [...]string{"amboy", "amboyDB", "api", "authConfig", "oktaServiceConfig", "banner", "bannerTheme", "buckets", "cedar", "configDir", "containerPools", "cost", "debugSpawnHosts", "diagnostics", "disabledGQLQueries", "domainName", "expansions", "fws", "graphite", "githubCheckRun", "githubRecoveryApp", "githubOrgs", "githubPRCreatorOrg", "githubWebhookSecret", "hostInit", "hostJasper", "jira", "jiraNotifications", "logPath", "loggerConfig", "notify", "oldestAllowedCLIVersion", "parameterStore", "perfMonitoringKanopyURL", "perfMonitoringURL", "pprofPort", "projectCreation", "providers", "rateLimit", "releaseMode", "repotracker", "runtimeEnvironments", "scheduler", "shutdownWaitSeconds", "singleTaskDistro", "slack", "sleepSchedule", "spawnhost", "splunk", "ssh", "taskLimits", "testSelection", "tracer", "triggers", "ui", "sage"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -81318,6 +84075,13 @@ func (ec *executionContext) unmarshalInputAdminSettingsInput(ctx context.Context
 				return it, err
 			}
 			it.GitHubCheckRun = data
+		case "githubRecoveryApp":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("githubRecoveryApp"))
+			data, err := ec.unmarshalOGitHubRecoveryAppConfigInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIGitHubRecoveryAppConfig(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.GitHubRecoveryApp = data
 		case "githubOrgs":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("githubOrgs"))
 			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
@@ -82110,6 +84874,40 @@ func (ec *executionContext) unmarshalInputAuthUserInput(ctx context.Context, obj
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputBbCreateTicketInput(ctx context.Context, obj any) (BbCreateTicketInput, error) {
+	var it BbCreateTicketInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputBetaFeaturesInput(ctx context.Context, obj any) (model.APIBetaFeatures, error) {
 	var it model.APIBetaFeatures
 	asMap := map[string]any{}
@@ -82137,8 +84935,8 @@ func (ec *executionContext) unmarshalInputBetaFeaturesInput(ctx context.Context,
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputBootstrapSettingsInput(ctx context.Context, obj any) (model.APIBootstrapSettings, error) {
-	var it model.APIBootstrapSettings
+func (ec *executionContext) unmarshalInputBootstrapSettingsInput(ctx context.Context, obj any) (distro.BootstrapSettings, error) {
+	var it distro.BootstrapSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -82153,84 +84951,84 @@ func (ec *executionContext) unmarshalInputBootstrapSettingsInput(ctx context.Con
 		switch k {
 		case "clientDir":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("clientDir"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ClientDir = data
 		case "communication":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("communication"))
-			data, err := ec.unmarshalNCommunicationMethod2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNCommunicationMethod2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Communication = data
 		case "containerIsolation":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("containerIsolation"))
-			data, err := ec.unmarshalOContainerIsolationSettingsInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerIsolationSettings(ctx, v)
+			data, err := ec.unmarshalNContainerIsolationSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐContainerIsolationSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ContainerIsolation = data
 		case "env":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("env"))
-			data, err := ec.unmarshalNEnvVarInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVarᚄ(ctx, v)
+			data, err := ec.unmarshalNEnvVarInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVarᚄ(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Env = data
 		case "jasperBinaryDir":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("jasperBinaryDir"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.JasperBinaryDir = data
 		case "jasperCredentialsPath":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("jasperCredentialsPath"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.JasperCredentialsPath = data
 		case "method":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("method"))
-			data, err := ec.unmarshalNBootstrapMethod2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNBootstrapMethod2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Method = data
 		case "preconditionScripts":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("preconditionScripts"))
-			data, err := ec.unmarshalNPreconditionScriptInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScriptᚄ(ctx, v)
+			data, err := ec.unmarshalNPreconditionScriptInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScriptᚄ(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.PreconditionScripts = data
 		case "resourceLimits":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("resourceLimits"))
-			data, err := ec.unmarshalNResourceLimitsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIResourceLimits(ctx, v)
+			data, err := ec.unmarshalNResourceLimitsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐResourceLimits(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ResourceLimits = data
 		case "rootDir":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("rootDir"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.RootDir = data
 		case "serviceUser":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("serviceUser"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ServiceUser = data
 		case "shellPath":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("shellPath"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -82313,7 +85111,7 @@ func (ec *executionContext) unmarshalInputBucketsConfigInput(ctx context.Context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"logBucket", "logBucketLongRetention", "logBucketFailedTasks", "longRetentionProjects", "retryFailedLogMoveLookbackDays", "retryFailedLogMoveLookbackMonths", "retryFailedLogMoveMaxJobsPerRun", "testResultsBucket", "sourceCacheBucket", "internalBuckets", "credentials"}
+	fieldsInOrder := [...]string{"logBucket", "logBucketLongRetention", "logBucketFailedTasks", "longRetentionProjects", "retryFailedLogMoveLookbackDays", "retryFailedLogMoveLookbackMonths", "retryFailedLogMoveMaxJobsPerRun", "testResultsBucket", "sourceCacheBucket", "githubFileCacheBucket", "sourceCacheOptOutProjects", "internalBuckets", "credentials"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -82383,6 +85181,20 @@ func (ec *executionContext) unmarshalInputBucketsConfigInput(ctx context.Context
 				return it, err
 			}
 			it.SourceCacheBucket = data
+		case "githubFileCacheBucket":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("githubFileCacheBucket"))
+			data, err := ec.unmarshalOBucketConfigInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIBucketConfig(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.GitHubFileCacheBucket = data
+		case "sourceCacheOptOutProjects":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("sourceCacheOptOutProjects"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.SourceCacheOptOutProjects = data
 		case "internalBuckets":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("internalBuckets"))
 			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
@@ -82642,8 +85454,8 @@ func (ec *executionContext) unmarshalInputCommitQueueParamsInput(ctx context.Con
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputContainerIsolationSettingsInput(ctx context.Context, obj any) (model.APIContainerIsolationSettings, error) {
-	var it model.APIContainerIsolationSettings
+func (ec *executionContext) unmarshalInputContainerIsolationSettingsInput(ctx context.Context, obj any) (distro.ContainerIsolationSettings, error) {
+	var it distro.ContainerIsolationSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -82665,7 +85477,7 @@ func (ec *executionContext) unmarshalInputContainerIsolationSettingsInput(ctx co
 			it.Enabled = data
 		case "image":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("image"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -82936,8 +85748,8 @@ func (ec *executionContext) unmarshalInputCostConfigInput(ctx context.Context, o
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputCostDataInput(ctx context.Context, obj any) (model.APICostData, error) {
-	var it model.APICostData
+func (ec *executionContext) unmarshalInputCostDataInput(ctx context.Context, obj any) (distro.CostData, error) {
+	var it distro.CostData
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -83385,8 +86197,8 @@ func (ec *executionContext) unmarshalInputDiagnosticsConfigInput(ctx context.Con
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputDispatcherSettingsInput(ctx context.Context, obj any) (model.APIDispatcherSettings, error) {
-	var it model.APIDispatcherSettings
+func (ec *executionContext) unmarshalInputDispatcherSettingsInput(ctx context.Context, obj any) (distro.DispatcherSettings, error) {
+	var it distro.DispatcherSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -83401,7 +86213,7 @@ func (ec *executionContext) unmarshalInputDispatcherSettingsInput(ctx context.Co
 		switch k {
 		case "version":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("version"))
-			data, err := ec.unmarshalNDispatcherVersion2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNDispatcherVersion2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -83507,8 +86319,8 @@ func (ec *executionContext) unmarshalInputDistroEventsInput(ctx context.Context,
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj any) (model.APIDistro, error) {
-	var it model.APIDistro
+func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj any) (distro.Distro, error) {
+	var it distro.Distro
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -83541,28 +86353,28 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			it.Aliases = data
 		case "arch":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("arch"))
-			data, err := ec.unmarshalNArch2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNArch2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Arch = data
 		case "authorizedKeysFile":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("authorizedKeysFile"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.AuthorizedKeysFile = data
 		case "bootstrapSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("bootstrapSettings"))
-			data, err := ec.unmarshalNBootstrapSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIBootstrapSettings(ctx, v)
+			data, err := ec.unmarshalNBootstrapSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐBootstrapSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.BootstrapSettings = data
 		case "containerPool":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("containerPool"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -83583,63 +86395,63 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			it.DisableShallowClone = data
 		case "dispatcherSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("dispatcherSettings"))
-			data, err := ec.unmarshalNDispatcherSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDispatcherSettings(ctx, v)
+			data, err := ec.unmarshalNDispatcherSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDispatcherSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.DispatcherSettings = data
 		case "execUser":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execUser"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ExecUser = data
 		case "expansions":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("expansions"))
-			data, err := ec.unmarshalNExpansionInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansionᚄ(ctx, v)
+			data, err := ec.unmarshalNExpansionInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansionᚄ(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Expansions = data
 		case "finderSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("finderSettings"))
-			data, err := ec.unmarshalNFinderSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIFinderSettings(ctx, v)
+			data, err := ec.unmarshalNFinderSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐFinderSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.FinderSettings = data
 		case "homeVolumeSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("homeVolumeSettings"))
-			data, err := ec.unmarshalNHomeVolumeSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHomeVolumeSettings(ctx, v)
+			data, err := ec.unmarshalNHomeVolumeSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHomeVolumeSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.HomeVolumeSettings = data
 		case "hostAllocatorSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("hostAllocatorSettings"))
-			data, err := ec.unmarshalNHostAllocatorSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHostAllocatorSettings(ctx, v)
+			data, err := ec.unmarshalNHostAllocatorSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHostAllocatorSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.HostAllocatorSettings = data
 		case "iceCreamSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("iceCreamSettings"))
-			data, err := ec.unmarshalNIceCreamSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIceCreamSettings(ctx, v)
+			data, err := ec.unmarshalNIceCreamSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐIceCreamSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
-			it.IcecreamSettings = data
+			it.IceCreamSettings = data
 		case "costData":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("costData"))
-			data, err := ec.unmarshalOCostDataInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPICostData(ctx, v)
+			data, err := ec.unmarshalOCostDataInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐCostData(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.CostData = data
 		case "imageId":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("imageId"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -83674,16 +86486,16 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			it.Mountpoints = data
 		case "name":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("name"))
-			directive0 := func(ctx context.Context) (any, error) { return ec.unmarshalNString2ᚖstring(ctx, v) }
+			directive0 := func(ctx context.Context) (any, error) { return ec.unmarshalNString2string(ctx, v) }
 
 			directive1 := func(ctx context.Context) (any, error) {
 				access, err := ec.unmarshalNDistroSettingsAccess2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐDistroSettingsAccess(ctx, "EDIT")
 				if err != nil {
-					var zeroVal *string
+					var zeroVal string
 					return zeroVal, err
 				}
 				if ec.directives.RequireDistroAccess == nil {
-					var zeroVal *string
+					var zeroVal string
 					return zeroVal, errors.New("directive requireDistroAccess is not implemented")
 				}
 				return ec.directives.RequireDistroAccess(ctx, obj, directive0, access)
@@ -83693,38 +86505,36 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			if err != nil {
 				return it, graphql.ErrorOnPath(ctx, err)
 			}
-			if data, ok := tmp.(*string); ok {
-				it.Name = data
-			} else if tmp == nil {
-				it.Name = nil
+			if data, ok := tmp.(string); ok {
+				it.Id = data
 			} else {
-				err := fmt.Errorf(`unexpected type %T from directive, should be *string`, tmp)
+				err := fmt.Errorf(`unexpected type %T from directive, should be string`, tmp)
 				return it, graphql.ErrorOnPath(ctx, err)
 			}
 		case "note":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("note"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Note = data
 		case "plannerSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("plannerSettings"))
-			data, err := ec.unmarshalNPlannerSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPlannerSettings(ctx, v)
+			data, err := ec.unmarshalNPlannerSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPlannerSettings(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.PlannerSettings = data
 		case "provider":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("provider"))
-			data, err := ec.unmarshalNProvider2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNProvider2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Provider = data
 		case "providerAccount":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("providerAccount"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -83740,7 +86550,7 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			}
 		case "setup":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("setup"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -83768,14 +86578,14 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			it.SSHOptions = data
 		case "taskHostOverrides":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskHostOverrides"))
-			data, err := ec.unmarshalOTaskHostOverridesInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskHostOverrides(ctx, v)
+			data, err := ec.unmarshalOTaskHostOverridesInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐTaskHostOverrides(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.TaskHostOverrides = data
 		case "user":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("user"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -83786,24 +86596,24 @@ func (ec *executionContext) unmarshalInputDistroInput(ctx context.Context, obj a
 			if err != nil {
 				return it, err
 			}
-			it.UserSpawnAllowed = data
+			it.SpawnAllowed = data
 		case "validProjects":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("validProjects"))
-			data, err := ec.unmarshalNString2ᚕᚖstringᚄ(ctx, v)
+			data, err := ec.unmarshalNString2ᚕstringᚄ(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ValidProjects = data
 		case "warningNote":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("warningNote"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.WarningNote = data
 		case "workDir":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("workDir"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -83889,6 +86699,54 @@ func (ec *executionContext) unmarshalInputEBSCostConfigInput(ctx context.Context
 				return it, err
 			}
 			it.EBSDiscount = data
+		}
+	}
+
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputEditAnnotationNoteInput(ctx context.Context, obj any) (EditAnnotationNoteInput, error) {
+	var it EditAnnotationNoteInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution", "originalMessage", "newMessage"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		case "originalMessage":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("originalMessage"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.OriginalMessage = data
+		case "newMessage":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("newMessage"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.NewMessage = data
 		}
 	}
 
@@ -84072,8 +86930,8 @@ func (ec *executionContext) unmarshalInputEditSpawnHostInput(ctx context.Context
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputEnvVarInput(ctx context.Context, obj any) (model.APIEnvVar, error) {
-	var it model.APIEnvVar
+func (ec *executionContext) unmarshalInputEnvVarInput(ctx context.Context, obj any) (distro.EnvVar, error) {
+	var it distro.EnvVar
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -84088,14 +86946,14 @@ func (ec *executionContext) unmarshalInputEnvVarInput(ctx context.Context, obj a
 		switch k {
 		case "key":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("key"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Key = data
 		case "value":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("value"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -84106,39 +86964,8 @@ func (ec *executionContext) unmarshalInputEnvVarInput(ctx context.Context, obj a
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputExecutionTasksFilterOptions(ctx context.Context, obj any) (ExecutionTasksFilterOptions, error) {
-	var it ExecutionTasksFilterOptions
-	asMap := map[string]any{}
-	for k, v := range obj.(map[string]any) {
-		asMap[k] = v
-	}
-
-	if _, present := asMap["statuses"]; !present {
-		asMap["statuses"] = []any{}
-	}
-
-	fieldsInOrder := [...]string{"statuses"}
-	for _, k := range fieldsInOrder {
-		v, ok := asMap[k]
-		if !ok {
-			continue
-		}
-		switch k {
-		case "statuses":
-			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("statuses"))
-			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
-			if err != nil {
-				return it, err
-			}
-			it.Statuses = data
-		}
-	}
-
-	return it, nil
-}
-
-func (ec *executionContext) unmarshalInputExpansionInput(ctx context.Context, obj any) (model.APIExpansion, error) {
-	var it model.APIExpansion
+func (ec *executionContext) unmarshalInputExpansionInput(ctx context.Context, obj any) (distro.Expansion, error) {
+	var it distro.Expansion
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -84153,14 +86980,14 @@ func (ec *executionContext) unmarshalInputExpansionInput(ctx context.Context, ob
 		switch k {
 		case "key":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("key"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Key = data
 		case "value":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("value"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -84239,8 +87066,8 @@ func (ec *executionContext) unmarshalInputFWSConfigInput(ctx context.Context, ob
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputFinderSettingsInput(ctx context.Context, obj any) (model.APIFinderSettings, error) {
-	var it model.APIFinderSettings
+func (ec *executionContext) unmarshalInputFinderSettingsInput(ctx context.Context, obj any) (distro.FinderSettings, error) {
+	var it distro.FinderSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -84255,7 +87082,7 @@ func (ec *executionContext) unmarshalInputFinderSettingsInput(ctx context.Contex
 		switch k {
 		case "version":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("version"))
-			data, err := ec.unmarshalNFinderVersion2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNFinderVersion2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -84496,6 +87323,74 @@ func (ec *executionContext) unmarshalInputGitHubDynamicTokenPermissionGroupInput
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputGitHubRecoveryAppConfigInput(ctx context.Context, obj any) (model.APIGitHubRecoveryAppConfig, error) {
+	var it model.APIGitHubRecoveryAppConfig
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"appId", "privateKey"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "appId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("appId"))
+			directive0 := func(ctx context.Context) (any, error) { return ec.unmarshalOInt2ᚖint64(ctx, v) }
+
+			directive1 := func(ctx context.Context) (any, error) {
+				if ec.directives.RedactSecrets == nil {
+					var zeroVal *int64
+					return zeroVal, errors.New("directive redactSecrets is not implemented")
+				}
+				return ec.directives.RedactSecrets(ctx, obj, directive0)
+			}
+
+			tmp, err := directive1(ctx)
+			if err != nil {
+				return it, graphql.ErrorOnPath(ctx, err)
+			}
+			if data, ok := tmp.(*int64); ok {
+				it.AppID = data
+			} else if tmp == nil {
+				it.AppID = nil
+			} else {
+				err := fmt.Errorf(`unexpected type %T from directive, should be *int64`, tmp)
+				return it, graphql.ErrorOnPath(ctx, err)
+			}
+		case "privateKey":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("privateKey"))
+			directive0 := func(ctx context.Context) (any, error) { return ec.unmarshalOString2ᚖstring(ctx, v) }
+
+			directive1 := func(ctx context.Context) (any, error) {
+				if ec.directives.RedactSecrets == nil {
+					var zeroVal *string
+					return zeroVal, errors.New("directive redactSecrets is not implemented")
+				}
+				return ec.directives.RedactSecrets(ctx, obj, directive0)
+			}
+
+			tmp, err := directive1(ctx)
+			if err != nil {
+				return it, graphql.ErrorOnPath(ctx, err)
+			}
+			if data, ok := tmp.(*string); ok {
+				it.PrivateKey = data
+			} else if tmp == nil {
+				it.PrivateKey = nil
+			} else {
+				err := fmt.Errorf(`unexpected type %T from directive, should be *string`, tmp)
+				return it, graphql.ErrorOnPath(ctx, err)
+			}
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputGithubAppAuthInput(ctx context.Context, obj any) (model.APIGithubAppAuth, error) {
 	var it model.APIGithubAppAuth
 	asMap := map[string]any{}
@@ -84608,8 +87503,8 @@ func (ec *executionContext) unmarshalInputGraphiteConfigInput(ctx context.Contex
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputHomeVolumeSettingsInput(ctx context.Context, obj any) (model.APIHomeVolumeSettings, error) {
-	var it model.APIHomeVolumeSettings
+func (ec *executionContext) unmarshalInputHomeVolumeSettingsInput(ctx context.Context, obj any) (distro.HomeVolumeSettings, error) {
+	var it distro.HomeVolumeSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -84624,7 +87519,7 @@ func (ec *executionContext) unmarshalInputHomeVolumeSettingsInput(ctx context.Co
 		switch k {
 		case "formatCommand":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("formatCommand"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -84635,8 +87530,8 @@ func (ec *executionContext) unmarshalInputHomeVolumeSettingsInput(ctx context.Co
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputHostAllocatorSettingsInput(ctx context.Context, obj any) (model.APIHostAllocatorSettings, error) {
-	var it model.APIHostAllocatorSettings
+func (ec *executionContext) unmarshalInputHostAllocatorSettingsInput(ctx context.Context, obj any) (distro.HostAllocatorSettings, error) {
+	var it distro.HostAllocatorSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -84667,7 +87562,7 @@ func (ec *executionContext) unmarshalInputHostAllocatorSettingsInput(ctx context
 			it.AutoTuneMaximumHosts = data
 		case "feedbackRule":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("feedbackRule"))
-			data, err := ec.unmarshalNFeedbackRule2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNFeedbackRule2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -84681,7 +87576,7 @@ func (ec *executionContext) unmarshalInputHostAllocatorSettingsInput(ctx context
 			it.FutureHostFraction = data
 		case "hostsOverallocatedRule":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("hostsOverallocatedRule"))
-			data, err := ec.unmarshalNOverallocatedRule2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNOverallocatedRule2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -84702,14 +87597,14 @@ func (ec *executionContext) unmarshalInputHostAllocatorSettingsInput(ctx context
 			it.MinimumHosts = data
 		case "roundingRule":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("roundingRule"))
-			data, err := ec.unmarshalNRoundingRule2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNRoundingRule2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.RoundingRule = data
 		case "version":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("version"))
-			data, err := ec.unmarshalNHostAllocatorVersion2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNHostAllocatorVersion2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -84915,8 +87810,8 @@ func (ec *executionContext) unmarshalInputHourlyPatchTaskOverrideInput(ctx conte
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputIceCreamSettingsInput(ctx context.Context, obj any) (model.APIIceCreamSettings, error) {
-	var it model.APIIceCreamSettings
+func (ec *executionContext) unmarshalInputIceCreamSettingsInput(ctx context.Context, obj any) (distro.IceCreamSettings, error) {
+	var it distro.IceCreamSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -84931,14 +87826,14 @@ func (ec *executionContext) unmarshalInputIceCreamSettingsInput(ctx context.Cont
 		switch k {
 		case "configPath":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("configPath"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.ConfigPath = data
 		case "schedulerHost":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("schedulerHost"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -85592,6 +88487,54 @@ func (ec *executionContext) unmarshalInputMetadataLinkInput(ctx context.Context,
 				return it, err
 			}
 			it.URL = data
+		}
+	}
+
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputMoveAnnotationIssueInput(ctx context.Context, obj any) (MoveAnnotationIssueInput, error) {
+	var it MoveAnnotationIssueInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution", "issueKey", "isIssue"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		case "issueKey":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("issueKey"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IssueKey = data
+		case "isIssue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("isIssue"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IsIssue = data
 		}
 	}
 
@@ -86481,7 +89424,7 @@ func (ec *executionContext) unmarshalInputPatchTriggerAliasInput(ctx context.Con
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"alias", "childProjectIdentifier", "parentAsModule", "status", "downstreamRevision", "taskSpecifiers"}
+	fieldsInOrder := [...]string{"alias", "childProjectIdentifier", "parentAsModule", "status", "downstreamRevision", "requiredLabels", "taskSpecifiers"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -86523,6 +89466,13 @@ func (ec *executionContext) unmarshalInputPatchTriggerAliasInput(ctx context.Con
 				return it, err
 			}
 			it.DownstreamRevision = data
+		case "requiredLabels":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("requiredLabels"))
+			data, err := ec.unmarshalOString2ᚕᚖstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RequiredLabels = data
 		case "taskSpecifiers":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskSpecifiers"))
 			data, err := ec.unmarshalNTaskSpecifierInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskSpecifierᚄ(ctx, v)
@@ -86734,8 +89684,8 @@ func (ec *executionContext) unmarshalInputPersistentDNSConfigInput(ctx context.C
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputPlannerSettingsInput(ctx context.Context, obj any) (model.APIPlannerSettings, error) {
-	var it model.APIPlannerSettings
+func (ec *executionContext) unmarshalInputPlannerSettingsInput(ctx context.Context, obj any) (distro.PlannerSettings, error) {
+	var it distro.PlannerSettings
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -86771,7 +89721,7 @@ func (ec *executionContext) unmarshalInputPlannerSettingsInput(ctx context.Conte
 			it.GenerateTaskFactor = data
 		case "groupVersions":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("groupVersions"))
-			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			data, err := ec.unmarshalNBoolean2ᚖbool(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -86824,7 +89774,7 @@ func (ec *executionContext) unmarshalInputPlannerSettingsInput(ctx context.Conte
 			}
 		case "version":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("version"))
-			data, err := ec.unmarshalNPlannerVersion2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNPlannerVersion2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -86835,8 +89785,8 @@ func (ec *executionContext) unmarshalInputPlannerSettingsInput(ctx context.Conte
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputPreconditionScriptInput(ctx context.Context, obj any) (model.APIPreconditionScript, error) {
-	var it model.APIPreconditionScript
+func (ec *executionContext) unmarshalInputPreconditionScriptInput(ctx context.Context, obj any) (distro.PreconditionScript, error) {
+	var it distro.PreconditionScript
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -86851,14 +89801,14 @@ func (ec *executionContext) unmarshalInputPreconditionScriptInput(ctx context.Co
 		switch k {
 		case "path":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("path"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.Path = data
 		case "script":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("script"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -87027,6 +89977,44 @@ func (ec *executionContext) unmarshalInputProjectBannerInput(ctx context.Context
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputProjectCommitsOptions(ctx context.Context, obj any) (ProjectCommitsOptions, error) {
+	var it ProjectCommitsOptions
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	if _, present := asMap["limit"]; !present {
+		asMap["limit"] = 20
+	}
+
+	fieldsInOrder := [...]string{"limit", "maxOrder"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "limit":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("limit"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Limit = data
+		case "maxOrder":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("maxOrder"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.MaxOrder = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputProjectCreationConfigInput(ctx context.Context, obj any) (model.APIProjectCreationConfig, error) {
 	var it model.APIProjectCreationConfig
 	asMap := map[string]any{}
@@ -87034,20 +90022,13 @@ func (ec *executionContext) unmarshalInputProjectCreationConfigInput(ctx context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"totalProjectLimit", "repoProjectLimit", "repoExceptions"}
+	fieldsInOrder := [...]string{"repoProjectLimit", "repoExceptions"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
 			continue
 		}
 		switch k {
-		case "totalProjectLimit":
-			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("totalProjectLimit"))
-			data, err := ec.unmarshalOInt2int(ctx, v)
-			if err != nil {
-				return it, err
-			}
-			it.TotalProjectLimit = data
 		case "repoProjectLimit":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("repoProjectLimit"))
 			data, err := ec.unmarshalOInt2int(ctx, v)
@@ -87075,7 +90056,7 @@ func (ec *executionContext) unmarshalInputProjectInput(ctx context.Context, obj 
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"id", "admins", "banner", "batchTime", "branch", "buildBaronSettings", "commitQueue", "deactivatePrevious", "debugSpawnHostsDisabled", "disabledStatsCache", "sourceCacheMode", "dispatchingDisabled", "waterfallDisabled", "displayName", "enabled", "externalLinks", "githubChecksEnabled", "githubDynamicTokenPermissionGroups", "githubPermissionGroupByRequester", "githubPRTriggerAliases", "githubMQTriggerAliases", "gitTagAuthorizedTeams", "gitTagAuthorizedUsers", "gitTagVersionsEnabled", "identifier", "manualPrTestingEnabled", "notifyOnBuildFailure", "oldestAllowedMergeBase", "owner", "parsleyFilters", "patchingDisabled", "patchTriggerAliases", "perfEnabled", "periodicBuilds", "projectHealthView", "prTestingEnabled", "remotePath", "repo", "repotrackerDisabled", "restricted", "runEveryMainlineCommit", "spawnHostScriptPath", "stepbackDisabled", "stepbackBisect", "taskAnnotationSettings", "taskOwnership", "testSelection", "virtualTasksEnabled", "triggers", "versionControlEnabled", "workstationConfig"}
+	fieldsInOrder := [...]string{"id", "admins", "banner", "batchTime", "branch", "buildBaronSettings", "commitQueue", "deactivatePrevious", "debugSpawnHostsDisabled", "disabledStatsCache", "dispatchingDisabled", "waterfallDisabled", "displayName", "enabled", "externalLinks", "githubChecksEnabled", "githubDynamicTokenPermissionGroups", "githubPermissionGroupByRequester", "githubPRTriggerAliases", "githubMQTriggerAliases", "gitTagAuthorizedTeams", "gitTagAuthorizedUsers", "gitTagVersionsEnabled", "identifier", "manualPrTestingEnabled", "notifyOnBuildFailure", "oldestAllowedMergeBase", "owner", "parsleyFilters", "patchingDisabled", "patchTriggerAliases", "perfEnabled", "periodicBuilds", "projectHealthView", "prTestingEnabled", "remotePath", "repo", "repotrackerDisabled", "restricted", "runEveryMainlineCommit", "spawnHostScriptPath", "stepbackDisabled", "stepbackBisect", "stepbackPushTriggers", "taskAnnotationSettings", "taskOwnership", "testSelection", "triggers", "versionControlEnabled", "workstationConfig"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -87152,13 +90133,6 @@ func (ec *executionContext) unmarshalInputProjectInput(ctx context.Context, obj 
 				return it, err
 			}
 			it.DisabledStatsCache = data
-		case "sourceCacheMode":
-			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("sourceCacheMode"))
-			data, err := ec.unmarshalOSourceCacheMode2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚐSourceCacheMode(ctx, v)
-			if err != nil {
-				return it, err
-			}
-			it.SourceCacheMode = data
 		case "dispatchingDisabled":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("dispatchingDisabled"))
 			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
@@ -87390,6 +90364,13 @@ func (ec *executionContext) unmarshalInputProjectInput(ctx context.Context, obj 
 				return it, err
 			}
 			it.StepbackBisect = data
+		case "stepbackPushTriggers":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("stepbackPushTriggers"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.StepbackPushTriggers = data
 		case "taskAnnotationSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskAnnotationSettings"))
 			data, err := ec.unmarshalOTaskAnnotationSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskAnnotationSettings(ctx, v)
@@ -87411,13 +90392,6 @@ func (ec *executionContext) unmarshalInputProjectInput(ctx context.Context, obj 
 				return it, err
 			}
 			it.TestSelection = data
-		case "virtualTasksEnabled":
-			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("virtualTasksEnabled"))
-			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
-			if err != nil {
-				return it, err
-			}
-			it.VirtualTasksEnabled = data
 		case "triggers":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("triggers"))
 			data, err := ec.unmarshalOTriggerAliasInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITriggerDefinitionᚄ(ctx, v)
@@ -87850,7 +90824,7 @@ func (ec *executionContext) unmarshalInputQuarantineTestInput(ctx context.Contex
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"taskId", "testName"}
+	fieldsInOrder := [...]string{"taskId", "testName", "existingJiraTicketsToLink", "justification"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -87896,6 +90870,20 @@ func (ec *executionContext) unmarshalInputQuarantineTestInput(ctx context.Contex
 				return it, err
 			}
 			it.TestName = data
+		case "existingJiraTicketsToLink":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("existingJiraTicketsToLink"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ExistingJiraTicketsToLink = data
+		case "justification":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("justification"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Justification = data
 		}
 	}
 
@@ -88172,6 +91160,54 @@ func (ec *executionContext) unmarshalInputReleaseModeConfigInput(ctx context.Con
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputRemoveAnnotationIssueInput(ctx context.Context, obj any) (RemoveAnnotationIssueInput, error) {
+	var it RemoveAnnotationIssueInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution", "issue", "isIssue"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		case "issue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("issue"))
+			data, err := ec.unmarshalNIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Issue = data
+		case "isIssue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("isIssue"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IsIssue = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputRemoveFavoriteProjectInput(ctx context.Context, obj any) (RemoveFavoriteProjectInput, error) {
 	var it RemoveFavoriteProjectInput
 	asMap := map[string]any{}
@@ -88188,11 +91224,36 @@ func (ec *executionContext) unmarshalInputRemoveFavoriteProjectInput(ctx context
 		switch k {
 		case "projectIdentifier":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("projectIdentifier"))
-			data, err := ec.unmarshalNString2string(ctx, v)
-			if err != nil {
-				return it, err
+			directive0 := func(ctx context.Context) (any, error) { return ec.unmarshalNString2string(ctx, v) }
+
+			directive1 := func(ctx context.Context) (any, error) {
+				permission, err := ec.unmarshalNProjectPermission2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectPermission(ctx, "TASKS")
+				if err != nil {
+					var zeroVal string
+					return zeroVal, err
+				}
+				access, err := ec.unmarshalNAccessLevel2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAccessLevel(ctx, "VIEW")
+				if err != nil {
+					var zeroVal string
+					return zeroVal, err
+				}
+				if ec.directives.RequireProjectAccess == nil {
+					var zeroVal string
+					return zeroVal, errors.New("directive requireProjectAccess is not implemented")
+				}
+				return ec.directives.RequireProjectAccess(ctx, obj, directive0, permission, access)
 			}
-			it.ProjectIdentifier = data
+
+			tmp, err := directive1(ctx)
+			if err != nil {
+				return it, graphql.ErrorOnPath(ctx, err)
+			}
+			if data, ok := tmp.(string); ok {
+				it.ProjectIdentifier = data
+			} else {
+				err := fmt.Errorf(`unexpected type %T from directive, should be string`, tmp)
+				return it, graphql.ErrorOnPath(ctx, err)
+			}
 		}
 	}
 
@@ -88233,7 +91294,7 @@ func (ec *executionContext) unmarshalInputRepoRefInput(ctx context.Context, obj 
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"id", "admins", "batchTime", "buildBaronSettings", "commitQueue", "deactivatePrevious", "disabledStatsCache", "sourceCacheMode", "dispatchingDisabled", "waterfallDisabled", "displayName", "enabled", "externalLinks", "githubChecksEnabled", "githubDynamicTokenPermissionGroups", "githubPermissionGroupByRequester", "githubPRTriggerAliases", "githubMQTriggerAliases", "gitTagAuthorizedTeams", "gitTagAuthorizedUsers", "gitTagVersionsEnabled", "manualPrTestingEnabled", "notifyOnBuildFailure", "oldestAllowedMergeBase", "owner", "parsleyFilters", "patchingDisabled", "patchTriggerAliases", "perfEnabled", "periodicBuilds", "prTestingEnabled", "remotePath", "repo", "repotrackerDisabled", "restricted", "runEveryMainlineCommit", "spawnHostScriptPath", "debugSpawnHostsDisabled", "stepbackDisabled", "stepbackBisect", "taskAnnotationSettings", "taskOwnership", "testSelection", "virtualTasksEnabled", "triggers", "versionControlEnabled", "workstationConfig"}
+	fieldsInOrder := [...]string{"id", "admins", "batchTime", "buildBaronSettings", "commitQueue", "deactivatePrevious", "disabledStatsCache", "dispatchingDisabled", "waterfallDisabled", "displayName", "enabled", "externalLinks", "githubChecksEnabled", "githubDynamicTokenPermissionGroups", "githubPermissionGroupByRequester", "githubPRTriggerAliases", "githubMQTriggerAliases", "gitTagAuthorizedTeams", "gitTagAuthorizedUsers", "gitTagVersionsEnabled", "manualPrTestingEnabled", "notifyOnBuildFailure", "oldestAllowedMergeBase", "owner", "parsleyFilters", "patchingDisabled", "patchTriggerAliases", "perfEnabled", "periodicBuilds", "prTestingEnabled", "remotePath", "repo", "repotrackerDisabled", "restricted", "runEveryMainlineCommit", "spawnHostScriptPath", "debugSpawnHostsDisabled", "stepbackDisabled", "stepbackBisect", "stepbackPushTriggers", "taskAnnotationSettings", "taskOwnership", "testSelection", "triggers", "versionControlEnabled", "workstationConfig"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -88289,13 +91350,6 @@ func (ec *executionContext) unmarshalInputRepoRefInput(ctx context.Context, obj 
 				return it, err
 			}
 			it.DisabledStatsCache = data
-		case "sourceCacheMode":
-			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("sourceCacheMode"))
-			data, err := ec.unmarshalOSourceCacheMode2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚐSourceCacheMode(ctx, v)
-			if err != nil {
-				return it, err
-			}
-			it.SourceCacheMode = data
 		case "dispatchingDisabled":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("dispatchingDisabled"))
 			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
@@ -88520,6 +91574,13 @@ func (ec *executionContext) unmarshalInputRepoRefInput(ctx context.Context, obj 
 				return it, err
 			}
 			it.StepbackBisect = data
+		case "stepbackPushTriggers":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("stepbackPushTriggers"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.StepbackPushTriggers = data
 		case "taskAnnotationSettings":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskAnnotationSettings"))
 			data, err := ec.unmarshalOTaskAnnotationSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskAnnotationSettings(ctx, v)
@@ -88541,13 +91602,6 @@ func (ec *executionContext) unmarshalInputRepoRefInput(ctx context.Context, obj 
 				return it, err
 			}
 			it.TestSelection = data
-		case "virtualTasksEnabled":
-			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("virtualTasksEnabled"))
-			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
-			if err != nil {
-				return it, err
-			}
-			it.VirtualTasksEnabled = data
 		case "triggers":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("triggers"))
 			data, err := ec.unmarshalOTriggerAliasInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITriggerDefinitionᚄ(ctx, v)
@@ -88746,8 +91800,8 @@ func (ec *executionContext) unmarshalInputRepotrackerConfigInput(ctx context.Con
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputResourceLimitsInput(ctx context.Context, obj any) (model.APIResourceLimits, error) {
-	var it model.APIResourceLimits
+func (ec *executionContext) unmarshalInputResourceLimitsInput(ctx context.Context, obj any) (distro.ResourceLimits, error) {
+	var it distro.ResourceLimits
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -89321,7 +92375,7 @@ func (ec *executionContext) unmarshalInputSaveDistroInput(ctx context.Context, o
 		switch k {
 		case "distro":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("distro"))
-			data, err := ec.unmarshalNDistroInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro(ctx, v)
+			data, err := ec.unmarshalNDistroInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -89346,7 +92400,7 @@ func (ec *executionContext) unmarshalInputSchedulerConfigInput(ctx context.Conte
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"taskFinder", "hostAllocator", "hostAllocatorRoundingRule", "hostAllocatorFeedbackRule", "hostsOverallocatedRule", "futureHostFraction", "cacheDurationSeconds", "targetTimeSeconds", "mergeQueueTargetTimeSeconds", "acceptableHostIdleTimeSeconds", "groupVersions", "patchFactor", "patchTimeInQueueFactor", "commitQueueFactor", "mainlineTimeInQueueFactor", "expectedRuntimeFactor", "generateTaskFactor", "numDependentsFactor", "stepbackTaskFactor", "translateProjectConcurrencyLimit", "translateProjectCacheBytesLimit", "translateProjectCacheTTLSeconds"}
+	fieldsInOrder := [...]string{"taskFinder", "hostAllocator", "hostAllocatorRoundingRule", "hostAllocatorFeedbackRule", "hostsOverallocatedRule", "futureHostFraction", "cacheDurationSeconds", "targetTimeSeconds", "mergeQueueTargetTimeSeconds", "acceptableHostIdleTimeSeconds", "groupVersions", "patchFactor", "patchTimeInQueueFactor", "commitQueueFactor", "mainlineTimeInQueueFactor", "expectedRuntimeFactor", "generateTaskFactor", "numDependentsFactor", "stepbackTaskFactor", "gitTagFactor", "translateProjectConcurrencyLimit", "translateProjectCacheBytesLimit", "translateProjectCacheTTLSeconds"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -89486,6 +92540,13 @@ func (ec *executionContext) unmarshalInputSchedulerConfigInput(ctx context.Conte
 				return it, err
 			}
 			it.StepbackTaskFactor = data
+		case "gitTagFactor":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("gitTagFactor"))
+			data, err := ec.unmarshalNInt2int64(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.GitTagFactor = data
 		case "translateProjectConcurrencyLimit":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("translateProjectConcurrencyLimit"))
 			data, err := ec.unmarshalOInt2int(ctx, v)
@@ -89575,6 +92636,47 @@ func (ec *executionContext) unmarshalInputServiceFlagInput(ctx context.Context, 
 				return it, err
 			}
 			it.Enabled = data
+		}
+	}
+
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputSetAnnotationMetadataLinksInput(ctx context.Context, obj any) (SetAnnotationMetadataLinksInput, error) {
+	var it SetAnnotationMetadataLinksInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"taskId", "execution", "metadataLinks"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "taskId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskId"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskID = data
+		case "execution":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("execution"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Execution = data
+		case "metadataLinks":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("metadataLinks"))
+			data, err := ec.unmarshalNMetadataLinkInput2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMetadataLinkᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.MetadataLinks = data
 		}
 	}
 
@@ -90551,6 +93653,9 @@ func (ec *executionContext) unmarshalInputTaskFilterOptions(ctx context.Context,
 	if _, present := asMap["baseStatuses"]; !present {
 		asMap["baseStatuses"] = []any{}
 	}
+	if _, present := asMap["excludeTaskIds"]; !present {
+		asMap["excludeTaskIds"] = []any{}
+	}
 	if _, present := asMap["includeNeverActivatedTasks"]; !present {
 		asMap["includeNeverActivatedTasks"] = false
 	}
@@ -90563,8 +93668,14 @@ func (ec *executionContext) unmarshalInputTaskFilterOptions(ctx context.Context,
 	if _, present := asMap["statuses"]; !present {
 		asMap["statuses"] = []any{}
 	}
+	if _, present := asMap["taskTags"]; !present {
+		asMap["taskTags"] = []any{}
+	}
+	if _, present := asMap["variantTags"]; !present {
+		asMap["variantTags"] = []any{}
+	}
 
-	fieldsInOrder := [...]string{"baseStatuses", "includeNeverActivatedTasks", "limit", "page", "sorts", "statuses", "taskName", "variant"}
+	fieldsInOrder := [...]string{"baseStatuses", "excludeTaskIds", "includeNeverActivatedTasks", "limit", "page", "sorts", "statuses", "taskName", "taskTags", "variant", "variantTags"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -90578,6 +93689,13 @@ func (ec *executionContext) unmarshalInputTaskFilterOptions(ctx context.Context,
 				return it, err
 			}
 			it.BaseStatuses = data
+		case "excludeTaskIds":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("excludeTaskIds"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ExcludeTaskIds = data
 		case "includeNeverActivatedTasks":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("includeNeverActivatedTasks"))
 			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
@@ -90620,6 +93738,13 @@ func (ec *executionContext) unmarshalInputTaskFilterOptions(ctx context.Context,
 				return it, err
 			}
 			it.TaskName = data
+		case "taskTags":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskTags"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskTags = data
 		case "variant":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("variant"))
 			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
@@ -90627,6 +93752,13 @@ func (ec *executionContext) unmarshalInputTaskFilterOptions(ctx context.Context,
 				return it, err
 			}
 			it.Variant = data
+		case "variantTags":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("variantTags"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.VariantTags = data
 		}
 	}
 
@@ -90724,8 +93856,8 @@ func (ec *executionContext) unmarshalInputTaskHistoryOpts(ctx context.Context, o
 	return it, nil
 }
 
-func (ec *executionContext) unmarshalInputTaskHostOverridesInput(ctx context.Context, obj any) (model.APITaskHostOverrides, error) {
-	var it model.APITaskHostOverrides
+func (ec *executionContext) unmarshalInputTaskHostOverridesInput(ctx context.Context, obj any) (distro.TaskHostOverrides, error) {
+	var it distro.TaskHostOverrides
 	asMap := map[string]any{}
 	for k, v := range obj.(map[string]any) {
 		asMap[k] = v
@@ -90747,14 +93879,14 @@ func (ec *executionContext) unmarshalInputTaskHostOverridesInput(ctx context.Con
 			it.DoNotAssignPublicIPv4Address = data
 		case "iamInstanceProfileArn":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("iamInstanceProfileArn"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
 			it.IAMInstanceProfileARN = data
 		case "providerAccount":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("providerAccount"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -90768,7 +93900,7 @@ func (ec *executionContext) unmarshalInputTaskHostOverridesInput(ctx context.Con
 			it.SecurityGroupIDs = data
 		case "subnetId":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("subnetId"))
-			data, err := ec.unmarshalNString2ᚖstring(ctx, v)
+			data, err := ec.unmarshalNString2string(ctx, v)
 			if err != nil {
 				return it, err
 			}
@@ -90911,7 +94043,7 @@ func (ec *executionContext) unmarshalInputTaskOwnershipSettingsInput(ctx context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"defaultMothraTeam", "defaultMothraTeamForBreakingCommit"}
+	fieldsInOrder := [...]string{"defaultMothraTeam", "defaultMothraTeamForBreakingCommit", "generatedTaskValidationPrefix", "trackGeneratedTaskTagValidation", "blockTaskGenerationOnTagValidation"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -90932,6 +94064,27 @@ func (ec *executionContext) unmarshalInputTaskOwnershipSettingsInput(ctx context
 				return it, err
 			}
 			it.DefaultMothraTeamForBreakingCommit = data
+		case "generatedTaskValidationPrefix":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("generatedTaskValidationPrefix"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.GeneratedTaskValidationPrefix = data
+		case "trackGeneratedTaskTagValidation":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("trackGeneratedTaskTagValidation"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TrackGeneratedTaskTagValidation = data
+		case "blockTaskGenerationOnTagValidation":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("blockTaskGenerationOnTagValidation"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.BlockTaskGenerationOnTagValidation = data
 		}
 	}
 
@@ -91175,7 +94328,7 @@ func (ec *executionContext) unmarshalInputTestSelectionSettingsInput(ctx context
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"allowed", "defaultEnabled", "mainlineDefaultEnabled"}
+	fieldsInOrder := [...]string{"allowed", "defaultEnabled", "mainlineDefaultEnabled", "quarantineJiraTicketsRequired"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -91203,6 +94356,13 @@ func (ec *executionContext) unmarshalInputTestSelectionSettingsInput(ctx context
 				return it, err
 			}
 			it.MainlineDefaultEnabled = data
+		case "quarantineJiraTicketsRequired":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("quarantineJiraTicketsRequired"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.QuarantineJiraTicketsRequired = data
 		}
 	}
 
@@ -92247,8 +95407,11 @@ func (ec *executionContext) unmarshalInputWaterfallOptions(ctx context.Context, 
 	if _, present := asMap["limit"]; !present {
 		asMap["limit"] = 5
 	}
+	if _, present := asMap["maxVersions"]; !present {
+		asMap["maxVersions"] = 300
+	}
 
-	fieldsInOrder := [...]string{"date", "includeAllBuildsAndTasks", "limit", "minOrder", "maxOrder", "omitInactiveBuilds", "projectIdentifier", "requesters", "revision", "statuses", "tasks", "taskCaseSensitive", "variants", "variantCaseSensitive"}
+	fieldsInOrder := [...]string{"date", "includeAllBuildsAndTasks", "limit", "maxVersions", "minOrder", "maxOrder", "omitInactiveBuilds", "projectIdentifier", "requesters", "revision", "statuses", "tasks", "taskTags", "taskCaseSensitive", "variants", "variantTags", "variantCaseSensitive"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -92276,6 +95439,13 @@ func (ec *executionContext) unmarshalInputWaterfallOptions(ctx context.Context, 
 				return it, err
 			}
 			it.Limit = data
+		case "maxVersions":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("maxVersions"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.MaxVersions = data
 		case "minOrder":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("minOrder"))
 			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
@@ -92357,6 +95527,13 @@ func (ec *executionContext) unmarshalInputWaterfallOptions(ctx context.Context, 
 				return it, err
 			}
 			it.Tasks = data
+		case "taskTags":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskTags"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TaskTags = data
 		case "taskCaseSensitive":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("taskCaseSensitive"))
 			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
@@ -92371,6 +95548,13 @@ func (ec *executionContext) unmarshalInputWaterfallOptions(ctx context.Context, 
 				return it, err
 			}
 			it.Variants = data
+		case "variantTags":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("variantTags"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.VariantTags = data
 		case "variantCaseSensitive":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("variantCaseSensitive"))
 			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
@@ -93087,6 +96271,8 @@ func (ec *executionContext) _AdminSettings(ctx context.Context, sel ast.Selectio
 			out.Values[i] = ec._AdminSettings_graphite(ctx, field, obj)
 		case "githubCheckRun":
 			out.Values[i] = ec._AdminSettings_githubCheckRun(ctx, field, obj)
+		case "githubRecoveryApp":
+			out.Values[i] = ec._AdminSettings_githubRecoveryApp(ctx, field, obj)
 		case "githubOrgs":
 			out.Values[i] = ec._AdminSettings_githubOrgs(ctx, field, obj)
 		case "githubPRCreatorOrg":
@@ -93714,7 +96900,7 @@ func (ec *executionContext) _BetaFeatures(ctx context.Context, sel ast.Selection
 
 var bootstrapSettingsImplementors = []string{"BootstrapSettings"}
 
-func (ec *executionContext) _BootstrapSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIBootstrapSettings) graphql.Marshaler {
+func (ec *executionContext) _BootstrapSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.BootstrapSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, bootstrapSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -93726,62 +96912,124 @@ func (ec *executionContext) _BootstrapSettings(ctx context.Context, sel ast.Sele
 		case "clientDir":
 			out.Values[i] = ec._BootstrapSettings_clientDir(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "communication":
-			out.Values[i] = ec._BootstrapSettings_communication(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._BootstrapSettings_communication(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "containerIsolation":
 			out.Values[i] = ec._BootstrapSettings_containerIsolation(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "env":
 			out.Values[i] = ec._BootstrapSettings_env(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "jasperBinaryDir":
 			out.Values[i] = ec._BootstrapSettings_jasperBinaryDir(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "jasperCredentialsPath":
 			out.Values[i] = ec._BootstrapSettings_jasperCredentialsPath(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "method":
-			out.Values[i] = ec._BootstrapSettings_method(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._BootstrapSettings_method(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "preconditionScripts":
 			out.Values[i] = ec._BootstrapSettings_preconditionScripts(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "resourceLimits":
 			out.Values[i] = ec._BootstrapSettings_resourceLimits(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "rootDir":
 			out.Values[i] = ec._BootstrapSettings_rootDir(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "serviceUser":
 			out.Values[i] = ec._BootstrapSettings_serviceUser(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "shellPath":
 			out.Values[i] = ec._BootstrapSettings_shellPath(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
@@ -93887,6 +97135,10 @@ func (ec *executionContext) _BucketsConfig(ctx context.Context, sel ast.Selectio
 			out.Values[i] = ec._BucketsConfig_testResultsBucket(ctx, field, obj)
 		case "sourceCacheBucket":
 			out.Values[i] = ec._BucketsConfig_sourceCacheBucket(ctx, field, obj)
+		case "githubFileCacheBucket":
+			out.Values[i] = ec._BucketsConfig_githubFileCacheBucket(ctx, field, obj)
+		case "sourceCacheOptOutProjects":
+			out.Values[i] = ec._BucketsConfig_sourceCacheOptOutProjects(ctx, field, obj)
 		case "internalBuckets":
 			out.Values[i] = ec._BucketsConfig_internalBuckets(ctx, field, obj)
 		case "credentials":
@@ -93978,6 +97230,50 @@ func (ec *executionContext) _BuildVariantTuple(ctx context.Context, sel ast.Sele
 			}
 		case "displayName":
 			out.Values[i] = ec._BuildVariantTuple_displayName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var bulkTaskOperationResultImplementors = []string{"BulkTaskOperationResult"}
+
+func (ec *executionContext) _BulkTaskOperationResult(ctx context.Context, sel ast.SelectionSet, obj *BulkTaskOperationResult) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, bulkTaskOperationResultImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("BulkTaskOperationResult")
+		case "modifiedTasks":
+			out.Values[i] = ec._BulkTaskOperationResult_modifiedTasks(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "taskErrors":
+			out.Values[i] = ec._BulkTaskOperationResult_taskErrors(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -94258,7 +97554,7 @@ func (ec *executionContext) _CommitQueueParams(ctx context.Context, sel ast.Sele
 
 var containerIsolationSettingsImplementors = []string{"ContainerIsolationSettings"}
 
-func (ec *executionContext) _ContainerIsolationSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIContainerIsolationSettings) graphql.Marshaler {
+func (ec *executionContext) _ContainerIsolationSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.ContainerIsolationSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, containerIsolationSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -94530,6 +97826,8 @@ func (ec *executionContext) _Cost(ctx context.Context, sel ast.SelectionSet, obj
 			out.Values[i] = ec._Cost_adjustedS3LogPutCost(ctx, field, obj)
 		case "adjustedS3LogStorageCost":
 			out.Values[i] = ec._Cost_adjustedS3LogStorageCost(ctx, field, obj)
+		case "adjustedEngFlowCost":
+			out.Values[i] = ec._Cost_adjustedEngFlowCost(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -94601,7 +97899,7 @@ func (ec *executionContext) _CostConfig(ctx context.Context, sel ast.SelectionSe
 
 var costDataImplementors = []string{"CostData"}
 
-func (ec *executionContext) _CostData(ctx context.Context, sel ast.SelectionSet, obj *model.APICostData) graphql.Marshaler {
+func (ec *executionContext) _CostData(ctx context.Context, sel ast.SelectionSet, obj *distro.CostData) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, costDataImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -94850,7 +98148,7 @@ func (ec *executionContext) _DiagnosticsConfig(ctx context.Context, sel ast.Sele
 
 var dispatcherSettingsImplementors = []string{"DispatcherSettings"}
 
-func (ec *executionContext) _DispatcherSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIDispatcherSettings) graphql.Marshaler {
+func (ec *executionContext) _DispatcherSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.DispatcherSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, dispatcherSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -94860,10 +98158,41 @@ func (ec *executionContext) _DispatcherSettings(ctx context.Context, sel ast.Sel
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("DispatcherSettings")
 		case "version":
-			out.Values[i] = ec._DispatcherSettings_version(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._DispatcherSettings_version(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -94889,7 +98218,7 @@ func (ec *executionContext) _DispatcherSettings(ctx context.Context, sel ast.Sel
 
 var distroImplementors = []string{"Distro"}
 
-func (ec *executionContext) _Distro(ctx context.Context, sel ast.SelectionSet, obj *model.APIDistro) graphql.Marshaler {
+func (ec *executionContext) _Distro(ctx context.Context, sel ast.SelectionSet, obj *distro.Distro) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, distroImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -95066,41 +98395,10 @@ func (ec *executionContext) _Distro(ctx context.Context, sel ast.SelectionSet, o
 				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "isWindows":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Distro_isWindows(ctx, field, obj)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
+			out.Values[i] = ec._Distro_isWindows(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
 			}
-
-			if field.Deferrable != nil {
-				dfs, ok := deferred[field.Deferrable.Label]
-				di := 0
-				if ok {
-					dfs.AddField(field)
-					di = len(dfs.Values) - 1
-				} else {
-					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
-					deferred[field.Deferrable.Label] = dfs
-				}
-				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
-					return innerFunc(ctx, dfs)
-				})
-
-				// don't run the out.Concurrently() call below
-				out.Values[i] = graphql.Null
-				continue
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "isVirtualWorkStation":
 			out.Values[i] = ec._Distro_isVirtualWorkStation(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -95515,7 +98813,7 @@ func (ec *executionContext) _EC2Key(ctx context.Context, sel ast.SelectionSet, o
 
 var envVarImplementors = []string{"EnvVar"}
 
-func (ec *executionContext) _EnvVar(ctx context.Context, sel ast.SelectionSet, obj *model.APIEnvVar) graphql.Marshaler {
+func (ec *executionContext) _EnvVar(ctx context.Context, sel ast.SelectionSet, obj *distro.EnvVar) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, envVarImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -95559,7 +98857,7 @@ func (ec *executionContext) _EnvVar(ctx context.Context, sel ast.SelectionSet, o
 
 var expansionImplementors = []string{"Expansion"}
 
-func (ec *executionContext) _Expansion(ctx context.Context, sel ast.SelectionSet, obj *model.APIExpansion) graphql.Marshaler {
+func (ec *executionContext) _Expansion(ctx context.Context, sel ast.SelectionSet, obj *distro.Expansion) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, expansionImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -95894,7 +99192,7 @@ func (ec *executionContext) _FileDiff(ctx context.Context, sel ast.SelectionSet,
 
 var finderSettingsImplementors = []string{"FinderSettings"}
 
-func (ec *executionContext) _FinderSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIFinderSettings) graphql.Marshaler {
+func (ec *executionContext) _FinderSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.FinderSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, finderSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -95904,10 +99202,41 @@ func (ec *executionContext) _FinderSettings(ctx context.Context, sel ast.Selecti
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("FinderSettings")
 		case "version":
-			out.Values[i] = ec._FinderSettings_version(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._FinderSettings_version(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -96152,6 +99481,44 @@ func (ec *executionContext) _GitHubDynamicTokenPermissionGroup(ctx context.Conte
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var gitHubRecoveryAppConfigImplementors = []string{"GitHubRecoveryAppConfig"}
+
+func (ec *executionContext) _GitHubRecoveryAppConfig(ctx context.Context, sel ast.SelectionSet, obj *model.APIGitHubRecoveryAppConfig) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, gitHubRecoveryAppConfigImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("GitHubRecoveryAppConfig")
+		case "appId":
+			out.Values[i] = ec._GitHubRecoveryAppConfig_appId(ctx, field, obj)
+		case "privateKey":
+			out.Values[i] = ec._GitHubRecoveryAppConfig_privateKey(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -96714,7 +100081,7 @@ func (ec *executionContext) _GroupedTaskStatusCount(ctx context.Context, sel ast
 
 var homeVolumeSettingsImplementors = []string{"HomeVolumeSettings"}
 
-func (ec *executionContext) _HomeVolumeSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIHomeVolumeSettings) graphql.Marshaler {
+func (ec *executionContext) _HomeVolumeSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.HomeVolumeSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, homeVolumeSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -96807,38 +100174,7 @@ func (ec *executionContext) _Host(ctx context.Context, sel ast.SelectionSet, obj
 		case "displayName":
 			out.Values[i] = ec._Host_displayName(ctx, field, obj)
 		case "distro":
-			field := field
-
-			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Host_distro(ctx, field, obj)
-				return res
-			}
-
-			if field.Deferrable != nil {
-				dfs, ok := deferred[field.Deferrable.Label]
-				di := 0
-				if ok {
-					dfs.AddField(field)
-					di = len(dfs.Values) - 1
-				} else {
-					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
-					deferred[field.Deferrable.Label] = dfs
-				}
-				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
-					return innerFunc(ctx, dfs)
-				})
-
-				// don't run the out.Concurrently() call below
-				out.Values[i] = graphql.Null
-				continue
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			out.Values[i] = ec._Host_distro(ctx, field, obj)
 		case "distroId":
 			field := field
 
@@ -97191,7 +100527,7 @@ func (ec *executionContext) _Host(ctx context.Context, sel ast.SelectionSet, obj
 
 var hostAllocatorSettingsImplementors = []string{"HostAllocatorSettings"}
 
-func (ec *executionContext) _HostAllocatorSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIHostAllocatorSettings) graphql.Marshaler {
+func (ec *executionContext) _HostAllocatorSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.HostAllocatorSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, hostAllocatorSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -97201,50 +100537,112 @@ func (ec *executionContext) _HostAllocatorSettings(ctx context.Context, sel ast.
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("HostAllocatorSettings")
 		case "acceptableHostIdleTime":
-			out.Values[i] = ec._HostAllocatorSettings_acceptableHostIdleTime(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._HostAllocatorSettings_acceptableHostIdleTime(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "autoTuneMaximumHosts":
 			out.Values[i] = ec._HostAllocatorSettings_autoTuneMaximumHosts(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "feedbackRule":
 			out.Values[i] = ec._HostAllocatorSettings_feedbackRule(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "futureHostFraction":
 			out.Values[i] = ec._HostAllocatorSettings_futureHostFraction(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "hostsOverallocatedRule":
 			out.Values[i] = ec._HostAllocatorSettings_hostsOverallocatedRule(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "maximumHosts":
 			out.Values[i] = ec._HostAllocatorSettings_maximumHosts(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "minimumHosts":
 			out.Values[i] = ec._HostAllocatorSettings_minimumHosts(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "roundingRule":
 			out.Values[i] = ec._HostAllocatorSettings_roundingRule(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "version":
-			out.Values[i] = ec._HostAllocatorSettings_version(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._HostAllocatorSettings_version(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -97658,7 +101056,7 @@ func (ec *executionContext) _HourlyPatchTaskOverride(ctx context.Context, sel as
 
 var iceCreamSettingsImplementors = []string{"IceCreamSettings"}
 
-func (ec *executionContext) _IceCreamSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIIceCreamSettings) graphql.Marshaler {
+func (ec *executionContext) _IceCreamSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.IceCreamSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, iceCreamSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -99191,6 +102589,8 @@ func (ec *executionContext) _Manifest(ctx context.Context, sel ast.SelectionSet,
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "changedModules":
+			out.Values[i] = ec._Manifest_changedModules(ctx, field, obj)
 		case "isBase":
 			out.Values[i] = ec._Manifest_isBase(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -99200,6 +102600,8 @@ func (ec *executionContext) _Manifest(ctx context.Context, sel ast.SelectionSet,
 			out.Values[i] = ec._Manifest_moduleOverrides(ctx, field, obj)
 		case "modules":
 			out.Values[i] = ec._Manifest_modules(ctx, field, obj)
+		case "previousVersionId":
+			out.Values[i] = ec._Manifest_previousVersionId(ctx, field, obj)
 		case "project":
 			out.Values[i] = ec._Manifest_project(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -99207,6 +102609,65 @@ func (ec *executionContext) _Manifest(ctx context.Context, sel ast.SelectionSet,
 			}
 		case "revision":
 			out.Values[i] = ec._Manifest_revision(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var mergeQueueStatsImplementors = []string{"MergeQueueStats"}
+
+func (ec *executionContext) _MergeQueueStats(ctx context.Context, sel ast.SelectionSet, obj *patch.MergeQueueStatsPeriod) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, mergeQueueStatsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("MergeQueueStats")
+		case "endTime":
+			out.Values[i] = ec._MergeQueueStats_endTime(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "failed":
+			out.Values[i] = ec._MergeQueueStats_failed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "invalidatedByUpstream":
+			out.Values[i] = ec._MergeQueueStats_invalidatedByUpstream(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "startTime":
+			out.Values[i] = ec._MergeQueueStats_startTime(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "succeeded":
+			out.Values[i] = ec._MergeQueueStats_succeeded(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -99847,10 +103308,38 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_scheduleUndispatchedBaseTasks(ctx, field)
 			})
+		case "scheduleTasksByIds":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_scheduleTasksByIds(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "scheduleTasksByFilter":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_scheduleTasksByFilter(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "setVersionPriority":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_setVersionPriority(ctx, field)
 			})
+		case "unscheduleTasksByIds":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_unscheduleTasksByIds(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unscheduleTasksByFilter":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_unscheduleTasksByFilter(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "unscheduleVersionTasks":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_unscheduleVersionTasks(ctx, field)
@@ -101262,6 +104751,8 @@ func (ec *executionContext) _PatchTriggerAlias(ctx context.Context, sel ast.Sele
 			out.Values[i] = ec._PatchTriggerAlias_status(ctx, field, obj)
 		case "downstreamRevision":
 			out.Values[i] = ec._PatchTriggerAlias_downstreamRevision(ctx, field, obj)
+		case "requiredLabels":
+			out.Values[i] = ec._PatchTriggerAlias_requiredLabels(ctx, field, obj)
 		case "taskSpecifiers":
 			out.Values[i] = ec._PatchTriggerAlias_taskSpecifiers(ctx, field, obj)
 		case "variantsTasks":
@@ -101762,7 +105253,7 @@ func (ec *executionContext) _PersistentDNSConfig(ctx context.Context, sel ast.Se
 
 var plannerSettingsImplementors = []string{"PlannerSettings"}
 
-func (ec *executionContext) _PlannerSettings(ctx context.Context, sel ast.SelectionSet, obj *model.APIPlannerSettings) graphql.Marshaler {
+func (ec *executionContext) _PlannerSettings(ctx context.Context, sel ast.SelectionSet, obj *distro.PlannerSettings) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, plannerSettingsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -101774,58 +105265,151 @@ func (ec *executionContext) _PlannerSettings(ctx context.Context, sel ast.Select
 		case "commitQueueFactor":
 			out.Values[i] = ec._PlannerSettings_commitQueueFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "expectedRuntimeFactor":
 			out.Values[i] = ec._PlannerSettings_expectedRuntimeFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "generateTaskFactor":
 			out.Values[i] = ec._PlannerSettings_generateTaskFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "numDependentsFactor":
 			out.Values[i] = ec._PlannerSettings_numDependentsFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "groupVersions":
 			out.Values[i] = ec._PlannerSettings_groupVersions(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "mainlineTimeInQueueFactor":
 			out.Values[i] = ec._PlannerSettings_mainlineTimeInQueueFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "mergeQueueTargetTime":
-			out.Values[i] = ec._PlannerSettings_mergeQueueTargetTime(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._PlannerSettings_mergeQueueTargetTime(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "patchFactor":
 			out.Values[i] = ec._PlannerSettings_patchFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "patchTimeInQueueFactor":
 			out.Values[i] = ec._PlannerSettings_patchTimeInQueueFactor(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "targetTime":
-			out.Values[i] = ec._PlannerSettings_targetTime(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._PlannerSettings_targetTime(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "version":
-			out.Values[i] = ec._PlannerSettings_version(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._PlannerSettings_version(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
 			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -101851,7 +105435,7 @@ func (ec *executionContext) _PlannerSettings(ctx context.Context, sel ast.Select
 
 var preconditionScriptImplementors = []string{"PreconditionScript"}
 
-func (ec *executionContext) _PreconditionScript(ctx context.Context, sel ast.SelectionSet, obj *model.APIPreconditionScript) graphql.Marshaler {
+func (ec *executionContext) _PreconditionScript(ctx context.Context, sel ast.SelectionSet, obj *distro.PreconditionScript) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, preconditionScriptImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -101933,14 +105517,48 @@ func (ec *executionContext) _Project(ctx context.Context, sel ast.SelectionSet, 
 			if out.Values[i] == graphql.Null {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "commits":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Project_commits(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "deactivatePrevious":
 			out.Values[i] = ec._Project_deactivatePrevious(ctx, field, obj)
 		case "debugSpawnHostsDisabled":
 			out.Values[i] = ec._Project_debugSpawnHostsDisabled(ctx, field, obj)
 		case "disabledStatsCache":
 			out.Values[i] = ec._Project_disabledStatsCache(ctx, field, obj)
-		case "sourceCacheMode":
-			out.Values[i] = ec._Project_sourceCacheMode(ctx, field, obj)
 		case "dispatchingDisabled":
 			out.Values[i] = ec._Project_dispatchingDisabled(ctx, field, obj)
 		case "waterfallDisabled":
@@ -102018,6 +105636,42 @@ func (ec *executionContext) _Project(ctx context.Context, sel ast.SelectionSet, 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "manualPrTestingEnabled":
 			out.Values[i] = ec._Project_manualPrTestingEnabled(ctx, field, obj)
+		case "mergeQueueStats":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Project_mergeQueueStats(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "notifyOnBuildFailure":
 			out.Values[i] = ec._Project_notifyOnBuildFailure(ctx, field, obj)
 		case "oldestAllowedMergeBase":
@@ -102146,6 +105800,8 @@ func (ec *executionContext) _Project(ctx context.Context, sel ast.SelectionSet, 
 			out.Values[i] = ec._Project_stepbackDisabled(ctx, field, obj)
 		case "stepbackBisect":
 			out.Values[i] = ec._Project_stepbackBisect(ctx, field, obj)
+		case "stepbackPushTriggers":
+			out.Values[i] = ec._Project_stepbackPushTriggers(ctx, field, obj)
 		case "taskAnnotationSettings":
 			out.Values[i] = ec._Project_taskAnnotationSettings(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -102155,8 +105811,6 @@ func (ec *executionContext) _Project(ctx context.Context, sel ast.SelectionSet, 
 			out.Values[i] = ec._Project_taskOwnership(ctx, field, obj)
 		case "testSelection":
 			out.Values[i] = ec._Project_testSelection(ctx, field, obj)
-		case "virtualTasksEnabled":
-			out.Values[i] = ec._Project_virtualTasksEnabled(ctx, field, obj)
 		case "triggers":
 			out.Values[i] = ec._Project_triggers(ctx, field, obj)
 		case "versionControlEnabled":
@@ -102368,6 +106022,94 @@ func (ec *executionContext) _ProjectBuildVariant(ctx context.Context, sel ast.Se
 	return out
 }
 
+var projectCommitsImplementors = []string{"ProjectCommits"}
+
+func (ec *executionContext) _ProjectCommits(ctx context.Context, sel ast.SelectionSet, obj *ProjectCommits) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, projectCommitsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProjectCommits")
+		case "pagination":
+			out.Values[i] = ec._ProjectCommits_pagination(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "versions":
+			out.Values[i] = ec._ProjectCommits_versions(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var projectCommitsPaginationImplementors = []string{"ProjectCommitsPagination"}
+
+func (ec *executionContext) _ProjectCommitsPagination(ctx context.Context, sel ast.SelectionSet, obj *ProjectCommitsPagination) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, projectCommitsPaginationImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProjectCommitsPagination")
+		case "hasNextPage":
+			out.Values[i] = ec._ProjectCommitsPagination_hasNextPage(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "nextPageOrder":
+			out.Values[i] = ec._ProjectCommitsPagination_nextPageOrder(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var projectCreationConfigImplementors = []string{"ProjectCreationConfig"}
 
 func (ec *executionContext) _ProjectCreationConfig(ctx context.Context, sel ast.SelectionSet, obj *model.APIProjectCreationConfig) graphql.Marshaler {
@@ -102379,8 +106121,6 @@ func (ec *executionContext) _ProjectCreationConfig(ctx context.Context, sel ast.
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("ProjectCreationConfig")
-		case "totalProjectLimit":
-			out.Values[i] = ec._ProjectCreationConfig_totalProjectLimit(ctx, field, obj)
 		case "repoProjectLimit":
 			out.Values[i] = ec._ProjectCreationConfig_repoProjectLimit(ctx, field, obj)
 		case "repoExceptions":
@@ -102707,6 +106447,8 @@ func (ec *executionContext) _ProjectLite(ctx context.Context, sel ast.SelectionS
 			out.Values[i] = ec._ProjectLite_stepbackDisabled(ctx, field, obj)
 		case "stepbackBisect":
 			out.Values[i] = ec._ProjectLite_stepbackBisect(ctx, field, obj)
+		case "stepbackPushTriggers":
+			out.Values[i] = ec._ProjectLite_stepbackPushTriggers(ctx, field, obj)
 		case "versionControlEnabled":
 			out.Values[i] = ec._ProjectLite_versionControlEnabled(ctx, field, obj)
 		default:
@@ -104509,8 +108251,6 @@ func (ec *executionContext) _RepoRef(ctx context.Context, sel ast.SelectionSet, 
 			if out.Values[i] == graphql.Null {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
-		case "sourceCacheMode":
-			out.Values[i] = ec._RepoRef_sourceCacheMode(ctx, field, obj)
 		case "dispatchingDisabled":
 			out.Values[i] = ec._RepoRef_dispatchingDisabled(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -104670,6 +108410,11 @@ func (ec *executionContext) _RepoRef(ctx context.Context, sel ast.SelectionSet, 
 			}
 		case "stepbackBisect":
 			out.Values[i] = ec._RepoRef_stepbackBisect(ctx, field, obj)
+		case "stepbackPushTriggers":
+			out.Values[i] = ec._RepoRef_stepbackPushTriggers(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
 		case "taskAnnotationSettings":
 			out.Values[i] = ec._RepoRef_taskAnnotationSettings(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -104679,8 +108424,6 @@ func (ec *executionContext) _RepoRef(ctx context.Context, sel ast.SelectionSet, 
 			out.Values[i] = ec._RepoRef_taskOwnership(ctx, field, obj)
 		case "testSelection":
 			out.Values[i] = ec._RepoRef_testSelection(ctx, field, obj)
-		case "virtualTasksEnabled":
-			out.Values[i] = ec._RepoRef_virtualTasksEnabled(ctx, field, obj)
 		case "triggers":
 			out.Values[i] = ec._RepoRef_triggers(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -104946,6 +108689,21 @@ func (ec *executionContext) _RepoTaskOwnershipSettings(ctx context.Context, sel 
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "generatedTaskValidationPrefix":
+			out.Values[i] = ec._RepoTaskOwnershipSettings_generatedTaskValidationPrefix(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "trackGeneratedTaskTagValidation":
+			out.Values[i] = ec._RepoTaskOwnershipSettings_trackGeneratedTaskTagValidation(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "blockTaskGenerationOnTagValidation":
+			out.Values[i] = ec._RepoTaskOwnershipSettings_blockTaskGenerationOnTagValidation(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -104992,6 +108750,11 @@ func (ec *executionContext) _RepoTestSelectionSettings(ctx context.Context, sel 
 			}
 		case "mainlineDefaultEnabled":
 			out.Values[i] = ec._RepoTestSelectionSettings_mainlineDefaultEnabled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "quarantineJiraTicketsRequired":
+			out.Values[i] = ec._RepoTestSelectionSettings_quarantineJiraTicketsRequired(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -105150,7 +108913,7 @@ func (ec *executionContext) _RepotrackerError(ctx context.Context, sel ast.Selec
 
 var resourceLimitsImplementors = []string{"ResourceLimits"}
 
-func (ec *executionContext) _ResourceLimits(ctx context.Context, sel ast.SelectionSet, obj *model.APIResourceLimits) graphql.Marshaler {
+func (ec *executionContext) _ResourceLimits(ctx context.Context, sel ast.SelectionSet, obj *distro.ResourceLimits) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, resourceLimitsImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -105729,6 +109492,8 @@ func (ec *executionContext) _SchedulerConfig(ctx context.Context, sel ast.Select
 			out.Values[i] = ec._SchedulerConfig_numDependentsFactor(ctx, field, obj)
 		case "stepbackTaskFactor":
 			out.Values[i] = ec._SchedulerConfig_stepbackTaskFactor(ctx, field, obj)
+		case "gitTagFactor":
+			out.Values[i] = ec._SchedulerConfig_gitTagFactor(ctx, field, obj)
 		case "translateProjectConcurrencyLimit":
 			out.Values[i] = ec._SchedulerConfig_translateProjectConcurrencyLimit(ctx, field, obj)
 		case "translateProjectCacheBytesLimit":
@@ -108892,6 +112657,8 @@ func (ec *executionContext) _TaskEndDetail(ctx context.Context, sel ast.Selectio
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "systemFailureReason":
+			out.Values[i] = ec._TaskEndDetail_systemFailureReason(ctx, field, obj)
 		case "timedOut":
 			out.Values[i] = ec._TaskEndDetail_timedOut(ctx, field, obj)
 		case "timeoutType":
@@ -108900,6 +112667,50 @@ func (ec *executionContext) _TaskEndDetail(ctx context.Context, sel ast.Selectio
 			out.Values[i] = ec._TaskEndDetail_traceID(ctx, field, obj)
 		case "type":
 			out.Values[i] = ec._TaskEndDetail_type(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var taskErrorImplementors = []string{"TaskError"}
+
+func (ec *executionContext) _TaskError(ctx context.Context, sel ast.SelectionSet, obj *TaskError) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, taskErrorImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TaskError")
+		case "taskId":
+			out.Values[i] = ec._TaskError_taskId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "reason":
+			out.Values[i] = ec._TaskError_reason(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -109234,7 +113045,7 @@ func (ec *executionContext) _TaskHistoryPagination(ctx context.Context, sel ast.
 
 var taskHostOverridesImplementors = []string{"TaskHostOverrides"}
 
-func (ec *executionContext) _TaskHostOverrides(ctx context.Context, sel ast.SelectionSet, obj *model.APITaskHostOverrides) graphql.Marshaler {
+func (ec *executionContext) _TaskHostOverrides(ctx context.Context, sel ast.SelectionSet, obj *distro.TaskHostOverrides) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, taskHostOverridesImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -109737,6 +113548,12 @@ func (ec *executionContext) _TaskOwnershipSettings(ctx context.Context, sel ast.
 			out.Values[i] = ec._TaskOwnershipSettings_defaultMothraTeam(ctx, field, obj)
 		case "defaultMothraTeamForBreakingCommit":
 			out.Values[i] = ec._TaskOwnershipSettings_defaultMothraTeamForBreakingCommit(ctx, field, obj)
+		case "generatedTaskValidationPrefix":
+			out.Values[i] = ec._TaskOwnershipSettings_generatedTaskValidationPrefix(ctx, field, obj)
+		case "trackGeneratedTaskTagValidation":
+			out.Values[i] = ec._TaskOwnershipSettings_trackGeneratedTaskTagValidation(ctx, field, obj)
+		case "blockTaskGenerationOnTagValidation":
+			out.Values[i] = ec._TaskOwnershipSettings_blockTaskGenerationOnTagValidation(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -110342,6 +114159,11 @@ func (ec *executionContext) _TestResult(ctx context.Context, sel ast.SelectionSe
 			}
 		case "baseStatus":
 			out.Values[i] = ec._TestResult_baseStatus(ctx, field, obj)
+		case "canQuarantine":
+			out.Values[i] = ec._TestResult_canQuarantine(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "duration":
 			out.Values[i] = ec._TestResult_duration(ctx, field, obj)
 		case "endTime":
@@ -110455,6 +114277,8 @@ func (ec *executionContext) _TestSelectionSettings(ctx context.Context, sel ast.
 			out.Values[i] = ec._TestSelectionSettings_defaultEnabled(ctx, field, obj)
 		case "mainlineDefaultEnabled":
 			out.Values[i] = ec._TestSelectionSettings_mainlineDefaultEnabled(ctx, field, obj)
+		case "quarantineJiraTicketsRequired":
+			out.Values[i] = ec._TestSelectionSettings_quarantineJiraTicketsRequired(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -110838,6 +114662,65 @@ func (ec *executionContext) _TriggerConfig(ctx context.Context, sel ast.Selectio
 	return out
 }
 
+var triggerModuleImplementors = []string{"TriggerModule"}
+
+func (ec *executionContext) _TriggerModule(ctx context.Context, sel ast.SelectionSet, obj *TriggerModule) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, triggerModuleImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TriggerModule")
+		case "branch":
+			out.Values[i] = ec._TriggerModule_branch(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._TriggerModule_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "owner":
+			out.Values[i] = ec._TriggerModule_owner(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "repo":
+			out.Values[i] = ec._TriggerModule_repo(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "revision":
+			out.Values[i] = ec._TriggerModule_revision(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var uIConfigImplementors = []string{"UIConfig"}
 
 func (ec *executionContext) _UIConfig(ctx context.Context, sel ast.SelectionSet, obj *model.APIUIConfig) graphql.Marshaler {
@@ -110992,6 +114875,8 @@ func (ec *executionContext) _UpstreamProject(ctx context.Context, sel ast.Select
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("UpstreamProject")
+		case "baseVersion":
+			out.Values[i] = ec._UpstreamProject_baseVersion(ctx, field, obj)
 		case "owner":
 			out.Values[i] = ec._UpstreamProject_owner(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -112370,6 +116255,39 @@ func (ec *executionContext) _Version(ctx context.Context, sel ast.SelectionSet, 
 					}
 				}()
 				res = ec._Version_taskStatusStats(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "triggerModule":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Version_triggerModule(ctx, field, obj)
 				return res
 			}
 
@@ -113821,21 +117739,15 @@ func (ec *executionContext) unmarshalNAmboyRetryConfigInput2githubᚗcomᚋeverg
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNArch2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNArch2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNArch2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNArch2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNArch2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNArch2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNArch2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNArch2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -113845,7 +117757,7 @@ func (ec *executionContext) marshalNArch2ᚖstring(ctx context.Context, sel ast.
 }
 
 var (
-	unmarshalNArch2ᚖstring = map[string]string{
+	unmarshalNArch2string = map[string]string{
 		"LINUX_64_BIT":     evergreen.ArchLinuxAmd64,
 		"LINUX_ARM_64_BIT": evergreen.ArchLinuxArm64,
 		"LINUX_PPC_64_BIT": evergreen.ArchLinuxPpc64le,
@@ -113854,7 +117766,7 @@ var (
 		"OSX_ARM_64_BIT":   evergreen.ArchDarwinArm64,
 		"WINDOWS_64_BIT":   evergreen.ArchWindowsAmd64,
 	}
-	marshalNArch2ᚖstring = map[string]string{
+	marshalNArch2string = map[string]string{
 		evergreen.ArchLinuxAmd64:   "LINUX_64_BIT",
 		evergreen.ArchLinuxArm64:   "LINUX_ARM_64_BIT",
 		evergreen.ArchLinuxPpc64le: "LINUX_PPC_64_BIT",
@@ -114045,21 +117957,15 @@ func (ec *executionContext) marshalNBoolean2ᚖbool(ctx context.Context, sel ast
 	return res
 }
 
-func (ec *executionContext) unmarshalNBootstrapMethod2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNBootstrapMethod2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNBootstrapMethod2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNBootstrapMethod2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNBootstrapMethod2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNBootstrapMethod2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNBootstrapMethod2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNBootstrapMethod2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -114069,23 +117975,23 @@ func (ec *executionContext) marshalNBootstrapMethod2ᚖstring(ctx context.Contex
 }
 
 var (
-	unmarshalNBootstrapMethod2ᚖstring = map[string]string{
+	unmarshalNBootstrapMethod2string = map[string]string{
 		"LEGACY_SSH": distro.BootstrapMethodLegacySSH,
 		"SSH":        distro.BootstrapMethodSSH,
 		"USER_DATA":  distro.BootstrapMethodUserData,
 	}
-	marshalNBootstrapMethod2ᚖstring = map[string]string{
+	marshalNBootstrapMethod2string = map[string]string{
 		distro.BootstrapMethodLegacySSH: "LEGACY_SSH",
 		distro.BootstrapMethodSSH:       "SSH",
 		distro.BootstrapMethodUserData:  "USER_DATA",
 	}
 )
 
-func (ec *executionContext) marshalNBootstrapSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIBootstrapSettings(ctx context.Context, sel ast.SelectionSet, v model.APIBootstrapSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNBootstrapSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐBootstrapSettings(ctx context.Context, sel ast.SelectionSet, v distro.BootstrapSettings) graphql.Marshaler {
 	return ec._BootstrapSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNBootstrapSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIBootstrapSettings(ctx context.Context, v any) (model.APIBootstrapSettings, error) {
+func (ec *executionContext) unmarshalNBootstrapSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐBootstrapSettings(ctx context.Context, v any) (distro.BootstrapSettings, error) {
 	res, err := ec.unmarshalInputBootstrapSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -114107,6 +118013,20 @@ func (ec *executionContext) marshalNBuildVariantTuple2ᚖgithubᚗcomᚋevergree
 		return graphql.Null
 	}
 	return ec._BuildVariantTuple(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNBulkTaskOperationResult2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBulkTaskOperationResult(ctx context.Context, sel ast.SelectionSet, v BulkTaskOperationResult) graphql.Marshaler {
+	return ec._BulkTaskOperationResult(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNBulkTaskOperationResult2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBulkTaskOperationResult(ctx context.Context, sel ast.SelectionSet, v *BulkTaskOperationResult) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._BulkTaskOperationResult(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNChildPatchAlias2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐChildPatchAliasᚄ(ctx context.Context, sel ast.SelectionSet, v []*ChildPatchAlias) graphql.Marshaler {
@@ -114171,21 +118091,15 @@ func (ec *executionContext) marshalNCommitQueueParams2githubᚗcomᚋevergreen�
 	return ec._CommitQueueParams(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNCommunicationMethod2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNCommunicationMethod2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNCommunicationMethod2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNCommunicationMethod2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNCommunicationMethod2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNCommunicationMethod2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNCommunicationMethod2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNCommunicationMethod2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -114195,26 +118109,25 @@ func (ec *executionContext) marshalNCommunicationMethod2ᚖstring(ctx context.Co
 }
 
 var (
-	unmarshalNCommunicationMethod2ᚖstring = map[string]string{
+	unmarshalNCommunicationMethod2string = map[string]string{
 		"LEGACY_SSH": distro.CommunicationMethodLegacySSH,
 		"SSH":        distro.CommunicationMethodSSH,
 		"RPC":        distro.CommunicationMethodRPC,
 	}
-	marshalNCommunicationMethod2ᚖstring = map[string]string{
+	marshalNCommunicationMethod2string = map[string]string{
 		distro.CommunicationMethodLegacySSH: "LEGACY_SSH",
 		distro.CommunicationMethodSSH:       "SSH",
 		distro.CommunicationMethodRPC:       "RPC",
 	}
 )
 
-func (ec *executionContext) marshalNContainerIsolationSettings2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerIsolationSettings(ctx context.Context, sel ast.SelectionSet, v *model.APIContainerIsolationSettings) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._ContainerIsolationSettings(ctx, sel, v)
+func (ec *executionContext) marshalNContainerIsolationSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐContainerIsolationSettings(ctx context.Context, sel ast.SelectionSet, v distro.ContainerIsolationSettings) graphql.Marshaler {
+	return ec._ContainerIsolationSettings(ctx, sel, &v)
+}
+
+func (ec *executionContext) unmarshalNContainerIsolationSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐContainerIsolationSettings(ctx context.Context, v any) (distro.ContainerIsolationSettings, error) {
+	res, err := ec.unmarshalInputContainerIsolationSettingsInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalNContainerPool2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerPool(ctx context.Context, sel ast.SelectionSet, v model.APIContainerPool) graphql.Marshaler {
@@ -114354,30 +118267,24 @@ func (ec *executionContext) marshalNDependency2ᚖgithubᚗcomᚋevergreenᚑci�
 	return ec._Dependency(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalNDispatcherSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDispatcherSettings(ctx context.Context, sel ast.SelectionSet, v model.APIDispatcherSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNDispatcherSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDispatcherSettings(ctx context.Context, sel ast.SelectionSet, v distro.DispatcherSettings) graphql.Marshaler {
 	return ec._DispatcherSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNDispatcherSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDispatcherSettings(ctx context.Context, v any) (model.APIDispatcherSettings, error) {
+func (ec *executionContext) unmarshalNDispatcherSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDispatcherSettings(ctx context.Context, v any) (distro.DispatcherSettings, error) {
 	res, err := ec.unmarshalInputDispatcherSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNDispatcherVersion2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNDispatcherVersion2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNDispatcherVersion2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNDispatcherVersion2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNDispatcherVersion2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNDispatcherVersion2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNDispatcherVersion2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNDispatcherVersion2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -114387,10 +118294,10 @@ func (ec *executionContext) marshalNDispatcherVersion2ᚖstring(ctx context.Cont
 }
 
 var (
-	unmarshalNDispatcherVersion2ᚖstring = map[string]string{
+	unmarshalNDispatcherVersion2string = map[string]string{
 		"REVISED_WITH_DEPENDENCIES": evergreen.DispatcherVersionRevisedWithDependencies,
 	}
-	marshalNDispatcherVersion2ᚖstring = map[string]string{
+	marshalNDispatcherVersion2string = map[string]string{
 		evergreen.DispatcherVersionRevisedWithDependencies: "REVISED_WITH_DEPENDENCIES",
 	}
 )
@@ -114415,7 +118322,7 @@ func (ec *executionContext) unmarshalNDisplayTask2ᚖgithubᚗcomᚋevergreenᚑ
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistroᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.APIDistro) graphql.Marshaler {
+func (ec *executionContext) marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistroᚄ(ctx context.Context, sel ast.SelectionSet, v []*distro.Distro) graphql.Marshaler {
 	ret := make(graphql.Array, len(v))
 	var wg sync.WaitGroup
 	isLen1 := len(v) == 1
@@ -114439,7 +118346,7 @@ func (ec *executionContext) marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑci�
 			if !isLen1 {
 				defer wg.Done()
 			}
-			ret[i] = ec.marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro(ctx, sel, v[i])
+			ret[i] = ec.marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx, sel, v[i])
 		}
 		if isLen1 {
 			f(i)
@@ -114459,7 +118366,7 @@ func (ec *executionContext) marshalNDistro2ᚕᚖgithubᚗcomᚋevergreenᚑci�
 	return ret
 }
 
-func (ec *executionContext) marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro(ctx context.Context, sel ast.SelectionSet, v *model.APIDistro) graphql.Marshaler {
+func (ec *executionContext) marshalNDistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx context.Context, sel ast.SelectionSet, v *distro.Distro) graphql.Marshaler {
 	if v == nil {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -114542,7 +118449,7 @@ func (ec *executionContext) marshalNDistroEventsPayload2ᚖgithubᚗcomᚋevergr
 	return ec._DistroEventsPayload(ctx, sel, v)
 }
 
-func (ec *executionContext) unmarshalNDistroInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro(ctx context.Context, v any) (*model.APIDistro, error) {
+func (ec *executionContext) unmarshalNDistroInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx context.Context, v any) (*distro.Distro, error) {
 	res, err := ec.unmarshalInputDistroInput(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
@@ -114602,11 +118509,11 @@ func (ec *executionContext) marshalNDuration2githubᚗcomᚋevergreenᚑciᚋeve
 	return res
 }
 
-func (ec *executionContext) marshalNEnvVar2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVar(ctx context.Context, sel ast.SelectionSet, v model.APIEnvVar) graphql.Marshaler {
+func (ec *executionContext) marshalNEnvVar2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVar(ctx context.Context, sel ast.SelectionSet, v distro.EnvVar) graphql.Marshaler {
 	return ec._EnvVar(ctx, sel, &v)
 }
 
-func (ec *executionContext) marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVarᚄ(ctx context.Context, sel ast.SelectionSet, v []model.APIEnvVar) graphql.Marshaler {
+func (ec *executionContext) marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVarᚄ(ctx context.Context, sel ast.SelectionSet, v []distro.EnvVar) graphql.Marshaler {
 	ret := make(graphql.Array, len(v))
 	var wg sync.WaitGroup
 	isLen1 := len(v) == 1
@@ -114630,7 +118537,7 @@ func (ec *executionContext) marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋev
 			if !isLen1 {
 				defer wg.Done()
 			}
-			ret[i] = ec.marshalNEnvVar2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVar(ctx, sel, v[i])
+			ret[i] = ec.marshalNEnvVar2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVar(ctx, sel, v[i])
 		}
 		if isLen1 {
 			f(i)
@@ -114650,19 +118557,19 @@ func (ec *executionContext) marshalNEnvVar2ᚕgithubᚗcomᚋevergreenᚑciᚋev
 	return ret
 }
 
-func (ec *executionContext) unmarshalNEnvVarInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVar(ctx context.Context, v any) (model.APIEnvVar, error) {
+func (ec *executionContext) unmarshalNEnvVarInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVar(ctx context.Context, v any) (distro.EnvVar, error) {
 	res, err := ec.unmarshalInputEnvVarInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNEnvVarInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVarᚄ(ctx context.Context, v any) ([]model.APIEnvVar, error) {
+func (ec *executionContext) unmarshalNEnvVarInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVarᚄ(ctx context.Context, v any) ([]distro.EnvVar, error) {
 	var vSlice []any
 	vSlice = graphql.CoerceList(v)
 	var err error
-	res := make([]model.APIEnvVar, len(vSlice))
+	res := make([]distro.EnvVar, len(vSlice))
 	for i := range vSlice {
 		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
-		res[i], err = ec.unmarshalNEnvVarInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIEnvVar(ctx, vSlice[i])
+		res[i], err = ec.unmarshalNEnvVarInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐEnvVar(ctx, vSlice[i])
 		if err != nil {
 			return nil, err
 		}
@@ -114698,11 +118605,11 @@ var (
 	}
 )
 
-func (ec *executionContext) marshalNExpansion2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansion(ctx context.Context, sel ast.SelectionSet, v model.APIExpansion) graphql.Marshaler {
+func (ec *executionContext) marshalNExpansion2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansion(ctx context.Context, sel ast.SelectionSet, v distro.Expansion) graphql.Marshaler {
 	return ec._Expansion(ctx, sel, &v)
 }
 
-func (ec *executionContext) marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansionᚄ(ctx context.Context, sel ast.SelectionSet, v []model.APIExpansion) graphql.Marshaler {
+func (ec *executionContext) marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansionᚄ(ctx context.Context, sel ast.SelectionSet, v []distro.Expansion) graphql.Marshaler {
 	ret := make(graphql.Array, len(v))
 	var wg sync.WaitGroup
 	isLen1 := len(v) == 1
@@ -114726,7 +118633,7 @@ func (ec *executionContext) marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑci�
 			if !isLen1 {
 				defer wg.Done()
 			}
-			ret[i] = ec.marshalNExpansion2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansion(ctx, sel, v[i])
+			ret[i] = ec.marshalNExpansion2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansion(ctx, sel, v[i])
 		}
 		if isLen1 {
 			f(i)
@@ -114746,19 +118653,19 @@ func (ec *executionContext) marshalNExpansion2ᚕgithubᚗcomᚋevergreenᚑci�
 	return ret
 }
 
-func (ec *executionContext) unmarshalNExpansionInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansion(ctx context.Context, v any) (model.APIExpansion, error) {
+func (ec *executionContext) unmarshalNExpansionInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansion(ctx context.Context, v any) (distro.Expansion, error) {
 	res, err := ec.unmarshalInputExpansionInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNExpansionInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansionᚄ(ctx context.Context, v any) ([]model.APIExpansion, error) {
+func (ec *executionContext) unmarshalNExpansionInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansionᚄ(ctx context.Context, v any) ([]distro.Expansion, error) {
 	var vSlice []any
 	vSlice = graphql.CoerceList(v)
 	var err error
-	res := make([]model.APIExpansion, len(vSlice))
+	res := make([]distro.Expansion, len(vSlice))
 	for i := range vSlice {
 		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
-		res[i], err = ec.unmarshalNExpansionInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIExpansion(ctx, vSlice[i])
+		res[i], err = ec.unmarshalNExpansionInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐExpansion(ctx, vSlice[i])
 		if err != nil {
 			return nil, err
 		}
@@ -114877,6 +118784,36 @@ func (ec *executionContext) marshalNFailingCommand2ᚕgithubᚗcomᚋevergreen�
 	return ret
 }
 
+func (ec *executionContext) unmarshalNFeedbackRule2string(ctx context.Context, v any) (string, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := unmarshalNFeedbackRule2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNFeedbackRule2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(marshalNFeedbackRule2string[v])
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+var (
+	unmarshalNFeedbackRule2string = map[string]string{
+		"WAITS_OVER_THRESH": evergreen.HostAllocatorWaitsOverThreshFeedback,
+		"NO_FEEDBACK":       evergreen.HostAllocatorNoFeedback,
+		"DEFAULT":           evergreen.HostAllocatorUseDefaultFeedback,
+	}
+	marshalNFeedbackRule2string = map[string]string{
+		evergreen.HostAllocatorWaitsOverThreshFeedback: "WAITS_OVER_THRESH",
+		evergreen.HostAllocatorNoFeedback:              "NO_FEEDBACK",
+		evergreen.HostAllocatorUseDefaultFeedback:      "DEFAULT",
+	}
+)
+
 func (ec *executionContext) unmarshalNFeedbackRule2ᚖstring(ctx context.Context, v any) (*string, error) {
 	tmp, err := graphql.UnmarshalString(v)
 	res := unmarshalNFeedbackRule2ᚖstring[tmp]
@@ -114971,14 +118908,46 @@ func (ec *executionContext) marshalNFileDiff2ᚕgithubᚗcomᚋevergreenᚑciᚋ
 	return ret
 }
 
-func (ec *executionContext) marshalNFinderSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIFinderSettings(ctx context.Context, sel ast.SelectionSet, v model.APIFinderSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNFinderSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐFinderSettings(ctx context.Context, sel ast.SelectionSet, v distro.FinderSettings) graphql.Marshaler {
 	return ec._FinderSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNFinderSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIFinderSettings(ctx context.Context, v any) (model.APIFinderSettings, error) {
+func (ec *executionContext) unmarshalNFinderSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐFinderSettings(ctx context.Context, v any) (distro.FinderSettings, error) {
 	res, err := ec.unmarshalInputFinderSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
+
+func (ec *executionContext) unmarshalNFinderVersion2string(ctx context.Context, v any) (string, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := unmarshalNFinderVersion2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNFinderVersion2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(marshalNFinderVersion2string[v])
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+var (
+	unmarshalNFinderVersion2string = map[string]string{
+		"LEGACY":    evergreen.FinderVersionLegacy,
+		"PARALLEL":  evergreen.FinderVersionParallel,
+		"PIPELINE":  evergreen.FinderVersionPipeline,
+		"ALTERNATE": evergreen.FinderVersionAlternate,
+	}
+	marshalNFinderVersion2string = map[string]string{
+		evergreen.FinderVersionLegacy:    "LEGACY",
+		evergreen.FinderVersionParallel:  "PARALLEL",
+		evergreen.FinderVersionPipeline:  "PIPELINE",
+		evergreen.FinderVersionAlternate: "ALTERNATE",
+	}
+)
 
 func (ec *executionContext) unmarshalNFinderVersion2ᚖstring(ctx context.Context, v any) (*string, error) {
 	tmp, err := graphql.UnmarshalString(v)
@@ -115301,11 +119270,11 @@ func (ec *executionContext) marshalNGroupedTaskStatusCount2ᚖgithubᚗcomᚋeve
 	return ec._GroupedTaskStatusCount(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalNHomeVolumeSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHomeVolumeSettings(ctx context.Context, sel ast.SelectionSet, v model.APIHomeVolumeSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNHomeVolumeSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHomeVolumeSettings(ctx context.Context, sel ast.SelectionSet, v distro.HomeVolumeSettings) graphql.Marshaler {
 	return ec._HomeVolumeSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNHomeVolumeSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHomeVolumeSettings(ctx context.Context, v any) (model.APIHomeVolumeSettings, error) {
+func (ec *executionContext) unmarshalNHomeVolumeSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHomeVolumeSettings(ctx context.Context, v any) (distro.HomeVolumeSettings, error) {
 	res, err := ec.unmarshalInputHomeVolumeSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -115378,14 +119347,40 @@ func (ec *executionContext) marshalNHostAccessLevel2githubᚗcomᚋevergreenᚑc
 	return v
 }
 
-func (ec *executionContext) marshalNHostAllocatorSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHostAllocatorSettings(ctx context.Context, sel ast.SelectionSet, v model.APIHostAllocatorSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNHostAllocatorSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHostAllocatorSettings(ctx context.Context, sel ast.SelectionSet, v distro.HostAllocatorSettings) graphql.Marshaler {
 	return ec._HostAllocatorSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNHostAllocatorSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIHostAllocatorSettings(ctx context.Context, v any) (model.APIHostAllocatorSettings, error) {
+func (ec *executionContext) unmarshalNHostAllocatorSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐHostAllocatorSettings(ctx context.Context, v any) (distro.HostAllocatorSettings, error) {
 	res, err := ec.unmarshalInputHostAllocatorSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
+
+func (ec *executionContext) unmarshalNHostAllocatorVersion2string(ctx context.Context, v any) (string, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := unmarshalNHostAllocatorVersion2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNHostAllocatorVersion2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(marshalNHostAllocatorVersion2string[v])
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+var (
+	unmarshalNHostAllocatorVersion2string = map[string]string{
+		"UTILIZATION": evergreen.HostAllocatorUtilization,
+	}
+	marshalNHostAllocatorVersion2string = map[string]string{
+		evergreen.HostAllocatorUtilization: "UTILIZATION",
+	}
+)
 
 func (ec *executionContext) unmarshalNHostAllocatorVersion2ᚖstring(ctx context.Context, v any) (*string, error) {
 	tmp, err := graphql.UnmarshalString(v)
@@ -115758,11 +119753,11 @@ func (ec *executionContext) marshalNID2ᚖstring(ctx context.Context, sel ast.Se
 	return res
 }
 
-func (ec *executionContext) marshalNIceCreamSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIceCreamSettings(ctx context.Context, sel ast.SelectionSet, v model.APIIceCreamSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNIceCreamSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐIceCreamSettings(ctx context.Context, sel ast.SelectionSet, v distro.IceCreamSettings) graphql.Marshaler {
 	return ec._IceCreamSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNIceCreamSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIceCreamSettings(ctx context.Context, v any) (model.APIIceCreamSettings, error) {
+func (ec *executionContext) unmarshalNIceCreamSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐIceCreamSettings(ctx context.Context, v any) (distro.IceCreamSettings, error) {
 	res, err := ec.unmarshalInputIceCreamSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -116237,9 +120232,9 @@ func (ec *executionContext) marshalNIssueLink2githubᚗcomᚋevergreenᚑciᚋev
 	return ec._IssueLink(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNIssueLinkInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx context.Context, v any) (model.APIIssueLink, error) {
+func (ec *executionContext) unmarshalNIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx context.Context, v any) (*model.APIIssueLink, error) {
 	res, err := ec.unmarshalInputIssueLinkInput(ctx, v)
-	return res, graphql.ErrorOnPath(ctx, err)
+	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalNJiraNotificationsProjectEntry2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐJiraNotificationsProjectEntryᚄ(ctx context.Context, sel ast.SelectionSet, v []*JiraNotificationsProjectEntry) graphql.Marshaler {
@@ -116598,6 +120593,60 @@ func (ec *executionContext) marshalNMap2ᚕmapᚄ(ctx context.Context, sel ast.S
 	return ret
 }
 
+func (ec *executionContext) marshalNMergeQueueStats2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋpatchᚐMergeQueueStatsPeriodᚄ(ctx context.Context, sel ast.SelectionSet, v []*patch.MergeQueueStatsPeriod) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNMergeQueueStats2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋpatchᚐMergeQueueStatsPeriod(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNMergeQueueStats2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋpatchᚐMergeQueueStatsPeriod(ctx context.Context, sel ast.SelectionSet, v *patch.MergeQueueStatsPeriod) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._MergeQueueStats(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalNMetStatus2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMetStatus(ctx context.Context, v any) (MetStatus, error) {
 	var res MetStatus
 	err := res.UnmarshalGQL(v)
@@ -116767,6 +120816,36 @@ func (ec *executionContext) unmarshalNOperatingSystemOpts2githubᚗcomᚋevergre
 	res, err := ec.unmarshalInputOperatingSystemOpts(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
+
+func (ec *executionContext) unmarshalNOverallocatedRule2string(ctx context.Context, v any) (string, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := unmarshalNOverallocatedRule2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNOverallocatedRule2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(marshalNOverallocatedRule2string[v])
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+var (
+	unmarshalNOverallocatedRule2string = map[string]string{
+		"TERMINATE": evergreen.HostsOverallocatedTerminate,
+		"IGNORE":    evergreen.HostsOverallocatedIgnore,
+		"DEFAULT":   evergreen.HostsOverallocatedUseDefault,
+	}
+	marshalNOverallocatedRule2string = map[string]string{
+		evergreen.HostsOverallocatedTerminate:  "TERMINATE",
+		evergreen.HostsOverallocatedIgnore:     "IGNORE",
+		evergreen.HostsOverallocatedUseDefault: "DEFAULT",
+	}
+)
 
 func (ec *executionContext) unmarshalNOverallocatedRule2ᚖstring(ctx context.Context, v any) (*string, error) {
 	tmp, err := graphql.UnmarshalString(v)
@@ -117163,30 +121242,24 @@ func (ec *executionContext) unmarshalNPeriodicBuildInput2githubᚗcomᚋevergree
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNPlannerSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPlannerSettings(ctx context.Context, sel ast.SelectionSet, v model.APIPlannerSettings) graphql.Marshaler {
+func (ec *executionContext) marshalNPlannerSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPlannerSettings(ctx context.Context, sel ast.SelectionSet, v distro.PlannerSettings) graphql.Marshaler {
 	return ec._PlannerSettings(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNPlannerSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPlannerSettings(ctx context.Context, v any) (model.APIPlannerSettings, error) {
+func (ec *executionContext) unmarshalNPlannerSettingsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPlannerSettings(ctx context.Context, v any) (distro.PlannerSettings, error) {
 	res, err := ec.unmarshalInputPlannerSettingsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNPlannerVersion2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNPlannerVersion2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNPlannerVersion2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNPlannerVersion2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNPlannerVersion2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNPlannerVersion2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNPlannerVersion2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNPlannerVersion2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -117196,19 +121269,19 @@ func (ec *executionContext) marshalNPlannerVersion2ᚖstring(ctx context.Context
 }
 
 var (
-	unmarshalNPlannerVersion2ᚖstring = map[string]string{
+	unmarshalNPlannerVersion2string = map[string]string{
 		"TUNABLE": evergreen.PlannerVersionTunable,
 	}
-	marshalNPlannerVersion2ᚖstring = map[string]string{
+	marshalNPlannerVersion2string = map[string]string{
 		evergreen.PlannerVersionTunable: "TUNABLE",
 	}
 )
 
-func (ec *executionContext) marshalNPreconditionScript2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScript(ctx context.Context, sel ast.SelectionSet, v model.APIPreconditionScript) graphql.Marshaler {
+func (ec *executionContext) marshalNPreconditionScript2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScript(ctx context.Context, sel ast.SelectionSet, v distro.PreconditionScript) graphql.Marshaler {
 	return ec._PreconditionScript(ctx, sel, &v)
 }
 
-func (ec *executionContext) marshalNPreconditionScript2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScriptᚄ(ctx context.Context, sel ast.SelectionSet, v []model.APIPreconditionScript) graphql.Marshaler {
+func (ec *executionContext) marshalNPreconditionScript2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScriptᚄ(ctx context.Context, sel ast.SelectionSet, v []distro.PreconditionScript) graphql.Marshaler {
 	ret := make(graphql.Array, len(v))
 	var wg sync.WaitGroup
 	isLen1 := len(v) == 1
@@ -117232,7 +121305,7 @@ func (ec *executionContext) marshalNPreconditionScript2ᚕgithubᚗcomᚋevergre
 			if !isLen1 {
 				defer wg.Done()
 			}
-			ret[i] = ec.marshalNPreconditionScript2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScript(ctx, sel, v[i])
+			ret[i] = ec.marshalNPreconditionScript2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScript(ctx, sel, v[i])
 		}
 		if isLen1 {
 			f(i)
@@ -117252,19 +121325,19 @@ func (ec *executionContext) marshalNPreconditionScript2ᚕgithubᚗcomᚋevergre
 	return ret
 }
 
-func (ec *executionContext) unmarshalNPreconditionScriptInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScript(ctx context.Context, v any) (model.APIPreconditionScript, error) {
+func (ec *executionContext) unmarshalNPreconditionScriptInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScript(ctx context.Context, v any) (distro.PreconditionScript, error) {
 	res, err := ec.unmarshalInputPreconditionScriptInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNPreconditionScriptInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScriptᚄ(ctx context.Context, v any) ([]model.APIPreconditionScript, error) {
+func (ec *executionContext) unmarshalNPreconditionScriptInput2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScriptᚄ(ctx context.Context, v any) ([]distro.PreconditionScript, error) {
 	var vSlice []any
 	vSlice = graphql.CoerceList(v)
 	var err error
-	res := make([]model.APIPreconditionScript, len(vSlice))
+	res := make([]distro.PreconditionScript, len(vSlice))
 	for i := range vSlice {
 		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
-		res[i], err = ec.unmarshalNPreconditionScriptInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIPreconditionScript(ctx, vSlice[i])
+		res[i], err = ec.unmarshalNPreconditionScriptInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐPreconditionScript(ctx, vSlice[i])
 		if err != nil {
 			return nil, err
 		}
@@ -117449,6 +121522,35 @@ func (ec *executionContext) marshalNProjectBuildVariant2ᚖgithubᚗcomᚋevergr
 		return graphql.Null
 	}
 	return ec._ProjectBuildVariant(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProjectCommits2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectCommits(ctx context.Context, sel ast.SelectionSet, v ProjectCommits) graphql.Marshaler {
+	return ec._ProjectCommits(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNProjectCommits2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectCommits(ctx context.Context, sel ast.SelectionSet, v *ProjectCommits) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProjectCommits(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNProjectCommitsOptions2githubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectCommitsOptions(ctx context.Context, v any) (ProjectCommitsOptions, error) {
+	res, err := ec.unmarshalInputProjectCommitsOptions(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNProjectCommitsPagination2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐProjectCommitsPagination(ctx context.Context, sel ast.SelectionSet, v *ProjectCommitsPagination) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProjectCommitsPagination(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNProjectEventLogEntry2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIProjectEventᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.APIProjectEvent) graphql.Marshaler {
@@ -117662,21 +121764,15 @@ func (ec *executionContext) unmarshalNPromoteVarsToRepoInput2githubᚗcomᚋever
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalNProvider2ᚖstring(ctx context.Context, v any) (*string, error) {
+func (ec *executionContext) unmarshalNProvider2string(ctx context.Context, v any) (string, error) {
 	tmp, err := graphql.UnmarshalString(v)
-	res := unmarshalNProvider2ᚖstring[tmp]
-	return &res, graphql.ErrorOnPath(ctx, err)
+	res := unmarshalNProvider2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalNProvider2ᚖstring(ctx context.Context, sel ast.SelectionSet, v *string) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
+func (ec *executionContext) marshalNProvider2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
 	_ = sel
-	res := graphql.MarshalString(marshalNProvider2ᚖstring[*v])
+	res := graphql.MarshalString(marshalNProvider2string[v])
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
@@ -117686,12 +121782,12 @@ func (ec *executionContext) marshalNProvider2ᚖstring(ctx context.Context, sel 
 }
 
 var (
-	unmarshalNProvider2ᚖstring = map[string]string{
+	unmarshalNProvider2string = map[string]string{
 		"DOCKER":    evergreen.ProviderNameDocker,
 		"EC2_FLEET": evergreen.ProviderNameEc2Fleet,
 		"STATIC":    evergreen.ProviderNameStatic,
 	}
-	marshalNProvider2ᚖstring = map[string]string{
+	marshalNProvider2string = map[string]string{
 		evergreen.ProviderNameDocker:   "DOCKER",
 		evergreen.ProviderNameEc2Fleet: "EC2_FLEET",
 		evergreen.ProviderNameStatic:   "STATIC",
@@ -117886,11 +121982,11 @@ func (ec *executionContext) marshalNRequiredStatus2githubᚗcomᚋevergreenᚑci
 	return v
 }
 
-func (ec *executionContext) marshalNResourceLimits2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIResourceLimits(ctx context.Context, sel ast.SelectionSet, v model.APIResourceLimits) graphql.Marshaler {
+func (ec *executionContext) marshalNResourceLimits2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐResourceLimits(ctx context.Context, sel ast.SelectionSet, v distro.ResourceLimits) graphql.Marshaler {
 	return ec._ResourceLimits(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalNResourceLimitsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIResourceLimits(ctx context.Context, v any) (model.APIResourceLimits, error) {
+func (ec *executionContext) unmarshalNResourceLimitsInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐResourceLimits(ctx context.Context, v any) (distro.ResourceLimits, error) {
 	res, err := ec.unmarshalInputResourceLimitsInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -117913,6 +122009,36 @@ func (ec *executionContext) marshalNRestartAdminTasksPayload2ᚖgithubᚗcomᚋe
 	}
 	return ec._RestartAdminTasksPayload(ctx, sel, v)
 }
+
+func (ec *executionContext) unmarshalNRoundingRule2string(ctx context.Context, v any) (string, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := unmarshalNRoundingRule2string[tmp]
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNRoundingRule2string(ctx context.Context, sel ast.SelectionSet, v string) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(marshalNRoundingRule2string[v])
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+var (
+	unmarshalNRoundingRule2string = map[string]string{
+		"DOWN":    evergreen.HostAllocatorRoundDown,
+		"UP":      evergreen.HostAllocatorRoundUp,
+		"DEFAULT": evergreen.HostAllocatorRoundDefault,
+	}
+	marshalNRoundingRule2string = map[string]string{
+		evergreen.HostAllocatorRoundDown:    "DOWN",
+		evergreen.HostAllocatorRoundUp:      "UP",
+		evergreen.HostAllocatorRoundDefault: "DEFAULT",
+	}
+)
 
 func (ec *executionContext) unmarshalNRoundingRule2ᚖstring(ctx context.Context, v any) (*string, error) {
 	tmp, err := graphql.UnmarshalString(v)
@@ -118525,6 +122651,60 @@ func (ec *executionContext) marshalNTask2ᚖgithubᚗcomᚋevergreenᚑciᚋever
 
 func (ec *executionContext) marshalNTaskAnnotationSettings2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskAnnotationSettings(ctx context.Context, sel ast.SelectionSet, v model.APITaskAnnotationSettings) graphql.Marshaler {
 	return ec._TaskAnnotationSettings(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNTaskError2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐTaskErrorᚄ(ctx context.Context, sel ast.SelectionSet, v []*TaskError) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNTaskError2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐTaskError(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNTaskError2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐTaskError(ctx context.Context, sel ast.SelectionSet, v *TaskError) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._TaskError(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNTaskEventLogData2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐTaskEventData(ctx context.Context, sel ast.SelectionSet, v *model.TaskEventData) graphql.Marshaler {
@@ -120043,6 +124223,14 @@ func (ec *executionContext) marshalOAbortInfo2ᚖgithubᚗcomᚋevergreenᚑci�
 	return ec._AbortInfo(ctx, sel, v)
 }
 
+func (ec *executionContext) unmarshalOAddAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐAddAnnotationIssueInput(ctx context.Context, v any) (*AddAnnotationIssueInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputAddAnnotationIssueInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalOAdminSettings2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIAdminSettings(ctx context.Context, sel ast.SelectionSet, v *model.APIAdminSettings) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
@@ -120141,6 +124329,14 @@ func (ec *executionContext) marshalOBannerTheme2ᚖgithubᚗcomᚋevergreenᚑci
 	_ = ctx
 	res := graphql.MarshalString(string(*v))
 	return res
+}
+
+func (ec *executionContext) unmarshalOBbCreateTicketInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐBbCreateTicketInput(ctx context.Context, v any) (*BbCreateTicketInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputBbCreateTicketInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalOBetaFeatures2githubᚗcomᚋevergreenᚑciᚋevergreenᚐBetaFeatures(ctx context.Context, sel ast.SelectionSet, v evergreen.BetaFeatures) graphql.Marshaler {
@@ -120375,14 +124571,6 @@ func (ec *executionContext) unmarshalOCommitQueueParamsInput2githubᚗcomᚋever
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) unmarshalOContainerIsolationSettingsInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerIsolationSettings(ctx context.Context, v any) (*model.APIContainerIsolationSettings, error) {
-	if v == nil {
-		return nil, nil
-	}
-	res, err := ec.unmarshalInputContainerIsolationSettingsInput(ctx, v)
-	return &res, graphql.ErrorOnPath(ctx, err)
-}
-
 func (ec *executionContext) marshalOContainerPoolsConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIContainerPoolsConfig(ctx context.Context, sel ast.SelectionSet, v *model.APIContainerPoolsConfig) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
@@ -120424,11 +124612,11 @@ func (ec *executionContext) unmarshalOCostConfigInput2ᚖgithubᚗcomᚋevergree
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalOCostData2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPICostData(ctx context.Context, sel ast.SelectionSet, v model.APICostData) graphql.Marshaler {
+func (ec *executionContext) marshalOCostData2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐCostData(ctx context.Context, sel ast.SelectionSet, v distro.CostData) graphql.Marshaler {
 	return ec._CostData(ctx, sel, &v)
 }
 
-func (ec *executionContext) unmarshalOCostDataInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPICostData(ctx context.Context, v any) (model.APICostData, error) {
+func (ec *executionContext) unmarshalOCostDataInput2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐCostData(ctx context.Context, v any) (distro.CostData, error) {
 	res, err := ec.unmarshalInputCostDataInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
@@ -120517,7 +124705,11 @@ func (ec *executionContext) unmarshalODiagnosticsConfigInput2ᚖgithubᚗcomᚋe
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDistro(ctx context.Context, sel ast.SelectionSet, v *model.APIDistro) graphql.Marshaler {
+func (ec *executionContext) marshalODistro2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx context.Context, sel ast.SelectionSet, v distro.Distro) graphql.Marshaler {
+	return ec._Distro(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx context.Context, sel ast.SelectionSet, v *distro.Distro) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
 	}
@@ -120584,19 +124776,19 @@ func (ec *executionContext) unmarshalOEBSCostConfigInput2ᚖgithubᚗcomᚋeverg
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) unmarshalOEditAnnotationNoteInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐEditAnnotationNoteInput(ctx context.Context, v any) (*EditAnnotationNoteInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputEditAnnotationNoteInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) unmarshalOEditSpawnHostInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐEditSpawnHostInput(ctx context.Context, v any) (*EditSpawnHostInput, error) {
 	if v == nil {
 		return nil, nil
 	}
 	res, err := ec.unmarshalInputEditSpawnHostInput(ctx, v)
-	return &res, graphql.ErrorOnPath(ctx, err)
-}
-
-func (ec *executionContext) unmarshalOExecutionTasksFilterOptions2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐExecutionTasksFilterOptions(ctx context.Context, v any) (*ExecutionTasksFilterOptions, error) {
-	if v == nil {
-		return nil, nil
-	}
-	res, err := ec.unmarshalInputExecutionTasksFilterOptions(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
@@ -120961,6 +125153,21 @@ func (ec *executionContext) unmarshalOGitHubDynamicTokenPermissionGroupInput2ᚕ
 		}
 	}
 	return res, nil
+}
+
+func (ec *executionContext) marshalOGitHubRecoveryAppConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIGitHubRecoveryAppConfig(ctx context.Context, sel ast.SelectionSet, v *model.APIGitHubRecoveryAppConfig) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._GitHubRecoveryAppConfig(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalOGitHubRecoveryAppConfigInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIGitHubRecoveryAppConfig(ctx context.Context, v any) (*model.APIGitHubRecoveryAppConfig, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputGitHubRecoveryAppConfigInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalOGitTag2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚐGitTagᚄ(ctx context.Context, sel ast.SelectionSet, v []model1.GitTag) graphql.Marshaler {
@@ -121541,6 +125748,24 @@ func (ec *executionContext) marshalOInt2ᚖint(ctx context.Context, sel ast.Sele
 	return res
 }
 
+func (ec *executionContext) unmarshalOInt2ᚖint64(ctx context.Context, v any) (*int64, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := graphql.UnmarshalInt64(v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOInt2ᚖint64(ctx context.Context, sel ast.SelectionSet, v *int64) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	_ = sel
+	_ = ctx
+	res := graphql.MarshalInt64(*v)
+	return res
+}
+
 func (ec *executionContext) marshalOIssueLink2ᚕgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLinkᚄ(ctx context.Context, sel ast.SelectionSet, v []model.APIIssueLink) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
@@ -121586,6 +125811,14 @@ func (ec *executionContext) marshalOIssueLink2ᚕgithubᚗcomᚋevergreenᚑci�
 	}
 
 	return ret
+}
+
+func (ec *executionContext) unmarshalOIssueLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIIssueLink(ctx context.Context, v any) (*model.APIIssueLink, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputIssueLinkInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) marshalOJiraConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIJiraConfig(ctx context.Context, sel ast.SelectionSet, v *model.APIJiraConfig) graphql.Marshaler {
@@ -121756,6 +125989,24 @@ func (ec *executionContext) marshalOMetadataLink2ᚕgithubᚗcomᚋevergreenᚑc
 	return ret
 }
 
+func (ec *executionContext) unmarshalOMetadataLinkInput2ᚕᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMetadataLinkᚄ(ctx context.Context, v any) ([]*model.APIMetadataLink, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]*model.APIMetadataLink, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNMetadataLinkInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMetadataLink(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
 func (ec *executionContext) unmarshalOMongoDBEnvironment2ᚖstring(ctx context.Context, v any) (*string, error) {
 	if v == nil {
 		return nil, nil
@@ -121801,6 +126052,14 @@ var (
 		evergreen.MongoDBEnvironmentSandbox: "SANDBOX",
 	}
 )
+
+func (ec *executionContext) unmarshalOMoveAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐMoveAnnotationIssueInput(ctx context.Context, v any) (*MoveAnnotationIssueInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputMoveAnnotationIssueInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
 
 func (ec *executionContext) marshalOMultiAuthConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIMultiAuthConfig(ctx context.Context, sel ast.SelectionSet, v *model.APIMultiAuthConfig) graphql.Marshaler {
 	if v == nil {
@@ -122612,6 +126871,14 @@ func (ec *executionContext) unmarshalOReleaseModeConfigInput2ᚖgithubᚗcomᚋe
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) unmarshalORemoveAnnotationIssueInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐRemoveAnnotationIssueInput(ctx context.Context, v any) (*RemoveAnnotationIssueInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputRemoveAnnotationIssueInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalORepoRef2githubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIProjectRef(ctx context.Context, sel ast.SelectionSet, v model.APIProjectRef) graphql.Marshaler {
 	return ec._RepoRef(ctx, sel, &v)
 }
@@ -122887,6 +127154,14 @@ func (ec *executionContext) marshalOServiceFlag2ᚕᚖgithubᚗcomᚋevergreen�
 	return ret
 }
 
+func (ec *executionContext) unmarshalOSetAnnotationMetadataLinksInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐSetAnnotationMetadataLinksInput(ctx context.Context, v any) (*SetAnnotationMetadataLinksInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputSetAnnotationMetadataLinksInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalOSingleTaskDistroConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPISingleTaskDistroConfig(ctx context.Context, sel ast.SelectionSet, v *model.APISingleTaskDistroConfig) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
@@ -122998,25 +127273,6 @@ func (ec *executionContext) marshalOSource2ᚖgithubᚗcomᚋevergreenᚑciᚋev
 		return graphql.Null
 	}
 	return ec._Source(ctx, sel, v)
-}
-
-func (ec *executionContext) unmarshalOSourceCacheMode2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚐSourceCacheMode(ctx context.Context, v any) (*model1.SourceCacheMode, error) {
-	if v == nil {
-		return nil, nil
-	}
-	tmp, err := graphql.UnmarshalString(v)
-	res := model1.SourceCacheMode(tmp)
-	return &res, graphql.ErrorOnPath(ctx, err)
-}
-
-func (ec *executionContext) marshalOSourceCacheMode2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚐSourceCacheMode(ctx context.Context, sel ast.SelectionSet, v *model1.SourceCacheMode) graphql.Marshaler {
-	if v == nil {
-		return graphql.Null
-	}
-	_ = sel
-	_ = ctx
-	res := graphql.MarshalString(string(*v))
-	return res
 }
 
 func (ec *executionContext) marshalOSpawnHostConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPISpawnHostConfig(ctx context.Context, sel ast.SelectionSet, v *model.APISpawnHostConfig) graphql.Marshaler {
@@ -123385,14 +127641,14 @@ func (ec *executionContext) marshalOTaskExecutionStep2ᚕᚖgithubᚗcomᚋeverg
 	return ret
 }
 
-func (ec *executionContext) marshalOTaskHostOverrides2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskHostOverrides(ctx context.Context, sel ast.SelectionSet, v *model.APITaskHostOverrides) graphql.Marshaler {
+func (ec *executionContext) marshalOTaskHostOverrides2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐTaskHostOverrides(ctx context.Context, sel ast.SelectionSet, v *distro.TaskHostOverrides) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
 	}
 	return ec._TaskHostOverrides(ctx, sel, v)
 }
 
-func (ec *executionContext) unmarshalOTaskHostOverridesInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPITaskHostOverrides(ctx context.Context, v any) (*model.APITaskHostOverrides, error) {
+func (ec *executionContext) unmarshalOTaskHostOverridesInput2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐTaskHostOverrides(ctx context.Context, v any) (*distro.TaskHostOverrides, error) {
 	if v == nil {
 		return nil, nil
 	}
@@ -123806,6 +128062,13 @@ func (ec *executionContext) unmarshalOTriggerConfigInput2ᚖgithubᚗcomᚋeverg
 	}
 	res, err := ec.unmarshalInputTriggerConfigInput(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOTriggerModule2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐTriggerModule(ctx context.Context, sel ast.SelectionSet, v *TriggerModule) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._TriggerModule(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalOUIConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIUIConfig(ctx context.Context, sel ast.SelectionSet, v *model.APIUIConfig) graphql.Marshaler {

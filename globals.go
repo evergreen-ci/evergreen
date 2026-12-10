@@ -3,6 +3,7 @@ package evergreen
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,11 +108,6 @@ const (
 	// a linked issue in the task annotations. This is a display status, so it's
 	// only used in the UI.
 	TaskKnownIssue = "known-issue"
-
-	// TaskStatusPending is a special state that's used for one specific return
-	// value. Generally do not use this status as it is neither a meaningful
-	// status in the UI nor in the back end.
-	TaskStatusPending = "pending"
 
 	// TaskAll is not a status, but rather a UI filter indicating that it should
 	// select all tasks regardless of their status.
@@ -387,6 +383,10 @@ const (
 	// HighExecTimeoutThreshold is the exec timeout duration above which a task
 	// has an unusually long timeout and warrants alerting.
 	HighExecTimeoutThreshold = 72 * time.Hour
+
+	// MaxVirtualTaskBatchSize is the maximum number of virtual tasks that can be
+	// prepared or push-completed in a single request.
+	MaxVirtualTaskBatchSize = 100
 )
 
 var TestFailureStatuses = []string{
@@ -403,7 +403,6 @@ var TaskStatuses = []string{
 	TaskSetupFailed,
 	TaskAborted,
 	TaskStatusBlocked,
-	TaskStatusPending,
 	TaskKnownIssue,
 	TaskSystemUnresponse,
 	TaskSystemTimedOut,
@@ -449,7 +448,7 @@ var TaskUnstartedStatuses = []string{
 }
 
 func IsUnstartedTaskStatus(status string) bool {
-	return utility.StringSliceContains(TaskUnstartedStatuses, status)
+	return slices.Contains(TaskUnstartedStatuses, status)
 }
 
 func IsFinishedTaskStatus(status string) bool {
@@ -462,7 +461,7 @@ func IsFinishedTaskStatus(status string) bool {
 }
 
 func IsFailedTaskStatus(status string) bool {
-	return utility.StringSliceContains(TaskFailureStatuses, status)
+	return slices.Contains(TaskFailureStatuses, status)
 }
 
 func IsValidTaskEndStatus(status string) bool {
@@ -574,24 +573,29 @@ const (
 	DisplayTaskIDOtelAttribute   = "evergreen.display_task.id"
 	DisplayTaskNameOtelAttribute = "evergreen.display_task.name"
 
+	// MonitoredWorkloadTag marks tasks whose version makespan is published to
+	// Honeycomb on version completion.
+	MonitoredWorkloadTag = "monitored_workload"
+
 	// version otel attributes
-	VersionIDOtelAttribute                    = "evergreen.version.id"
-	VersionRequesterOtelAttribute             = "evergreen.version.requester"
-	VersionStatusOtelAttribute                = "evergreen.version.status"
-	VersionCreateTimeOtelAttribute            = "evergreen.version.create_time"
-	VersionStartTimeOtelAttribute             = "evergreen.version.start_time"
-	VersionFinishTimeOtelAttribute            = "evergreen.version.finish_time"
-	VersionAuthorOtelAttribute                = "evergreen.version.author"
-	VersionBranchOtelAttribute                = "evergreen.version.branch"
-	VersionHighestExecutionTaskOtelAttribute  = "evergreen.version.highest_execution_task"
-	VersionMakespanSecondsOtelAttribute       = "evergreen.version.makespan_seconds"
-	VersionTimeTakenSecondsOtelAttribute      = "evergreen.version.time_taken_seconds"
-	VersionPRNumOtelAttribute                 = "evergreen.version.pr_num"
-	VersionDescriptionOtelAttribute           = "evergreen.version.description"
-	VersionOnDemandCostOtelAttribute          = "evergreen.version.on_demand_cost"
-	VersionAdjustedCostOtelAttribute          = "evergreen.version.adjusted_cost"
-	VersionPredictedOnDemandCostOtelAttribute = "evergreen.version.predicted_on_demand_cost"
-	VersionPredictedAdjustedCostOtelAttribute = "evergreen.version.predicted_adjusted_cost"
+	VersionIDOtelAttribute                               = "evergreen.version.id"
+	VersionRequesterOtelAttribute                        = "evergreen.version.requester"
+	VersionStatusOtelAttribute                           = "evergreen.version.status"
+	VersionCreateTimeOtelAttribute                       = "evergreen.version.create_time"
+	VersionStartTimeOtelAttribute                        = "evergreen.version.start_time"
+	VersionFinishTimeOtelAttribute                       = "evergreen.version.finish_time"
+	VersionAuthorOtelAttribute                           = "evergreen.version.author"
+	VersionBranchOtelAttribute                           = "evergreen.version.branch"
+	VersionHighestExecutionTaskOtelAttribute             = "evergreen.version.highest_execution_task"
+	VersionMakespanSecondsOtelAttribute                  = "evergreen.version.makespan_seconds"
+	VersionMonitoredWorkloadMakespanSecondsOtelAttribute = "evergreen.version.monitored_workload_makespan_seconds"
+	VersionTimeTakenSecondsOtelAttribute                 = "evergreen.version.time_taken_seconds"
+	VersionPRNumOtelAttribute                            = "evergreen.version.pr_num"
+	VersionDescriptionOtelAttribute                      = "evergreen.version.description"
+	VersionOnDemandCostOtelAttribute                     = "evergreen.version.on_demand_cost"
+	VersionAdjustedCostOtelAttribute                     = "evergreen.version.adjusted_cost"
+	VersionPredictedOnDemandCostOtelAttribute            = "evergreen.version.predicted_on_demand_cost"
+	VersionPredictedAdjustedCostOtelAttribute            = "evergreen.version.predicted_adjusted_cost"
 	// VersionTotalAdjustedCostOtelAttribute and VersionPredictedTotalAdjustedCostOtelAttribute are pre-summed
 	// totals of all adjusted cost components, matching the total the UI displays for the version.
 	VersionTotalAdjustedCostOtelAttribute          = "evergreen.version.total_adjusted_cost"
@@ -627,6 +631,7 @@ const (
 	VersionAdjustedS3LogPutCostOtelAttribute     = "evergreen.version.s3_cost.adjusted_log_put_cost"
 	VersionOnDemandS3LogStorageCostOtelAttribute = "evergreen.version.s3_cost.on_demand_log_storage_cost"
 	VersionAdjustedS3LogStorageCostOtelAttribute = "evergreen.version.s3_cost.adjusted_log_storage_cost"
+	VersionAdjustedEngFlowCostOtelAttribute      = "evergreen.version.engflow_cost.adjusted_cost"
 
 	// patch otel attributes
 	PatchIsReconfiguredOtelAttribute = "evergreen.patch.is_reconfigured"
@@ -655,6 +660,8 @@ const (
 	GraphQLAIAgentOtelAttribute    = "evergreen.graphql.ai_agent"
 	AggregationNameOtelAttribute   = "db.aggregationName"
 
+	GraphQLDeprecatedFieldsOtelAttribute = "evergreen.graphql.deprecated_fields"
+
 	// HTTP request otel attributes.
 	HTTPClientAuthOtelAttribute  = "evergreen.http.client_auth"
 	HTTPCLIVersionOtelAttribute  = "evergreen.http.cli_version"
@@ -665,9 +672,13 @@ const (
 	ArtifactSignOtelSpanName                    = "artifact.sign"
 	ArtifactCredentialsLoadOtelSpanName         = "artifact.credentials.load"
 	ArtifactPresignBucketOtelAttribute          = "evergreen.artifact.presign.bucket"
+	ArtifactPresignRegionOtelAttribute          = "evergreen.artifact.presign.region"
 	ArtifactPresignDurationSecondsOtelAttribute = "evergreen.artifact.presign.duration_seconds"
 	ArtifactPresignCredsSourceOtelAttribute     = "evergreen.artifact.presign.creds_source"
 	ArtifactSignStatusCodeOtelAttribute         = "evergreen.artifact.sign.status_code"
+	ArtifactPresignRequestedModeOtelAttribute   = "evergreen.artifact.presign.requested_mode"
+	ArtifactPresignModeOtelAttribute            = "evergreen.artifact.presign.mode"
+	ArtifactPresignFallbackReasonOtelAttribute  = "evergreen.artifact.presign.fallback_reason"
 )
 
 const (
@@ -822,6 +833,10 @@ const (
 	DebugRequester              = "debug_request"        // for debug spawn hosts
 )
 
+// ProjectTriggerLevelPush is the trigger type of versions created by push level
+// project triggers.
+const ProjectTriggerLevelPush = "push"
+
 // Constants related to requester types.
 
 var (
@@ -849,7 +864,7 @@ type UserRequester string
 
 // Validate checks that the user-facing requester type is valid.
 func (r UserRequester) Validate() error {
-	if !utility.StringSliceContains(AllRequesterTypes, UserRequesterToInternalRequester(r)) {
+	if !slices.Contains(AllRequesterTypes, UserRequesterToInternalRequester(r)) {
 		return errors.Errorf("invalid user requester '%s'", r)
 	}
 	return nil
@@ -1235,7 +1250,7 @@ func FindEvergreenHome() string {
 
 // IsSystemActivator returns true when the task activator is Evergreen.
 func IsSystemActivator(caller string) bool {
-	return utility.StringSliceContains(SystemActivators, caller)
+	return slices.Contains(SystemActivators, caller)
 }
 
 // IsTimeBasedActivator returns true when the task activator is an automatic
@@ -1595,8 +1610,12 @@ var validKeyTypes = []string{
 
 var sensitiveCollections = []string{"events"}
 
-// ValidateSSHKey errors if the given key does not start with one of the allowed prefixes.
+// ValidateSSHKey errors if the given key does not start with one of the allowed
+// prefixes or if it contains expansion syntax.
 func ValidateSSHKey(key string) error {
+	if strings.Contains(key, "${") {
+		return errors.New("public key must not contain expansion syntax (e.g. ${example})")
+	}
 	for _, prefix := range validKeyTypes {
 		if strings.HasPrefix(key, prefix) {
 			return nil

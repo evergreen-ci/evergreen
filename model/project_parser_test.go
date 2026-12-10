@@ -67,7 +67,7 @@ tasks:
     status: "failed"
     patch_optional: true
 `
-			p, _, err := createIntermediateProject([]byte(simple), false, nil)
+			p, err := createIntermediateProject([]byte(simple), false, nil)
 			So(p, ShouldNotBeNil)
 			So(err, ShouldBeNil)
 			So(p.Tasks[2].DependsOn[0].TaskSelector.Name, ShouldEqual, "compile")
@@ -84,7 +84,7 @@ tasks:
 - name: task1
   depends_on: task0
 `
-			p, _, err := createIntermediateProject([]byte(single), false, nil)
+			p, err := createIntermediateProject([]byte(single), false, nil)
 			So(p, ShouldNotBeNil)
 			So(err, ShouldBeNil)
 			So(p.Tasks[2].DependsOn[0].TaskSelector.Name, ShouldEqual, "task0")
@@ -96,7 +96,7 @@ tasks:
 - name: "compile"
   depends_on: ""
 `
-				p, _, err := createIntermediateProject([]byte(nameless), false, nil)
+				p, err := createIntermediateProject([]byte(nameless), false, nil)
 				So(p, ShouldBeNil)
 				So(err, ShouldNotBeNil)
 			})
@@ -108,7 +108,7 @@ tasks:
   - name: "task1"
   - status: "failed" #this has no task attached
 `
-				p, _, err := createIntermediateProject([]byte(nameless), false, nil)
+				p, err := createIntermediateProject([]byte(nameless), false, nil)
 				So(p, ShouldBeNil)
 				So(err, ShouldNotBeNil)
 			})
@@ -117,7 +117,7 @@ tasks:
 tasks:
 - name: "compile"
 `
-				p, _, err := createIntermediateProject([]byte(nameless), false, nil)
+				p, err := createIntermediateProject([]byte(nameless), false, nil)
 				So(p, ShouldNotBeNil)
 				So(err, ShouldBeNil)
 			})
@@ -146,7 +146,7 @@ buildvariants:
     stepback: false
     priority: 77
 `
-			p, _, err := createIntermediateProject([]byte(simple), false, nil)
+			p, err := createIntermediateProject([]byte(simple), false, nil)
 			So(p, ShouldNotBeNil)
 			So(err, ShouldBeNil)
 			bv := p.BuildVariants[0]
@@ -170,7 +170,7 @@ buildvariants:
   - name: "t2"
     depends_on: "t3"
 `
-			p, _, err := createIntermediateProject([]byte(simple), false, nil)
+			p, err := createIntermediateProject([]byte(simple), false, nil)
 			So(p, ShouldNotBeNil)
 			So(err, ShouldBeNil)
 			bv := p.BuildVariants[0]
@@ -188,7 +188,7 @@ buildvariants:
   tasks:
     name: "t1"
 `
-			p, _, err := createIntermediateProject([]byte(simple), false, nil)
+			p, err := createIntermediateProject([]byte(simple), false, nil)
 			So(p, ShouldNotBeNil)
 			So(err, ShouldBeNil)
 			So(len(p.BuildVariants), ShouldEqual, 2)
@@ -212,7 +212,7 @@ buildvariants:
   run_on: "distro1"
   tasks: "*"
 `
-			p, _, err := createIntermediateProject([]byte(single), false, nil)
+			p, err := createIntermediateProject([]byte(single), false, nil)
 			So(p, ShouldNotBeNil)
 			So(err, ShouldBeNil)
 			So(len(p.Ignore), ShouldEqual, 1)
@@ -233,7 +233,7 @@ buildvariants:
   - name: "t1"
     run_on: "test"
 `
-			p, _, err := createIntermediateProject([]byte(single), false, nil)
+			p, err := createIntermediateProject([]byte(single), false, nil)
 			So(p, ShouldNotBeNil)
 			So(err, ShouldBeNil)
 			So(p.BuildVariants[0].Tasks[0].RunOn[0], ShouldEqual, "test")
@@ -248,7 +248,7 @@ buildvariants:
     run_on: "test"
     distros: "asdasdasd"
 `
-			p, _, err := createIntermediateProject([]byte(single), false, nil)
+			p, err := createIntermediateProject([]byte(single), false, nil)
 			So(p, ShouldBeNil)
 			So(err, ShouldNotBeNil)
 		})
@@ -260,7 +260,7 @@ buildvariants:
   - name: "t1"
     commit_queue_merge: true
 `
-			p, _, err := createIntermediateProject([]byte(single), false, nil)
+			p, err := createIntermediateProject([]byte(single), false, nil)
 			So(p, ShouldNotBeNil)
 			So(err, ShouldBeNil)
 			bv := p.BuildVariants[0]
@@ -283,7 +283,7 @@ buildvariants:
   - name: "t1"
     activate: true
 `
-	p, _, err := createIntermediateProject([]byte(yml), false, nil)
+	p, err := createIntermediateProject([]byte(yml), false, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, p)
 	bv := p.BuildVariants[0]
@@ -1048,7 +1048,7 @@ tasks:
 - name: execTask3
 - name: execTask4
 `
-	p, _, err := createIntermediateProject([]byte(yml), false, nil)
+	p, err := createIntermediateProject([]byte(yml), false, nil)
 
 	// check that display tasks in bv1 parsed correctly
 	assert.NoError(err)
@@ -1077,7 +1077,7 @@ parameters:
 - key: buggy
   value: driver
 `
-	p, _, err := createIntermediateProject([]byte(yml), false, nil)
+	p, err := createIntermediateProject([]byte(yml), false, nil)
 	assert.NoError(t, err)
 	require.Len(t, p.Parameters, 2)
 	assert.Equal(t, "iter_count", p.Parameters[0].Key)
@@ -1386,7 +1386,7 @@ tasks:
 - name: execTask4
   tags: [ "even" ]
 `
-	pp, _, err := createIntermediateProject([]byte(tagYml), false, nil)
+	pp, err := createIntermediateProject([]byte(tagYml), false, nil)
 	assert.NotNil(pp)
 	assert.NoError(err)
 	require.Len(pp.BuildVariants[0].DisplayTasks, 2)
@@ -2098,14 +2098,6 @@ func TestParserProjectStorage(t *testing.T) {
 					assert.NoError(t, err)
 					assert.Zero(t, pp)
 				},
-				"FindOneByIDWithFieldsReturnsNilErrorAndResultForNonexistentParserProject": func(ctx context.Context, t *testing.T, env *mock.Environment) {
-					ppStorage, err := GetParserProjectStorage(ctx, env.Settings(), ppStorageMethod)
-					require.NoError(t, err)
-
-					pp, err := ppStorage.FindOneByIDWithFields(ctx, "nonexistent", ParserProjectBuildVariantsKey)
-					assert.NoError(t, err)
-					assert.Zero(t, pp)
-				},
 				"FindOneByIDRawReturnsNilErrorAndResultForNonexistentParserProject": func(ctx context.Context, t *testing.T, env *mock.Environment) {
 					ppStorage, err := GetParserProjectStorage(ctx, env.Settings(), ppStorageMethod)
 					require.NoError(t, err)
@@ -2254,7 +2246,7 @@ buildvariants:
 }
 
 func checkProjectPersists(ctx context.Context, t *testing.T, env evergreen.Environment, yml []byte, ppStorageMethod evergreen.ParserProjectStorageMethod) {
-	pp, _, err := createIntermediateProject(yml, false, nil)
+	pp, err := createIntermediateProject(yml, false, nil)
 	assert.NoError(t, err)
 	pp.Id = "my-project"
 	pp.Identifier = utility.ToStringPtr("old-project-identifier")
@@ -2277,7 +2269,7 @@ func checkProjectPersists(ctx context.Context, t *testing.T, env evergreen.Envir
 	assert.True(t, bytes.Equal(newYaml, yamlToCompare))
 
 	// ensure that updating with the re-parsed project doesn't error
-	pp, _, err = createIntermediateProject(newYaml, false, nil)
+	pp, err = createIntermediateProject(newYaml, false, nil)
 	assert.NoError(t, err)
 	pp.Id = "my-project"
 	pp.Identifier = utility.ToStringPtr("new-project-identifier")
@@ -2304,7 +2296,7 @@ func TestParserProjectRoundtrip(t *testing.T) {
 	yml, err := os.ReadFile(filepath)
 	assert.NoError(t, err)
 
-	original, _, err := createIntermediateProject(yml, false, nil)
+	original, err := createIntermediateProject(yml, false, nil)
 	assert.NoError(t, err)
 
 	// to and from yaml
@@ -2928,10 +2920,10 @@ ignore:
   - ".github/*"
 `
 
-	p1, _, err := createIntermediateProject([]byte(mainYaml), false, nil)
+	p1, err := createIntermediateProject([]byte(mainYaml), false, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, p1)
-	p2, _, err := createIntermediateProject([]byte(smallYaml), false, nil)
+	p2, err := createIntermediateProject([]byte(smallYaml), false, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, p2)
 	err = p1.mergeMultipleParserProjects(p2)
@@ -2977,13 +2969,13 @@ buildvariants:
       - name: task3
 `
 
-	p1, _, err := createIntermediateProject([]byte(mainYaml), false, nil)
+	p1, err := createIntermediateProject([]byte(mainYaml), false, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, p1)
-	p2, _, err := createIntermediateProject([]byte(succeed), false, nil)
+	p2, err := createIntermediateProject([]byte(succeed), false, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, p2)
-	p3, _, err := createIntermediateProject([]byte(fail), false, nil)
+	p3, err := createIntermediateProject([]byte(fail), false, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, p3)
 	err = p1.mergeMultipleParserProjects(p2)
@@ -3021,49 +3013,18 @@ commit_queue_aliases:
   - variant: ".*"
     task: ".*"
 `
-		p1, _, err := createIntermediateProject([]byte(mainYaml), false, nil)
+		p1, err := createIntermediateProject([]byte(mainYaml), false, nil)
 		require.NoError(t, err)
-		p2, _, err := createIntermediateProject([]byte(includedYaml), false, nil)
+		p2, err := createIntermediateProject([]byte(includedYaml), false, nil)
 		require.NoError(t, err)
 
 		p1.mergeProjectConfigFields(p2)
-		assert.Empty(t, p1.redefinedProjectConfigSettings)
 		require.NotNil(t, p1.projectConfigFields)
 		require.Len(t, p1.projectConfigFields.PatchAliases, 2)
 		assert.Equal(t, "main-alias", p1.projectConfigFields.PatchAliases[0].Alias)
 		assert.Equal(t, "included-alias", p1.projectConfigFields.PatchAliases[1].Alias)
 		assert.Len(t, p1.projectConfigFields.GitHubPRAliases, 1)
 		assert.Len(t, p1.projectConfigFields.CommitQueueAliases, 1)
-	})
-
-	t.Run("RedefinedSettingsKeepFirstDefinition", func(t *testing.T) {
-		mainYaml := `
-workstation_config:
-  git_clone: true
-build_baron_settings:
-  ticket_create_project: EVG
-  ticket_search_projects: [EVG]
-`
-		includedYaml := `
-workstation_config:
-  git_clone: false
-task_annotation_settings:
-  file_ticket_webhook:
-    endpoint: "https://example.com"
-`
-		p1, _, err := createIntermediateProject([]byte(mainYaml), false, nil)
-		require.NoError(t, err)
-		p2, _, err := createIntermediateProject([]byte(includedYaml), false, nil)
-		require.NoError(t, err)
-
-		p1.mergeProjectConfigFields(p2)
-		assert.Equal(t, []string{"workstation_config"}, p1.redefinedProjectConfigSettings)
-		require.NotNil(t, p1.projectConfigFields)
-		require.NotNil(t, p1.projectConfigFields.WorkstationConfig)
-		assert.True(t, utility.FromBoolPtr(p1.projectConfigFields.WorkstationConfig.GitClone))
-		assert.NotNil(t, p1.projectConfigFields.BuildBaronSettings)
-		assert.NotNil(t, p1.projectConfigFields.TaskAnnotationSettings)
-		assert.Equal(t, []string{"workstation_config"}, p1.redefinedProjectConfigSettings)
 	})
 }
 
@@ -3078,12 +3039,10 @@ patch_aliases:
 github_checks_aliases:
   - variant: "^lint$"
     task: ".*"
-workstation_config:
-  git_clone: true
 `
 		for name, unmarshalStrict := range map[string]bool{"Strict": true, "NonStrict": false} {
 			t.Run(name, func(t *testing.T) {
-				pp, _, err := createIntermediateProject([]byte(singleFileYaml), unmarshalStrict, nil)
+				pp, err := createIntermediateProject([]byte(singleFileYaml), unmarshalStrict, nil)
 				require.NoError(t, err)
 				merged := pp.MergedProjectConfig("my-project")
 				require.NotNil(t, merged)
@@ -3100,7 +3059,7 @@ workstation_config:
 	})
 
 	t.Run("ConfigFieldsAreNotMarshalled", func(t *testing.T) {
-		pp, _, err := createIntermediateProject([]byte(`
+		pp, err := createIntermediateProject([]byte(`
 stepback: true
 patch_aliases:
   - alias: "my-alias"
@@ -3130,8 +3089,6 @@ patch_aliases:
   - alias: "main-alias"
     variant: ".*"
     task: ".*"
-workstation_config:
-  git_clone: true
 tasks:
   - name: main_task
     commands:
@@ -3145,8 +3102,6 @@ patch_aliases:
 github_pr_aliases:
   - variant: "^lint$"
     task: ".*"
-workstation_config:
-  git_clone: false
 `
 	include2Yaml := `
 patch_aliases:
@@ -3174,9 +3129,6 @@ patch_aliases:
 	assert.Equal(t, "include2-alias", pc.PatchAliases[2].Alias)
 	assert.Len(t, pc.GitHubPRAliases, 1)
 	assert.Equal(t, "my-project", pc.Project)
-	require.NotNil(t, pc.WorkstationConfig)
-	assert.True(t, utility.FromBoolPtr(pc.WorkstationConfig.GitClone), "the main file's definition should take precedence")
-	assert.Equal(t, []string{"workstation_config"}, pc.RedefinedSettings)
 }
 
 func TestUpdateReadFileFrom(t *testing.T) {
@@ -3708,7 +3660,7 @@ tasks:
 - name: task2
   commands: *common-commands
 `
-	p, _, err := createIntermediateProject([]byte(yml), false, nil)
+	p, err := createIntermediateProject([]byte(yml), false, nil)
 	require.NoError(t, err)
 	require.NotNil(t, p)
 	require.Len(t, p.Tasks, 2)
@@ -3736,7 +3688,7 @@ tasks:
       os: linux
       arch: amd64
 `
-	p, _, err := createIntermediateProject([]byte(yml), false, nil)
+	p, err := createIntermediateProject([]byte(yml), false, nil)
 	require.NoError(t, err)
 	require.NotNil(t, p)
 	require.Len(t, p.Tasks, 1)
@@ -3752,12 +3704,11 @@ tasks:
 }
 
 // moduleIncludeOpts builds GetProjectOpts that serves include files from
-// inline bytes, bypassing GitHub and git, with cross-file YAML anchors enabled.
+// inline bytes, bypassing GitHub and git.
 func moduleIncludeOpts(t testing.TB, includes ...patch.LocalModuleInclude) *GetProjectOpts {
 	t.Helper()
 	return &GetProjectOpts{
-		LocalModuleIncludes:         includes,
-		CrossFileYAMLAnchorsEnabled: true,
+		LocalModuleIncludes: includes,
 	}
 }
 
@@ -3820,12 +3771,37 @@ func TestCollectAnchorsExpansionBombErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exceeded the maximum")
 
-	// The file must still parse via fallback, with the reason in decodeErr.
-	pp, decodeErr, err := createIntermediateProject([]byte(yml), false, &anchorRegistry{})
-	require.NoError(t, err)
-	require.NotNil(t, pp)
-	require.Error(t, decodeErr)
-	assert.Contains(t, decodeErr.Error(), "exceeded the maximum")
+	// Breaching the expansion limit is a fatal error, not a silent fallback.
+	pp, err := createIntermediateProject([]byte(yml), false, &anchorRegistry{})
+	require.ErrorIs(t, err, errAnchorExpansionLimit)
+	assert.Nil(t, pp)
+}
+
+func TestCreateIntermediateProjectPreambleLimitErrors(t *testing.T) {
+	// A registry entry large enough that marshalling it exceeds the preamble cap.
+	big := strings.Repeat("x", maxAnchorPreambleBytes+1)
+	var node yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte(fmt.Sprintf("a: &a %q", big)), &node))
+
+	registry := &anchorRegistry{}
+	require.NoError(t, registry.mergeAnchorsFrom(&node))
+	require.Greater(t, registry.Length(), 0)
+
+	pp, err := createIntermediateProject([]byte("b: *a\n"), false, registry)
+	require.ErrorIs(t, err, errAnchorPreambleSize)
+	assert.Nil(t, pp)
+}
+
+func TestCreateIntermediateProjectNonLimitFailureFailsLoad(t *testing.T) {
+	// An alias to an anchor that no file defines fails both the v3 and v2
+	// parses, so it fails the whole load rather than silently dropping the
+	// alias.
+	yml := "tasks:\n  - name: t1\n    commands:\n    - *undefined-anchor\n"
+	pp, err := createIntermediateProject([]byte(yml), false, &anchorRegistry{})
+	require.Error(t, err)
+	assert.Nil(t, pp)
+	assert.NotErrorIs(t, err, errAnchorExpansionLimit)
+	assert.NotErrorIs(t, err, errAnchorPreambleSize)
 }
 
 func TestExpandAliases(t *testing.T) {
@@ -4017,8 +3993,8 @@ tasks:
 }
 
 // TestBuildAnchorPreambleOversizedErrors verifies the preamble size cap: a
-// registry whose serialized form exceeds maxAnchorPreambleBytes must error so
-// the caller falls back to parsing without the preamble.
+// registry whose serialized form exceeds maxAnchorPreambleBytes must fail with
+// errAnchorPreambleSize.
 func TestBuildAnchorPreambleOversizedErrors(t *testing.T) {
 	registry := &anchorRegistry{
 		entries: []anchorEntry{
@@ -4031,8 +4007,7 @@ func TestBuildAnchorPreambleOversizedErrors(t *testing.T) {
 	}
 
 	_, err := buildAnchorPreamble(registry)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exceeds the maximum")
+	require.ErrorIs(t, err, errAnchorPreambleSize)
 }
 
 // TestBasicCrossFileAnchor verifies that an anchor defined in the main project
@@ -4384,15 +4359,114 @@ buildvariants:
 	assert.Equal(t, "value-a", proj.BuildVariants[0].Expansions["flag"])
 }
 
-// TestAnchorPreambleFailureFallsBack verifies that if the anchor preamble itself is
-// invalid (alias-before-definition ordering), createIntermediateProject falls back to
-// parsing without the preamble rather than propagating the error. This guards against
-// any future preamble-construction bugs breaking projects that don't use cross-file anchors.
-func TestAnchorPreambleFailureFallsBack(t *testing.T) {
+// TestAnchorPathPreservesProjectConfigFields verifies that project config
+// fields (e.g. github_pr_aliases) defined in the main config file survive the
+// cross-file anchor parse path. The anchor path decodes via yaml.Node, which
+// cannot populate the unexported projectConfigFields, so they must be set separately.
+func TestAnchorPathPreservesProjectConfigFields(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		mainYAML := mainYAMLWithModuleIncludes(`
+github_pr_aliases:
+- alias: __github
+  variant: linux-64
+  task: my-task
+tasks:
+- name: my-task
+  commands:
+  - &shared-step
+    command: shell.exec
+`, "include.yml")
+
+		includeYAML := `
+tasks:
+- name: include-task
+  commands:
+  - *shared-step
+`
+		opts := moduleIncludeOpts(t, moduleInclude("include.yml", includeYAML))
+		opts.UnmarshalStrict = strict
+
+		pp, err := LoadProjectInto(t.Context(), []byte(mainYAML), opts, "proj", &Project{})
+		require.NoError(t, err)
+
+		pc := pp.MergedProjectConfig("proj")
+		require.NotNil(t, pc, "merged project config should not be nil (strict=%t)", strict)
+		require.Len(t, pc.GitHubPRAliases, 1, "github_pr_aliases from the main file must survive (strict=%t)", strict)
+		assert.Equal(t, evergreen.GithubPRAlias, pc.GitHubPRAliases[0].Alias)
+	}
+}
+
+func TestIncludeFileStartingWithDocumentSeparatorIsNotDropped(t *testing.T) {
+	mainYAML := mainYAMLWithModuleIncludes(`
+tasks:
+- name: main-task
+  commands:
+  - &shared-step
+    command: shell.exec
+`, "include.yml")
+
+	includeYAML := `---
+tasks:
+- name: include-task
+  commands:
+  - *shared-step
+`
+	proj := &Project{}
+	pp, err := LoadProjectInto(t.Context(), []byte(mainYAML),
+		moduleIncludeOpts(t, moduleInclude("include.yml", includeYAML)), "proj", proj)
+	require.NoError(t, err)
+
+	taskNames := map[string]bool{}
+	for _, task := range pp.Tasks {
+		taskNames[task.Name] = true
+	}
+	assert.True(t, taskNames["main-task"])
+	assert.True(t, taskNames["include-task"], "include file contents must survive the anchor preamble")
+}
+
+func TestAnchorPreambleNormalization(t *testing.T) {
+	registry := &anchorRegistry{}
+	var anchorNode yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte("anchors:\n- &dummy\n  x: 1\n"), &anchorNode))
+	require.NoError(t, registry.mergeAnchorsFrom(&anchorNode))
+
+	for _, tc := range []struct {
+		name string
+		yml  string
+		// expectedFunctions is the number of functions the file must yield,
+		// or -1 if the file must error (loudly, identically to flag-off).
+		expectedFunctions int
+	}{
+		{name: "MappingStillGetsPreamble", yml: "functions:\n  f:\n    command: shell.exec\n", expectedFunctions: 1},
+		{name: "LeadingSeparatorStripped", yml: "---\nfunctions:\n  f:\n    command: shell.exec\n", expectedFunctions: 1},
+		{name: "CommentsBeforeMapping", yml: "# comment\n\nfunctions:\n  f:\n    command: shell.exec\n", expectedFunctions: 1},
+		{name: "CommentThenSeparator", yml: "# license header\n---\nfunctions:\n  f:\n    command: shell.exec\n", expectedFunctions: 1},
+		{name: "BlankLineThenSeparator", yml: "\n\n---\nfunctions:\n  f:\n    command: shell.exec\n", expectedFunctions: 1},
+		{name: "SequenceNotAbsorbed", yml: "- a\n- b\n", expectedFunctions: -1},
+		{name: "DirectiveStrippedAndStillGetsPreamble", yml: "%YAML 1.2\n---\nfunctions:\n  f:\n    command: shell.exec\n", expectedFunctions: 1},
+		{name: "SeparatorWithContentSameAsFlagOff", yml: "--- {a: b}\n", expectedFunctions: 0},
+		{name: "BOMBeforeMapping", yml: "\uFEFFfunctions:\n  f:\n    command: shell.exec\n", expectedFunctions: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pp, err := createIntermediateProject([]byte(tc.yml), false, registry)
+			if tc.expectedFunctions < 0 {
+				require.Error(t, err, "file must error loudly rather than lose contents silently")
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, pp.Functions, tc.expectedFunctions)
+		})
+	}
+}
+
+// TestAnchorPreambleFailureFailsLoad verifies that if the anchor preamble itself is
+// invalid (alias-before-definition ordering), createIntermediateProject fails the
+// load rather than silently parsing without the preamble (which would drop the
+// anchors). collectAnchors can't produce this state (it expands aliases at
+// collection time), so this guards against future preamble-construction bugs.
+func TestAnchorPreambleFailureFailsLoad(t *testing.T) {
 	// Manually construct a registry entry containing an alias to an anchor that
-	// isn't defined in the preamble. collectAnchors can't produce this state
-	// (it expands aliases at collection time), but the fallback must still
-	// protect against future preamble-construction bugs.
+	// isn't defined in the preamble.
 	registry := &anchorRegistry{
 		entries: []anchorEntry{
 			{name: "broken", node: &yaml.Node{
@@ -4413,13 +4487,10 @@ func TestAnchorPreambleFailureFallsBack(t *testing.T) {
 	require.Error(t, yaml.NewDecoder(bytes.NewReader(preamble)).Decode(&preambleNode),
 		"preamble should fail to parse due to alias referencing an undefined anchor")
 
-	// createIntermediateProject should fall back to parsing without the preamble.
 	simpleYAML := []byte("tasks:\n- name: my-task\n  commands:\n  - command: shell.exec\n")
-	result, preambleErr, err := createIntermediateProject(simpleYAML, false, registry)
-	require.NoError(t, err, "should succeed via fallback when preamble is invalid")
-	require.Error(t, preambleErr, "preamble error should be set when fallback occurs")
-	require.Len(t, result.Tasks, 1)
-	assert.Equal(t, "my-task", result.Tasks[0].Name)
+	pp, err := createIntermediateProject(simpleYAML, false, registry)
+	require.Error(t, err, "an invalid preamble must fail the load rather than silently drop the anchors")
+	assert.Nil(t, pp)
 }
 
 // TestAnchorWithNestedAlias verifies that a file can use an alias from an
@@ -5084,10 +5155,341 @@ modules:
 tasks:
 - name: t1
 `
-	pp, decodeErr, err := createIntermediateProject([]byte(yml), false, nil)
+	pp, err := createIntermediateProject([]byte(yml), false, nil)
 	require.NoError(t, err)
-	require.NoError(t, decodeErr)
 	require.Len(t, pp.Modules, 2)
 	assert.Equal(t, 1, pp.Modules[0].CloneDepth)
 	assert.Zero(t, pp.Modules[1].CloneDepth)
+}
+
+func TestRedactSecrets(t *testing.T) {
+	loadStored := func(t *testing.T, yml []byte) *ParserProject {
+		pp, err := createIntermediateProject(yml, false, &anchorRegistry{})
+		require.NoError(t, err)
+		raw, err := bson.Marshal(pp)
+		require.NoError(t, err)
+		stored := &ParserProject{}
+		require.NoError(t, bson.Unmarshal(raw, stored))
+		return stored
+	}
+
+	t.Run("SecretsAreRedactedFromCommandsFunctionsAndVariants", func(t *testing.T) {
+		yml := `
+functions:
+  login:
+    command: shell.exec
+    params:
+      script: |
+        echo "short_secret_but_longer" | login
+tasks:
+  - name: generated
+    ps: diagnostics --token short_secret
+    commands:
+      - command: subprocess.exec
+        params:
+          binary: deploy
+          args: ["--token", "short_secret", "--key", "line one\nline \"two\""]
+          port: 123456
+buildvariants:
+  - name: bv
+    expansions:
+      api_key: short_secret
+      overlapping: abcdefgh
+    tasks:
+      - name: generated
+        ps: diagnostics --key short_secret_but_longer
+`
+		pp := loadStored(t, []byte(yml))
+		require.NoError(t, pp.RedactSecrets(map[string]string{
+			"short":  "short_secret",
+			"long":   "short_secret_but_longer",
+			"ssh":    "line one\nline \"two\"",
+			"pin":    "123456",
+			"front":  "abcd",
+			"back":   "cdefgh",
+			"unused": "not_in_project",
+		}))
+
+		raw, err := bson.Marshal(pp)
+		require.NoError(t, err)
+		out, err := yaml.Marshal(pp)
+		require.NoError(t, err)
+		for _, serialized := range []string{string(raw), string(out)} {
+			assert.NotContains(t, serialized, "short_secret")
+			assert.NotContains(t, serialized, "line one")
+			assert.NotContains(t, serialized, "123456")
+		}
+
+		require.Len(t, pp.Tasks, 1)
+		require.Len(t, pp.Tasks[0].Commands, 1)
+		cmd := pp.Tasks[0].Commands[0]
+		assert.Equal(t, []any{"--token", "<REDACTED:short>", "--key", "<REDACTED:ssh>"}, cmd.Params["args"])
+		assert.Equal(t, "<REDACTED:pin>", cmd.Params["port"])
+		assert.Contains(t, cmd.ParamsYAML, "<REDACTED:ssh>")
+		require.NotNil(t, pp.Functions["login"])
+		require.NotNil(t, pp.Functions["login"].SingleCommand)
+		assert.Contains(t, pp.Functions["login"].SingleCommand.Params["script"], `echo "<REDACTED:long>" | login`)
+		require.Len(t, pp.BuildVariants, 1)
+		assert.Equal(t, "<REDACTED:short>", pp.BuildVariants[0].Expansions["api_key"])
+		assert.Equal(t, "ab<REDACTED:back>", pp.BuildVariants[0].Expansions["overlapping"])
+		require.NotNil(t, pp.Tasks[0].Ps)
+		assert.Equal(t, "diagnostics --token <REDACTED:short>", *pp.Tasks[0].Ps)
+		require.Len(t, pp.BuildVariants[0].Tasks, 1)
+		require.NotNil(t, pp.BuildVariants[0].Tasks[0].PS)
+		assert.Equal(t, "diagnostics --key <REDACTED:long>", *pp.BuildVariants[0].Tasks[0].PS)
+	})
+
+	t.Run("NamesAndReferencesAreNotRedacted", func(t *testing.T) {
+		yml := `
+modules:
+  - name: tools
+    owner: mongodb
+    repo: mongo-tools
+    branch: master
+functions:
+  setup:
+    command: shell.exec
+    params:
+      script: echo foo
+tasks:
+  - name: compile
+    commands:
+      - func: setup
+        vars:
+          org: mongodb
+buildvariants:
+  - name: ubuntu
+    display_name: Ubuntu mongodb
+    run_on: [ubuntu2204-small]
+    modules: [tools]
+    tasks:
+      - name: compile
+`
+		pp := loadStored(t, []byte(yml))
+		require.NoError(t, pp.RedactSecrets(map[string]string{"org": "mongo", "foo": "foo", "x": "e", "key": "script"}))
+
+		require.Len(t, pp.Modules, 1)
+		assert.Equal(t, "mongodb", pp.Modules[0].Owner)
+		assert.Equal(t, "mongo-tools", pp.Modules[0].Repo)
+		assert.Equal(t, "master", pp.Modules[0].Branch)
+		require.Len(t, pp.Tasks, 1)
+		assert.Equal(t, "compile", pp.Tasks[0].Name)
+		require.Len(t, pp.Tasks[0].Commands, 1)
+		assert.Equal(t, "setup", pp.Tasks[0].Commands[0].Function)
+		assert.Equal(t, "<REDACTED:org>db", pp.Tasks[0].Commands[0].Vars["org"])
+		require.Len(t, pp.BuildVariants, 1)
+		assert.Equal(t, "ubuntu", pp.BuildVariants[0].Name)
+		assert.Equal(t, "Ubuntu <REDACTED:org>db", pp.BuildVariants[0].DisplayName)
+
+		setup := pp.Functions["setup"]
+		require.NotNil(t, setup)
+		require.NotNil(t, setup.SingleCommand)
+		assert.Equal(t, "shell.exec", setup.SingleCommand.Command)
+		assert.Equal(t, "<REDACTED:x>cho <REDACTED:foo>", setup.SingleCommand.Params["script"])
+		assert.Contains(t, setup.SingleCommand.ParamsYAML, "script:")
+	})
+
+	t.Run("ProjectWithoutSecretsIsUnchanged", func(t *testing.T) {
+		yml, err := os.ReadFile(filepath.Join(testutil.GetDirectoryOfFile(), "testdata", "matrix_deps.yml"))
+		require.NoError(t, err)
+		pp := loadStored(t, yml)
+		before, err := bson.Marshal(pp)
+		require.NoError(t, err)
+
+		require.NoError(t, pp.RedactSecrets(map[string]string{"unused": "not_in_project"}))
+
+		after, err := bson.Marshal(pp)
+		require.NoError(t, err)
+		var beforeDoc, afterDoc bson.M
+		require.NoError(t, bson.Unmarshal(before, &beforeDoc))
+		require.NoError(t, bson.Unmarshal(after, &afterDoc))
+		assert.Equal(t, beforeDoc, afterDoc)
+	})
+}
+
+func TestLoadProjectIntoFailsWhenAnchorParsingFails(t *testing.T) {
+	// An alias to an anchor that no file defines fails both the v3 and v2
+	// parses, so it fails the load rather than silently dropping the alias.
+	yml := `
+tasks:
+  - name: t1
+    commands:
+    - *undefined-anchor
+`
+	t.Run("FailsLoad", func(t *testing.T) {
+		opts := &GetProjectOpts{}
+		pp, err := LoadProjectInto(t.Context(), []byte(yml), opts, "proj", &Project{})
+		require.Error(t, err)
+		assert.Nil(t, pp)
+	})
+
+	t.Run("SuccessfulAnchorParseEmitsNoWarning", func(t *testing.T) {
+		opts := &GetProjectOpts{}
+		pp, err := LoadProjectInto(t.Context(), []byte("functions:\n  f:\n    command: shell.exec\n"), opts, "proj", &Project{})
+		require.NoError(t, err)
+		require.NotNil(t, pp)
+		assert.Empty(t, pp.parseWarnings)
+	})
+}
+
+func TestDecodeWithAnchorsReservedEvgAnchorsKey(t *testing.T) {
+	yml := `
+_evg_anchors:
+  - &unused
+    x: 1
+functions:
+  f:
+    command: shell.exec
+`
+	t.Run("NoPreambleWarnsAndStrips", func(t *testing.T) {
+		pp, err := createIntermediateProject([]byte(yml), false, &anchorRegistry{})
+		require.NoError(t, err)
+		// The reserved key must still be stripped from the parsed project.
+		require.Len(t, pp.Functions, 1)
+		require.Len(t, pp.parseWarnings, 1)
+		assert.Contains(t, pp.parseWarnings[0], "top-level YAML key '_evg_anchors'")
+	})
+
+	t.Run("WithPreambleParsesWithoutReservedKeyWarning", func(t *testing.T) {
+		// A registry with entries means a preamble was prepended, so the
+		// _evg_anchors key belongs to Evergreen; the user-defined duplicate of
+		// that key is ignored without a reserved-key warning.
+		registry := &anchorRegistry{}
+		var anchorNode yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte("anchors:\n- &dummy\n  x: 1\n"), &anchorNode))
+		require.NoError(t, registry.mergeAnchorsFrom(&anchorNode))
+
+		pp, err := createIntermediateProject([]byte(yml), false, registry)
+		require.NoError(t, err)
+		require.Len(t, pp.Functions, 1)
+		for _, warning := range pp.parseWarnings {
+			assert.NotContains(t, warning, "top-level YAML key '_evg_anchors'")
+		}
+	})
+
+	t.Run("StrictModeStillWarns", func(t *testing.T) {
+		pp, err := createIntermediateProject([]byte(yml), true, &anchorRegistry{})
+		require.NoError(t, err)
+		require.Len(t, pp.Functions, 1)
+		require.Len(t, pp.parseWarnings, 1)
+		assert.Contains(t, pp.parseWarnings[0], "top-level YAML key '_evg_anchors'")
+	})
+}
+
+func TestLoadProjectIntoPrefixesIncludeWarningsWithFileName(t *testing.T) {
+	mainYAML := mainYAMLWithModuleIncludes(`
+tasks:
+- name: main-task
+  commands:
+  - command: shell.exec
+`, "include.yml")
+	includeYAML := `
+_evg_anchors:
+  - &unused
+    x: 1
+tasks:
+- name: include-task
+  commands:
+  - command: shell.exec
+`
+	proj := &Project{}
+	pp, err := LoadProjectInto(t.Context(), []byte(mainYAML),
+		moduleIncludeOpts(t, moduleInclude("include.yml", includeYAML)), "proj", proj)
+	require.NoError(t, err)
+	require.Len(t, pp.parseWarnings, 1)
+	assert.Contains(t, pp.parseWarnings[0], "included file 'include.yml'")
+	assert.Contains(t, pp.parseWarnings[0], "top-level YAML key '_evg_anchors'")
+}
+
+func TestCrossFileAliasSurvivesV2Fallback(t *testing.T) {
+	// second.yml has a duplicate mapping key, which yaml v3 rejects, so the
+	// file is parsed by the v2 fallback — but the fallback decodes the
+	// combined preamble+file bytes, so the cross-file alias to first.yml's
+	// anchor still resolves.
+	mainYAML := mainYAMLWithModuleIncludes(`
+tasks:
+- name: main-task
+  commands:
+  - &common-step
+    command: shell.exec
+    params:
+      script: ./common.sh
+`, "first.yml", "second.yml")
+
+	firstYAML := `
+tasks:
+- name: first-task
+  commands:
+  - command: shell.exec
+`
+	secondYAML := `
+tasks:
+- name: second-task
+  commands:
+  - *common-step
+  commands:
+  - *common-step
+`
+	proj := &Project{}
+	pp, err := LoadProjectInto(t.Context(), []byte(mainYAML),
+		moduleIncludeOpts(t,
+			moduleInclude("first.yml", firstYAML),
+			moduleInclude("second.yml", secondYAML),
+		), "proj", proj)
+	require.NoError(t, err)
+	require.NotEmpty(t, pp.parseWarnings)
+	assert.Contains(t, pp.parseWarnings[0], "legacy yaml v2 fallback")
+
+	tasksByName := map[string]ProjectTask{}
+	for _, task := range proj.Tasks {
+		tasksByName[task.Name] = task
+	}
+	require.Contains(t, tasksByName, "second-task")
+	require.Len(t, tasksByName["second-task"].Commands, 1)
+	assert.Equal(t, "shell.exec", tasksByName["second-task"].Commands[0].Command)
+	assert.Equal(t, "./common.sh", tasksByName["second-task"].Commands[0].Params["script"])
+}
+
+func TestAnchorDefinedInV2FallbackFileUsedByLaterFile(t *testing.T) {
+	// first.yml has a duplicate mapping key, so its struct decode falls back
+	// to v2; its anchor must still enter the registry for second.yml to alias.
+	mainYAML := mainYAMLWithModuleIncludes(`
+tasks:
+- name: main-task
+  commands:
+  - command: shell.exec
+`, "first.yml", "second.yml")
+
+	firstYAML := `
+tasks:
+- name: first-task
+  commands:
+  - command: shell.exec
+  commands:
+  - command: shell.exec
+setup_task: &setup-cmd
+  command: shell.exec
+  params:
+    script: ./setup.sh
+`
+	secondYAML := `
+tasks:
+- name: second-task
+  commands:
+  - *setup-cmd
+`
+	proj := &Project{}
+	_, err := LoadProjectInto(t.Context(), []byte(mainYAML),
+		moduleIncludeOpts(t,
+			moduleInclude("first.yml", firstYAML),
+			moduleInclude("second.yml", secondYAML),
+		), "proj", proj)
+	require.NoError(t, err)
+
+	tasksByName := map[string]ProjectTask{}
+	for _, task := range proj.Tasks {
+		tasksByName[task.Name] = task
+	}
+	require.Contains(t, tasksByName, "second-task")
+	assert.Equal(t, "./setup.sh", tasksByName["second-task"].Commands[0].Params["script"])
 }

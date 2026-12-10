@@ -4,12 +4,16 @@ import (
 	"context"
 	"time"
 
+	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/manifest"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/repotracker"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
+	"github.com/mongodb/grip"
+	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
 )
 
@@ -17,7 +21,7 @@ import (
 // and will go through the process of version creation given a triggering version.
 // If the trigger is a push event, the triggering version will be nonexistent.
 func TriggerDownstreamVersion(ctx context.Context, args ProcessorArgs) (*model.Version, error) {
-	if args.SourceVersion == nil && args.TriggerType != model.ProjectTriggerLevelPush {
+	if args.SourceVersion == nil && args.TriggerType != evergreen.ProjectTriggerLevelPush {
 		return nil, errors.Errorf("unable to find source version in downstream project '%s'", args.DownstreamProject.Id)
 	}
 
@@ -27,32 +31,15 @@ func TriggerDownstreamVersion(ctx context.Context, args ProcessorArgs) (*model.V
 		return nil, err
 	}
 
-	// get the downstream config
-	projectInfo := model.ProjectInfo{}
-	if args.ConfigFile != "" {
-		projectInfo, err = makeDownstreamProjectFromFile(ctx, args.DownstreamProject, args.ConfigFile)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-	} else {
+	if args.ConfigFile == "" {
 		return nil, errors.New("must specify a file to define downstream project config")
 	}
 
-	projectInfo.Ref = &args.DownstreamProject
-	v, err := repotracker.CreateVersionFromConfig(context.WithoutCancel(ctx), &projectInfo, metadata, false, nil)
-	if err != nil {
-		return nil, errors.Wrap(err, "creating version")
-	}
-	if args.SourceVersion != nil {
-		if err = args.SourceVersion.AddSatisfiedTrigger(ctx, args.DefinitionID); err != nil {
-			return nil, err
-		}
-	}
 	// Since push triggers have no source version (unlike build and task level triggers), we need to
 	// extract the project ID from the trigger definition's project ID, which is populated in the TriggerID field
 	// for push triggers.
 	var versionID, projectID string
-	if args.TriggerType == model.ProjectTriggerLevelPush {
+	if args.TriggerType == evergreen.ProjectTriggerLevelPush {
 		projectID = args.TriggerID
 	} else {
 		projectID = args.SourceVersion.Identifier
@@ -65,22 +52,67 @@ func TriggerDownstreamVersion(ctx context.Context, args ProcessorArgs) (*model.V
 	if upstreamProject == nil {
 		return nil, errors.Errorf("upstream project '%s' not found", projectID)
 	}
-	moduleList := projectInfo.Project.Modules
-	for i, module := range moduleList {
-		owner, repo, err := module.GetOwnerAndRepo()
-		if err != nil {
-			return nil, errors.Wrapf(err, "getting owner and repo for '%s'", module.Name)
-		}
 
-		if owner == upstreamProject.Owner && repo == upstreamProject.Repo && module.Branch == upstreamProject.Branch {
-			if args.TriggerType == model.ProjectTriggerLevelPush {
-				moduleList[i].Ref = metadata.SourceCommit
+	// Set the ingest time up front so the version and its module commits use the same cutoff.
+	if utility.IsZeroTime(metadata.IngestTime) {
+		metadata.IngestTime = time.Now()
+	}
+	resolverOpts := model.ModuleResolverOpts{
+		Revision:   metadata.Revision.Revision,
+		Requester:  evergreen.TriggerRequester,
+		IngestTime: metadata.IngestTime,
+	}
+	if args.TriggerType == evergreen.ProjectTriggerLevelPush {
+		resolverOpts.TriggeringModuleCommit = &manifest.Module{
+			Owner:    upstreamProject.Owner,
+			Repo:     upstreamProject.Repo,
+			Branch:   upstreamProject.Branch,
+			Revision: metadata.SourceCommit,
+		}
+	}
+	resolver := model.NewModuleResolver(&args.DownstreamProject, resolverOpts)
+	metadata.ModuleResolver = resolver
+
+	projectInfo, err := makeDownstreamProjectFromFile(ctx, args.DownstreamProject, args.ConfigFile, metadata.Revision.Revision, resolver)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	projectInfo.Ref = &args.DownstreamProject
+
+	if args.TriggerType == evergreen.ProjectTriggerLevelPush {
+		triggeringModule, err := resolver.TriggeringModuleName(ctx, projectInfo.Project.Modules)
+		if err != nil {
+			return nil, errors.Wrap(err, "finding module for triggering commit")
+		}
+		if triggeringModule != "" {
+			metadata.SourceModule = &model.SourceModule{
+				Name:   triggeringModule,
+				Owner:  upstreamProject.Owner,
+				Repo:   upstreamProject.Repo,
+				Branch: upstreamProject.Branch,
 			}
-			_, err = model.CreateManifest(ctx, v, moduleList, projectInfo.Ref)
-			if err != nil {
-				return nil, errors.WithStack(err)
-			}
-			break
+		} else {
+			grip.Warning(ctx, message.Fields{
+				"message":               "push trigger upstream project does not match any module in downstream config",
+				"source":                "project-triggers",
+				"downstream_project_id": args.DownstreamProject.Id,
+				"config_file":           args.ConfigFile,
+				"upstream_project_id":   upstreamProject.Id,
+				"upstream_owner":        upstreamProject.Owner,
+				"upstream_repo":         upstreamProject.Repo,
+				"upstream_branch":       upstreamProject.Branch,
+				"upstream_commit":       metadata.SourceCommit,
+			})
+		}
+	}
+
+	v, err := repotracker.CreateVersionFromConfig(context.WithoutCancel(ctx), &projectInfo, metadata, false, nil)
+	if err != nil {
+		return nil, errors.Wrap(err, "creating version")
+	}
+	if args.SourceVersion != nil {
+		if err = args.SourceVersion.AddSatisfiedTrigger(ctx, args.DefinitionID); err != nil {
+			return nil, err
 		}
 	}
 	err = model.UpdateLastRevision(ctx, v.Identifier, v.Revision)
@@ -161,12 +193,13 @@ func getMetadataFromArgs(ctx context.Context, args ProcessorArgs) (model.Version
 	return metadata, nil
 }
 
-func makeDownstreamProjectFromFile(ctx context.Context, ref model.ProjectRef, file string) (model.ProjectInfo, error) {
+func makeDownstreamProjectFromFile(ctx context.Context, ref model.ProjectRef, file, revision string, resolver *model.ModuleResolver) (model.ProjectInfo, error) {
 	opts := model.GetProjectOpts{
-		Ref:          &ref,
-		RemotePath:   file,
-		Revision:     ref.Branch,
-		ReadFileFrom: model.ReadFromGithub,
+		Ref:            &ref,
+		RemotePath:     file,
+		Revision:       revision,
+		ReadFileFrom:   model.ReadFromGithub,
+		ModuleResolver: resolver,
 	}
 	return model.GetProjectFromFile(ctx, opts, nil)
 }

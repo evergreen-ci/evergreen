@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -27,6 +28,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	yaml2 "gopkg.in/yaml.v2"
 	"gopkg.in/yaml.v3"
 )
 
@@ -126,11 +128,19 @@ type ParserProject struct {
 	// configuration parsed from the main file and all included files. It is
 	// intentionally unexported so that it's never persisted to the DB and it only exists in memory.
 	projectConfigFields *ProjectConfigFields
-	// redefinedProjectConfigSettings records version-controlled settings
-	// structs that were defined in more than one YAML file. It is
-	// intentionally unexported so that it's never persisted to the DB and it only exists in memory.
-	redefinedProjectConfigSettings []string
+	// parseWarnings records user-facing warnings encountered while parsing. It
+	// is intentionally unexported so that it's never persisted to the DB and it
+	// only exists in memory.
+	parseWarnings []string
 } // End of ParserProject mergeable fields (this comment is used by the linter).
+
+// ParseWarnings returns the user-facing warnings recorded while parsing.
+func (pp *ParserProject) ParseWarnings() []string {
+	if pp == nil {
+		return nil
+	}
+	return pp.parseWarnings
+}
 
 type parserTaskGroup struct {
 	Name                     string            `yaml:"name,omitempty" bson:"name,omitempty"`
@@ -885,8 +895,10 @@ func processIntermediateProjectIncludes(ctx context.Context, intermediateProject
 		ReferencePatchID:          projectOpts.ReferencePatchID,
 		ReferenceManifestID:       projectOpts.ReferenceManifestID,
 		AutoUpdateModuleRevisions: projectOpts.AutoUpdateModuleRevisions,
+		ModuleResolver:            projectOpts.ModuleResolver,
 		IsIncludedFile:            true,
 		LocalIncludeDir:           projectOpts.LocalIncludeDir,
+		moduleRepoChecker:         projectOpts.moduleRepoChecker,
 	}
 	if projectOpts.Ref != nil {
 		localOpts.Worktree = dirs.getWorktreeForOwnerRepoWorker(projectOpts.Ref.Owner, projectOpts.Ref.Repo, workerIdx)
@@ -940,18 +952,14 @@ func LoadProjectInto(ctx context.Context, data []byte, opts *GetProjectOpts, pro
 	defer span.End()
 
 	unmarshalStrict := false
-	var registry *anchorRegistry
+	registry := &anchorRegistry{}
 	if opts != nil {
 		unmarshalStrict = opts.UnmarshalStrict
-		if opts.CrossFileYAMLAnchorsEnabled {
-			registry = &anchorRegistry{}
-		}
 	}
-	intermediateProject, decodeErr, err := createIntermediateProject(data, unmarshalStrict, registry)
+	intermediateProject, err := createIntermediateProject(data, unmarshalStrict, registry)
 	if err != nil {
 		return nil, errors.Wrapf(err, LoadProjectError)
 	}
-	logDecodeErrorWithOpts(ctx, projectID, "", "LoadProjectInto", decodeErr, opts)
 
 	if !slices.Contains(priorityBypassProjects, projectID) {
 		capParserPriorities(intermediateProject)
@@ -965,11 +973,12 @@ func LoadProjectInto(ctx context.Context, data []byte, opts *GetProjectOpts, pro
 
 	// Return project even with errors.
 	cacheEnabled := opts != nil && opts.cacheEnabled
-	var revision string
+	var revision, modulesKey string
 	if opts != nil {
 		revision = opts.Revision
+		modulesKey = opts.ModuleResolver.resolvedModulesKey()
 	}
-	p, err := loadTranslateProject(ctx, span, intermediateProject, projectID, revision, cacheEnabled)
+	p, err := loadTranslateProject(ctx, span, intermediateProject, projectID, revision, modulesKey, cacheEnabled)
 	if p != nil {
 		*project = *p
 	}
@@ -983,34 +992,10 @@ func LoadProjectInto(ctx context.Context, data []byte, opts *GetProjectOpts, pro
 	return intermediateProject, errors.Wrapf(err, LoadProjectError)
 }
 
-func logDecodeErrorWithOpts(ctx context.Context, projectID, filename, caller string, decodeErr error, opts *GetProjectOpts) {
-	if decodeErr == nil {
-		return
-	}
-	logFields := message.Fields{
-		"message":        "anchor preamble parsing failed",
-		"ticket":         "DEVPROD-19220",
-		"project_id":     projectID,
-		"read_file_from": ReadFromGithub, // this is the default if unspecified
-	}
-	if opts != nil {
-		if opts.ReadFileFrom != "" {
-			logFields["read_file_from"] = opts.ReadFileFrom
-		}
-		if opts.PatchOpts != nil && opts.PatchOpts.patch != nil {
-			logFields["patch_id"] = opts.PatchOpts.patch.Id.Hex()
-		}
-	}
-	if filename != "" {
-		logFields["filename"] = filename
-	}
-	grip.Debug(ctx, message.WrapError(decodeErr, logFields))
-}
-
 // loadTranslateProject translates the post-merge intermediate project, optionally serving the
 // result from the content-hash translation cache keyed on its content and projectID.
-func loadTranslateProject(ctx context.Context, span trace.Span, intermediateProject *ParserProject, projectID, revision string, cacheEnabled bool) (*Project, error) {
-	return translateAndCache(ctx, span, intermediateProject, projectID, fileTranslationKey(projectID, revision), cacheEnabled)
+func loadTranslateProject(ctx context.Context, span trace.Span, intermediateProject *ParserProject, projectID, revision, modulesKey string, cacheEnabled bool) (*Project, error) {
+	return translateAndCache(ctx, span, intermediateProject, projectID, fileTranslationKey(projectID, revision, modulesKey), cacheEnabled)
 }
 
 // mergeIncludes merges all included files into intermediateProject.
@@ -1089,16 +1074,26 @@ func mergeIncludes(ctx context.Context, projectID string, intermediateProject *P
 
 	yamlMap := map[string][]byte{}
 	catcher := grip.NewBasicCatcher()
+	var gitHubUnavailableErr error
 	for elem := range outputYAMLs {
 		catcher.Add(elem.err)
 		if thirdparty.IsFileNotFound(errors.Cause(elem.err)) {
 			return errors.Wrap(elem.err, "getting includes")
+		}
+		if gitHubUnavailableErr == nil && thirdparty.IsGitHubUnavailableError(elem.err) {
+			gitHubUnavailableErr = elem.err
 		}
 		if elem.yaml != nil {
 			yamlMap[elem.name] = elem.yaml
 		}
 	}
 
+	// The catcher flattens errors into a string, so return the GitHub error
+	// directly to let callers distinguish GitHub failing to serve an include
+	// from the project config being invalid.
+	if gitHubUnavailableErr != nil {
+		return errors.Wrap(gitHubUnavailableErr, "getting includes")
+	}
 	if catcher.HasErrors() {
 		return errors.Wrap(catcher.Resolve(), "getting includes")
 	}
@@ -1109,12 +1104,15 @@ func mergeIncludes(ctx context.Context, projectID string, intermediateProject *P
 			return errors.WithStack(errors.Errorf("yaml was nil in map for %s, but it never should be", path.FileName))
 		}
 
-		add, decodeErr, err := createIntermediateProject(yamlMap[path.FileName], opts.UnmarshalStrict, anchorRegistry)
+		add, err := createIntermediateProject(yamlMap[path.FileName], opts.UnmarshalStrict, anchorRegistry)
 		if err != nil {
 			// Return intermediateProject even if we run into issues to show merge progress.
 			return errors.Wrapf(err, "%s: loading file '%s'", LoadProjectError, path.FileName)
 		}
-		logDecodeErrorWithOpts(ctx, projectID, path.FileName, "mergeIncludes", decodeErr, opts)
+
+		for i, warning := range add.parseWarnings {
+			add.parseWarnings[i] = fmt.Sprintf("included file '%s': %s", path.FileName, warning)
+		}
 
 		if err = intermediateProject.mergeMultipleParserProjects(add); err != nil {
 			// Return intermediateProject even if we run into issues to show merge progress.
@@ -1366,7 +1364,7 @@ const (
 // a file from a remote source (i.e. GitHub). If ReadFileFrom is empty, the
 // default behavior is that it reads from a remote source.
 func readFromRemoteSource(readFrom string) bool {
-	return utility.StringSliceContains([]string{"", ReadFromGithub, ReadFromPatch, ReadFromPatchDiff}, readFrom)
+	return slices.Contains([]string{"", ReadFromGithub, ReadFromPatch, ReadFromPatchDiff}, readFrom)
 }
 
 type GetProjectOpts struct {
@@ -1383,6 +1381,9 @@ type GetProjectOpts struct {
 	ReferencePatchID          string
 	ReferenceManifestID       string
 	AutoUpdateModuleRevisions map[string]string
+	// ModuleResolver, if set, determines the module commits that module
+	// includes are read from.
+	ModuleResolver *ModuleResolver
 	// IsIncludedFile indicates whether the file being retrieved is an included
 	// YAML file.
 	IsIncludedFile bool
@@ -1392,12 +1393,11 @@ type GetProjectOpts struct {
 	// LocalIncludeDir is the base directory for resolving relative include
 	// file paths when ReadFileFrom is ReadFromLocal.
 	LocalIncludeDir string
-	// CrossFileYAMLAnchorsEnabled enables cross-file YAML anchor and alias support.
-	// Must be set from the CrossFileYAMLAnchorsEnabled service flag; do not default to true.
-	CrossFileYAMLAnchorsEnabled bool
 	// cacheEnabled routes the translate step through the content-hash translation cache. It is only
 	// set internally by GetProjectFromFile from the ServiceFlag, so external callers stay uncached.
 	cacheEnabled bool
+	// moduleRepoChecker rejects module includes from repos the patch can't use.
+	moduleRepoChecker *patchModuleRepoChecker
 }
 
 type PatchOpts struct {
@@ -1534,6 +1534,9 @@ func retrieveFileForModule(ctx context.Context, opts GetProjectOpts, modules Mod
 	if err != nil {
 		return nil, errors.Wrapf(err, "getting module owner and repo '%s'", module.Name)
 	}
+	if err := opts.moduleRepoChecker.check(ctx, module.Name, repoOwner, repoName); err != nil {
+		return nil, err
+	}
 	pRef := *opts.Ref
 	pRef.Owner = repoOwner
 	pRef.Repo = repoName
@@ -1573,6 +1576,18 @@ func getRevisionForRemoteModule(ctx context.Context, mod Module, modName string,
 					return mod.Revision, nil
 				}
 			}
+		}
+	}
+
+	if opts.ModuleResolver != nil {
+		mfstModule, err := opts.ModuleResolver.Resolve(ctx, mod)
+		if err != nil {
+			return "", errors.Wrap(err, "resolving module commit")
+		}
+		// Wiki modules are always cloned at the branch HEAD, so they have no
+		// resolved commit and fall back to the branch below.
+		if mfstModule.Revision != "" {
+			return mfstModule.Revision, nil
 		}
 	}
 
@@ -1631,11 +1646,6 @@ func GetProjectFromFile(ctx context.Context, opts GetProjectOpts, settings *ever
 	defer cancel()
 
 	opts.cacheEnabled = projectTranslationCacheEnabled(settings)
-	svcFlags, err := evergreen.GetServiceFlags(ctx)
-	if err != nil {
-		return ProjectInfo{}, errors.Wrap(err, "getting service flags")
-	}
-	opts.CrossFileYAMLAnchorsEnabled = svcFlags.CrossFileYAMLAnchorsEnabled
 
 	fileContents, err := retrieveFile(ctx, opts)
 	if err != nil {
@@ -1661,62 +1671,19 @@ func GetProjectFromFile(ctx context.Context, opts GetProjectOpts, settings *ever
 // createIntermediateProject marshals the supplied YAML into our intermediate project representation
 // (i.e. before selectors or matrix logic has been evaluated).
 // If unmarshalStrict is true, use the strict version of unmarshalling.
-// When anchorRegistry is non-nil, always uses decodeWithAnchors to collect anchors from each file
-// into the registry. If the registry already has entries, a preamble is prepended so aliases from
-// prior files resolve. Falls back to standard unmarshalling if decoding with anchors fails.
-func createIntermediateProject(parseBytes []byte, unmarshalStrict bool, anchorRegistry *anchorRegistry) (pp *ParserProject, decodeErr error, err error) {
-	if anchorRegistry != nil {
-		var combined []byte
-		if anchorRegistry.Length() > 0 {
-			var preamble []byte
-			preamble, decodeErr = buildAnchorPreamble(anchorRegistry)
-			if decodeErr == nil {
-				combined = append(preamble, parseBytes...)
-			}
-		}
-		if decodeErr == nil {
-			if combined == nil {
-				combined = parseBytes
-			}
-			pp, decodeErr = decodeWithAnchors(combined, unmarshalStrict, anchorRegistry)
-			if decodeErr == nil {
-				return pp, nil, nil
-			}
-		}
-	}
-	pp, err = standardUnmarshal(parseBytes, unmarshalStrict)
-	return pp, decodeErr, err
-}
-
-func standardUnmarshal(parseBytes []byte, unmarshalStrict bool) (*ParserProject, error) {
-	p := ParserProject{}
-	if unmarshalStrict {
-		strictProjectWithVariables := struct {
-			ParserProject       `yaml:"pp,inline"`
-			ProjectConfigFields `yaml:"pc,inline"`
-			// Variables is only used to suppress yaml unmarshalling errors related
-			// to a non-existent variables field.
-			Variables any `yaml:"variables,omitempty" bson:"-"`
-		}{}
-		if err := util.UnmarshalYAMLStrictWithFallback(parseBytes, &strictProjectWithVariables); err != nil {
-			return nil, errors.Wrap(err, "unmarshalling parser project from YAML")
-		}
-		p = strictProjectWithVariables.ParserProject
-		if !strictProjectWithVariables.ProjectConfigFields.isEmpty() {
-			p.projectConfigFields = &strictProjectWithVariables.ProjectConfigFields
-		}
-	} else {
-		if err := util.UnmarshalYAMLWithFallback(parseBytes, &p); err != nil {
-			return nil, errors.Wrap(err, "unmarshalling parser project from YAML")
-		}
-		if err := p.setProjectConfigFields(parseBytes); err != nil {
+// Uses decodeWithAnchors to collect anchors from each file into the registry.
+// If the registry already has entries, a preamble is prepended so aliases from
+// prior files resolve.
+func createIntermediateProject(parseBytes []byte, unmarshalStrict bool, anchorRegistry *anchorRegistry) (*ParserProject, error) {
+	combined := parseBytes
+	if anchorRegistry.Length() > 0 {
+		preamble, err := buildAnchorPreamble(anchorRegistry)
+		if err != nil {
 			return nil, err
 		}
+		combined = append(preamble, normalizeForPreamble(parseBytes)...)
 	}
-	if p.Functions == nil {
-		p.Functions = map[string]*YAMLCommandSet{}
-	}
-	return &p, nil
+	return decodeWithAnchors(combined, unmarshalStrict, anchorRegistry)
 }
 
 func (pp *ParserProject) setProjectConfigFields(parseBytes []byte) error {
@@ -1725,6 +1692,7 @@ func (pp *ParserProject) setProjectConfigFields(parseBytes []byte) error {
 		yamlErr := thirdparty.YAMLFormatError{Message: err.Error()}
 		return errors.Wrap(yamlErr, TranslateProjectConfigError)
 	}
+	pcf.foldMergeQueueAliases()
 	if !pcf.isEmpty() {
 		pp.projectConfigFields = &pcf
 	}
@@ -1740,7 +1708,6 @@ func (pp *ParserProject) MergedProjectConfig(identifier string) *ProjectConfig {
 	pc := &ProjectConfig{
 		CreateTime:          time.Now(),
 		ProjectConfigFields: *pp.projectConfigFields,
-		RedefinedSettings:   pp.redefinedProjectConfigSettings,
 	}
 	if identifier != "" {
 		pc.Project = identifier
@@ -1763,7 +1730,10 @@ func decodeWithAnchors(parseBytes []byte, unmarshalStrict bool, anchorRegistry *
 		return &ParserProject{}, nil
 	}
 
-	stripEvgAnchorsKey(&node)
+	// A top-level _evg_anchors key in a file parsed without a prepended
+	// preamble can only be user content, since Evergreen did not put it there.
+	// It is still removed, but warn that the user-defined key is being ignored.
+	strippedUserEvgAnchorsKey := stripEvgAnchorsKey(&node) && anchorRegistry.Length() == 0
 
 	var p ParserProject
 	if unmarshalStrict {
@@ -1781,10 +1751,21 @@ func decodeWithAnchors(parseBytes []byte, unmarshalStrict bool, anchorRegistry *
 		}
 		p = strictProjectWithVariables.ParserProject
 	} else {
+		// Fall back to v2 for legacy configs, and warn users that their usage is outdated.
 		if err := node.Decode(&p); err != nil {
-			yamlErr := thirdparty.YAMLFormatError{Message: err.Error()}
-			return nil, errors.Wrap(yamlErr, "unmarshalling parser project from YAML")
+			if err2 := yaml2.Unmarshal(parseBytes, &p); err2 != nil {
+				yamlErr := thirdparty.YAMLFormatError{Message: err.Error()}
+				return nil, errors.Wrap(yamlErr, "unmarshalling parser project from YAML")
+			}
+			p.parseWarnings = append(p.parseWarnings, fmt.Sprintf("this config was parsed with the legacy yaml v2 fallback because yaml v3 rejected it: %s", err.Error()))
 		}
+	}
+	if strippedUserEvgAnchorsKey {
+		p.parseWarnings = append(p.parseWarnings, fmt.Sprintf("ignoring top-level YAML key '%s'; this key is reserved for Evergreen's internal use when applying cross-file YAML anchors", evgAnchorsKey))
+	}
+	// The unexported projectConfigFields are not populated by the decodes above, so always set them from the raw bytes.
+	if err := p.setProjectConfigFields(parseBytes); err != nil {
+		return nil, err
 	}
 
 	if err := anchorRegistry.mergeAnchorsFrom(&node); err != nil {
@@ -2067,7 +2048,7 @@ func evaluateBuildVariants(tse *taskSelectorEvaluator, tgse *tagSelectorEvaluato
 					toRemove = append(toRemove, removed...)
 				}
 				for _, t := range bv.Tasks {
-					if !utility.StringSliceContains(toRemove, t.Name) {
+					if !slices.Contains(toRemove, t.Name) {
 						prunedTasks = append(prunedTasks, t)
 					}
 				}
@@ -2205,7 +2186,7 @@ func evaluateBVTasks(tse *taskSelectorEvaluator, tgse *tagSelectorEvaluator, vse
 
 		initialUnmatchedCriteriaLen := len(unmatchedCriteriaFromTasks)
 		for _, unmatchedTask := range unmatchedCriteriaFromTasks {
-			if utility.StringSliceContains(unmatchedCriteriaFromTaskGroups, unmatchedTask) {
+			if slices.Contains(unmatchedCriteriaFromTaskGroups, unmatchedTask) {
 				unmatchedCriteria = append(unmatchedCriteria, unmatchedTask)
 			}
 		}
@@ -2454,7 +2435,7 @@ func evaluateRequesters(userRequesters []evergreen.UserRequester) []string {
 	requesters := make([]string, 0, len(userRequesters))
 	for _, userRequester := range userRequesters {
 		requester := evergreen.UserRequesterToInternalRequester(userRequester)
-		if !utility.StringSliceContains(evergreen.AllRequesterTypes, requester) {
+		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			continue
 		}
 		requesters = append(requesters, requester)
@@ -2471,41 +2452,137 @@ func preGeneratedParserProjectId(originalId string) string {
 // to a human-editable YAML file (e.g. for debug spawn hosts) so that only
 // the params map is present.
 func (pp *ParserProject) ClearParamsYAML() error {
+	return pp.forEachCommand(func(cmd *PluginCommandConf) error {
+		err := cmd.resolveParams()
+		cmd.ParamsYAML = ""
+		return errors.Wrapf(err, "resolving params for command '%s'", cmd.GetDisplayName())
+	})
+}
+
+// forEachCommand calls fn on every command defined in the parser project.
+func (pp *ParserProject) forEachCommand(fn func(*PluginCommandConf) error) error {
 	catcher := grip.NewBasicCatcher()
-	catcher.Add(clearCommandSetParamsYAML(pp.Pre))
-	catcher.Add(clearCommandSetParamsYAML(pp.Post))
-	catcher.Add(clearCommandSetParamsYAML(pp.Timeout))
+	forCommandSet := func(cs *YAMLCommandSet) {
+		if cs == nil {
+			return
+		}
+		if cs.SingleCommand != nil {
+			catcher.Add(fn(cs.SingleCommand))
+		}
+		for i := range cs.MultiCommand {
+			catcher.Add(fn(&cs.MultiCommand[i]))
+		}
+	}
+	forCommandSet(pp.Pre)
+	forCommandSet(pp.Post)
+	forCommandSet(pp.Timeout)
 	for _, f := range pp.Functions {
-		catcher.Add(clearCommandSetParamsYAML(f))
+		forCommandSet(f)
 	}
 	for i := range pp.Tasks {
 		for j := range pp.Tasks[i].Commands {
-			catcher.Add(pp.Tasks[i].Commands[j].resolveParams())
-			pp.Tasks[i].Commands[j].ParamsYAML = ""
+			catcher.Add(fn(&pp.Tasks[i].Commands[j]))
 		}
 	}
 	for i := range pp.TaskGroups {
-		catcher.Add(clearCommandSetParamsYAML(pp.TaskGroups[i].SetupGroup))
-		catcher.Add(clearCommandSetParamsYAML(pp.TaskGroups[i].TeardownGroup))
-		catcher.Add(clearCommandSetParamsYAML(pp.TaskGroups[i].SetupTask))
-		catcher.Add(clearCommandSetParamsYAML(pp.TaskGroups[i].TeardownTask))
-		catcher.Add(clearCommandSetParamsYAML(pp.TaskGroups[i].Timeout))
+		forCommandSet(pp.TaskGroups[i].SetupGroup)
+		forCommandSet(pp.TaskGroups[i].TeardownGroup)
+		forCommandSet(pp.TaskGroups[i].SetupTask)
+		forCommandSet(pp.TaskGroups[i].TeardownTask)
+		forCommandSet(pp.TaskGroups[i].Timeout)
 	}
 	return catcher.Resolve()
 }
 
-func clearCommandSetParamsYAML(cs *YAMLCommandSet) error {
-	if cs == nil {
+// RedactSecrets replaces every occurrence of the given secret values with
+// <REDACTED:name>, matching how task logs are redacted.
+//
+// IMPORTANT: The parser project is modified in place, so it must not be saved
+// afterwards.
+func (pp *ParserProject) RedactSecrets(secrets map[string]string) error {
+	if len(secrets) == 0 {
 		return nil
 	}
-	catcher := grip.NewBasicCatcher()
-	if cs.SingleCommand != nil {
-		catcher.Add(cs.SingleCommand.resolveParams())
-		cs.SingleCommand.ParamsYAML = ""
+	names := slices.Collect(maps.Keys(secrets))
+	// Replace longer values first so that a secret that contains another
+	// secret is not partially revealed.
+	slices.SortFunc(names, func(a, b string) int { return len(secrets[b]) - len(secrets[a]) })
+	redact := func(s string) string {
+		for _, name := range names {
+			s = strings.ReplaceAll(s, secrets[name], fmt.Sprintf("<REDACTED:%s>", name))
+		}
+		return s
 	}
-	for i := range cs.MultiCommand {
-		catcher.Add(cs.MultiCommand[i].resolveParams())
-		cs.MultiCommand[i].ParamsYAML = ""
+
+	for i := range pp.BuildVariants {
+		bv := &pp.BuildVariants[i]
+		bv.DisplayName = redact(bv.DisplayName)
+		for k, v := range bv.Expansions {
+			bv.Expansions[k] = redact(v)
+		}
+		for j := range bv.Tasks {
+			if bv.Tasks[j].PS != nil {
+				bv.Tasks[j].PS = utility.ToStringPtr(redact(*bv.Tasks[j].PS))
+			}
+		}
 	}
-	return catcher.Resolve()
+	for i := range pp.Tasks {
+		if pp.Tasks[i].Ps != nil {
+			pp.Tasks[i].Ps = utility.ToStringPtr(redact(*pp.Tasks[i].Ps))
+		}
+	}
+	return pp.forEachCommand(func(cmd *PluginCommandConf) error {
+		cmd.DisplayName = redact(cmd.DisplayName)
+		for k, v := range cmd.Vars {
+			cmd.Vars[k] = redact(v)
+		}
+		return errors.Wrapf(cmd.redactParams(redact), "redacting params for command '%s'", cmd.GetDisplayName())
+	})
+}
+
+// redactParams redacts the values of the command's params in their YAML form,
+// where scalars keep their original text. This matches secrets that are quoted
+// or escaped in the YAML or that decode as numbers, booleans, or timestamps.
+func (c *PluginCommandConf) redactParams(redact func(string) string) error {
+	if c.ParamsYAML == "" {
+		if err := c.unmarshalParams(); err != nil {
+			return err
+		}
+	}
+	// Redact the YAML text rather than the decoded params, since decoding can
+	// turn a secret into a number, boolean, or timestamp that no longer matches.
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(c.ParamsYAML), &root); err != nil {
+		return errors.Wrap(err, "unmarshalling params YAML")
+	}
+	if !redactYAMLValues(&root, redact) {
+		return nil
+	}
+	out, err := yaml.Marshal(&root)
+	if err != nil {
+		return errors.Wrap(err, "marshalling redacted params YAML")
+	}
+	c.ParamsYAML = string(out)
+	return c.unmarshalParams()
+}
+
+// redactYAMLValues redacts every scalar under n except mapping keys and reports
+// whether anything changed.
+func redactYAMLValues(n *yaml.Node, redact func(string) string) bool {
+	changed := false
+	if n.Kind == yaml.ScalarNode {
+		if redacted := redact(n.Value); redacted != n.Value {
+			n.Value = redacted
+			n.Tag = "!!str"
+			changed = true
+		}
+	}
+	for i, child := range n.Content {
+		// A mapping node's content alternates key, value, so even indexes are keys.
+		if n.Kind == yaml.MappingNode && i%2 == 0 {
+			continue
+		}
+		changed = redactYAMLValues(child, redact) || changed
+	}
+	return changed
 }

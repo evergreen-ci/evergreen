@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func variablesInFunction(funcBodies map[string]*ast.BlockStmt, funcName string, 
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		// Check if the variable is used directly in the function.
-		if ident, ok := n.(*ast.Ident); ok && utility.StringSliceContains(variableNames, ident.Name) {
+		if ident, ok := n.(*ast.Ident); ok && slices.Contains(variableNames, ident.Name) {
 			// If the object is nil, that means it is a call expression.
 			// e.g. (error).Error() would match the identifier for the
 			// call expression if the variable = "Error".
@@ -1831,12 +1832,29 @@ func TestValidateProjectLimits(t *testing.T) {
 		errs := validateProjectLimits(t.Context(), settings, project, &model.ProjectRef{}, false)
 		require.Len(t, errs, 1)
 		assert.Equal(t, Error, errs[0].Level)
-		assert.Contains(t, "project's total number of tasks (100) exceeds maximum limit (10)", errs[0].Message)
+		assert.Equal(t, "project's total number of non-virtual tasks (100) exceeds maximum limit (10)", errs[0].Message)
 	})
 	t.Run("SucceedsWithNoMaxTaskLimit", func(t *testing.T) {
 		settings := &evergreen.Settings{}
 		project := makeProjectWithDoubleNumTasks(50)
 		assert.Empty(t, validateProjectLimits(t.Context(), settings, project, &model.ProjectRef{}, false))
+	})
+	t.Run("IgnoresVirtualTasksTowardLimit", func(t *testing.T) {
+		settings := &evergreen.Settings{
+			TaskLimits: evergreen.TaskLimitsConfig{
+				MaxTasksPerVersion: 6,
+			},
+		}
+		project := makeProjectWithDoubleNumTasks(50)
+		for i := 3; i < len(project.Tasks); i++ {
+			project.Tasks[i].Virtual = true
+		}
+		assert.Empty(t, validateProjectLimits(t.Context(), settings, project, &model.ProjectRef{}, false))
+
+		project.Tasks[3].Virtual = false
+		errs := validateProjectLimits(t.Context(), settings, project, &model.ProjectRef{}, false)
+		require.Len(t, errs, 1)
+		assert.Equal(t, "project's total number of non-virtual tasks (8) exceeds maximum limit (6)", errs[0].Message)
 	})
 }
 
@@ -2528,34 +2546,6 @@ func TestValidateProjectTaskIdsAndTags(t *testing.T) {
 	})
 }
 
-func TestValidatePlugins(t *testing.T) {
-	assert := assert.New(t)
-	require.NoError(t, db.Clear(model.ProjectRefCollection),
-		"Error clearing collection")
-	projectRef := &model.ProjectRef{
-		Enabled: true,
-		Id:      "p1",
-	}
-	assert.NoError(projectRef.Insert(t.Context()))
-	Convey("When validating a project", t, func() {
-		Convey("ensure bad plugin configs throw an error", func() {
-			So(validateProjectConfigPlugins(t.Context(), &model.ProjectConfig{}), ShouldResemble, ValidationErrors{})
-			So(validateProjectConfigPlugins(t.Context(), &model.ProjectConfig{Id: "", ProjectConfigFields: model.ProjectConfigFields{BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject:  "BFG",
-				TicketSearchProjects: []string{"BF", "BFG"},
-			}}}), ShouldResemble, ValidationErrors{})
-
-			So(validateProjectConfigPlugins(t.Context(), &model.ProjectConfig{Id: "", ProjectConfigFields: model.ProjectConfigFields{BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject: "BFG",
-			}}}), ShouldNotBeNil)
-
-			So(validateProjectConfigPlugins(t.Context(), &model.ProjectConfig{Id: "", ProjectConfigFields: model.ProjectConfigFields{BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketSearchProjects: []string{"BF", "BFG"},
-			}}}), ShouldNotBeNil)
-		})
-	})
-}
-
 func TestValidateAliasCoverage(t *testing.T) {
 	for testName, testCase := range map[string]func(*testing.T, *model.Project){
 		"MatchesNothing": func(t *testing.T, p *model.Project) {
@@ -3022,22 +3012,6 @@ func TestValidateProjectAliases(t *testing.T) {
 			So(validationErrs[6].Message, ShouldContainSubstring, "git tag regex #2 is invalid")
 			So(validationErrs[7].Message, ShouldContainSubstring, "cannot define remote path")
 		})
-	})
-}
-
-func TestValidateProjectConfigRedefinedSettings(t *testing.T) {
-	t.Run("NoRedefinedSettingsReturnsNoErrors", func(t *testing.T) {
-		assert.Empty(t, validateProjectConfigRedefinedSettings(t.Context(), &model.ProjectConfig{}))
-	})
-
-	t.Run("RedefinedSettingsReturnErrors", func(t *testing.T) {
-		pc := &model.ProjectConfig{RedefinedSettings: []string{"workstation_config", "build_baron_settings"}}
-		validationErrs := validateProjectConfigRedefinedSettings(t.Context(), pc)
-		require.Len(t, validationErrs, 2)
-		assert.Equal(t, Error, validationErrs[0].Level)
-		assert.Contains(t, validationErrs[0].Message, "'workstation_config' can only be defined in one YAML file")
-		assert.Equal(t, Error, validationErrs[1].Level)
-		assert.Contains(t, validationErrs[1].Message, "'build_baron_settings' can only be defined in one YAML file")
 	})
 }
 
@@ -4981,9 +4955,11 @@ func TestDuplicateTaskInBV(t *testing.T) {
 func TestCheckProjectConfigurationIsValid(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	require.NoError(db.Clear(distro.Collection))
+	require.NoError(db.ClearCollections(distro.Collection, model.ProjectRefCollection))
 	d := distro.Distro{Id: "example_distro"}
 	require.NoError(d.Insert(t.Context()))
+	pRef := &model.ProjectRef{Id: "example_project"}
+	require.NoError(pRef.Insert(t.Context()))
 	exampleYml := `
 tasks:
 - name: one
@@ -5021,7 +4997,7 @@ buildvariants:
 	assert.Empty(errs, "no errors were found")
 	errs = CheckProjectWarnings(&proj)
 	assert.Len(errs, 2, "two warnings were found")
-	assert.NoError(CheckProjectConfigurationIsValid(t.Context(), &evergreen.Settings{}, &proj, &model.ProjectRef{}), "no errors are reported because they are warnings")
+	assert.NoError(CheckProjectConfigurationIsValid(t.Context(), &evergreen.Settings{}, &proj, pRef), "no errors are reported because they are warnings")
 }
 
 func TestGetDistrosForProject(t *testing.T) {
@@ -5096,10 +5072,7 @@ func TestValidateVersionControl(t *testing.T) {
 	projectConfig := model.ProjectConfig{
 		Id: "proj",
 		ProjectConfigFields: model.ProjectConfigFields{
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject:  "ABC",
-				TicketSearchProjects: []string{"EVG"},
-			},
+			GithubPRTriggerAliases: []string{"alias"},
 		},
 	}
 	isConfigDefined := &projectConfig != nil
@@ -5424,19 +5397,45 @@ func TestGetAllowedSingleTaskDistroTasksForProject(t *testing.T) {
 	})
 }
 
-func TestValidateSourceCacheMode(t *testing.T) {
-	ref := &model.ProjectRef{}
-	assert.Empty(t, validateSourceCacheMode(t.Context(), nil, nil, ref, false))
+func TestHasPathTraversal(t *testing.T) {
+	for testName, testCase := range map[string]struct {
+		prefix       string
+		expTraversal bool
+	}{
+		"EmptyPrefix":             {prefix: ""},
+		"SimplePrefix":            {prefix: "modules"},
+		"NestedPrefix":            {prefix: "modules/subdir"},
+		"ParentComponent":         {prefix: "../escape", expTraversal: true},
+		"MultipleParents":         {prefix: "../../escape", expTraversal: true},
+		"DotDotFilenameIsAllowed": {prefix: "..backup"},
+		"AbsolutePath":            {prefix: "/etc", expTraversal: true},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			assert.Equal(t, testCase.expTraversal, hasPathTraversal(testCase.prefix))
+		})
+	}
+}
 
-	ref.SourceCacheMode = model.SourceCacheModeDisabled
-	assert.Empty(t, validateSourceCacheMode(t.Context(), nil, nil, ref, false))
+func TestCheckModulePrefixesRejectsTraversalPrefix(t *testing.T) {
+	project := &model.Project{
+		Modules: model.ModuleList{
+			{
+				Name:   "module",
+				Branch: "main",
+				Repo:   "git@github.com:foo/bar.git",
+				Owner:  "foo",
+				Prefix: "../../escape",
+			},
+		},
+	}
 
-	ref.SourceCacheMode = model.SourceCacheModeAll
-	assert.Empty(t, validateSourceCacheMode(t.Context(), nil, nil, ref, false))
-
-	ref.SourceCacheMode = model.SourceCacheModeWaterfall
-	assert.Empty(t, validateSourceCacheMode(t.Context(), nil, nil, ref, false))
-
-	ref.SourceCacheMode = model.SourceCacheMode("LATEST_AND_GREATEST")
-	assert.NotEmpty(t, validateSourceCacheMode(t.Context(), nil, nil, ref, false))
+	errs := checkModulePrefixes(project)
+	require.NotEmpty(t, errs)
+	found := false
+	for _, err := range errs {
+		if err.Level == Error && strings.Contains(err.Message, "cannot be absolute or contain '..'") {
+			found = true
+		}
+	}
+	assert.True(t, found, "expected an error-level validation failure for the traversal prefix")
 }

@@ -6,9 +6,18 @@ import (
 	"encoding/hex"
 	"path"
 	"strconv"
+	"time"
 )
 
 const (
+	// SourceCacheClaimsCollection holds the claims that let only one producer per key save a source cache artifact.
+	SourceCacheClaimsCollection = "source_cache_claims"
+
+	// SourceCacheClaimTTL only bounds a producer that vanished mid-save: successful saves take
+	// about 25 seconds at p99, so this covers them several times over; a slower save only costs
+	// overlap because uploads are create-only.
+	SourceCacheClaimTTL = 2 * time.Minute
+
 	// SourceCachePrefix is the top-level S3 key prefix for source cache artifacts.
 	SourceCachePrefix = "source_cache/v1"
 
@@ -30,31 +39,36 @@ const (
 	SourceCacheArchiveSuffix = ".tgz"
 )
 
-// SourceCacheRepoPrefix returns the key prefix holding a repo's artifacts across
-// every namespace.
-func SourceCacheRepoPrefix(owner, repo string) string {
-	return path.Join(SourceCachePrefix, owner, repo)
+// SourceCacheTenantPrefix returns the key prefix holding one tenant's artifacts
+// across every namespace.
+func SourceCacheTenantPrefix(tenant, owner, repo string) string {
+	return path.Join(SourceCachePrefix, tenant, owner, repo)
 }
 
-// SourceCacheNamespacePrefix returns the key prefix holding a repo's artifacts for
-// one namespace.
-func SourceCacheNamespacePrefix(owner, repo, namespace string) string {
-	return path.Join(SourceCacheRepoPrefix(owner, repo), namespace)
+// SourceCacheNamespacePrefix returns the key prefix holding a tenant's artifacts
+// for one namespace.
+func SourceCacheNamespacePrefix(tenant, owner, repo, namespace string) string {
+	return path.Join(SourceCacheTenantPrefix(tenant, owner, repo), namespace)
 }
 
 // SourceCacheObjectKey returns the S3 object key holding one revision's artifact.
-func SourceCacheObjectKey(owner, repo, namespace, branch, revision string, cloneDepth int, recurseSubmodules bool) string {
-	key := SourceCacheKeyHash(owner, repo, namespace, branch, revision, cloneDepth, recurseSubmodules)
-	return path.Join(SourceCacheNamespacePrefix(owner, repo, namespace), revision, key+SourceCacheArchiveSuffix)
+func SourceCacheObjectKey(tenant, owner, repo, namespace, branch, revision string, cloneDepth int, recurseSubmodules bool) string {
+	key := SourceCacheKeyHash(tenant, owner, repo, namespace, branch, revision, cloneDepth, recurseSubmodules)
+	return path.Join(SourceCacheNamespacePrefix(tenant, owner, repo, namespace), revision, key+SourceCacheArchiveSuffix)
+}
+
+// SourceCacheClaimID returns the save claim id for the key in the given bucket; separate buckets need separate claims even for the same repo and revision.
+func SourceCacheClaimID(bucketName, key string) string {
+	return path.Join(bucketName, key)
 }
 
 // SourceCacheKeyHash returns the content hash folded into a revision's object key.
-func SourceCacheKeyHash(owner, repo, namespace, branch, revision string, cloneDepth int, recurseSubmodules bool) string {
+func SourceCacheKeyHash(tenant, owner, repo, namespace, branch, revision string, cloneDepth int, recurseSubmodules bool) string {
 	// A PR artifact is pinned to the PR head, so the branch would only fragment its key.
 	if namespace == SourceCachePRNamespace {
 		branch = ""
 	}
-	expansions := []string{namespace, owner, repo, branch, revision, strconv.Itoa(cloneDepth), strconv.FormatBool(recurseSubmodules)}
+	expansions := []string{tenant, namespace, owner, repo, branch, revision, strconv.Itoa(cloneDepth), strconv.FormatBool(recurseSubmodules)}
 	return sourceCacheHash(expansions)
 }
 

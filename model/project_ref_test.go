@@ -60,11 +60,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 	projectConfig := &ProjectConfig{
 		Id: "ident",
 		ProjectConfigFields: ProjectConfigFields{
-			TaskAnnotationSettings: &evergreen.AnnotationsSettings{
-				FileTicketWebhook: evergreen.WebHook{
-					Endpoint: "random2",
-				},
-			},
+			GithubPRTriggerAliases: []string{"random2"},
 		},
 	}
 	assert.NoError(t, projectConfig.Insert(t.Context()))
@@ -156,7 +152,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 
 	assert.True(t, mergedProject.WorkstationConfig.ShouldGitClone())
 	assert.Len(t, mergedProject.WorkstationConfig.SetupCommands, 1)
-	assert.Equal(t, "random2", mergedProject.TaskAnnotationSettings.FileTicketWebhook.Endpoint)
+	assert.Equal(t, []string{"random2"}, mergedProject.GithubPRTriggerAliases)
 	assert.Len(t, mergedProject.ParsleyFilters, 2)
 	assert.True(t, mergedProject.IsTestSelectionMainlineDefaultEnabled())
 
@@ -185,29 +181,6 @@ func TestFindMergedProjectRef(t *testing.T) {
 func TestFindMergedEnabledProjectRefsByIds(t *testing.T) {
 	require.NoError(t, db.ClearCollections(ProjectRefCollection, RepoRefCollection, ParserProjectCollection, ProjectConfigCollection))
 
-	projectConfig := &ProjectConfig{
-		Id: "ident",
-		ProjectConfigFields: ProjectConfigFields{
-			TaskAnnotationSettings: &evergreen.AnnotationsSettings{
-				FileTicketWebhook: evergreen.WebHook{
-					Endpoint: "random2",
-				},
-			},
-		},
-	}
-	assert.NoError(t, projectConfig.Insert(t.Context()))
-
-	projectConfig = &ProjectConfig{
-		Id: "ident2",
-		ProjectConfigFields: ProjectConfigFields{
-			TaskAnnotationSettings: &evergreen.AnnotationsSettings{
-				FileTicketWebhook: evergreen.WebHook{
-					Endpoint: "random2",
-				},
-			},
-		},
-	}
-	assert.NoError(t, projectConfig.Insert(t.Context()))
 	projectRef := &ProjectRef{
 		Owner:                 "mongodb",
 		RepoRefId:             "mongodb_mci",
@@ -485,7 +458,7 @@ func TestFindAllMergedEnabledTrackedProjectRefs(t *testing.T) {
 	})
 }
 
-func TestGetNumberOfEnabledProjects(t *testing.T) {
+func TestGetNumberOfEnabledProjectsForOwnerRepo(t *testing.T) {
 	require.NoError(t, db.ClearCollections(ProjectRefCollection, RepoRefCollection))
 
 	enabled1 := &ProjectRef{
@@ -517,12 +490,34 @@ func TestGetNumberOfEnabledProjects(t *testing.T) {
 	}
 	assert.NoError(t, disabled2.Insert(t.Context()))
 
-	enabledProjects, err := GetNumberOfEnabledProjects(t.Context())
-	assert.NoError(t, err)
-	assert.Equal(t, 2, enabledProjects)
 	enabledProjectsOwnerRepo, err := GetNumberOfEnabledProjectsForOwnerRepo(t.Context(), enabled2.Owner, enabled2.Repo)
 	assert.NoError(t, err)
 	assert.Equal(t, 1, enabledProjectsOwnerRepo)
+}
+
+func TestValidateEnabledProjectsLimitAllowsNewRepoAtOtherRepoLimit(t *testing.T) {
+	require.NoError(t, db.ClearCollections(ProjectRefCollection, RepoRefCollection))
+	require.NoError(t, (&ProjectRef{
+		Id:      "existing",
+		Owner:   "mongodb",
+		Repo:    "existing_repo",
+		Enabled: true,
+	}).Insert(t.Context()))
+
+	settings := evergreen.Settings{
+		ProjectCreation: evergreen.ProjectCreationConfig{
+			RepoProjectLimit: 1,
+		},
+	}
+	newProject := &ProjectRef{
+		Owner:   "mongodb",
+		Repo:    "new_repo",
+		Enabled: true,
+	}
+
+	statusCode, err := ValidateEnabledProjectsLimit(t.Context(), &settings, nil, newProject)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, statusCode)
 }
 
 func TestValidateEnabledProjectsLimit(t *testing.T) {
@@ -578,7 +573,6 @@ func TestValidateEnabledProjectsLimit(t *testing.T) {
 	assert.NoError(t, disableRepo.Replace(t.Context()))
 
 	var settings evergreen.Settings
-	settings.ProjectCreation.TotalProjectLimit = 4
 	settings.ProjectCreation.RepoProjectLimit = 1
 	settings.ProjectCreation.RepoExceptions = []evergreen.OwnerRepo{
 		{
@@ -639,13 +633,13 @@ func TestValidateEnabledProjectsLimit(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, http.StatusBadRequest, statusCode)
 
-	// Total project limit cannot be exceeded. Even with the exception.
-	settings.ProjectCreation.TotalProjectLimit = 2
-	original, err = FindMergedProjectRef(t.Context(), exception.Id, "", false)
+	// Should not error when the repo project limit is unset.
+	settings.ProjectCreation.RepoProjectLimit = 0
+	original, err = FindMergedProjectRef(t.Context(), notException.Id, "", false)
 	assert.NoError(t, err)
-	statusCode, err = ValidateEnabledProjectsLimit(t.Context(), &settings, original, exception)
-	assert.Error(t, err)
-	assert.Equal(t, http.StatusBadRequest, statusCode)
+	statusCode, err = ValidateEnabledProjectsLimit(t.Context(), &settings, original, notException)
+	assert.NoError(t, err)
+	assert.Equal(t, http.StatusOK, statusCode)
 }
 
 func TestGetBatchTimeDoesNotExceedMaxBatchTime(t *testing.T) {
@@ -1216,6 +1210,23 @@ func checkRepoAttachmentEventLog(t *testing.T, project ProjectRef, attachmentTyp
 	assert.Equal(t, attachmentType, events[0].EventType)
 }
 
+// addProjectSettingsEditRole creates the project admin role and scope for a project,
+// granting settings edit permission as a real project admin would hold.
+func addProjectSettingsEditRole(t *testing.T, ctx context.Context, rm gimlet.RoleManager, projectID string) {
+	t.Helper()
+	scopeID := fmt.Sprintf("project_%s", projectID)
+	require.NoError(t, rm.AddScope(ctx, gimlet.Scope{
+		ID:        scopeID,
+		Type:      evergreen.ProjectResourceType,
+		Resources: []string{projectID},
+	}))
+	require.NoError(t, rm.UpdateRole(ctx, gimlet.Role{
+		ID:          GetProjectAdminRole(projectID),
+		Scope:       scopeID,
+		Permissions: gimlet.Permissions{evergreen.PermissionProjectSettings: evergreen.ProjectSettingsEdit.Value},
+	}))
+}
+
 func TestAttachToRepo(t *testing.T) {
 	ctx := t.Context()
 
@@ -1248,7 +1259,11 @@ func TestAttachToRepo(t *testing.T) {
 	}
 	assert.NoError(t, installation.Upsert(ctx))
 
-	u := &user.DBUser{Id: "me"}
+	// The project admin role for the enabled project being attached, as granted
+	// by Add to a real project admin.
+	rm := testutil.NewEnvironment(ctx, t).RoleManager()
+	addProjectSettingsEditRole(t, ctx, rm, pRef.Id)
+	u := &user.DBUser{Id: "me", SystemRoles: []string{GetProjectAdminRole(pRef.Id)}}
 	assert.NoError(t, u.Insert(t.Context()))
 	// No repo exists, but one should be created.
 	assert.NoError(t, pRef.AttachToRepo(ctx, u))
@@ -2251,13 +2266,13 @@ func TestSetGithubAppCredentials(t *testing.T) {
 
 func TestCreateNewRepoRef(t *testing.T) {
 	assert.NoError(t, db.ClearCollections(ProjectRefCollection, RepoRefCollection, user.Collection,
-		evergreen.ScopeCollection, ProjectVarsCollection, fakeparameter.Collection, ProjectAliasCollection, githubapp.GitHubAppCollection))
+		evergreen.ScopeCollection, evergreen.RoleCollection, ProjectVarsCollection, fakeparameter.Collection, ProjectAliasCollection, githubapp.GitHubAppCollection))
 	require.NoError(t, db.CreateCollections(evergreen.ScopeCollection))
 
 	ctx := t.Context()
 	doc1 := &ProjectRef{
 		Id:                   "id1",
-		Owner:                "mongodb",
+		Owner:                "evergreen-ci",
 		Repo:                 "mongo",
 		Branch:               "mci",
 		Enabled:              true,
@@ -2271,7 +2286,7 @@ func TestCreateNewRepoRef(t *testing.T) {
 	doc2 := &ProjectRef{
 		Id:                   "id2",
 		Identifier:           "identifier",
-		Owner:                "mongodb",
+		Owner:                "evergreen-ci",
 		Repo:                 "mongo",
 		Branch:               "mci2",
 		Enabled:              true,
@@ -2285,7 +2300,7 @@ func TestCreateNewRepoRef(t *testing.T) {
 	assert.NoError(t, doc2.Insert(t.Context()))
 	doc3 := &ProjectRef{
 		Id:      "id3",
-		Owner:   "mongodb",
+		Owner:   "evergreen-ci",
 		Repo:    "mongo",
 		Branch:  "mci2",
 		Enabled: false,
@@ -2293,7 +2308,7 @@ func TestCreateNewRepoRef(t *testing.T) {
 	assert.NoError(t, doc3.Insert(t.Context()))
 
 	installation := githubapp.GitHubAppInstallation{
-		Owner:          "mongodb",
+		Owner:          "evergreen-ci",
 		Repo:           "mongo",
 		AppID:          1234,
 		InstallationID: 5678,
@@ -2382,7 +2397,12 @@ func TestCreateNewRepoRef(t *testing.T) {
 	for _, a := range projectAliases {
 		assert.NoError(t, a.Upsert(t.Context()))
 	}
-	u := user.DBUser{Id: "me"}
+	// Creating a repo ref inherits existing enabled projects' settings, so the
+	// user must have project settings edit permission on one of them.
+	env := testutil.NewEnvironment(ctx, t)
+	rm := env.RoleManager()
+	addProjectSettingsEditRole(t, ctx, rm, doc1.Id)
+	u := user.DBUser{Id: "me", SystemRoles: []string{GetProjectAdminRole(doc1.Id)}}
 	assert.NoError(t, u.Insert(t.Context()))
 
 	// This will create the new repo ref
@@ -2393,7 +2413,7 @@ func TestCreateNewRepoRef(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, repoRef)
 
-	assert.Equal(t, "mongodb", repoRef.Owner)
+	assert.Equal(t, "evergreen-ci", repoRef.Owner)
 	assert.Equal(t, "mongo", repoRef.Repo)
 	assert.Empty(t, repoRef.Branch)
 	assert.True(t, repoRef.IsPRTestingEnabled())
@@ -2438,15 +2458,80 @@ func TestCreateNewRepoRef(t *testing.T) {
 		}
 	}
 
-	env := testutil.NewEnvironment(ctx, t)
 	// verify that both the project and repo are part of the scope
-	rm := env.RoleManager()
 	scope, err := rm.GetScope(context.TODO(), GetRepoAdminScope(repoRef.Id))
 	assert.NoError(t, err)
 	assert.NotNil(t, scope)
 	assert.Contains(t, scope.Resources, repoRef.Id)
 	assert.Contains(t, scope.Resources, doc2.Id)
 	assert.NotContains(t, scope.Resources, doc1.Id)
+}
+
+// TestCreateNewRepoRefPermissions checks the authorization required to create a
+// repo ref when enabled projects already exist for the target owner/repo.
+func TestCreateNewRepoRefPermissions(t *testing.T) {
+	setup := func(t *testing.T, userRoles ...string) (ProjectRef, *user.DBUser) {
+		ctx := t.Context()
+		require.NoError(t, db.ClearCollections(ProjectRefCollection, RepoRefCollection, ProjectVarsCollection, fakeparameter.Collection,
+			evergreen.ScopeCollection, evergreen.RoleCollection, user.Collection, evergreen.ConfigCollection, event.EventCollection, githubapp.GitHubAppCollection))
+		require.NoError(t, db.CreateCollections(evergreen.ScopeCollection))
+
+		victimProject := ProjectRef{
+			Id:         "victimProject",
+			Owner:      "evergreen-ci",
+			Repo:       "victim-repo",
+			Branch:     "main",
+			Enabled:    true,
+			Admins:     []string{"victimAdmin"},
+			RemotePath: "evergreen.yml",
+		}
+		require.NoError(t, victimProject.Insert(ctx))
+		victimVars := ProjectVars{
+			Id: victimProject.Id,
+			Vars: map[string]string{
+				"public":   "value",
+				"password": "hunter2",
+			},
+			PrivateVars: map[string]bool{"password": true},
+		}
+		require.NoError(t, victimVars.Insert(ctx))
+
+		pRef := ProjectRef{
+			Id:     "attackerProject",
+			Owner:  "evergreen-ci",
+			Repo:   "victim-repo",
+			Branch: "main",
+		}
+		u := &user.DBUser{Id: "attacker", SystemRoles: userRoles}
+		require.NoError(t, u.Insert(ctx))
+		return pRef, u
+	}
+
+	t.Run("ForeignRepoRefCreationWithoutPermissionErrors", func(t *testing.T) {
+		pRef, u := setup(t)
+
+		err := pRef.AddToRepoScope(t.Context(), u)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrRepoRefUnauthorized), "expected an authorization error, got '%s'", err)
+
+		repoRef, err := FindRepoRefByOwnerAndRepo(t.Context(), pRef.Owner, pRef.Repo)
+		require.NoError(t, err)
+		assert.Nil(t, repoRef)
+	})
+
+	t.Run("AuthorizedRepoRefCreationSucceeds", func(t *testing.T) {
+		pRef, attacker := setup(t, GetProjectAdminRole("victimProject"))
+
+		rm := testutil.NewEnvironment(t.Context(), t).RoleManager()
+		addProjectSettingsEditRole(t, t.Context(), rm, "victimProject")
+
+		require.NoError(t, pRef.AddToRepoScope(t.Context(), attacker))
+
+		repoRef, err := FindOneRepoRef(t.Context(), pRef.RepoRefId)
+		require.NoError(t, err)
+		require.NotNil(t, repoRef)
+		assert.Equal(t, []string{"attacker"}, repoRef.Admins)
+	})
 }
 
 func TestGithubPermissionGroups(t *testing.T) {
@@ -2894,6 +2979,15 @@ func TestFindOneProjectRefWithCommitQueueByOwnerRepoAndBranch(t *testing.T) {
 	assert.Nil(projectRef)
 }
 
+func TestValidateReservedProjectIDPrefix(t *testing.T) {
+	for _, prefix := range reservedProjectIDPrefixes {
+		require.Error(t, ValidateReservedProjectIDPrefix(prefix+"example"))
+		require.Error(t, ValidateReservedProjectIDPrefix(strings.ToUpper(prefix)+"example"))
+	}
+	require.NoError(t, ValidateReservedProjectIDPrefix("example"))
+	require.NoError(t, ValidateReservedProjectIDPrefix("debugexample"))
+}
+
 func TestValidateEnabledRepotracker(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -3135,6 +3229,82 @@ func TestAddPermissions(t *testing.T) {
 	dbUser, err = user.FindOneById(t.Context(), u.Id)
 	assert.NoError(err)
 	assert.Contains(dbUser.Roles(), fmt.Sprintf("admin_project_%s", p.Id))
+}
+
+func TestAddWithRepoRefPermissions(t *testing.T) {
+	setup := func(t *testing.T, userRoles ...string) (ProjectRef, RepoRef, *user.DBUser) {
+		ctx := t.Context()
+		require.NoError(t, db.ClearCollections(ProjectRefCollection, RepoRefCollection, ProjectVarsCollection, fakeparameter.Collection,
+			evergreen.ScopeCollection, evergreen.RoleCollection, user.Collection, evergreen.ConfigCollection))
+		require.NoError(t, db.CreateCollections(evergreen.ScopeCollection))
+
+		repoRef := RepoRef{ProjectRef{
+			Id:    "repoRef",
+			Owner: "mongodb",
+			Repo:  "mongo",
+		}}
+		require.NoError(t, repoRef.Replace(ctx))
+		require.NoError(t, (&ProjectVars{Id: repoRef.Id}).Insert(ctx))
+
+		pRef := ProjectRef{
+			Id:         "myProject",
+			Identifier: "myProject",
+			Owner:      repoRef.Owner,
+			Repo:       repoRef.Repo,
+			Branch:     "main",
+			RepoRefId:  repoRef.Id,
+		}
+		u := &user.DBUser{Id: "me", SystemRoles: userRoles}
+		require.NoError(t, u.Insert(ctx))
+		return pRef, repoRef, u
+	}
+
+	t.Run("NonRepoAdminShouldErrorWithoutCreatingProject", func(t *testing.T) {
+		ctx := t.Context()
+		pRef, _, u := setup(t)
+
+		err := pRef.Add(ctx, u)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrRepoRefUnauthorized), "expected an authorization error, got '%s'", err)
+
+		pRefFromDB, err := FindBranchProjectRef(ctx, pRef.Id)
+		require.NoError(t, err)
+		assert.Nil(t, pRefFromDB)
+		vars, err := FindOneProjectVars(ctx, pRef.Id)
+		require.NoError(t, err)
+		assert.Nil(t, vars)
+		roles, err := evergreen.GetEnvironment().RoleManager().GetRoles(ctx, []string{GetProjectAdminRole(pRef.Id)})
+		require.NoError(t, err)
+		assert.Empty(t, roles)
+	})
+
+	t.Run("RepoAdminShouldSucceed", func(t *testing.T) {
+		ctx := t.Context()
+		pRef, repoRef, u := setup(t, GetRepoAdminRole("repoRef"))
+
+		rm := testutil.NewEnvironment(ctx, t).RoleManager()
+		require.NoError(t, rm.AddScope(ctx, gimlet.Scope{
+			ID:        GetRepoAdminScope(repoRef.Id),
+			Type:      evergreen.ProjectResourceType,
+			Resources: []string{repoRef.Id},
+		}))
+		require.NoError(t, rm.UpdateRole(ctx, gimlet.Role{
+			ID:          GetRepoAdminRole(repoRef.Id),
+			Scope:       GetRepoAdminScope(repoRef.Id),
+			Permissions: gimlet.Permissions{evergreen.PermissionProjectSettings: evergreen.ProjectSettingsEdit.Value},
+		}))
+
+		require.NoError(t, pRef.Add(ctx, u))
+
+		pRefFromDB, err := FindBranchProjectRef(ctx, pRef.Id)
+		require.NoError(t, err)
+		require.NotNil(t, pRefFromDB)
+		assert.Equal(t, repoRef.Id, pRefFromDB.RepoRefId)
+		scope, err := rm.GetScope(ctx, GetRepoAdminScope(repoRef.Id))
+		require.NoError(t, err)
+		require.NotNil(t, scope)
+		assert.Contains(t, scope.Resources, pRef.Id)
+	})
 }
 
 func TestUpdateAdminRoles(t *testing.T) {
@@ -3635,42 +3805,11 @@ func TestMergeWithProjectConfig(t *testing.T) {
 		Owner:              "mongodb",
 		Id:                 "ident",
 		DeactivatePrevious: utility.FalsePtr(),
-		TaskAnnotationSettings: evergreen.AnnotationsSettings{
-			FileTicketWebhook: evergreen.WebHook{
-				Endpoint: "random1",
-			},
-		},
-		WorkstationConfig: WorkstationConfig{
-			GitClone: utility.TruePtr(),
-			SetupCommands: []WorkstationSetupCommand{
-				{Command: "expeliarmus"},
-			},
-		},
-		BuildBaronSettings: evergreen.BuildBaronSettings{
-			TicketCreateProject:  "EVG",
-			TicketSearchProjects: []string{"BF", "BFG"},
-		},
-		PeriodicBuilds: []PeriodicBuildDefinition{{ID: "p1"}},
+		PeriodicBuilds:     []PeriodicBuildDefinition{{ID: "p1"}},
 	}
 	projectConfig := &ProjectConfig{
 		Id: "version1",
 		ProjectConfigFields: ProjectConfigFields{
-			TaskAnnotationSettings: &evergreen.AnnotationsSettings{
-				FileTicketWebhook: evergreen.WebHook{
-					Endpoint: "random2",
-				},
-			},
-			WorkstationConfig: &WorkstationConfig{
-				GitClone: utility.FalsePtr(),
-				SetupCommands: []WorkstationSetupCommand{
-					{Command: "overridden"},
-				},
-			},
-			BuildBaronSettings: &evergreen.BuildBaronSettings{
-				TicketCreateProject:   "BFG",
-				TicketCreateIssueType: "Bug",
-				TicketSearchProjects:  []string{"BF", "BFG"},
-			},
 			GithubPRTriggerAliases: []string{"one", "two"},
 			GithubMQTriggerAliases: []string{"three", "four"},
 		},
@@ -3682,20 +3821,48 @@ func TestMergeWithProjectConfig(t *testing.T) {
 	assert.NoError(t, err)
 	require.NotNil(t, projectRef)
 	assert.Equal(t, "ident", projectRef.Id)
-
-	assert.Equal(t, "random1", projectRef.TaskAnnotationSettings.FileTicketWebhook.Endpoint)
-	assert.True(t, *projectRef.WorkstationConfig.GitClone)
-	assert.Equal(t, "expeliarmus", projectRef.WorkstationConfig.SetupCommands[0].Command)
-
-	assert.Equal(t, "EVG", projectRef.BuildBaronSettings.TicketCreateProject)
-	assert.Equal(t, "Bug", projectRef.BuildBaronSettings.TicketCreateIssueType)
-	assert.Equal(t, []string{"BF", "BFG"}, projectRef.BuildBaronSettings.TicketSearchProjects)
 	assert.Equal(t, []string{"one", "two"}, projectRef.GithubPRTriggerAliases)
 	assert.Equal(t, []string{"three", "four"}, projectRef.GithubMQTriggerAliases)
 	assert.Equal(t, "p1", projectRef.PeriodicBuilds[0].ID)
 	err = projectRef.MergeWithProjectConfig(t.Context(), "version1")
 	assert.NoError(t, err)
 	require.NotNil(t, projectRef)
+}
+
+func TestMergeWithVersionControlledConfig(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		versionControlEnabled bool
+		expectedAliases       []string
+	}{
+		"VersionControlEnabledMergesProjectConfig": {
+			versionControlEnabled: true,
+			expectedAliases:       []string{"yaml-alias"},
+		},
+		"VersionControlDisabledIgnoresProjectConfig": {
+			versionControlEnabled: false,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(ProjectConfigCollection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(ProjectConfigCollection))
+			})
+			require.NoError(t, (&ProjectConfig{
+				Id:      "project-config",
+				Project: "project",
+				ProjectConfigFields: ProjectConfigFields{
+					GithubPRTriggerAliases: []string{"yaml-alias"},
+				},
+			}).Insert(t.Context()))
+
+			projectRef := &ProjectRef{
+				Id:                    "project",
+				VersionControlEnabled: utility.ToBoolPtr(tCase.versionControlEnabled),
+			}
+			require.NoError(t, projectRef.MergeWithVersionControlledConfig(t.Context(), ""))
+			assert.Equal(t, tCase.expectedAliases, projectRef.GithubPRTriggerAliases)
+		})
+	}
 }
 
 func TestSaveProjectPageForSection(t *testing.T) {
@@ -4348,21 +4515,122 @@ func TestGetRepoRefIDForProject(t *testing.T) {
 	}
 }
 
-func TestSourceCacheEnabled(t *testing.T) {
-	for tName, tCase := range map[string]struct {
-		mode    SourceCacheMode
-		isPatch bool
-		want    bool
-	}{
-		"DisabledIsNeverEnabled":   {mode: SourceCacheModeDisabled, isPatch: false, want: false},
-		"UnsetIsNeverEnabled":      {mode: "", isPatch: false, want: false},
-		"AllIsEnabledForMainline":  {mode: SourceCacheModeAll, isPatch: false, want: true},
-		"AllIsEnabledForPatch":     {mode: SourceCacheModeAll, isPatch: true, want: true},
-		"WaterfallOnlyForMainline": {mode: SourceCacheModeWaterfall, isPatch: false, want: true},
-		"WaterfallOffForPatch":     {mode: SourceCacheModeWaterfall, isPatch: true, want: false},
-	} {
-		t.Run(tName, func(t *testing.T) {
-			assert.Equal(t, tCase.want, SourceCacheEnabled(tCase.mode, tCase.isPatch))
-		})
+func TestFindLastActivatedBatchTimeTask(t *testing.T) {
+	require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
+	t.Cleanup(func() {
+		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
+	})
+
+	base := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
+	oldActivateAt := base
+	newActivateAt := base.Add(time.Hour)
+
+	insertOldVersion := func() {
+		require.NoError(t, db.Insert(t.Context(), VersionCollection, Version{
+			Id:                  "old",
+			Identifier:          "proj",
+			Requester:           evergreen.RepotrackerVersionRequester,
+			RevisionOrderNumber: 1,
+			BuildVariants: []VersionBuildStatus{
+				{
+					BuildVariant: "ubuntu",
+					BatchTimeTasks: []BatchTimeTaskStatus{
+						{
+							TaskName:         "task0",
+							ActivationStatus: ActivationStatus{Activated: true, ActivateAt: oldActivateAt},
+						},
+					},
+				},
+			},
+		}))
 	}
+	insertNewVersion := func() {
+		bt := &VersionTaskBatchTimes{
+			Id:         "new",
+			Identifier: "proj",
+			Requester:  evergreen.RepotrackerVersionRequester,
+			Order:      2,
+			BuildVariants: []BuildVariantTaskBatchTime{
+				{
+					BuildVariant: "ubuntu",
+					BatchTimeTasks: []BatchTimeTaskStatus{
+						{
+							TaskName:         "task0",
+							ActivationStatus: ActivationStatus{Activated: true, ActivateAt: newActivateAt},
+						},
+					},
+				},
+			},
+		}
+		require.NoError(t, bt.Upsert(t.Context()))
+	}
+
+	t.Run("MoreRecentVersionInCollectionWins", func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
+		insertOldVersion()
+		insertNewVersion()
+
+		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "task0")
+		require.NoError(t, err)
+		require.NotNil(t, status)
+		assert.True(t, status.ActivateAt.Equal(newActivateAt))
+	})
+
+	t.Run("FallsBackToVersionDocument", func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
+		insertOldVersion()
+
+		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "task0")
+		require.NoError(t, err)
+		require.NotNil(t, status)
+		assert.True(t, status.ActivateAt.Equal(oldActivateAt))
+	})
+
+	t.Run("NoMatch", func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
+		insertOldVersion()
+
+		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "nonexistent")
+		require.NoError(t, err)
+		assert.Nil(t, status)
+	})
+}
+
+func TestValidateIdentifier(t *testing.T) {
+	for _, identifier := range []string{"../evil", "a/b", `a\b`, "new\nline", ".", "..", ""} {
+		ref := &ProjectRef{Id: "project", Identifier: identifier}
+		require.ErrorContains(t, ref.ValidateIdentifier(t.Context()), "invalid characters", "identifier %q should be rejected", identifier)
+	}
+
+	ref := &ProjectRef{Id: "project", Identifier: "project"}
+	assert.NoError(t, ref.ValidateIdentifier(t.Context()))
+
+	require.NoError(t, db.ClearCollections(ProjectRefCollection))
+	for _, identifier := range []string{"new_identifier", "legacy project (fork)"} {
+		ref = &ProjectRef{Id: "project", Identifier: identifier}
+		assert.NoError(t, ref.ValidateIdentifier(t.Context()), "identifier %q should be accepted", identifier)
+	}
+}
+
+func TestValidateTriggerDefinitionRequiredLabels(t *testing.T) {
+	require.NoError(t, db.ClearCollections(ProjectRefCollection))
+	require.NoError(t, (&ProjectRef{Id: "child", Identifier: "child"}).Insert(t.Context()))
+	makeDefinition := func(labels ...string) patch.PatchTriggerDefinition {
+		return patch.PatchTriggerDefinition{
+			Alias:          "e2e",
+			ChildProject:   "child",
+			RequiredLabels: labels,
+			TaskSpecifiers: []patch.TaskSpecifier{{TaskRegex: ".*", VariantRegex: ".*"}},
+		}
+	}
+
+	t.Run("SurroundingSpacesAreTrimmed", func(t *testing.T) {
+		def, err := ValidateTriggerDefinition(t.Context(), makeDefinition(" e2e ", "full"), "parent")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"e2e", "full"}, def.RequiredLabels)
+	})
+	t.Run("BlankLabelShouldError", func(t *testing.T) {
+		_, err := ValidateTriggerDefinition(t.Context(), makeDefinition("e2e", "  "), "parent")
+		assert.Error(t, err)
+	})
 }

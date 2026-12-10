@@ -24,7 +24,6 @@ import (
 	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
-	"go.mongodb.org/mongo-driver/bson"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -235,7 +234,7 @@ func (r *taskResolver) CanOverrideDependencies(ctx context.Context, obj *restMod
 		evergreen.PatchVersionRequester,
 		evergreen.GithubPRRequester,
 	}
-	if len(obj.DependsOn) > 0 && (utility.StringSliceContains(overrideRequesters, utility.FromStringPtr(obj.Requester)) ||
+	if len(obj.DependsOn) > 0 && (slices.Contains(overrideRequesters, utility.FromStringPtr(obj.Requester)) ||
 		currentUser.HasPermission(ctx, requiredPermission)) {
 		return true, nil
 	}
@@ -438,19 +437,11 @@ func (r *taskResolver) ExecutionSteps(ctx context.Context, obj *restModel.APITas
 }
 
 // ExecutionTasksFull is the resolver for the executionTasksFull field.
-func (r *taskResolver) ExecutionTasksFull(ctx context.Context, obj *restModel.APITask, options *ExecutionTasksFilterOptions) ([]*restModel.APITask, error) {
+func (r *taskResolver) ExecutionTasksFull(ctx context.Context, obj *restModel.APITask) ([]*restModel.APITask, error) {
 	if len(obj.ExecutionTasks) == 0 {
 		return nil, nil
 	}
-	var filters []bson.E
-	// Apply the same status filter used by the tasks table so expanding a display
-	// task only surfaces the subtasks matching the requested statuses.
-	if options != nil {
-		if validStatuses := getValidTaskStatusesFilter(options.Statuses); len(validStatuses) > 0 {
-			filters = append(filters, bson.E{Key: task.DisplayStatusCacheKey, Value: bson.M{"$in": validStatuses}})
-		}
-	}
-	tasks, err := task.FindByExecutionTasksAndMaxExecution(ctx, utility.FromStringPtrSlice(obj.ExecutionTasks), obj.Execution, filters...)
+	tasks, err := task.FindByExecutionTasksAndMaxExecution(ctx, utility.FromStringPtrSlice(obj.ExecutionTasks), obj.Execution)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("finding execution tasks for task '%s': %s", utility.FromStringPtr(obj.Id), err.Error()))
 	}
@@ -768,7 +759,7 @@ func (r *taskResolver) SpawnHostLink(ctx context.Context, obj *restModel.APITask
 	if host == nil {
 		return nil, nil
 	}
-	if host.Distro.SpawnAllowed && utility.StringSliceContains(evergreen.ProviderUserSpawnable, host.Distro.Provider) {
+	if host.Distro.SpawnAllowed && slices.Contains(evergreen.ProviderUserSpawnable, host.Distro.Provider) {
 		link := fmt.Sprintf("%s/spawn?distro_id=%s&task_id=%s", evergreen.GetEnvironment().Settings().Ui.Url, host.Distro.Id, taskID)
 		return &link, nil
 	}
@@ -894,7 +885,7 @@ func (r *taskResolver) Tests(ctx context.Context, obj *restModel.APITask, opts *
 			attribute.Bool("test_selection_enabled", dbTask.TestSelectionEnabled),
 			attribute.Int("test_results.count", len(taskResults.Results)),
 		)
-		if err := data.DecorateQuarantineStatus(decorateCtx, dbTask, taskResults.Results); err != nil {
+		if err := data.DecorateQuarantineStatus(decorateCtx, evergreen.GetEnvironment(), dbTask, taskResults.Results); err != nil {
 			decorateSpan.RecordError(err)
 			decorateSpan.SetStatus(codes.Error, err.Error())
 			grip.Error(ctx, message.WrapError(err, message.Fields{
@@ -908,7 +899,7 @@ func (r *taskResolver) Tests(ctx context.Context, obj *restModel.APITask, opts *
 	apiResults := make([]*restModel.APITest, len(taskResults.Results))
 	settings := evergreen.GetEnvironment().Settings()
 	apiTestArgs := &restModel.APITestArgs{
-		EvergreenBaseURL: settings.Api.URL,
+		EvergreenBaseURL: settings.Ui.LogUrl,
 		ParsleyLogURL:    settings.Ui.ParsleyUrl,
 	}
 	for i, t := range taskResults.Results {
