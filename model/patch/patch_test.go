@@ -433,6 +433,9 @@ func TestGetCollectiveStatusFromPatchStatuses(t *testing.T) {
 	started = []string{evergreen.VersionCreated, evergreen.VersionSucceeded, evergreen.VersionFailed}
 	assert.Equal(t, evergreen.VersionStarted, GetCollectiveStatusFromPatchStatuses(t.Context(), started))
 
+	createdAfterFailure := []string{evergreen.VersionCreated, evergreen.VersionFailed}
+	assert.Equal(t, evergreen.VersionFailed, GetCollectiveStatusFromPatchStatuses(t.Context(), createdAfterFailure))
+
 	aborted := []string{evergreen.VersionSucceeded, evergreen.VersionAborted}
 	assert.Equal(t, evergreen.VersionAborted, GetCollectiveStatusFromPatchStatuses(t.Context(), aborted))
 

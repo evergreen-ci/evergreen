@@ -1087,7 +1087,9 @@ func GetCollectiveStatusFromPatchStatuses(ctx context.Context, statuses []string
 		})
 	}
 
-	if hasCreated && (hasFailure || hasSuccess) {
+	if hasCreated && hasFailure && !hasSuccess {
+		return evergreen.VersionFailed
+	} else if hasCreated && (hasFailure || hasSuccess) {
 		return evergreen.VersionStarted
 	} else if hasCreated {
 		return evergreen.VersionCreated
