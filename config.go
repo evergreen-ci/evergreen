@@ -35,11 +35,11 @@ var (
 
 	// ClientVersion is the commandline version string used to control updating
 	// the CLI. The format is the calendar date (YYYY-MM-DD).
-	ClientVersion = "2026-10-06"
+	ClientVersion = "2026-12-02"
 
 	// Agent version to control agent rollover. The format is the calendar date
 	// (YYYY-MM-DD).
-	AgentVersion = "2026-10-07a"
+	AgentVersion = "2026-12-07"
 )
 
 const (
@@ -88,6 +88,7 @@ type Settings struct {
 	FWS                 FWSConfig               `yaml:"fws" bson:"fws" json:"fws" id:"fws"`
 	GithubPRCreatorOrg  string                  `yaml:"github_pr_creator_org" bson:"github_pr_creator_org" json:"github_pr_creator_org"`
 	GitHubCheckRun      GitHubCheckRunConfig    `yaml:"github_check_run" bson:"github_check_run" json:"github_check_run" id:"github_check_run"`
+	GitHubRecoveryApp   GitHubRecoveryAppConfig `yaml:"github_recovery_app" bson:"github_recovery_app" json:"github_recovery_app" id:"github_recovery_app"`
 	GithubOrgs          []string                `yaml:"github_orgs" bson:"github_orgs" json:"github_orgs"`
 	GithubWebhookSecret string                  `yaml:"github_webhook_secret" bson:"github_webhook_secret" json:"github_webhook_secret" secret:"true"`
 	ArtifactSignSecret  string                  `yaml:"artifact_sign_secret" bson:"artifact_sign_secret" json:"artifact_sign_secret" secret:"true"`
@@ -170,6 +171,22 @@ func (c *Settings) Set(ctx context.Context) error {
 		},
 	}), "updating config section '%s'", c.SectionId(),
 	)
+}
+
+// expansionsNotAllowedForHosts are global expansion names that must not be expanded into
+// host-facing scripts (user data and setup scripts).
+var expansionsNotAllowedForHosts = []string{
+	GithubAppPrivateKey,
+}
+
+// HostFacingExpansions returns a copy of the global expansions without
+// sensitive entries.
+func (c *Settings) HostFacingExpansions() map[string]string {
+	expansions := util.NewExpansions(c.Expansions)
+	for _, name := range expansionsNotAllowedForHosts {
+		expansions.Remove(name)
+	}
+	return expansions.Map()
 }
 
 func (c *Settings) ValidateAndDefault() error {
@@ -437,7 +454,7 @@ func readAdminSecrets(ctx context.Context, paramMgr *parameterstore.ParameterMan
 			// Recursively check nested structs, pointers, slices, and maps.
 			readAdminSecrets(ctx, paramMgr, fieldValue, field.Type, currentPath, paramCache, catcher)
 		}
-	case reflect.Ptr:
+	case reflect.Pointer:
 		// Dereference pointer if not nil.
 		if !value.IsNil() {
 			readAdminSecrets(ctx, paramMgr, value.Elem(), typ.Elem(), path, paramCache, catcher)
@@ -498,7 +515,7 @@ func collectSecretPaths(value reflect.Value, typ reflect.Type, path string) []st
 			nestedPaths := collectSecretPaths(fieldValue, field.Type, currentPath)
 			secretPaths = append(secretPaths, nestedPaths...)
 		}
-	case reflect.Ptr:
+	case reflect.Pointer:
 		// Dereference pointer if not nil.
 		if !value.IsNil() {
 			nestedPaths := collectSecretPaths(value.Elem(), typ.Elem(), path)
@@ -969,7 +986,7 @@ func StoreAdminSecrets(ctx context.Context, paramMgr *parameterstore.ParameterMa
 			// Recursively check nested structs, pointers, slices, and maps.
 			StoreAdminSecrets(ctx, paramMgr, fieldValue, field.Type, currentPath, catcher)
 		}
-	case reflect.Ptr:
+	case reflect.Pointer:
 		// Dereference pointer if not nil.
 		if !value.IsNil() {
 			StoreAdminSecrets(ctx, paramMgr, value.Elem(), typ.Elem(), path, catcher)

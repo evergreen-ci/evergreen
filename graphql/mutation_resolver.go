@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,13 +40,19 @@ import (
 )
 
 // BbCreateTicket is the resolver for the bbCreateTicket field.
-func (r *mutationResolver) BbCreateTicket(ctx context.Context, taskID string, execution *int) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, execution)
+func (r *mutationResolver) BbCreateTicket(ctx context.Context, taskID *string, execution *int, opts *BbCreateTicketInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &BbCreateTicketInput{TaskID: *taskID, Execution: *execution}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	username := mustHaveUser(ctx).Username()
-	httpStatus, err := data.BbFileTicket(ctx, taskID, *execution, username)
+	httpStatus, err := data.BbFileTicket(ctx, opts.TaskID, opts.Execution, username)
 	if err != nil {
 		return false, mapHTTPStatusToGqlError(ctx, httpStatus, err)
 	}
@@ -53,95 +60,117 @@ func (r *mutationResolver) BbCreateTicket(ctx context.Context, taskID string, ex
 }
 
 // AddAnnotationIssue is the resolver for the addAnnotationIssue field.
-func (r *mutationResolver) AddAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue restModel.APIIssueLink, isIssue bool) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, utility.ToIntPtr(execution))
+func (r *mutationResolver) AddAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *restModel.APIIssueLink, isIssue *bool, opts *AddAnnotationIssueInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &AddAnnotationIssueInput{TaskID: *taskID, Execution: *execution, Issue: apiIssue, IsIssue: *isIssue}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	usr := mustHaveUser(ctx)
-	issue := restModel.APIIssueLinkToService(apiIssue)
+	issue := restModel.APIIssueLinkToService(*opts.Issue)
 	if err := util.CheckURL(issue.URL); err != nil {
 		return false, InputValidationError.Send(ctx, fmt.Sprintf("issue does not have valid URL: %s", err.Error()))
 	}
-	if isIssue {
-		if err := task.AddIssueToAnnotation(ctx, taskID, execution, *issue, usr.Username()); err != nil {
+	if opts.IsIssue {
+		if err := task.AddIssueToAnnotation(ctx, opts.TaskID, opts.Execution, *issue, usr.Username()); err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("adding issue: %s", err.Error()))
 		}
 		return true, nil
 	}
 
-	if err := annotations.AddSuspectedIssueToAnnotation(ctx, taskID, execution, *issue, usr.Username()); err != nil {
+	if err := annotations.AddSuspectedIssueToAnnotation(ctx, opts.TaskID, opts.Execution, *issue, usr.Username()); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("adding suspected issue: %s", err.Error()))
 	}
 	return true, nil
 }
 
 // EditAnnotationNote is the resolver for the editAnnotationNote field.
-func (r *mutationResolver) EditAnnotationNote(ctx context.Context, taskID string, execution int, originalMessage string, newMessage string) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, utility.ToIntPtr(execution))
+func (r *mutationResolver) EditAnnotationNote(ctx context.Context, taskID *string, execution *int, originalMessage *string, newMessage *string, opts *EditAnnotationNoteInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || originalMessage == nil || newMessage == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &EditAnnotationNoteInput{TaskID: *taskID, Execution: *execution, OriginalMessage: *originalMessage, NewMessage: *newMessage}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	usr := mustHaveUser(ctx)
-	if err := annotations.UpdateAnnotationNote(ctx, taskID, execution, originalMessage, newMessage, usr.Username()); err != nil {
+	if err := annotations.UpdateAnnotationNote(ctx, opts.TaskID, opts.Execution, opts.OriginalMessage, opts.NewMessage, usr.Username()); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("updating note: %s", err.Error()))
 	}
 	return true, nil
 }
 
 // MoveAnnotationIssue is the resolver for the moveAnnotationIssue field.
-func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue restModel.APIIssueLink, isIssue bool) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, utility.ToIntPtr(execution))
+func (r *mutationResolver) MoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *restModel.APIIssueLink, isIssue *bool, opts *MoveAnnotationIssueInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &MoveAnnotationIssueInput{TaskID: *taskID, Execution: *execution, IssueKey: utility.FromStringPtr(apiIssue.IssueKey), IsIssue: *isIssue}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	usr := mustHaveUser(ctx)
-	issue := restModel.APIIssueLinkToService(apiIssue)
-	if isIssue {
-		if err := task.MoveIssueToSuspectedIssue(ctx, taskID, execution, *issue, usr.Username()); err != nil {
-			return false, InternalServerError.Send(ctx, fmt.Sprintf("moving issue to suspected issues: %s", err.Error()))
-		}
-		return true, nil
-	}
-
-	if err := task.MoveSuspectedIssueToIssue(ctx, taskID, execution, *issue, usr.Username()); err != nil {
-		return false, InternalServerError.Send(ctx, fmt.Sprintf("moving suspected issue to issues: %s", err.Error()))
+	if err := task.MoveAnnotationIssueByKey(ctx, opts.TaskID, opts.Execution, opts.IssueKey, opts.IsIssue, usr.Username()); err != nil {
+		return false, InternalServerError.Send(ctx, fmt.Sprintf("moving annotation issue: %s", err.Error()))
 	}
 	return true, nil
 }
 
 // RemoveAnnotationIssue is the resolver for the removeAnnotationIssue field.
-func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, taskID string, execution int, apiIssue restModel.APIIssueLink, isIssue bool) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, utility.ToIntPtr(execution))
+func (r *mutationResolver) RemoveAnnotationIssue(ctx context.Context, taskID *string, execution *int, apiIssue *restModel.APIIssueLink, isIssue *bool, opts *RemoveAnnotationIssueInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || apiIssue == nil || isIssue == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &RemoveAnnotationIssueInput{TaskID: *taskID, Execution: *execution, Issue: apiIssue, IsIssue: *isIssue}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
-	issue := restModel.APIIssueLinkToService(apiIssue)
-	if isIssue {
-		if err := task.RemoveIssueFromAnnotation(ctx, taskID, execution, *issue); err != nil {
+	issue := restModel.APIIssueLinkToService(*opts.Issue)
+	if opts.IsIssue {
+		if err := task.RemoveIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, *issue); err != nil {
 			return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting issue: %s", err.Error()))
 		}
 		return true, nil
 	}
 
-	if err := annotations.RemoveSuspectedIssueFromAnnotation(ctx, taskID, execution, *issue); err != nil {
+	if err := annotations.RemoveSuspectedIssueFromAnnotation(ctx, opts.TaskID, opts.Execution, *issue); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("deleting suspected issue: %s", err.Error()))
 	}
 	return true, nil
 }
 
 // SetAnnotationMetadataLinks is the resolver for the setAnnotationMetadataLinks field.
-func (r *mutationResolver) SetAnnotationMetadataLinks(ctx context.Context, taskID string, execution int, metadataLinks []*restModel.APIMetadataLink) (bool, error) {
-	err := annotationPermissionHelper(ctx, taskID, utility.ToIntPtr(execution))
+func (r *mutationResolver) SetAnnotationMetadataLinks(ctx context.Context, taskID *string, execution *int, metadataLinks []*restModel.APIMetadataLink, opts *SetAnnotationMetadataLinksInput) (bool, error) {
+	if opts == nil {
+		if taskID == nil || execution == nil || metadataLinks == nil {
+			return false, InputValidationError.Send(ctx, missingAnnotationOptsMessage)
+		}
+		opts = &SetAnnotationMetadataLinksInput{TaskID: *taskID, Execution: *execution, MetadataLinks: metadataLinks}
+	}
+	err := annotationPermissionHelper(ctx, opts.TaskID, opts.Execution)
 	if err != nil {
 		return false, err
 	}
 	usr := mustHaveUser(ctx)
-	modelMetadataLinks := restModel.APIMetadataLinksToService(metadataLinks)
+	modelMetadataLinks := restModel.APIMetadataLinksToService(opts.MetadataLinks)
 	if err := annotations.ValidateMetadataLinks(modelMetadataLinks...); err != nil {
 		return false, InputValidationError.Send(ctx, fmt.Sprintf("invalid metadata link: %s", err.Error()))
 	}
-	if err := annotations.SetAnnotationMetadataLinks(ctx, taskID, execution, usr.Username(), modelMetadataLinks...); err != nil {
+	if err := annotations.SetAnnotationMetadataLinks(ctx, opts.TaskID, opts.Execution, usr.Username(), modelMetadataLinks...); err != nil {
 		return false, InternalServerError.Send(ctx, fmt.Sprintf("setting metadata link: %s", err.Error()))
 	}
 	return true, nil
@@ -287,7 +316,7 @@ func (r *mutationResolver) CreateDistro(ctx context.Context, opts CreateDistroIn
 // SaveDistro is the resolver for the saveDistro field. The entire distro object is provided as input (not just the updated fields) in order to validate all distro settings.
 func (r *mutationResolver) SaveDistro(ctx context.Context, opts SaveDistroInput) (*SaveDistroPayload, error) {
 	usr := mustHaveUser(ctx)
-	d := opts.Distro.ToService()
+	d := opts.Distro
 	oldDistro, err := distro.FindOneId(ctx, d.Id)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching distro '%s': %s", d.Id, err.Error()))
@@ -295,12 +324,6 @@ func (r *mutationResolver) SaveDistro(ctx context.Context, opts SaveDistroInput)
 	if oldDistro == nil {
 		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("distro '%s' not found", d.Id))
 	}
-	if opts.Distro.BootstrapSettings.ContainerIsolation == nil {
-		d.BootstrapSettings.ContainerIsolation = oldDistro.BootstrapSettings.ContainerIsolation
-		opts.Distro.BootstrapSettings.ContainerIsolation = &restModel.APIContainerIsolationSettings{}
-		opts.Distro.BootstrapSettings.ContainerIsolation.BuildFromService(d.BootstrapSettings.ContainerIsolation)
-	}
-
 	settings, err := evergreen.GetConfig(ctx)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting Evergreen configuration: %s", err.Error()))
@@ -491,32 +514,18 @@ func (r *mutationResolver) CreateProject(ctx context.Context, project restModel.
 	}
 	u := gimlet.GetUser(ctx).(*user.DBUser)
 
-	// A project created with a repo ref joins the repo's scopes and inherits its
-	// settings and variables, so only admins of that repo may create one.
-	if dbProjectRef.RepoRefId != "" {
-		repoRef, err := model.FindOneRepoRef(ctx, dbProjectRef.RepoRefId)
-		if err != nil {
-			return nil, InternalServerError.Send(ctx, fmt.Sprintf("finding repo ref '%s': %s", dbProjectRef.RepoRefId, err.Error()))
-		}
-		if repoRef == nil {
-			return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("repo ref '%s' not found", dbProjectRef.RepoRefId))
-		}
-		if !u.HasPermission(ctx, gimlet.PermissionOpts{
-			Resource:      repoRef.Id,
-			ResourceType:  evergreen.ProjectResourceType,
-			Permission:    evergreen.PermissionProjectSettings,
-			RequiredLevel: evergreen.ProjectSettingsEdit.Value,
-		}) {
-			return nil, Forbidden.Send(ctx, fmt.Sprintf("user '%s' is not an admin of repo '%s/%s'", u.Username(), repoRef.Owner, repoRef.Repo))
-		}
-	}
-
 	if created, err := data.CreateProject(ctx, evergreen.GetEnvironment(), dbProjectRef, u); err != nil {
 		if !created {
 			apiErr, ok := err.(gimlet.ErrorResponse)
 			if ok {
 				if apiErr.StatusCode == http.StatusBadRequest {
 					return nil, InputValidationError.Send(ctx, apiErr.Message)
+				}
+				if apiErr.StatusCode == http.StatusForbidden {
+					return nil, Forbidden.Send(ctx, apiErr.Message)
+				}
+				if apiErr.StatusCode == http.StatusNotFound {
+					return nil, ResourceNotFound.Send(ctx, apiErr.Message)
 				}
 			}
 			return nil, InternalServerError.Send(ctx, err.Error())
@@ -549,7 +558,10 @@ func (r *mutationResolver) CopyProject(ctx context.Context, project restModel.Co
 			if apiErr.StatusCode == http.StatusBadRequest {
 				return nil, InputValidationError.Send(ctx, apiErr.Message)
 			}
-			// StatusNotFound and other error codes are really internal errors bc we determine this input
+			if apiErr.StatusCode == http.StatusForbidden {
+				return nil, Forbidden.Send(ctx, apiErr.Message)
+			}
+			// Other error codes are really internal errors bc we determine this input
 			return nil, InternalServerError.Send(ctx, apiErr.Message)
 		}
 		return nil, InternalServerError.Send(ctx, err.Error())
@@ -693,7 +705,7 @@ func (r *mutationResolver) SaveProjectSettingsForSection(ctx context.Context, pr
 	if err != nil {
 		return nil, err
 	}
-	changes, err := data.SaveProjectSettingsForSection(ctx, projectId, projectSettings, model.ProjectPageSection(section), false, usr.Username())
+	changes, err := data.SaveProjectSettingsForSection(ctx, projectId, projectSettings, model.ProjectPageSection(section), false, usr)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
@@ -707,7 +719,7 @@ func (r *mutationResolver) SaveRepoSettingsForSection(ctx context.Context, repoS
 	if err != nil {
 		return nil, err
 	}
-	changes, err := data.SaveProjectSettingsForSection(ctx, repoId, repoSettings, model.ProjectPageSection(section), true, usr.Username())
+	changes, err := data.SaveProjectSettingsForSection(ctx, repoId, repoSettings, model.ProjectPageSection(section), true, usr)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
@@ -906,7 +918,7 @@ func (r *mutationResolver) SpawnHost(ctx context.Context, spawnHostInput *SpawnH
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting Evergreen configuration: %s", err.Error()))
 	}
 	availableRegions := d.GetRegionsList(ctx, settings.Providers.AWS.AllowedRegions)
-	if !utility.StringSliceContains(availableRegions, options.Region) {
+	if !slices.Contains(availableRegions, options.Region) {
 		return nil, InputValidationError.Send(ctx, fmt.Sprintf("distro '%s' only supports spawn hosts in the following regions: %s", options.DistroID, strings.Join(availableRegions, ", ")))
 	}
 
@@ -1131,7 +1143,8 @@ func (r *mutationResolver) AbortTask(ctx context.Context, taskID string) (*restM
 	if t == nil {
 		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("task '%s' not found", taskID))
 	}
-	apiTask, err := getAPITaskFromTask(ctx, r.sc.GetURL(), *t)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	apiTask, err := getAPITaskFromTask(ctx, logURL, *t)
 	return apiTask, err
 }
 
@@ -1148,13 +1161,17 @@ func (r *mutationResolver) OverrideTaskDependencies(ctx context.Context, taskID 
 	if err = t.SetOverrideDependencies(ctx, currentUser.Username()); err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("overriding dependencies for task '%s': %s", taskID, err.Error()))
 	}
-	return getAPITaskFromTask(ctx, r.sc.GetURL(), *t)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	return getAPITaskFromTask(ctx, logURL, *t)
 }
 
 // RestartTask is the resolver for the restartTask field.
-func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, failedOnly bool) (*restModel.APITask, error) {
+func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, failedOnly bool, executionTaskIds []string) (*restModel.APITask, error) {
 	usr := mustHaveUser(ctx)
 	username := usr.Username()
+	if failedOnly && len(executionTaskIds) > 0 {
+		return nil, InputValidationError.Send(ctx, "cannot restart only failed execution tasks and a specific set of execution tasks at the same time")
+	}
 	t, err := task.FindOneId(ctx, taskID)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching task '%s': %s", taskID, err.Error()))
@@ -1165,7 +1182,15 @@ func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, faile
 	if evergreen.IsGithubMergeQueueRequester(t.Requester) {
 		return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually restarted.")
 	}
-	if err := model.ResetTaskOrDisplayTask(ctx, evergreen.GetEnvironment().Settings(), t, username, evergreen.UIPackage, failedOnly, nil); err != nil {
+	if err := model.ValidateExecutionTasksToRestart(t, executionTaskIds); err != nil {
+		return nil, InputValidationError.Send(ctx, err.Error())
+	}
+	if err := model.ResetTaskOrDisplayTask(ctx, evergreen.GetEnvironment().Settings(), t, model.ResetTaskOptions{
+		User:             username,
+		Origin:           evergreen.UIPackage,
+		FailedOnly:       failedOnly,
+		ExecutionTaskIDs: executionTaskIds,
+	}); err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("restarting task '%s': %s", taskID, err.Error()))
 	}
 	t, err = task.FindByIdExecution(ctx, taskID, nil)
@@ -1175,7 +1200,8 @@ func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, faile
 	if t == nil {
 		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("task '%s' not found", taskID))
 	}
-	apiTask, err := getAPITaskFromTask(ctx, r.sc.GetURL(), *t)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	apiTask, err := getAPITaskFromTask(ctx, logURL, *t)
 	return apiTask, err
 }
 
@@ -1194,8 +1220,9 @@ func (r *mutationResolver) ScheduleTasks(ctx context.Context, versionID string, 
 		return nil, err
 	}
 
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
 	scheduledTasks := []*restModel.APITask{}
-	scheduled, err := setManyTasksScheduled(ctx, r.sc.GetURL(), true, taskIds...)
+	scheduled, err := setManyTasksScheduled(ctx, logURL, true, taskIds...)
 	if err != nil {
 		return scheduledTasks, InternalServerError.Send(ctx, fmt.Sprintf("scheduling tasks: %s", err.Error()))
 	}
@@ -1205,14 +1232,16 @@ func (r *mutationResolver) ScheduleTasks(ctx context.Context, versionID string, 
 
 // SetTaskPriority is the resolver for the setTaskPriority field.
 func (r *mutationResolver) SetTaskPriority(ctx context.Context, taskID string, priority int) (*restModel.APITask, error) {
-	return setSingleTaskPriority(ctx, r.sc.GetURL(), taskID, priority)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	return setSingleTaskPriority(ctx, logURL, taskID, priority)
 }
 
 // SetTaskPriorities is the resolver for the setTaskPriorities field.
 func (r *mutationResolver) SetTaskPriorities(ctx context.Context, taskPriorities []*TaskPriority) ([]*restModel.APITask, error) {
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
 	tasks := []*restModel.APITask{}
 	for _, t := range taskPriorities {
-		tsk, err := setSingleTaskPriority(ctx, r.sc.GetURL(), t.TaskID, t.Priority)
+		tsk, err := setSingleTaskPriority(ctx, logURL, t.TaskID, t.Priority)
 		if err != nil {
 			return nil, err
 		}
@@ -1223,7 +1252,8 @@ func (r *mutationResolver) SetTaskPriorities(ctx context.Context, taskPriorities
 
 // UnscheduleTask is the resolver for the unscheduleTask field.
 func (r *mutationResolver) UnscheduleTask(ctx context.Context, taskID string) (*restModel.APITask, error) {
-	scheduled, err := setManyTasksScheduled(ctx, r.sc.GetURL(), false, taskID)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	scheduled, err := setManyTasksScheduled(ctx, logURL, false, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -1235,12 +1265,22 @@ func (r *mutationResolver) UnscheduleTask(ctx context.Context, taskID string) (*
 
 // QuarantineTest is the resolver for the quarantineTest field.
 func (r *mutationResolver) QuarantineTest(ctx context.Context, opts QuarantineTestInput) (*restModel.APITest, error) {
-	return setTestQuarantineState(ctx, opts.TaskID, opts.TestName, true)
+	return setTestQuarantineState(ctx, testQuarantineChange{
+		taskID:                    opts.TaskID,
+		testName:                  opts.TestName,
+		isManuallyQuarantined:     true,
+		existingJiraTicketsToLink: opts.ExistingJiraTicketsToLink,
+		justification:             utility.FromStringPtr(opts.Justification),
+	})
 }
 
 // UnquarantineTest is the resolver for the unquarantineTest field.
 func (r *mutationResolver) UnquarantineTest(ctx context.Context, opts UnquarantineTestInput) (*restModel.APITest, error) {
-	return setTestQuarantineState(ctx, opts.TaskID, opts.TestName, false)
+	return setTestQuarantineState(ctx, testQuarantineChange{
+		taskID:                opts.TaskID,
+		testName:              opts.TestName,
+		isManuallyQuarantined: false,
+	})
 }
 
 // QuarantineTask is the resolver for the quarantineTask field.
@@ -1403,7 +1443,7 @@ func (r *mutationResolver) SaveSubscription(ctx context.Context, subscription re
 	default:
 		return false, InputValidationError.Send(ctx, "selectors do not include a target version, build, project, or task ID")
 	}
-	err = data.SaveSubscriptions(ctx, username, []restModel.APISubscription{subscription}, false)
+	err = data.SaveSubscriptions(ctx, usr, username, []restModel.APISubscription{subscription}, false)
 	if err != nil {
 		gimletErr, ok := err.(gimlet.ErrorResponse)
 		if ok {
@@ -1577,7 +1617,8 @@ func (r *mutationResolver) ScheduleUndispatchedBaseTasks(ctx context.Context, ve
 	for taskId := range tasksToSchedule {
 		taskIDs = append(taskIDs, taskId)
 	}
-	scheduled, err := setManyTasksScheduled(ctx, r.sc.GetURL(), true, taskIDs...)
+	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
+	scheduled, err := setManyTasksScheduled(ctx, logURL, true, taskIDs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1588,6 +1629,24 @@ func (r *mutationResolver) ScheduleUndispatchedBaseTasks(ctx context.Context, ve
 	})
 
 	return scheduledTasks, nil
+}
+
+// ScheduleTasksByIds is the resolver for the scheduleTasksByIds field.
+func (r *mutationResolver) ScheduleTasksByIds(ctx context.Context, taskIds []string) (*BulkTaskOperationResult, error) {
+	selectedTasks, err := resolveTasksByIDs(ctx, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	return scheduleSelectedTasks(ctx, selectedTasks)
+}
+
+// ScheduleTasksByFilter is the resolver for the scheduleTasksByFilter field.
+func (r *mutationResolver) ScheduleTasksByFilter(ctx context.Context, versionID string, filter TaskFilterOptions) (*BulkTaskOperationResult, error) {
+	selectedTasks, err := resolveTasksByFilter(ctx, versionID, filter)
+	if err != nil {
+		return nil, err
+	}
+	return scheduleSelectedTasks(ctx, selectedTasks)
 }
 
 // SetVersionPriority is the resolver for the setVersionPriority field.
@@ -1601,6 +1660,24 @@ func (r *mutationResolver) SetVersionPriority(ctx context.Context, versionID str
 		return nil, err
 	}
 	return &versionID, nil
+}
+
+// UnscheduleTasksByIds is the resolver for the unscheduleTasksByIds field.
+func (r *mutationResolver) UnscheduleTasksByIds(ctx context.Context, taskIds []string, abort bool) (*BulkTaskOperationResult, error) {
+	selectedTasks, err := resolveTasksByIDs(ctx, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	return unscheduleSelectedTasks(ctx, selectedTasks, abort)
+}
+
+// UnscheduleTasksByFilter is the resolver for the unscheduleTasksByFilter field.
+func (r *mutationResolver) UnscheduleTasksByFilter(ctx context.Context, versionID string, filter TaskFilterOptions, abort bool) (*BulkTaskOperationResult, error) {
+	selectedTasks, err := resolveTasksByFilter(ctx, versionID, filter)
+	if err != nil {
+		return nil, err
+	}
+	return unscheduleSelectedTasks(ctx, selectedTasks, abort)
 }
 
 // UnscheduleVersionTasks is the resolver for the unscheduleVersionTasks field.

@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,7 +15,9 @@ import (
 	dbModel "github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
+	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/gimlet"
 	"github.com/google/go-github/v70/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -302,35 +305,6 @@ func (s *PatchConnectorAbortByIdSuite) TearDownSuite() {
 	s.Require().NoError(s.teardown())
 }
 
-func (s *PatchConnectorAbortByIdSuite) TestAbort() {
-	err := AbortPatch(context.Background(), s.objIds[0], "user1")
-	s.NoError(err)
-	p, err := FindPatchById(s.T().Context(), s.objIds[0])
-	s.Require().NoError(err)
-	s.Require().NotNil(p)
-	s.Equal(s.objIds[0], *p.Id)
-	abortedPatch, err := FindPatchById(s.T().Context(), s.objIds[0])
-	s.NoError(err)
-	s.Equal(evergreen.PatchVersionRequester, *abortedPatch.Requester)
-
-	err = AbortPatch(context.Background(), s.objIds[1], "user1")
-	s.NoError(err)
-
-	p, err = FindPatchById(s.T().Context(), s.objIds[1])
-
-	s.Error(err)
-	s.Nil(p)
-}
-
-func (s *PatchConnectorAbortByIdSuite) TestAbortFail() {
-	newId := mgobson.NewObjectId()
-	for _, i := range s.objIds {
-		s.NotEqual(newId, i)
-	}
-	err := AbortPatch(context.Background(), newId.Hex(), "user")
-	s.Error(err)
-}
-
 func (s *PatchConnectorAbortByIdSuite) TestAbortByPullRequest() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -501,7 +475,7 @@ func (s *PatchConnectorFetchByUserSuite) SetupSuite() {
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchTooMany() {
-	patches, err := FindPatchesByUser(s.T().Context(), "user2", s.time.Add(time.Second*10), 3)
+	patches, err := FindPatchesByUser(s.T().Context(), "user2", s.time.Add(time.Second*10), 3, nil)
 	s.NoError(err)
 	s.NotNil(patches)
 	s.Len(patches, 2)
@@ -511,7 +485,7 @@ func (s *PatchConnectorFetchByUserSuite) TestFetchTooMany() {
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchExactNumber() {
-	patches, err := FindPatchesByUser(s.T().Context(), "user2", s.time.Add(time.Second*10), 1)
+	patches, err := FindPatchesByUser(s.T().Context(), "user2", s.time.Add(time.Second*10), 1, nil)
 	s.NoError(err)
 	if s.NotNil(patches) && s.Len(patches, 1) {
 		s.Equal("user2", *patches[0].Author)
@@ -519,7 +493,7 @@ func (s *PatchConnectorFetchByUserSuite) TestFetchExactNumber() {
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchTooFew() {
-	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(time.Second*10), 1)
+	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(time.Second*10), 1, nil)
 	s.NoError(err)
 	s.NotNil(patches)
 	s.Len(patches, 1)
@@ -527,13 +501,13 @@ func (s *PatchConnectorFetchByUserSuite) TestFetchTooFew() {
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchNonexistentFail() {
-	patches, err := FindPatchesByUser(s.T().Context(), "zzz", s.time, 1)
+	patches, err := FindPatchesByUser(s.T().Context(), "zzz", s.time, 1, nil)
 	s.NoError(err)
 	s.Empty(patches)
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchKeyWithinBound() {
-	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(time.Second*6), 1)
+	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(time.Second*6), 1, nil)
 	s.NoError(err)
 	s.NotNil(patches)
 	s.Len(patches, 1)
@@ -541,7 +515,7 @@ func (s *PatchConnectorFetchByUserSuite) TestFetchKeyWithinBound() {
 }
 
 func (s *PatchConnectorFetchByUserSuite) TestFetchKeyOutOfBound() {
-	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(-time.Hour), 1)
+	patches, err := FindPatchesByUser(s.T().Context(), "user1", s.time.Add(-time.Hour), 1, nil)
 	s.NoError(err)
 	s.Empty(patches)
 }
@@ -576,4 +550,103 @@ func TestGetRawPatches(t *testing.T) {
 	assert.Equal(t, "myModule", raw.LocalModuleIncludes[0].Module)
 	assert.Equal(t, "config.yml", raw.LocalModuleIncludes[0].FileName)
 	assert.Equal(t, []byte("some yaml content"), raw.LocalModuleIncludes[0].FileContent)
+}
+
+func TestUpdatePatchModule(t *testing.T) {
+	require.NoError(t, db.ClearCollections(patch.Collection))
+	require.NoError(t, db.ClearGridCollections(patch.GridFSPrefix))
+
+	p := patch.Patch{
+		Id:      patch.NewId("aabbccddeeff001122334499"),
+		Project: "project",
+		Githash: "abc123",
+	}
+	require.NoError(t, p.Insert(t.Context()))
+
+	validDiff := "diff --git a/foo.txt b/foo.txt\n" +
+		"index 0000000..1111111 100644\n" +
+		"--- a/foo.txt\n" +
+		"+++ b/foo.txt\n" +
+		"@@ -1 +1 @@\n" +
+		"-hello\n" +
+		"+world\n"
+	require.NoError(t, UpdatePatchModule(t.Context(), p.Id.Hex(), "myModule", "def456", validDiff))
+
+	found, err := patch.FindOneId(t.Context(), p.Id.Hex())
+	require.NoError(t, err)
+	require.NotNil(t, found)
+	require.Len(t, found.Patches, 1)
+	assert.Equal(t, "myModule", found.Patches[0].ModuleName)
+	assert.Equal(t, "def456", found.Patches[0].Githash)
+	assert.NotEmpty(t, found.Patches[0].PatchSet.PatchFileId)
+
+	gridFile, err := db.GetGridFile(t.Context(), patch.GridFSPrefix, found.Patches[0].PatchSet.PatchFileId)
+	require.NoError(t, err)
+	defer gridFile.Close()
+	content, err := io.ReadAll(gridFile)
+	require.NoError(t, err)
+	assert.Equal(t, validDiff, string(content))
+}
+
+func TestPermittedProjectsForUserPatches(t *testing.T) {
+	require.NoError(t, db.ClearCollections(evergreen.RoleCollection, evergreen.ScopeCollection))
+	roleManager := evergreen.GetEnvironment().RoleManager()
+	require.NoError(t, roleManager.AddScope(t.Context(), gimlet.Scope{
+		ID:        "project_scope",
+		Type:      evergreen.ProjectResourceType,
+		Resources: []string{"project_id"},
+	}))
+	require.NoError(t, roleManager.UpdateRole(t.Context(), gimlet.Role{
+		ID:    "view_project",
+		Scope: "project_scope",
+		Permissions: gimlet.Permissions{
+			evergreen.PermissionTasks: evergreen.TasksView.Value,
+		},
+	}))
+	require.NoError(t, roleManager.AddScope(t.Context(), gimlet.Scope{
+		ID:        "superuser_scope",
+		Type:      evergreen.SuperUserResourceType,
+		Resources: []string{evergreen.SuperUserPermissionsID},
+	}))
+	require.NoError(t, roleManager.UpdateRole(t.Context(), gimlet.Role{
+		ID:    "superuser_role",
+		Scope: "superuser_scope",
+		Permissions: gimlet.Permissions{
+			evergreen.PermissionProjectCreate: evergreen.ProjectCreate.Value,
+		},
+	}))
+
+	for tName, tCase := range map[string]struct {
+		callerRoles []string
+		authorID    string
+		expected    []string
+	}{
+		"CallerListingOwnPatchesIsUnrestricted": {
+			callerRoles: []string{},
+			authorID:    "caller",
+			expected:    nil,
+		},
+		"SuperUserIsUnrestricted": {
+			callerRoles: []string{"superuser_role"},
+			authorID:    "other",
+			expected:    nil,
+		},
+		"CallerWithProjectRoleGetsViewableProjects": {
+			callerRoles: []string{"view_project"},
+			authorID:    "other",
+			expected:    []string{"project_id"},
+		},
+		"CallerWithNoRolesGetsEmptyNonNil": {
+			callerRoles: []string{},
+			authorID:    "other",
+			expected:    []string{},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			caller := &user.DBUser{Id: "caller", SystemRoles: tCase.callerRoles}
+			permitted, err := PermittedProjectsForUserPatches(t.Context(), caller, tCase.authorID)
+			require.NoError(t, err)
+			assert.Equal(t, tCase.expected, permitted)
+		})
+	}
 }

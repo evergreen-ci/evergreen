@@ -86,129 +86,6 @@ Parameters:
 
 Use `*` for non-recursive matching and `**` for recursive descent. `archive.targz_pack` adds `**` support on top of standard [filepath.Match](https://golang.org/pkg/path/filepath/#Match). To include directory contents, choose `path/to/dir/*` (just direct children) or `path/to/dir/**` (everything recursively).
 
-## archive.auto_extract
-
-`archive.auto_extract` extracts an archived/compressed file with an arbitrary
-format based on its file extension.
-
-```yaml
-- command: archive.targz_extract
-  params:
-    path: "jstests.tgz"
-    destination: "src/jstestfuzz"
-```
-
-Parameters:
-
-- `path`: the path to the file to extract.
-- `destination`: the target directory.
-
-## archive.auto_pack
-
-`archive.auto_pack` creates an archived/compressed file with an arbitrary
-format.
-
-```yaml
-- command: archive.auto_pack
-  params:
-    target: "jstests.tgz"
-    source_dir: "src/jstestfuzz"
-```
-
-Parameters:
-
-- `target`: the output file that will be created. The extension will be used
-  to determine the archiving format. Supported extensions are:
-  - `.tgz`, `.tar.gz` (tarball archive with gzip compression)
-  - `.tbr`, `.tar.br` (tarball archive with brotli compression)
-  - `.tbz2`, `.tar.bz2` (tarball archive with bzip2 compression)
-  - `.tar.lz4`, `.tlz4` (tarball archive with lz4 compression)
-  - `.tsz`, `.tar.sz` (tarball archive with snappy compression)
-  - `.txz`, `.tar.xz` (tarball archive with xz compression)
-  - `.tar.zst` (tarball archive with zstandard compression)
-  - `.rar` (rar archive)
-  - `.tar` (tarball archive)
-  - `.zip` (zip archive)
-  - `.br` (brotli compression)
-  - `.gz` (gzip compression)
-  - `.bz2` (bzip2 compression)
-  - `.lz4` (lz4 compression)
-  - `.sz` (snappy compression)
-  - `.xz` (xz compression)
-  - `.zst` (zstandard compression)
-- `source_dir`: the directory to archive/compress.
-- `include`: a list of filename
-  [blobs](https://golang.org/pkg/path/filepath/#Match) to include from the
-  source directory. If not specified, the entire source directory will be
-  archived.
-- `exclude_files`: a list of filename
-  [blobs](https://golang.org/pkg/path/filepath/#Match) to exclude from the
-  source directory.
-- `verbose`: when set to `true`, logs each file individually as it is added to
-  the archive. Defaults to `false`.
-
-**Important note about directories**: When specifying directories in the
-`include` list, different patterns have different behaviors:
-
-- `path/to/dir` includes only the directory itself as an entry
-- `path/to/dir/` (with trailing slash) includes nothing
-- `path/to/dir/*` includes direct children
-- `path/to/dir/**` includes all files and directories recursively
-
-Use `*` for non-recursive matching and `**` for recursive descent. `archive.auto_pack` adds `**` support on top of standard [filepath.Match](https://golang.org/pkg/path/filepath/#Match). To include directory contents, choose `path/to/dir/*` (just direct children) or `path/to/dir/**` (everything recursively).
-
-## archive.zip_extract
-
-`archive.zip_extract` extracts files from a zip file.
-
-```yaml
-- command: archive.targz_extract
-  params:
-    path: "jstests.zip"
-    destination: "src/jstestfuzz"
-```
-
-Parameters:
-
-- `path`: the path to the zip file.
-- `destination`: the target directory.
-
-## archive.zip_pack
-
-`archive.zip_pack` creates a zip file.
-
-```yaml
-- command: archive.zip_pack
-  params:
-    target: "jstests.zip"
-    source_dir: "src/jstestfuzz"
-    include:
-      - "out/*.js"
-```
-
-Parameters:
-
-- `target`: the zip file that will be created.
-- `source_dir`: the directory to archive/compress.
-- `include`: a list of filename
-  [blobs](https://golang.org/pkg/path/filepath/#Match) to include from the
-  source directory.
-- `exclude_files`: a list of filename
-  [blobs](https://golang.org/pkg/path/filepath/#Match) to exclude from the
-  source directory.
-- `verbose`: when set to `true`, logs each file individually as it is added to
-  the archive. Defaults to `false`.
-
-**Important note about directories**: When specifying directories in the
-`include` list, different patterns have different behaviors:
-
-- `path/to/dir` includes only the directory itself as an entry
-- `path/to/dir/` (with trailing slash) includes nothing
-- `path/to/dir/*` includes direct children
-- `path/to/dir/**` includes all files and directories recursively
-
-Use `*` for non-recursive matching and `**` for recursive descent. `archive.zip_pack` adds `**` support on top of standard [filepath.Match](https://golang.org/pkg/path/filepath/#Match). To include directory contents, choose `path/to/dir/*` (just direct children) or `path/to/dir/**` (everything recursively).
-
 ## attach.artifacts
 
 This command allows users to add files to the "Files" section of the
@@ -267,16 +144,18 @@ Each file should be JSON and contain an array of artifact objects:
 Fields:
 
 - `name`: the display name for the artifact in the Evergreen UI.
-- `link`: the URL to the artifact.
+- `link`: the absolute HTTP, HTTPS, or T2 URL to the artifact. Artifacts with
+  invalid links are not attached.
 - `visibility`: the visibility level for the artifact. Can be "public" or "private".
 - `do_not_encode_link`: optional boolean, defaults to false. Set to true to
   prevent Evergreen from URL-encoding the link. This is useful when your URL
   contains query parameters (e.g. `?task=123&build=456`) that should not be escaped.
+  URLs are validated even when encoding is disabled.
 - `ignore_for_fetch`: optional boolean, defaults to false. If set to true, the
   file will not be downloaded when spawning a host from the spawn link on a test page.
 - `associated_links`: optional array of related links to be displayed alongside the main artifact in the UI. Each link object contains:
   - `name`: the display name for the associated link.
-  - `link`: the URL for the associated link.
+  - `link`: the absolute HTTP or HTTPS URL for the associated link. T2 URLs (`t2://...`) are also supported. Invalid associated links are not attached, but the main artifact still is.
   - `do_not_encode_link`: optional boolean, defaults to false. Set to true to prevent URL-encoding the link.
 
 ## attach.results
@@ -298,6 +177,8 @@ test logs directory, which Evergreen will then link from the UI and API.
 Parameters:
 
 - `file_location`: a JSON file to parse and upload
+- `optional`: boolean, defaults to false. If set to true, the command will
+  no-op instead of failing if the file does not exist or contains no results.
 
 The JSON file format is as follows:
 
@@ -583,8 +464,27 @@ The call to AssumeRole includes an external ID formatted as
 `[project_id]-[requester]` (except for [untracked branches](#untracked-branches)).
 This cannot be modified by the user and is set by Evergreen.
 
-- An Evergreen project's ID can be found on its General Settings page.
+- An Evergreen project's ID can be found on its General Settings page. To
+  choose a readable project ID, check "Enable performance tooling" when
+  [creating the project](Create-a-Project#steps-to-create), which sets the ID
+  to the project identifier.
 - The list of requesters can be found [here](../Reference/Glossary.md#requesters).
+- Project IDs cannot start with `debug-` or `untracked-`
+  (case-insensitive). Evergreen reserves these prefixes for its own external
+  IDs (user-initiated role assumptions and untracked branches, respectively).
+
+Prefer pinning the external ID exactly with `StringEquals`, as in the examples
+below. Wildcard or prefix patterns can also match external IDs belonging to
+other projects, which weakens the guarantee that only your project can assume
+the role. For example, a role trusting `StringLike: "[project_id]-*"` for
+project `example` also matches the external ID of a project whose ID is
+`example-x`.
+
+| External ID                               | Condition                           | Who can assume the role                                                     |
+| ----------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------- |
+| `[project_id]-[requester]`                | `StringEquals` with the exact value | Only your project's tasks with that requester                               |
+| `[project_id]-[requester]`                | `StringLike` with `[project_id]-*`  | Your project's tasks, plus any project whose ID starts with `[project_id]-` |
+| `untracked-[repo_project_id]-[requester]` | `StringEquals` with the exact value | Only untracked branch tasks from that repo with that requester              |
 
 The originating role is:
 `arn:aws:iam::[evergreen_account_id]:role/evergreen.role.production`
@@ -616,31 +516,9 @@ An example of a trust policy with an external ID is below:
 }
 ```
 
-#### Allow any requester
+#### Allow specific requesters
 
-You can allow any requester by using the condition `StringLike` and a wildcard in the condition:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Principal": {
-        "AWS": "arn:aws:iam::[evergreen_account_id]:role/evergreen.role.production"
-      },
-      "Action": "sts:AssumeRole",
-      "Condition": {
-        "StringLike": {
-          "sts:ExternalId": "[project_id]-*"
-        }
-      }
-    }
-  ]
-}
-```
-
-Or just particular requesters
+You can allow particular requesters by listing them with `StringEquals`:
 
 ```json
 {
@@ -664,6 +542,11 @@ Or just particular requesters
   ]
 }
 ```
+
+To allow all requesters for your project, list each requester from the
+[glossary](../Reference/Glossary.md#requesters) in the `StringEquals` array.
+Avoid wildcard patterns like `[project_id]-*`, which can also match the
+external IDs of other projects.
 
 #### Untracked Branches
 
@@ -823,6 +706,11 @@ Notes:
   to specify a variant multiple times in order to append additional tasks to the variant.
 - Generated task's [tags](Project-Configuration-Files#task-and-variant-tags) will not be
   re-evaluated when added or retroactively activated in accordance with the variant's tags.
+- If the project enables blocking generated tasks that fail
+  [tag validation](Project-and-Distro-Settings#task-ownership-settings), generate.tasks
+  fails and no tasks are generated if any task it would generate is missing a tag with
+  the required prefix. Blocking applies to both new task definitions and existing tasks
+  added to build variants.
 - The calls to generate.tasks may not in aggregate in a single version
   generate more than 100 variants or more than 1000 tasks.
 - Because generate.tasks retries on errors that aren't known to us,
@@ -1016,10 +904,9 @@ The github.generate_token command will use the github app saved in your [project
 
 Parameters:
 
-- `owner`: The account owner of the repository. This will be used to find the installation ID for the app that the token will be generated from. This is an optional field that will default to the project's owner.
-- `repo`: The name of the repository without the .git extension. This will be used to find the installation ID for the app that the token will be generated from. This is an optional field that will default to the project's repository.
+- `owner`: The organization the GitHub app is installed on. This will be used to find the installation ID for the app that the token will be generated from. This is an optional field that will default to the project's owner.
 - `expansion_name`: The name for the expansion the token will be saved in.
-- `permissions`: By default, the token will have the full permissions of the GitHub app that it's generated from. If you want the token to have less permissions, specify which permissions it should be restricted to. Permissions can also be restricted in project settings. For more on how to set that up and how it interacts with the permissions defined here, please see [here](Github-Integrations#dynamic-github-access-tokens). For a list of available permission types and levels, please take a look at `properties of permissions` in [the github documentation](https://docs.github.com/en/rest/apps/apps?apiVersion=2022-11-28#create-an-installation-access-token-for-an-app). Expansions cannot be used for this field.
+- `permissions`: By default, the token only has `contents: read` permissions, so it can clone but cannot write to GitHub. To give the token other read permissions or any write/admin access, specify the permissions it should have. Permissions can also be restricted in project settings. For more on how to set that up and how it interacts with the permissions defined here, please see [here](Github-Integrations#dynamic-github-access-tokens). For a list of available permission types and levels, please take a look at `properties of permissions` in [the github documentation](https://docs.github.com/en/rest/apps/apps?apiVersion=2022-11-28#create-an-installation-access-token-for-an-app). Expansions cannot be used for this field.
 
 For an example of how to generate a token and use that token to clone a repository, please see below. (Please check if [git.get_project](#gitget_project) or [modules](Project-Configuration-Files#modules) work for your use case before cloning manually).
 
@@ -1027,7 +914,6 @@ For an example of how to generate a token and use that token to clone a reposito
 - command: github.generate_token
   params:
     owner: sample-owner # optional
-    repo: sample-repo # optional
     expansion_name: generated_token
     permissions: # optional
       contents: read
@@ -1037,7 +923,7 @@ For an example of how to generate a token and use that token to clone a reposito
       git clone https://x-access-token:${generated_token}@github.com/sample-owner/sample-repo.git
 ```
 
-_While an owner and repository is used when generating a token from a github app (the project owner and repository being the default), you cannot rely on the token being restricted to that repository, as it may have the power to access other repositories in the org as well._
+_While an owner is used when generating a token from a github app (the project owner being the default), you cannot rely on the token being restricted to a single repository, as it may have the power to access other repositories in the org as well._
 
 ### Token Lifespan
 
@@ -1495,7 +1381,9 @@ Parameters:
   missing/empty will run for all
 - `require_checksum_sha256`: optional base64-encoded sha256 checksum
   to verify the downloaded file against. If the checksum does not match,
-  the command will fail.
+  the command will fail. This is compared against the checksum stored in S3,
+  which is only the sha256 of the whole file if it was uploaded in a single
+  part (see `upload_checksum_sha256` in [s3.put](#s3put)).
 - `version_id`: optional S3 object version ID. When set, the download
   will fetch this specific version of the object rather than the latest version.
 - `optional`: boolean: if set, won't error if the file isn't found or there's an error with downloading.
@@ -1641,7 +1529,11 @@ Parameters:
   of putting all the files into the same folder
 - `upload_checksum_sha256`: defaults to false. If set to true, the command will
   tell AWS to include the sha256 checksum of the file as metadata on the uploaded object.
-- `associated_links_file`: the name of a JSON file containing additional links to be displayed alongside the artifact in the UI. The file should contain an array of objects, each with `name` and `link` fields. Example file content:
+  Files larger than 5 MB are uploaded in multiple parts, and S3 stores a composite
+  checksum for them (a checksum of each part's checksum) rather than the sha256 of
+  the whole file, so it won't match a checksum computed from the downloaded file.
+  The same applies to the default CRC32 checksum.
+- `associated_links_file`: the name of a JSON file containing additional links to be displayed alongside the artifact in the UI. The file should contain an array of objects, each with `name` and `link` fields. Links must be absolute HTTP, HTTPS, or T2 URLs. Example file content:
 
   ```json
   [
@@ -1946,6 +1838,14 @@ When test selection excludes tests because they are quarantined, Evergreen recor
 show which tests were skipped due to quarantine. The command may be called multiple times in a task, so
 the recorded tests accumulate across calls and are deduplicated by test name within a single task execution.
 
+For patches, set `test_selection_bypass_quarantine` to a JSON array of nonempty test names using the
+[CLI patch parameter](../CLI#scoped-quarantine-bypass). Exact matches in `tests` or `tests_file` are restored after
+successful selection, overriding all selection strategies, not just quarantine. This does not change global
+quarantine, schedule tasks, or override suite/tag exclusions.
+
+Missing or empty values and `[]` have no effect; invalid values fail active patch selection. Mainline and
+selection no-ops ignore the parameter.
+
 ```yaml
 - command: test_selection.get
   params:
@@ -2021,18 +1921,18 @@ Note: CLI tools that run on Evergreen (such as DSI) might also have their own ti
 
 ## virtual_tasks.complete
 
-This command push-completes [virtual tasks](Virtual-Tasks) by submitting their
-final results to Evergreen.
+This command uploads test results and push-completes [virtual
+tasks](Virtual-Tasks) by submitting their final results to Evergreen.
 
-- If a virtual task is already finished or already running, the push-completion
-  will no-op.
+- If a virtual task is already finished or already running, the command will
+  no-op for that task.
 - If the `execution` does not match the virtual task's current execution, the
-  push-completion will no-op.
+  command will no-op for that task.
 - If a task is not virtual or is not in the same version as the runner, the
-  push-completion will fail.
+  command will fail.
 
-If any task fails to be push-completed, the command will fail and log errors for
-the failed tasks.
+If any task fails to upload test results or push-complete, the command will
+fail and log errors for the failed tasks.
 
 ```yaml
 - command: virtual_tasks.complete
@@ -2062,12 +1962,24 @@ example:
     "execution": 0,
     "status": "success",
     "test_results": {
-      "stats": { "total_count": 42, "failed_count": 1 },
-      "failed_sample": ["test_name_1"],
-      "created_at": "2026-08-12T12:00:00Z"
+      "files": [
+        { "type": "go", "files": ["output/*.suite"] },
+        { "type": "xunit", "files": ["results/*.xml"] },
+        { "type": "native", "files": ["results.json"] }
+      ],
+      "created_at": "2026-08-12T12:00:00Z",
+      "log_dir": "virtual_task_logs/<task_id>"
     },
     "artifacts": [
-      { "name": "test.log", "url": "s3://bucket/path", "visibility": "signed" }
+      {
+        "name": "test.log",
+        "url": "https://bucket.s3.amazonaws.com/path",
+        "visibility": "signed",
+        "bucket": "bucket",
+        "file_key": "path",
+        "aws_key_var_name": "aws_key",
+        "aws_secret_var_name": "aws_secret"
+      }
     ],
     "external_metadata": {
       "engflow_invocation_id": "inv-xyz",
@@ -2084,13 +1996,37 @@ Fields:
 - `execution`: the execution number the completion applies to. Must match the
   virtual task's current execution number, otherwise the completion no-ops.
 - `status`: the final task status. Must be `success` or `failed`.
-- `test_results`: optional test result metadata to attach to the task.
-  - `stats`: test result counts. `total_count` and `failed_count` must be
-    non-negative.
-  - `failed_sample`: optional list of failed test names.
-  - `created_at`: timestamp the test results were generated.
+- `test_results`: optional test results to attach to the task. The command will
+  and parse and upload the test results for the virtual task as well as compute
+  test result stats.
+  - `files`: the groups of test result files to parse. Each group has a `type`
+    and a list of `files` (gitignore globs relative to the task's working
+    directory). The supported types match the standalone test result commands:
+    - `native`: Evergreen's native JSON format (see [attach.results](#attachresults)).
+    - `go`: `go test` output (see [gotest.parse_files](#gotestparse_files)).
+    - `xunit`: xUnit XML (see [attach.xunit_results](#attachxunit_results)).
+  - `created_at`: optional timestamp the test results were generated. Defaults
+    to the current time.
+  - `log_dir`: directory (absolute or relative to the task's working
+    directory) containing the test log files referenced by `native` test
+    results' `log_info` (`log_name` and `logs_to_merge`). Those paths are
+    relative to this directory, and each referenced file is uploaded as a test
+    log for the virtual task. Multiple virtual tasks can share a `log_dir`,
+    since each only uploads the files its own results reference. Don't use a
+    directory under `build/TestLogs`, since everything there is also uploaded
+    for the runner task. Required if the results reference any log files;
+    otherwise, uploading the task's test results fails.
 - `artifacts`: optional list of artifact files to attach. Each artifact
-  requires a `name` and `url`; `visibility` is optional and must be a valid
-  artifact visibility if set (see [s3.put](#s3put) for visibility options and behavior).
+  requires a `name` and an absolute HTTP or HTTPS `url`; `visibility` is optional
+  and must be a valid artifact visibility if set (see [s3.put](#s3put) for
+  visibility options and behavior).
+  - A `visibility: signed` S3 artifact must also give its location in S3
+    (`bucket` and `file_key`) and how to presign it: specify either the names of
+    the project variables holding the AWS credentials for presigning
+    (`aws_key_var_name` and `aws_secret_var_name`), or an `aws_role_arn` to
+    assume for presigning. If using project variables for presigning,
+    `presign_duration` optionally sets how long a presigned URL stays valid (in
+    Go duration syntax, e.g. `1h`). If the bucket isn't in us-east-1, set
+    `region` to the bucket's AWS region (e.g. `us-east-2`).
 - `external_metadata`: optional metadata identifying the external execution
   that produced the results.

@@ -59,14 +59,15 @@ func githubCommitToRevision(repoCommit *github.RepositoryCommit) model.Revision 
 
 // GetRemoteConfig fetches the contents of a remote github repository's
 // configuration data as at a given revision
-func (gRepoPoller *GithubRepositoryPoller) GetRemoteConfig(ctx context.Context, projectFileRevision string) (model.ProjectInfo, error) {
+func (gRepoPoller *GithubRepositoryPoller) GetRemoteConfig(ctx context.Context, projectFileRevision string, resolver *model.ModuleResolver) (model.ProjectInfo, error) {
 	// find the project configuration file for the given repository revision
 	projectRef := gRepoPoller.ProjectRef
 	opts := model.GetProjectOpts{
-		Ref:          projectRef,
-		RemotePath:   projectRef.RemotePath,
-		Revision:     projectFileRevision,
-		ReadFileFrom: model.ReadFromGithub,
+		Ref:            projectRef,
+		RemotePath:     projectRef.RemotePath,
+		Revision:       projectFileRevision,
+		ReadFileFrom:   model.ReadFromGithub,
+		ModuleResolver: resolver,
 	}
 	return model.GetProjectFromFile(ctx, opts, gRepoPoller.Settings)
 }
@@ -83,6 +84,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetChangedFiles(ctx context.Context, 
 		projectRef.Owner,
 		projectRef.Repo,
 		commitRevision,
+		nil,
 	)
 	if err != nil {
 		return nil, errors.Wrapf(err, "loading commit '%v'", commitRevision)
@@ -210,7 +212,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRevisionsSince(ctx context.Context
 		}
 
 		// automatically set the newly found base revision as base revision and append revisions
-		commit, err := thirdparty.GetCommitEvent(ctx, owner, repo, baseRevision)
+		commit, err := thirdparty.GetCommitEvent(ctx, owner, repo, baseRevision, nil)
 		if err != nil {
 			return nil, errors.Wrapf(err, "loading base commit '%s'", baseRevision)
 		}

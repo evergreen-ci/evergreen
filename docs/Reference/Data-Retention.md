@@ -3,7 +3,8 @@
 ## Overview
 
 - **Primary Storage (MongoDB, S3):**
-  - **Live Task & Host Data:** Retained for **365 days**
+  - **Tasks:** Retained for at least **365 days**
+  - **Versions, Builds, Patches, and Hosts:** No automatic expiration
 
 - **Data Warehouse (Trino):**
   - **Task & Host Metadata:** Retained for **1825 days** (5 years)
@@ -13,10 +14,10 @@
 
 ### Detailed Retention by Data Type
 
-#### Tasks & Hosts
+#### Tasks
 
-- **MongoDB:** Retained for **365 days** from `create_time` or `termination_time` (as applicable).
-- **Trino (Data Warehouse):** Retained for **1825 days** for tasks and hosts data.
+- **MongoDB:** Retained for at least **365 days** from `create_time`.
+- **Trino (Data Warehouse):** Retained for **1825 days**.
 
 #### Artifacts
 
@@ -32,13 +33,10 @@ Artifact retention rates depend on which bucket they are stored in. Different pr
 - **MongoDB Test Results:** Expire after **365 days** based on `created_at`.
 - **S3 Test Results:** Deleted after **730 days** (2 years).
 
-#### Versions, Builds, Patches, and Tasks
+#### Versions, Builds, Patches, and Hosts
 
-- **MongoDB:** Expire after **365 days** based on `create_time`.
-
-#### Hosts
-
-- **MongoDB:** Expire after **365 days** based on `termination_time` if applicable.
+- **MongoDB:** No automatic expiration. These can still exist after their tasks have been deleted.
+- **Trino (Data Warehouse):** Host data is retained for **1825 days**.
 
 ---
 

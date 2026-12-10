@@ -7,7 +7,6 @@ input RepoRefInput {
   commitQueue: CommitQueueParamsInput
   deactivatePrevious: Boolean
   disabledStatsCache: Boolean
-  sourceCacheMode: SourceCacheMode
   dispatchingDisabled: Boolean
   waterfallDisabled: Boolean
   displayName: String
@@ -40,10 +39,10 @@ input RepoRefInput {
   debugSpawnHostsDisabled: Boolean
   stepbackDisabled: Boolean
   stepbackBisect: Boolean
+  stepbackPushTriggers: Boolean
   taskAnnotationSettings: TaskAnnotationSettingsInput
   taskOwnership: TaskOwnershipSettingsInput
   testSelection: TestSelectionSettingsInput
-  virtualTasksEnabled: Boolean
   triggers: [TriggerAliasInput!]
   versionControlEnabled: Boolean
   workstationConfig: WorkstationConfigInput
@@ -63,7 +62,6 @@ type RepoRef {
   commitQueue: RepoCommitQueueParams!
   deactivatePrevious: Boolean!
   disabledStatsCache: Boolean!
-  sourceCacheMode: SourceCacheMode
   dispatchingDisabled: Boolean!
   waterfallDisabled: Boolean!
   displayName: String!
@@ -95,10 +93,10 @@ type RepoRef {
   debugSpawnHostsDisabled: Boolean!
   stepbackDisabled: Boolean!
   stepbackBisect: Boolean
+  stepbackPushTriggers: Boolean!
   taskAnnotationSettings: TaskAnnotationSettings!
   taskOwnership: RepoTaskOwnershipSettings
   testSelection: RepoTestSelectionSettings
-  virtualTasksEnabled: Boolean
   triggers: [TriggerAlias!]!
   versionControlEnabled: Boolean!
   workstationConfig: RepoWorkstationConfig!
@@ -124,10 +122,14 @@ type WorkstationSetupCommand {
 type RepoTaskOwnershipSettings {
   defaultMothraTeam: String!
   defaultMothraTeamForBreakingCommit: String!
+  generatedTaskValidationPrefix: String!
+  trackGeneratedTaskTagValidation: Boolean!
+  blockTaskGenerationOnTagValidation: Boolean!
 }
 
 type RepoTestSelectionSettings {
   allowed: Boolean!
   defaultEnabled: Boolean!
   mainlineDefaultEnabled: Boolean!
+  quarantineJiraTicketsRequired: Boolean!
 }

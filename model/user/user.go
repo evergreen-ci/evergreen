@@ -14,7 +14,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/parsley"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/gimlet/rolemanager"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/anser/bsonutil"
 	adb "github.com/mongodb/anser/db"
 	"github.com/mongodb/grip"
@@ -27,7 +26,10 @@ import (
 )
 
 type DBUser struct {
-	Id               string           `bson:"_id"`
+	Id string `bson:"_id"`
+	// OktaUserID is the user's immutable Okta user ID, which uniquely
+	// identifies the user even if their username changes.
+	OktaUserID       string           `bson:"okta_id,omitempty" json:"okta_id,omitempty"`
 	FirstName        string           `bson:"first_name"`
 	LastName         string           `bson:"last_name"`
 	DispName         string           `bson:"display_name"`
@@ -139,6 +141,7 @@ const (
 func (u *DBUser) Username() string        { return u.Id }
 func (u *DBUser) PublicKeys() []PubKey    { return u.PubKeys }
 func (u *DBUser) Email() string           { return u.EmailAddress }
+func (u *DBUser) OktaID() string          { return u.OktaUserID }
 func (u *DBUser) GetAPIKey() string       { return u.APIKey }
 func (u *DBUser) GetAccessToken() string  { return u.LoginCache.AccessToken }
 func (u *DBUser) GetRefreshToken() string { return u.LoginCache.RefreshToken }
@@ -469,7 +472,7 @@ func (u *DBUser) IncPatchNumber(ctx context.Context) (int, error) {
 
 // AddFavoritedProject adds a project ID to the user favorites in user DB model
 func (u *DBUser) AddFavoritedProject(ctx context.Context, identifier string) error {
-	if utility.StringSliceContains(u.FavoriteProjects, identifier) {
+	if slices.Contains(u.FavoriteProjects, identifier) {
 		return errors.Errorf("cannot add duplicate project '%s'", identifier)
 	}
 	update := bson.M{
@@ -486,7 +489,7 @@ func (u *DBUser) AddFavoritedProject(ctx context.Context, identifier string) err
 
 // RemoveFavoriteProject removes a project ID from the user favorites in user DB model
 func (u *DBUser) RemoveFavoriteProject(ctx context.Context, identifier string) error {
-	if !utility.StringSliceContains(u.FavoriteProjects, identifier) {
+	if !slices.Contains(u.FavoriteProjects, identifier) {
 		return errors.Errorf("project '%s' does not exist in user's favorites", identifier)
 	}
 
@@ -507,7 +510,7 @@ func (u *DBUser) RemoveFavoriteProject(ctx context.Context, identifier string) e
 }
 
 func (u *DBUser) AddRole(ctx context.Context, role string) error {
-	if utility.StringSliceContains(u.SystemRoles, role) {
+	if slices.Contains(u.SystemRoles, role) {
 		return nil
 	}
 	update := bson.M{
@@ -569,7 +572,8 @@ func (u *DBUser) GetViewableDistroSettings(ctx context.Context, roleManager giml
 	return viewableDistros, nil
 }
 
-// GetViewableProjects returns the lists of projects the user can view.
+// GetViewableProjects returns the IDs of projects where the user can view tasks.
+// A nil result with no error indicates that permissions are disabled for tests.
 func (u *DBUser) GetViewableProjects(ctx context.Context) ([]string, error) {
 	if evergreen.PermissionsDisabledForTests() {
 		return nil, nil
@@ -579,6 +583,9 @@ func (u *DBUser) GetViewableProjects(ctx context.Context) ([]string, error) {
 	viewableProjects, err := rolemanager.FindAllowedResources(ctx, roleManager, u.Roles(), evergreen.ProjectResourceType, evergreen.PermissionTasks, evergreen.TasksView.Value)
 	if err != nil {
 		return nil, err
+	}
+	if viewableProjects == nil {
+		return []string{}, nil
 	}
 	return viewableProjects, nil
 }
@@ -636,6 +643,17 @@ func (u *DBUser) HasProjectCreatePermission(ctx context.Context) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// HasSuperuserProjectPermission returns true if the user has project-create
+// permission on the superuser scope, which grants visibility into all projects.
+func (u *DBUser) HasSuperuserProjectPermission(ctx context.Context) bool {
+	return u.HasPermission(ctx, gimlet.PermissionOpts{
+		Resource:      evergreen.SuperUserPermissionsID,
+		ResourceType:  evergreen.SuperUserResourceType,
+		Permission:    evergreen.PermissionProjectCreate,
+		RequiredLevel: evergreen.ProjectCreate.Value,
+	})
 }
 
 // HasDistroCreatePermission returns true if the user has permission to create

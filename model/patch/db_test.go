@@ -298,6 +298,83 @@ func TestProjectOrUserPatchesCombined(t *testing.T) {
 	assert.Equal(t, 5, count)
 }
 
+func TestProjectOrUserPatchesPermittedProjects(t *testing.T) {
+	assert.NoError(t, db.ClearCollections(Collection))
+
+	now := time.Now()
+	patches := []Patch{
+		{Id: bson.NewObjectId(), Project: "allowed", Author: "me", CreateTime: now},
+		{Id: bson.NewObjectId(), Project: "restricted", Author: "me", CreateTime: now},
+	}
+	for _, p := range patches {
+		assert.NoError(t, p.Insert(t.Context()))
+	}
+
+	for tName, tCase := range map[string]func(ctx context.Context, t *testing.T){
+		"NilPermittedProjectsAppliesNoFilter": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Author:     utility.ToStringPtr("me"),
+				CountLimit: 10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			assert.Len(t, found, 2)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 2, count)
+		},
+		"PopulatedPermittedProjectsFiltersToThoseProjects": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Author:            utility.ToStringPtr("me"),
+				PermittedProjects: []string{"allowed"},
+				CountLimit:        10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			require.Len(t, found, 1)
+			assert.Equal(t, "allowed", found[0].Project)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 1, count)
+		},
+		"EmptyPermittedProjectsMatchesNothing": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Author:            utility.ToStringPtr("me"),
+				PermittedProjects: []string{},
+				CountLimit:        10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			assert.Len(t, found, 0)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 0, count)
+		},
+		"ProjectAndPermittedProjectsAreANDed": func(ctx context.Context, t *testing.T) {
+			opts := ProjectOrUserPatchesOptions{
+				Project:           utility.ToStringPtr("restricted"),
+				PermittedProjects: []string{"allowed", "restricted"},
+				CountLimit:        10000,
+			}
+			found, err := ProjectOrUserPatchesPage(ctx, opts)
+			assert.NoError(t, err)
+			require.Len(t, found, 1)
+			assert.Equal(t, "restricted", found[0].Project)
+
+			count, err := ProjectOrUserPatchesCount(ctx, opts)
+			assert.NoError(t, err)
+			assert.Equal(t, 1, count)
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			tCase(t.Context(), t)
+		})
+	}
+}
+
 func TestProjectOrUserPatchesResults(t *testing.T) {
 	assert.NoError(t, db.ClearCollections(Collection))
 	assert.NoError(t, db.EnsureIndex(Collection, mongo.IndexModel{Keys: ProjectCreateTimeIndex}))
@@ -905,25 +982,301 @@ func TestFindFinalizedMergeQueuePatchesMissingCompletionMetricsExcludesNonEligib
 	assert.Contains(t, patchIDs, failedEmit.Id)
 }
 
-func TestHasMergeQueuePatchForHeadSHASeesFinishedPatches(t *testing.T) {
-	t.Cleanup(func() { require.NoError(t, db.ClearCollections(Collection)) })
-	require.NoError(t, db.ClearCollections(Collection))
-
-	p := Patch{
-		Id:              bson.NewObjectId(),
-		Project:         "my-project",
-		Alias:           evergreen.CommitQueueAlias,
-		Status:          evergreen.VersionSucceeded,
-		CreateTime:      time.Now(),
-		GithubMergeData: thirdparty.GithubMergeGroup{Org: "10gen", Repo: "mongo", HeadSHA: "head-sha"},
+func TestFindDuplicateMergeQueuePatchID(t *testing.T) {
+	newMergeQueuePatch := func(headSHA string) Patch {
+		return Patch{
+			Id:              bson.NewObjectId(),
+			Project:         "my-project",
+			Alias:           evergreen.CommitQueueAlias,
+			Version:         "version-id",
+			Status:          evergreen.VersionSucceeded,
+			CreateTime:      time.Now().Add(-time.Hour),
+			GithubMergeData: thirdparty.GithubMergeGroup{Org: "10gen", Repo: "mongo", HeadSHA: headSHA},
+		}
 	}
-	require.NoError(t, db.Insert(t.Context(), Collection, p))
 
-	hasPatch, err := HasDuplicateMergeQueuePatch(t.Context(), "my-project", "10gen", "mongo", "head-sha")
-	require.NoError(t, err)
-	assert.True(t, hasPatch)
+	for tName, tCase := range map[string]struct {
+		modify     func(p *Patch)
+		excludeOwn bool
+		headSHA    string
+		expectDup  bool
+	}{
+		"FinalizedPatchWithSameHeadSHAShouldBeFound": {
+			expectDup: true,
+		},
+		"DifferentHeadSHAShouldNotBeFound": {
+			headSHA: "other-head-sha",
+		},
+		"ExcludedPatchIDShouldNotBeFound": {
+			excludeOwn: true,
+		},
+		"DifferentProjectShouldNotBeFound": {
+			modify: func(p *Patch) { p.Project = "other-project" },
+		},
+		"NonMergeQueueAliasShouldNotBeFound": {
+			modify: func(p *Patch) { p.Alias = evergreen.GithubPRAlias },
+		},
+		"PatchOlderThanOneDayShouldNotBeFound": {
+			modify: func(p *Patch) { p.CreateTime = time.Now().Add(-25 * time.Hour) },
+		},
+		"OldUnfinalizedPatchShouldNotBeFound": {
+			modify: func(p *Patch) {
+				p.Version = ""
+				p.Status = evergreen.VersionCreated
+				p.CreateTime = time.Now().Add(-time.Hour)
+			},
+		},
+		"RecentUnfinalizedPatchShouldBeFound": {
+			modify: func(p *Patch) {
+				p.Version = ""
+				p.Status = evergreen.VersionCreated
+				p.CreateTime = time.Now().Add(-time.Minute)
+			},
+			expectDup: true,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(Collection))
+			t.Cleanup(func() { require.NoError(t, db.ClearCollections(Collection)) })
 
-	hasPatch, err = HasDuplicateMergeQueuePatch(t.Context(), "my-project", "10gen", "mongo", "other-head-sha")
+			p := newMergeQueuePatch("head-sha")
+			if tCase.modify != nil {
+				tCase.modify(&p)
+			}
+			require.NoError(t, db.Insert(t.Context(), Collection, p))
+
+			headSHA := "head-sha"
+			if tCase.headSHA != "" {
+				headSHA = tCase.headSHA
+			}
+			var excludeID bson.ObjectId
+			if tCase.excludeOwn {
+				excludeID = p.Id
+			}
+			existingID, err := FindDuplicateMergeQueuePatchID(t.Context(), "my-project", "10gen", "mongo", headSHA, excludeID, 10*time.Minute)
+			require.NoError(t, err)
+			if tCase.expectDup {
+				assert.Equal(t, p.Id.Hex(), existingID)
+			} else {
+				assert.Empty(t, existingID)
+			}
+		})
+	}
+}
+
+func TestResolveMergeQueueStatsWindow(t *testing.T) {
+	end := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+
+	t.Run("ExplicitRangeIsUsed", func(t *testing.T) {
+		start := end.Add(-12 * time.Hour)
+		resolvedStart, resolvedEnd, err := ResolveMergeQueueStatsWindow(&start, &end)
+		require.NoError(t, err)
+		assert.True(t, start.Equal(resolvedStart))
+		assert.True(t, end.Equal(resolvedEnd))
+	})
+
+	t.Run("MissingStartDefaultsToOneDayBeforeEnd", func(t *testing.T) {
+		resolvedStart, resolvedEnd, err := ResolveMergeQueueStatsWindow(nil, &end)
+		require.NoError(t, err)
+		assert.True(t, end.Add(-24*time.Hour).Equal(resolvedStart))
+		assert.True(t, end.Equal(resolvedEnd))
+	})
+
+	t.Run("MissingStartAndEndDefaultsToLastDay", func(t *testing.T) {
+		before := time.Now()
+		resolvedStart, resolvedEnd, err := ResolveMergeQueueStatsWindow(nil, nil)
+		after := time.Now()
+		require.NoError(t, err)
+		assert.False(t, resolvedEnd.Before(before))
+		assert.False(t, resolvedEnd.After(after))
+		assert.True(t, resolvedEnd.Add(-24*time.Hour).Equal(resolvedStart))
+	})
+
+	t.Run("MaxRangeIsAllowed", func(t *testing.T) {
+		start := end.Add(-MaxMergeQueueStatsWindow)
+		_, _, err := ResolveMergeQueueStatsWindow(&start, &end)
+		assert.NoError(t, err)
+	})
+
+	t.Run("StartAfterEndShouldError", func(t *testing.T) {
+		start := end.Add(time.Hour)
+		_, _, err := ResolveMergeQueueStatsWindow(&start, &end)
+		assert.Error(t, err)
+	})
+
+	t.Run("StartEqualToEndShouldError", func(t *testing.T) {
+		_, _, err := ResolveMergeQueueStatsWindow(&end, &end)
+		assert.Error(t, err)
+	})
+
+	t.Run("RangeLongerThanMaxShouldError", func(t *testing.T) {
+		start := end.Add(-MaxMergeQueueStatsWindow - time.Millisecond)
+		_, _, err := ResolveMergeQueueStatsWindow(&start, &end)
+		assert.Error(t, err)
+	})
+}
+
+func TestGetMergeQueueStats(t *testing.T) {
+	require.NoError(t, db.ClearCollections(Collection))
+	t.Cleanup(func() { require.NoError(t, db.ClearCollections(Collection)) })
+
+	end := time.Now().Round(time.Millisecond)
+	start := end.Add(-24 * time.Hour)
+	newMergeQueuePatch := func(status string, modify func(p *Patch)) Patch {
+		p := Patch{
+			Id:         bson.NewObjectId(),
+			Project:    "my-project",
+			Alias:      evergreen.CommitQueueAlias,
+			Status:     status,
+			CreateTime: end.Add(-time.Hour),
+		}
+		if modify != nil {
+			modify(&p)
+		}
+		return p
+	}
+	invalidatedByUpstream := func(p *Patch) { p.GithubMergeData.InvalidatedByUpstream = true }
+	merged := func(p *Patch) { p.GithubMergeData.RemovalReason = thirdparty.MergeQueueReasonMerged }
+
+	for _, p := range []Patch{
+		newMergeQueuePatch(evergreen.VersionSucceeded, nil),
+		newMergeQueuePatch(evergreen.VersionFailed, merged),
+		newMergeQueuePatch(evergreen.VersionStarted, merged),
+		newMergeQueuePatch(evergreen.VersionSucceeded, invalidatedByUpstream),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = start }),
+		newMergeQueuePatch(evergreen.VersionFailed, invalidatedByUpstream),
+		newMergeQueuePatch(evergreen.VersionCreated, invalidatedByUpstream),
+		newMergeQueuePatch(evergreen.VersionStarted, nil),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.Project = "other-project" }),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.Alias = evergreen.GithubPRAlias }),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = start.Add(-time.Minute) }),
+		newMergeQueuePatch(evergreen.VersionFailed, func(p *Patch) { p.CreateTime = end }),
+	} {
+		require.NoError(t, db.Insert(t.Context(), Collection, p))
+	}
+
+	t.Run("CountsMergeQueuePatchesInWindow", func(t *testing.T) {
+		stats, err := GetMergeQueueStats(t.Context(), "my-project", start, end, 1)
+		require.NoError(t, err)
+		require.Len(t, stats, 1)
+		assert.True(t, start.Equal(stats[0].StartTime))
+		assert.True(t, end.Equal(stats[0].EndTime))
+		assert.Equal(t, MergeQueueStats{Succeeded: 3, Failed: 1, InvalidatedByUpstream: 3}, stats[0].MergeQueueStats)
+	})
+
+	t.Run("NoPatchesReturnsZeroCounts", func(t *testing.T) {
+		stats, err := GetMergeQueueStats(t.Context(), "nonexistent", start, end, 1)
+		require.NoError(t, err)
+		require.Len(t, stats, 1)
+		assert.Zero(t, stats[0].MergeQueueStats)
+	})
+
+	t.Run("StartNotBeforeEndShouldError", func(t *testing.T) {
+		_, err := GetMergeQueueStats(t.Context(), "my-project", end, end, 1)
+		assert.Error(t, err)
+	})
+
+	t.Run("ZeroPeriodsShouldError", func(t *testing.T) {
+		_, err := GetMergeQueueStats(t.Context(), "my-project", start, end, 0)
+		assert.Error(t, err)
+	})
+}
+
+func TestGetMergeQueueStatsSplitsIntoPeriods(t *testing.T) {
+	require.NoError(t, db.ClearCollections(Collection))
+	t.Cleanup(func() { require.NoError(t, db.ClearCollections(Collection)) })
+
+	end := time.Now().Round(time.Millisecond)
+	const day = 24 * time.Hour
+	newMergeQueuePatch := func(status string, createTime time.Time, invalidated bool) Patch {
+		p := Patch{
+			Id:         bson.NewObjectId(),
+			Project:    "my-project",
+			Alias:      evergreen.CommitQueueAlias,
+			Status:     status,
+			CreateTime: createTime,
+		}
+		p.GithubMergeData.InvalidatedByUpstream = invalidated
+		return p
+	}
+	for _, p := range []Patch{
+		newMergeQueuePatch(evergreen.VersionSucceeded, end.Add(-time.Hour), false),
+		newMergeQueuePatch(evergreen.VersionSucceeded, end.Add(-day+time.Millisecond), false),
+		newMergeQueuePatch(evergreen.VersionFailed, end.Add(-day), false),
+		newMergeQueuePatch(evergreen.VersionFailed, end.Add(-3*day+time.Hour), true),
+		newMergeQueuePatch(evergreen.VersionFailed, end.Add(-3*day-time.Hour), false),
+		newMergeQueuePatch(evergreen.VersionSucceeded, end, false),
+	} {
+		require.NoError(t, db.Insert(t.Context(), Collection, p))
+	}
+
+	dailyStats, err := GetMergeQueueStats(t.Context(), "my-project", end.Add(-3*day), end, 3)
 	require.NoError(t, err)
-	assert.False(t, hasPatch)
+	require.Len(t, dailyStats, 3)
+
+	expected := []MergeQueueStats{
+		{InvalidatedByUpstream: 1},
+		{},
+		{Succeeded: 2, Failed: 1},
+	}
+	for i, dayStats := range dailyStats {
+		assert.True(t, end.Add(time.Duration(i-3)*day).Equal(dayStats.StartTime), "period %d start", i)
+		assert.True(t, end.Add(time.Duration(i-2)*day).Equal(dayStats.EndTime), "period %d end", i)
+		assert.Equal(t, expected[i], dayStats.MergeQueueStats, "period %d", i)
+	}
+}
+
+func TestGetCachedDailyMergeQueueStats(t *testing.T) {
+	require.NoError(t, db.ClearCollections(Collection))
+	clearCache := func() {
+		mergeQueueStatsCache.Delete(t.Context(), "my-project-1")
+		mergeQueueStatsCache.Delete(t.Context(), "my-project-7")
+	}
+	clearCache()
+	t.Cleanup(func() {
+		require.NoError(t, db.ClearCollections(Collection))
+		clearCache()
+	})
+
+	insertSucceededPatch := func() {
+		require.NoError(t, db.Insert(t.Context(), Collection, Patch{
+			Id:         bson.NewObjectId(),
+			Project:    "my-project",
+			Alias:      evergreen.CommitQueueAlias,
+			Status:     evergreen.VersionSucceeded,
+			CreateTime: time.Now().Add(-time.Hour),
+		}))
+	}
+	lastDaySucceeded := func(stats []*MergeQueueStatsPeriod) int {
+		require.NotEmpty(t, stats)
+		return stats[len(stats)-1].Succeeded
+	}
+
+	insertSucceededPatch()
+	first, err := GetCachedDailyMergeQueueStats(t.Context(), "my-project", 1)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	assert.Equal(t, 1, lastDaySucceeded(first))
+
+	insertSucceededPatch()
+
+	t.Run("ReturnsCachedStats", func(t *testing.T) {
+		stats, err := GetCachedDailyMergeQueueStats(t.Context(), "my-project", 1)
+		require.NoError(t, err)
+		assert.Equal(t, first, stats)
+	})
+
+	t.Run("CachesEachNumberOfDaysSeparately", func(t *testing.T) {
+		stats, err := GetCachedDailyMergeQueueStats(t.Context(), "my-project", 7)
+		require.NoError(t, err)
+		require.Len(t, stats, 7)
+		assert.Equal(t, 2, lastDaySucceeded(stats))
+	})
+
+	t.Run("RecomputesAfterCacheCleared", func(t *testing.T) {
+		clearCache()
+		stats, err := GetCachedDailyMergeQueueStats(t.Context(), "my-project", 1)
+		require.NoError(t, err)
+		assert.Equal(t, 2, lastDaySucceeded(stats))
+	})
 }

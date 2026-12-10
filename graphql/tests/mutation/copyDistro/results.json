@@ -70,6 +70,23 @@
           }
         ]
       }
+    },
+    {
+      "name": "UserWithoutViewOnSourceShouldBeForbidden",
+      "query_file": "no_source_view.graphql",
+      "test_user_id": "distro_creator",
+      "result": {
+        "data": null,
+        "errors": [
+          {
+            "message": "403 (Forbidden): user 'distro_creator' does not have permission to view settings for the distro 'rhel71-power8-large'",
+            "path": ["copyDistro"],
+            "extensions": {
+              "code": "FORBIDDEN"
+            }
+          }
+        ]
+      }
     }
   ]
 }

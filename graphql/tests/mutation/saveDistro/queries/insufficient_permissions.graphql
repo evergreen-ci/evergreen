@@ -36,6 +36,13 @@ mutation {
         bootstrapSettings: {
           clientDir: "/home/mci-exec/evergreen_provisioning"
           communication: RPC
+          containerIsolation: {
+            enabled: false
+            image: ""
+            memoryMb: 0
+            cpus: 0
+            requireIsolation: false
+          }
           env: [{ key: "foo", value: "bar" }]
           jasperBinaryDir: "/home/mci-exec/evergreen_provisioning"
           jasperCredentialsPath: "/home/mci-exec/evergreen_provisioning/jasper_credentials.json"
