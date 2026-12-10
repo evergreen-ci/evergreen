@@ -14,7 +14,13 @@ import (
 	"github.com/klauspost/pgzip"
 	"github.com/mongodb/grip"
 	"github.com/pkg/errors"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
+
+// skippedSymlinksAttribute counts symlink entries skipped during extraction
+// because their targets could never resolve in the restored tree.
+const skippedSymlinksAttribute = "evergreen.command.archive.skipped_symlinks"
 
 // pathEscapesRoot reports whether a path relative to the root (as returned by
 // filepath.Rel) climbs above the root. A name that merely contains ".." (for
@@ -237,9 +243,20 @@ func extractTarball(ctx context.Context, reader io.Reader, rootPath string, excl
 
 // extractTarballArchive unpacks the tar.Reader into rootPath. When
 // preserveSymlinks is true, symlink entries are recreated with their original
-// (possibly relative) targets, validated to stay within rootPath; otherwise
-// symlink targets are interpreted relative to rootPath.
+// (possibly relative) targets, validated to stay within rootPath; a symlink
+// whose target is absolute or escapes rootPath is skipped with a warning
+// rather than failing the extraction. Otherwise symlink targets are
+// interpreted relative to rootPath.
 func extractTarballArchive(ctx context.Context, tarReader *tar.Reader, rootPath string, excludes []string, preserveSymlinks bool) error {
+	// Surface skipped entries on the enclosing command's span so Honeycomb can
+	// distinguish expected skips from a producer writing bad archives.
+	skippedSymlinks := 0
+	defer func() {
+		if skippedSymlinks > 0 {
+			trace.SpanFromContext(ctx).SetAttributes(attribute.Int(skippedSymlinksAttribute, skippedSymlinks))
+		}
+	}()
+
 	// Link files and symlink files are extracted after all other files are extracted.
 	linkFiles := []func() error{}
 tarReaderLoop:
@@ -279,7 +296,12 @@ tarReaderLoop:
 			// relative to the root path.
 			if hdr.Typeflag == tar.TypeSymlink && preserveSymlinks {
 				if err := validateSymlinkTarget(linkname, namePath, rootPath); err != nil {
-					return errors.Wrapf(err, "validating symlink target '%s' for '%s'", linkname, name)
+					// An absolute or escaping target references the producing
+					// host's filesystem and can never resolve here (bazel
+					// regenerates its convenience symlinks), so skip the entry.
+					grip.Warningf(ctx, "Skipping symlink '%s' with an unusable target: %s", name, err)
+					skippedSymlinks++
+					continue tarReaderLoop
 				}
 			} else if err := validateRelativePath(linkname, rootPath); err != nil {
 				return errors.Wrapf(err, "artifact path link name '%s' should be relative to the root path", linkname)
