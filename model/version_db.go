@@ -11,6 +11,7 @@ import (
 	adb "github.com/mongodb/anser/db"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 const (
@@ -202,29 +203,50 @@ func VersionByLastVariantActivation(projectId, variant string) db.Q {
 	).Sort([]string{"-" + VersionRevisionOrderNumberKey})
 }
 
-// VersionByLastTaskActivation finds the most recent non-patch, non-ignored
-// versions in a project that have a particular task activated.
-func VersionByLastTaskActivation(projectId, variant, taskName string) db.Q {
-	return db.Query(
-		bson.M{
-			VersionIdentifierKey: projectId,
-			VersionIgnoredKey:    bson.M{"$ne": true},
-			VersionRequesterKey: bson.M{
-				"$in": evergreen.SystemVersionRequesterTypes,
-			},
-			VersionBuildVariantsKey: bson.M{
-				"$elemMatch": bson.M{
-					VersionBuildStatusVariantKey: variant,
-					VersionBuildStatusBatchTimeTasksKey: bson.M{
-						"$elemMatch": bson.M{
-							BatchTimeTaskStatusActivatedKey: true,
-							BatchTimeTaskStatusTaskNameKey:  taskName,
-						},
+var versionProjectRequesterOrderIndex = bson.D{
+	{Key: VersionIdentifierKey, Value: 1},
+	{Key: VersionRequesterKey, Value: 1},
+	{Key: VersionRevisionOrderNumberKey, Value: 1},
+}
+
+// findVersionByLastTaskActivation finds the latest legacy version where the task
+// was activated, at or above minOrder when it is positive.
+func findVersionByLastTaskActivation(ctx context.Context, projectID, variant, taskName string, minOrder int) (*Version, error) {
+	filter := bson.M{
+		VersionIdentifierKey: projectID,
+		VersionIgnoredKey:    bson.M{"$ne": true},
+		VersionRequesterKey:  bson.M{"$in": evergreen.SystemVersionRequesterTypes},
+		VersionBuildVariantsKey: bson.M{
+			"$elemMatch": bson.M{
+				VersionBuildStatusVariantKey: variant,
+				VersionBuildStatusBatchTimeTasksKey: bson.M{
+					"$elemMatch": bson.M{
+						BatchTimeTaskStatusActivatedKey: true,
+						BatchTimeTaskStatusTaskNameKey:  taskName,
 					},
 				},
 			},
 		},
-	).Sort([]string{"-" + VersionRevisionOrderNumberKey})
+	}
+	query := db.Query(filter).
+		Sort([]string{"-" + VersionRevisionOrderNumberKey}).
+		WithFields(VersionBuildVariantsKey, VersionRevisionOrderNumberKey)
+
+	// Revision order zero is omitted in legacy documents.
+	if minOrder <= 0 {
+		return VersionFindOne(ctx, query)
+	}
+	filter[VersionRevisionOrderNumberKey] = bson.M{"$gte": minOrder}
+
+	// The build variant index can scan all matching versions before sorting.
+	// Use the order index to keep the scan within the revision bound.
+	version, err := VersionFindOne(ctx, query.Hint(versionProjectRequesterOrderIndex))
+	var commandErr mongo.CommandError
+	if errors.As(err, &commandErr) && commandErr.Name == "BadValue" &&
+		commandErr.HasErrorMessage("hint provided does not correspond to an existing index") {
+		return VersionFindOne(ctx, query)
+	}
+	return version, err
 }
 
 func VersionByProjectAndTrigger(projectID string, includeTriggered bool) db.Q {

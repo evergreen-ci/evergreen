@@ -3081,7 +3081,11 @@ func findLastActivatedTaskBatchTime(ctx context.Context, projectID, bvName, task
 	}
 	// In the legacy case, versions may still have task batchtime stored
 	// directly in the version doc, so check for that as well.
-	v, err := VersionFindOne(ctx, VersionByLastTaskActivation(projectID, bvName, taskName).WithFields(VersionBuildVariantsKey, VersionRevisionOrderNumberKey))
+	var minOrder int
+	if bt != nil {
+		minOrder = bt.Order
+	}
+	v, err := findVersionByLastTaskActivation(ctx, projectID, bvName, taskName, minOrder)
 	if err != nil {
 		return nil, errors.Wrap(err, "finding batchtime task activation")
 	}
