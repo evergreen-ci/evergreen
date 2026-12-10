@@ -204,7 +204,7 @@ func (r *queryResolver) Distros(ctx context.Context, onlySpawnable bool) ([]*dis
 		distros = d
 	}
 
-	viewableDistros, err := r.buildViewableAPIDistros(ctx, usr, distros)
+	viewableDistros, err := r.filterViewableDistros(ctx, usr, distros)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
