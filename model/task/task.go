@@ -142,8 +142,11 @@ type Task struct {
 	LastHeartbeat time.Time `bson:"last_heartbeat" json:"last_heartbeat"`
 
 	// Activated indicates whether the task should be scheduled to run or not.
-	Activated                bool   `bson:"activated" json:"activated"`
-	ActivatedBy              string `bson:"activated_by" json:"activated_by"`
+	Activated   bool   `bson:"activated" json:"activated"`
+	ActivatedBy string `bson:"activated_by" json:"activated_by"`
+	// ActivatedByMechanism is the Evergreen username for human-initiated
+	// activations or an "evergreen_"-prefixed token for automated ones.
+	ActivatedByMechanism     string `bson:"activated_by_mechanism,omitempty" json:"activated_by_mechanism,omitempty"`
 	DeactivatedForDependency bool   `bson:"deactivated_for_dependency" json:"deactivated_for_dependency"`
 
 	BuildId                 string       `bson:"build_id" json:"build_id"`
@@ -1820,9 +1823,10 @@ func ActivateUnscheduledTasks(ctx context.Context, taskIDs []string, caller stri
 		[]bson.M{
 			{
 				"$set": bson.M{
-					ActivatedKey:     true,
-					ActivatedByKey:   caller,
-					ActivatedTimeKey: time.Now(),
+					ActivatedKey:            true,
+					ActivatedByKey:          caller,
+					ActivatedByMechanismKey: evergreen.ActivationMechanism(caller),
+					ActivatedTimeKey:        time.Now(),
 				},
 			},
 			{"$unset": bson.A{CanResetKey}},
@@ -1967,6 +1971,7 @@ func activateDeactivatedDependencies(ctx context.Context, tasksToActivate map[st
 						ActivatedKey:                true,
 						DeactivatedForDependencyKey: false,
 						ActivatedByKey:              caller,
+						ActivatedByMechanismKey:     evergreen.ActivationMechanism(caller),
 						ActivatedTimeKey:            now,
 					},
 				},
@@ -1994,6 +1999,7 @@ func activateDeactivatedDependencies(ctx context.Context, tasksToActivate map[st
 				ActivatedKey:                true,
 				DeactivatedForDependencyKey: false,
 				ActivatedByKey:              caller,
+				ActivatedByMechanismKey:     evergreen.ActivationMechanism(caller),
 				ActivatedTimeKey:            now,
 			}
 
@@ -2122,9 +2128,10 @@ func DeactivateTasks(ctx context.Context, tasks []Task, updateDependencies bool,
 		[]bson.M{
 			{
 				"$set": bson.M{
-					ActivatedKey:     false,
-					ActivatedByKey:   caller,
-					ScheduledTimeKey: utility.ZeroTime,
+					ActivatedKey:            false,
+					ActivatedByKey:          caller,
+					ActivatedByMechanismKey: evergreen.ActivationMechanism(caller),
+					ScheduledTimeKey:        utility.ZeroTime,
 				},
 			},
 			addDisplayStatusCache,
@@ -2532,6 +2539,7 @@ func resetTaskUpdate(t *Task, caller string, prediction *CostPredictionResult) [
 		t.Activated = true
 		t.ActivatedTime = now
 		t.ActivatedBy = caller
+		t.ActivatedByMechanism = evergreen.ActivationMechanism(caller)
 		t.Secret = newSecret
 		t.HostId = ""
 		t.ExecutionPlatform = ""
@@ -2572,6 +2580,7 @@ func resetTaskUpdate(t *Task, caller string, prediction *CostPredictionResult) [
 		ActivatedKey:             true,
 		ActivatedTimeKey:         now,
 		ActivatedByKey:           caller,
+		ActivatedByMechanismKey:  evergreen.ActivationMechanism(caller),
 		SecretKey:                newSecret,
 		StatusKey:                evergreen.TaskUndispatched,
 		DispatchTimeKey:          utility.ZeroTime,

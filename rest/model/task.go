@@ -55,6 +55,9 @@ type APITask struct {
 	StepbackInfo *APIStepbackInfo `json:"stepback_info" extensions:"x-nullable"`
 	// Identifier of the process or user that activated this task
 	ActivatedBy *string `json:"activated_by" extensions:"!x-nullable"`
+	// The Evergreen username for human-initiated activations or an
+	// "evergreen_"-prefixed token for automated ones
+	ActivatedByMechanism *string `json:"activated_by_mechanism,omitempty" extensions:"!x-nullable"`
 	// Identifier of the build that this task is part of
 	BuildId *string `json:"build_id" extensions:"!x-nullable"`
 	// Identifier of the distro that this task runs on
@@ -374,6 +377,7 @@ func (at *APITask) buildTask(t *task.Task) error {
 		Priority:                t.Priority,
 		Activated:               t.Activated,
 		ActivatedBy:             utility.ToStringPtr(t.ActivatedBy),
+		ActivatedByMechanism:    utility.ToStringPtr(t.ActivatedByMechanism),
 		BuildId:                 utility.ToStringPtr(t.BuildId),
 		DistroId:                utility.ToStringPtr(t.DistroId),
 		BuildVariant:            utility.ToStringPtr(t.BuildVariant),
@@ -597,6 +601,7 @@ func (at *APITask) ToService() (*task.Task, error) {
 		Priority:                at.Priority,
 		Activated:               at.Activated,
 		ActivatedBy:             utility.FromStringPtr(at.ActivatedBy),
+		ActivatedByMechanism:    utility.FromStringPtr(at.ActivatedByMechanism),
 		BuildId:                 utility.FromStringPtr(at.BuildId),
 		DistroId:                utility.FromStringPtr(at.DistroId),
 		BuildVariant:            utility.FromStringPtr(at.BuildVariant),

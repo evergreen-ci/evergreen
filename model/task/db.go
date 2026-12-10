@@ -106,6 +106,7 @@ var (
 	DurationPredictionKey         = bsonutil.MustHaveTag(Task{}, "DurationPrediction")
 	PriorityKey                   = bsonutil.MustHaveTag(Task{}, "Priority")
 	ActivatedByKey                = bsonutil.MustHaveTag(Task{}, "ActivatedBy")
+	ActivatedByMechanismKey       = bsonutil.MustHaveTag(Task{}, "ActivatedByMechanism")
 	StepbackInfoKey               = bsonutil.MustHaveTag(Task{}, "StepbackInfo")
 	ExecutionTasksKey             = bsonutil.MustHaveTag(Task{}, "ExecutionTasks")
 	DisplayOnlyKey                = bsonutil.MustHaveTag(Task{}, "DisplayOnly")
@@ -2658,9 +2659,10 @@ func activateTasks(ctx context.Context, taskIDs []string, caller string, activat
 			[]bson.M{
 				{
 					"$set": bson.M{
-						ActivatedKey:     true,
-						ActivatedByKey:   caller,
-						ActivatedTimeKey: activationTime,
+						ActivatedKey:            true,
+						ActivatedByKey:          caller,
+						ActivatedByMechanismKey: evergreen.ActivationMechanism(caller),
+						ActivatedTimeKey:        activationTime,
 					},
 				},
 				addDisplayStatusCache,
@@ -2684,9 +2686,10 @@ func activateTasks(ctx context.Context, taskIDs []string, caller string, activat
 		for _, t := range tasksNeedingPredictions {
 			prediction := predictions[t.Id]
 			setFields := bson.M{
-				ActivatedKey:     true,
-				ActivatedByKey:   caller,
-				ActivatedTimeKey: activationTime,
+				ActivatedKey:            true,
+				ActivatedByKey:          caller,
+				ActivatedByMechanismKey: evergreen.ActivationMechanism(caller),
+				ActivatedTimeKey:        activationTime,
 			}
 
 			addPredictedCostToUpdate(setFields, prediction.PredictedCost)

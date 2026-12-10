@@ -1087,6 +1087,35 @@ file a ticket or issues. That's a bug.
 Every task has some expansions available by default:
 
 - `${activated_by}` is username of the user who caused the task to run
+- `${activated_by_mechanism}` is how the task was activated: the Evergreen
+  username for tasks scheduled by a person (e.g. from the UI), or one of the
+  following reserved values for automated activation. Tasks activated before
+  mechanisms were tracked, or by an activation source Evergreen does not
+  recognize, report `evergreen_unknown`.
+  - `evergreen_waterfall`: the task was activated as part of a new mainline
+    version, i.e. a waterfall run for a new commit
+  - `evergreen_periodic_build`: the task was triggered by a periodic build
+    definition
+  - `evergreen_project_trigger`: the task was triggered by a push, build, or
+    task in its configured upstream project
+  - `evergreen_git_tag_requester`: the task was triggered by a pushed git tag
+  - `evergreen_github_pull_request`: the task was triggered by a GitHub pull
+    request. This value is only used when the pull request author is not
+    linked to an Evergreen user; otherwise the run is attributed to the
+    author's Evergreen username.
+  - `evergreen_github_merge_queue`: the task was triggered by the GitHub merge
+    queue
+  - `evergreen_elapsed_build_activator`: the task was activated automatically
+    because its build variant's batchtime had elapsed
+  - `evergreen_elapsed_task_activator`: the task was activated automatically
+    because its own batchtime had elapsed, even though its build variant's
+    batchtime had not
+  - `evergreen_generate_tasks_activator`: the task was created and activated
+    by a generate.tasks command
+  - `evergreen_stepback`: the task was activated as part of an automatic
+    stepback
+  - `evergreen_automatic_restart`: the task was activated by an automatic
+    restart
 - `${author}` is the Evergreen user associated with the commit.
   If the commit is from a pull request and that pull
   request is not linked to an Evergreen user, this will default to

@@ -1168,6 +1168,36 @@ func getTaskCreateTime(ctx context.Context, creationInfo TaskCreationInfo) (time
 	}
 }
 
+// activationMechanismForNewTask returns the activation mechanism for a task
+// created alongside its version, i.e. activated without going through the
+// activation pipeline.
+func activationMechanismForNewTask(v *Version) string {
+	if v.TriggerID != "" {
+		return evergreen.AutomatedMechanismPrefix + "project_trigger"
+	}
+	if v.TriggeredByGitTag.Tag != "" {
+		return evergreen.ActivationMechanism(evergreen.GitTagRequester)
+	}
+	if v.PeriodicBuildID != "" {
+		return evergreen.AutomatedMechanismPrefix + "periodic_build"
+	}
+	switch v.Requester {
+	case evergreen.GithubPRRequester:
+		// The PR author pushed the code to be tested, so attribute the run to
+		// them; unlinked authors resolve to the reserved github_pull_request
+		// user and record the automated token.
+		return evergreen.ActivationMechanism(v.AuthorID)
+	case evergreen.GithubMergeRequester:
+		return evergreen.ActivationMechanism(evergreen.GithubMergeUser)
+	case evergreen.PatchVersionRequester, evergreen.DebugRequester:
+		// User-initiated versions are activated on behalf of their author.
+		return evergreen.ActivationMechanism(v.AuthorID)
+	case evergreen.RepotrackerVersionRequester:
+		return evergreen.AutomatedMechanismPrefix + "waterfall"
+	}
+	return evergreen.UnknownActivationMechanism
+}
+
 // createOneTask is a helper to create a single task.
 func createOneTask(ctx context.Context, id string, creationInfo TaskCreationInfo, buildVarTask BuildVariantTaskUnit) (*task.Task, error) {
 	if id == "" {
@@ -1237,7 +1267,8 @@ func createOneTask(ctx context.Context, id string, creationInfo TaskCreationInfo
 		TriggerEvent:               creationInfo.Version.TriggerEvent,
 		IsGithubCheck:              isGithubCheck,
 		ActivatedBy:                creationInfo.Version.AuthorID, // this will be overridden if the task was activated by stepback
-		DisplayTaskId:              utility.ToStringPtr(""),       // this will be overridden if the task is an execution task
+		ActivatedByMechanism:       activationMechanismForNewTask(creationInfo.Version),
+		DisplayTaskId:              utility.ToStringPtr(""), // this will be overridden if the task is an execution task
 		IsEssentialToSucceed:       creationInfo.ActivatedTasksAreEssentialToSucceed && activateTask,
 		CachedProjectStorageMethod: creationInfo.Version.ProjectStorageMethod,
 	}
@@ -1262,10 +1293,12 @@ func createOneTask(ctx context.Context, id string, creationInfo TaskCreationInfo
 
 	if creationInfo.ActivationInfo.getStepbackTask(creationInfo.Build.BuildVariant, buildVarTask.Name) != nil {
 		t.ActivatedBy = evergreen.StepbackTaskActivator
+		t.ActivatedByMechanism = evergreen.ActivationMechanism(evergreen.StepbackTaskActivator)
 	}
 
 	if t.ActivatedBy == "" && creationInfo.Version.TriggeredByGitTag.Tag != "" {
 		t.ActivatedBy = evergreen.GitTagRequester
+		t.ActivatedByMechanism = evergreen.ActivationMechanism(evergreen.GitTagRequester)
 	}
 
 	if buildVarTask.IsPartOfGroup {

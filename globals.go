@@ -1253,6 +1253,42 @@ func IsSystemActivator(caller string) bool {
 	return slices.Contains(SystemActivators, caller)
 }
 
+// AutomatedMechanismPrefix prefixes activation mechanism values for activations
+// not initiated by an authenticated user. Usernames that would collide with a
+// reserved token are double-prefixed, so no human value equals an automated one.
+const AutomatedMechanismPrefix = "evergreen_"
+
+// UnknownActivationMechanism is the activation mechanism for tasks activated
+// before mechanisms were tracked.
+const UnknownActivationMechanism = AutomatedMechanismPrefix + "unknown"
+
+// automatedMechanismCallers lists callers that act on tasks automatically but
+// are not system activators. Callers missing from this list are recorded as if
+// they were usernames.
+var automatedMechanismCallers = []string{
+	StepbackTaskActivator,
+	AutoRestartActivator,
+	GitTagRequester,
+	GithubPatchUser,
+	GithubMergeUser,
+	PeriodicBuildUser,
+	ParentPatchUser,
+	OversizedQueueUnscheduler,
+}
+
+// ActivationMechanism returns the activation mechanism for a task activated by
+// the given caller: the username verbatim for authenticated users, or a
+// reserved "evergreen_"-prefixed token for automated callers.
+func ActivationMechanism(caller string) string {
+	if IsSystemActivator(caller) || slices.Contains(automatedMechanismCallers, caller) {
+		return AutomatedMechanismPrefix + strings.ReplaceAll(caller, "-", "_")
+	}
+	if strings.HasPrefix(caller, AutomatedMechanismPrefix) {
+		return AutomatedMechanismPrefix + caller
+	}
+	return caller
+}
+
 // IsTimeBasedActivator returns true when the task activator is an automatic
 // background time-based activation (cron/batchtime).
 func IsTimeBasedActivator(caller string) bool {

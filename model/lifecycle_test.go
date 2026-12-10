@@ -4153,3 +4153,59 @@ func TestSetTestSelectionEnabledForTasks(t *testing.T) {
 		assert.False(t, dt.TestSelectionEnabled)
 	})
 }
+
+func TestActivationMechanismForNewTask(t *testing.T) {
+	for testName, tc := range map[string]struct {
+		version  Version
+		expected string
+	}{
+		"MainlineVersionIsWaterfall": {
+			version:  Version{Requester: evergreen.RepotrackerVersionRequester, AuthorID: "jdoe"},
+			expected: evergreen.AutomatedMechanismPrefix + "waterfall",
+		},
+		"UnrecognizedRequesterReportsUnknown": {
+			version:  Version{Requester: "some_new_requester", AuthorID: "jdoe"},
+			expected: evergreen.UnknownActivationMechanism,
+		},
+		"PeriodicBuildIsAutomated": {
+			version:  Version{Requester: evergreen.AdHocRequester, AuthorID: "jdoe", PeriodicBuildID: "def1"},
+			expected: evergreen.AutomatedMechanismPrefix + "periodic_build",
+		},
+		"GitTagTriggerIsAutomated": {
+			version:  Version{Requester: evergreen.GitTagRequester, AuthorID: "jdoe", TriggeredByGitTag: GitTag{Tag: "release"}},
+			expected: evergreen.ActivationMechanism(evergreen.GitTagRequester),
+		},
+		"ProjectTriggerIsAutomated": {
+			version:  Version{Requester: evergreen.RepotrackerVersionRequester, TriggerID: "t1"},
+			expected: evergreen.AutomatedMechanismPrefix + "project_trigger",
+		},
+		"GithubPatchAttributesToLinkedAuthor": {
+			version:  Version{Requester: evergreen.GithubPRRequester, AuthorID: "jdoe"},
+			expected: "jdoe",
+		},
+		"GithubPatchUnlinkedAuthorIsAutomated": {
+			version:  Version{Requester: evergreen.GithubPRRequester, AuthorID: evergreen.GithubPatchUser},
+			expected: evergreen.ActivationMechanism(evergreen.GithubPatchUser),
+		},
+		"GithubMergeQueueIsAutomated": {
+			version:  Version{Requester: evergreen.GithubMergeRequester, AuthorID: "github_merge_queue"},
+			expected: evergreen.ActivationMechanism(evergreen.GithubMergeUser),
+		},
+		"UserPatchAttributesToPatchAuthor": {
+			version:  Version{Requester: evergreen.PatchVersionRequester, AuthorID: "jdoe"},
+			expected: "jdoe",
+		},
+		"ParentPatchChildIsAutomated": {
+			version:  Version{Requester: evergreen.PatchVersionRequester, AuthorID: evergreen.ParentPatchUser},
+			expected: evergreen.ActivationMechanism(evergreen.ParentPatchUser),
+		},
+		"DebugTaskAttributesToRequestingUser": {
+			version:  Version{Requester: evergreen.DebugRequester, AuthorID: "jdoe"},
+			expected: "jdoe",
+		},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			assert.Equal(t, tc.expected, activationMechanismForNewTask(&tc.version))
+		})
+	}
+}
