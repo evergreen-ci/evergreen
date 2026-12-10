@@ -1206,6 +1206,7 @@ func (r *queryResolver) TaskHistory(ctx context.Context, options TaskHistoryOpts
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting history for task '%s' in project '%s' and build variant '%s': %s", options.TaskName, options.ProjectIdentifier, options.BuildVariant, err.Error()))
 	}
 
+	preloadVersions := shouldPreloadTaskHistoryVersions(ctx)
 	apiTasks := []*restModel.APITask{}
 	versionIDs := make([]string, 0, len(tasks))
 	for _, t := range tasks {
@@ -1214,7 +1215,7 @@ func (r *queryResolver) TaskHistory(ctx context.Context, options TaskHistoryOpts
 			return nil, InternalServerError.Send(ctx, fmt.Sprintf("converting task '%s' to APITask: %s", t.Id, err.Error()))
 		}
 		apiTasks = append(apiTasks, apiTask)
-		if t.Version != "" {
+		if preloadVersions && t.Version != "" {
 			versionIDs = append(versionIDs, t.Version)
 		}
 	}
