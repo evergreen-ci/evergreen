@@ -1111,7 +1111,7 @@ func mergeIncludes(ctx context.Context, projectID string, intermediateProject *P
 // parseAndMergeIncludeYAMLs parses the YAML for each included file and merges
 // it into intermediateProject in the order that the includes are defined.
 func parseAndMergeIncludeYAMLs(ctx context.Context, intermediateProject *ParserProject, yamlMap map[string][]byte, anchorRegistry *anchorRegistry, opts *GetProjectOpts) error {
-	_, span := tracer.Start(ctx, "parseAndMergeIncludeYAMLs", trace.WithAttributes(
+	_, span := tracer.Start(ctx, "parse-and-merge-includes", trace.WithAttributes(
 		attribute.Int(numIncludesOtelAttribute, len(intermediateProject.Include)),
 	))
 	defer span.End()
