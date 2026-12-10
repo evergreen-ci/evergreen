@@ -436,7 +436,7 @@ func getPatchedProjectYAML(ctx context.Context, projectRef *ProjectRef, opts *Ge
 // configuration. Also returns the condensed yaml string for storage. The error
 // returned can be a validation error.
 func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *patch.Patch) (*Project, *PatchConfig, error) {
-	ctx, span := tracer.Start(ctx, "get-patched-project", trace.WithAttributes(
+	ctx, span := tracer.Start(ctx, "GetPatchedProject", trace.WithAttributes(
 		attribute.String(evergreen.PatchIDOtelAttribute, p.Id.Hex()),
 		attribute.String(evergreen.ProjectIDOtelAttribute, p.Project),
 	))
@@ -516,7 +516,7 @@ func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *pat
 // latest commit information from GitHub and applying the patch to the latest
 // remote configuration. The error returned can be a validation error.
 func GetPatchedProjectConfig(ctx context.Context, p *patch.Patch) (string, error) {
-	ctx, span := tracer.Start(ctx, "get-patched-project-config", trace.WithAttributes(
+	ctx, span := tracer.Start(ctx, "GetPatchedProjectConfig", trace.WithAttributes(
 		attribute.String(evergreen.PatchIDOtelAttribute, p.Id.Hex()),
 		attribute.String(evergreen.ProjectIDOtelAttribute, p.Project),
 	))
@@ -1240,6 +1240,7 @@ func getLoadProjectOptsForPatch(ctx context.Context, p *patch.Patch) (*ProjectRe
 // modules that have auto_update set.
 func setAutoUpdateModuleRevisions(ctx context.Context, opts *GetProjectOpts, modules []Module) {
 	p := opts.PatchOpts.patch
+
 	autoUpdateRevisions := make(map[string]string)
 	for _, module := range modules {
 		if module.AutoUpdate {
@@ -1257,6 +1258,7 @@ func setAutoUpdateModuleRevisions(ctx context.Context, opts *GetProjectOpts, mod
 					"message":     "failed to get revision for module",
 					"module_name": module.Name,
 					"patch_id":    p.Id.Hex(),
+					"project_id":  p.Project,
 				}))
 				continue
 			}

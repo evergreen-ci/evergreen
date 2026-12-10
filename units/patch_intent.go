@@ -517,7 +517,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 // validatePatchedProject checks that the patched project and project config
 // are valid.
 func (j *patchIntentProcessor) validatePatchedProject(ctx context.Context, patchedProject *model.Project, patchedProjectConfig string, pref *model.ProjectRef) error {
-	ctx, span := tracer.Start(ctx, "validate-patched-project")
+	ctx, span := tracer.Start(ctx, "validatePatchedProject")
 	defer span.End()
 
 	catcher := grip.NewBasicCatcher()
