@@ -53,6 +53,11 @@ make swaggo-install swaggo-format     # verify-swaggo-fmt: realigns swagger comm
 make test-rest-openapi                # response fields in rest/model that are pointers/slices/maps without omitempty need extensions:"x-nullable" or "!x-nullable"
 ```
 
+### Database Indexes
+
+`scripts/indexes.js` isn't the source of truth for prod indexes. Check the indexes that actually exist in prod before
+relying on one for a query.
+
 ### CLI Changes
 
 Whenever modifying the `operations/` package (CLI commands), increment `ClientVersion` in `config.go`.
