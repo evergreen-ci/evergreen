@@ -305,6 +305,10 @@ will refuse to show a green check until all those tasks finish running.
 If you'd like the option of creating patches but wouldn't like it to happen automatically,
 you can enable "Manual Testing".
 
+The [Trunk merge queue](../Project-Configuration/Merge-Queue#trunk-merge-queue) tests queued
+PRs on draft PRs, so it needs "Automated Testing" enabled; PR comments can't start patches
+on them. Trunk also has to be turned on in the project's merge queue settings.
+
 ![github_settings.png](../images/github_settings.png)
 
 You can also have tasks run for a _different_ project for
@@ -951,6 +955,8 @@ patch_aliases:
 ### Merge Queue Aliases
 
 These apply to the [GitHub merge queue integration](../Project-Configuration/Merge-Queue).
+The [Trunk merge queue](../Project-Configuration/Merge-Queue#trunk-merge-queue) uses the PR
+aliases instead.
 The legacy `commit_queue_aliases` key is still accepted.
 
 ```yaml

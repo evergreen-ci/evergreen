@@ -399,12 +399,9 @@ func getPatchedProjectYAML(ctx context.Context, projectRef *ProjectRef, opts *Ge
 
 	// try to get the remote project file data at the requested revision
 	var projectFileBytes []byte
-	hash := p.Githash
-	if p.IsGithubPRPatch() {
-		hash = p.GithubPatchData.HeadHash
-	}
-	if p.IsMergeQueuePatch() {
-		hash = p.GithubMergeData.HeadSHA
+	hash := patch.PRCheckoutCommit(nil, p.GithubPatchData, p.GithubMergeData)
+	if hash == "" {
+		hash = p.Githash
 	}
 	opts.Revision = hash
 
@@ -975,8 +972,9 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 			TaskCreateTime:   createTime,
 			// When a GitHub PR patch is finalized with the PR alias, all of the
 			// tasks selected by the alias must finish in order for the
-			// build/version to be finished.
-			ActivatedTasksAreEssentialToSucceed: requester == evergreen.GithubPRRequester,
+			// build/version to be finished. This includes Trunk merge queue test
+			// PRs, which are finalized with the merge queue requester.
+			ActivatedTasksAreEssentialToSucceed: requester == evergreen.GithubPRRequester || p.GithubPatchData.TrunkMergeQueuePR,
 			TestSelectionParams:                 tsParams,
 		}
 		var build *build.Build
@@ -1199,12 +1197,9 @@ func getLoadProjectOptsForPatch(ctx context.Context, p *patch.Patch) (*ProjectRe
 	if projectRef == nil {
 		return nil, nil, errors.Errorf("project '%s' doesn't exist", p.Project)
 	}
-	hash := p.Githash
-	if p.IsGithubPRPatch() {
-		hash = p.GithubPatchData.HeadHash
-	}
-	if p.IsMergeQueuePatch() {
-		hash = p.GithubMergeData.HeadSHA
+	hash := patch.PRCheckoutCommit(nil, p.GithubPatchData, p.GithubMergeData)
+	if hash == "" {
+		hash = p.Githash
 	}
 
 	var manifestID string

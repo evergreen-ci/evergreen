@@ -403,7 +403,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 
 	// Check again right before inserting because another intent for the same merge group may have
 	// created its patch while this one was talking to GitHub.
-	if patchDoc.IsMergeQueuePatch() && j.hasDuplicateMergeQueuePatch(ctx, patchDoc, pref.Id) {
+	if patchDoc.GithubMergeData.IsMergeGroup() && j.hasDuplicateMergeQueuePatch(ctx, patchDoc, pref.Id) {
 		return nil
 	}
 
@@ -460,7 +460,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		catcher.Wrap(j.createGitHubSubscriptions(ctx, patchDoc), "creating GitHub PR patch subscriptions")
 	}
 
-	if patchDoc.IsMergeQueuePatch() {
+	if patchDoc.GithubMergeData.IsMergeGroup() {
 		catcher.Wrap(j.createGitHubMergeSubscription(ctx, patchDoc), "creating GitHub merge queue subscriptions")
 	}
 	// If some variants were filtered out, send success messages for those variants.
@@ -482,7 +482,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 	event.LogPatchStateChangeEvent(ctx, patchDoc.Id.Hex(), patchDoc.Status)
 
 	if canFinalize && j.intent.ShouldFinalizePatch() {
-		if _, err = model.FinalizePatch(ctx, patchDoc, j.intent.RequesterIdentity(), nil); err != nil {
+		if _, err = model.FinalizePatch(ctx, patchDoc, j.finalizeRequester(patchDoc), nil); err != nil {
 			if strings.Contains(err.Error(), thirdparty.Github502Error) {
 				j.gitHubError = GitHubInternalError
 			}
@@ -538,6 +538,16 @@ func (j *patchIntentProcessor) validatePatchedProject(ctx context.Context, patch
 
 	j.gitHubError = ProjectFailsValidation
 	return errors.Wrap(catcher.Resolve(), "invalid patched project config")
+}
+
+// finalizeRequester returns the requester to finalize the patch with. GitHub
+// PR patches use the patch's requester, since Trunk merge queue PRs run as
+// merge queue items.
+func (j *patchIntentProcessor) finalizeRequester(patchDoc *patch.Patch) string {
+	if j.IntentType == patch.GithubIntentType {
+		return patchDoc.GetRequester()
+	}
+	return j.intent.RequesterIdentity()
 }
 
 // setGitHubPatchingError sets the GitHub error message and returns it if
@@ -1215,10 +1225,13 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 			patchDoc.GithubPatchData.BaseBranch)
 	}
 
+	patchDoc.GithubPatchData.TrunkMergeQueuePR = projectRef.IsTrunkMergeQueuePR(patchDoc.GithubPatchData.Author, patchDoc.GithubPatchData.HeadBranch)
 	if err = projectRef.MergeWithVersionControlledConfig(ctx, ""); err != nil {
 		return false, err
 	}
-	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 {
+	// Trunk merge queue PRs skip child patches, which would run as ordinary,
+	// restartable patches.
+	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 && !patchDoc.GithubPatchData.TrunkMergeQueuePR {
 		patchDoc.Triggers = patch.TriggerInfo{Aliases: triggerAliases}
 	}
 

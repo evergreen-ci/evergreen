@@ -1678,6 +1678,89 @@ func (s *PatchIntentUnitsSuite) TestProcessGitHubIntentWithMergeBase() {
 	s.Equal(MergeBaseTooOld, j.gitHubError)
 }
 
+func (s *PatchIntentUnitsSuite) TestProcessGitHubIntentForTrunkMergeQueuePRCreatesMergeQueueVersion() {
+	testutil.ConfigureIntegrationTest(s.T(), s.env.Settings())
+
+	pRef, err := model.FindBranchProjectRef(s.ctx, s.project)
+	s.Require().NoError(err)
+	s.Require().NotNil(pRef)
+	pRef.CommitQueue.TrunkEnabled = utility.TruePtr()
+	pRef.GithubPRTriggerAliases = []string{"child"}
+	s.Require().NoError(pRef.Replace(s.ctx))
+
+	const trunkUID = 1234
+	originalGetGitHubUserByID := getGitHubUserByID
+	originalGitHubUserInOrganization := githubUserInOrganization
+	originalAppAuthorizedForOrg := appAuthorizedForOrg
+	s.T().Cleanup(func() {
+		getGitHubUserByID = originalGetGitHubUserByID
+		githubUserInOrganization = originalGitHubUserInOrganization
+		appAuthorizedForOrg = originalAppAuthorizedForOrg
+	})
+	getGitHubUserByID = func(ctx context.Context, userID int) (*github.User, error) {
+		return &github.User{ID: utility.ToInt64Ptr(int64(userID)), Login: utility.ToStringPtr(thirdparty.TrunkGitHubAppLogin), Type: utility.ToStringPtr("Bot")}, nil
+	}
+	githubUserInOrganization = func(ctx context.Context, org, username string) (bool, error) {
+		return false, nil
+	}
+	appAuthorizedForOrg = func(ctx context.Context, org string, userID int) (bool, error) {
+		return userID == trunkUID, nil
+	}
+
+	headBranch := thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a"
+	pr := &github.PullRequest{
+		Title:  utility.ToStringPtr("Trunk merge queue PR"),
+		Number: github.Int(s.githubPatchData.PRNumber),
+		Base: &github.PullRequestBranch{
+			SHA:  github.String(s.hash),
+			Ref:  github.String("main"),
+			Repo: &github.Repository{FullName: github.String("evergreen-ci/evergreen")},
+		},
+		Head: &github.PullRequestBranch{
+			SHA:  github.String(s.hash),
+			Ref:  github.String(headBranch),
+			Repo: &github.Repository{FullName: github.String("evergreen-ci/evergreen")},
+		},
+		User: &github.User{
+			ID:    github.Int64(trunkUID),
+			Login: github.String(thirdparty.TrunkGitHubAppLogin),
+		},
+	}
+	intent, err := patch.NewGithubIntent(s.ctx, "id", "", "", "", s.hash, pr)
+	s.Require().NoError(err)
+	s.Require().NotNil(intent)
+	s.Require().NoError(intent.Insert(s.ctx))
+
+	j := NewPatchIntentProcessor(s.env, mgobson.NewObjectId(), intent).(*patchIntentProcessor)
+	patchDoc := intent.NewPatch()
+	s.Require().NoError(j.finishPatch(s.ctx, patchDoc))
+	s.Empty(j.gitHubError)
+
+	dbPatch, err := patch.FindOne(s.ctx, patch.ById(j.PatchID))
+	s.Require().NoError(err)
+	s.Require().NotNil(dbPatch)
+	s.True(dbPatch.GithubPatchData.TrunkMergeQueuePR)
+	s.Empty(dbPatch.Triggers.Aliases)
+	s.Equal(evergreen.GithubPRAlias, dbPatch.Alias)
+
+	subs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{dbPatch.Id.Hex()}})
+	s.Require().NoError(err)
+	s.Require().NotEmpty(subs)
+	for _, sub := range subs {
+		s.Equal(event.GithubPullRequestSubscriberType, sub.Subscriber.Type)
+	}
+
+	tasks, err := task.Find(s.ctx, task.ByVersion(dbPatch.Version))
+	s.Require().NoError(err)
+	s.Require().NotEmpty(tasks)
+	for _, tsk := range tasks {
+		s.Equal(evergreen.GithubMergeRequester, tsk.Requester)
+		if tsk.Activated && !tsk.DisplayOnly {
+			s.True(tsk.IsEssentialToSucceed, "activated task '%s' should be essential to succeed", tsk.Id)
+		}
+	}
+}
+
 func (s *PatchIntentUnitsSuite) TestProcessCliPatchIntent() {
 	flags := evergreen.ServiceFlags{
 		GithubPRTestingDisabled: true,

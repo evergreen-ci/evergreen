@@ -557,9 +557,21 @@ func TestGetRequester(t *testing.T) {
 	}
 	require.NoError(t, p3.Insert(t.Context()))
 
+	trunkPatch := Patch{
+		Id: bson.NewObjectId(),
+		GithubPatchData: thirdparty.GithubPatch{
+			HeadOwner:         "me",
+			HeadBranch:        "trunk-merge/pr-1/0d4f0f6a",
+			Author:            thirdparty.TrunkGitHubAppLogin,
+			TrunkMergeQueuePR: true,
+		},
+	}
+
 	require.Equal(t, evergreen.GithubPRRequester, p1.GetRequester())
 	require.Equal(t, evergreen.GithubMergeRequester, p2.GetRequester())
 	require.Equal(t, evergreen.PatchVersionRequester, p3.GetRequester())
+	require.Equal(t, evergreen.GithubMergeRequester, trunkPatch.GetRequester())
+	assert.True(t, trunkPatch.IsMergeQueuePatch())
 }
 
 func TestPRCheckoutCommit(t *testing.T) {

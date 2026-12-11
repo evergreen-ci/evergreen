@@ -20,6 +20,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
@@ -3040,6 +3041,47 @@ func TestValidateEnabledRepotracker(t *testing.T) {
 	}
 	require.NoError(p4.Insert(t.Context()))
 	assert.NoError(p4.ValidateEnabledRepotracker())
+}
+
+func TestIsTrunkMergeQueuePR(t *testing.T) {
+	trunkEnabled := &ProjectRef{CommitQueue: CommitQueueParams{TrunkEnabled: utility.TruePtr()}}
+	for name, test := range map[string]struct {
+		pRef       *ProjectRef
+		author     string
+		headBranch string
+		expected   bool
+	}{
+		"TrunkBranchFromTrunkAppIsTrunkMergeQueuePR": {
+			pRef:       trunkEnabled,
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+			expected:   true,
+		},
+		"TrunkAuthorOnOtherBranchIsNotTrunkMergeQueuePR": {
+			pRef:       trunkEnabled,
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-upgrade",
+		},
+		"OtherAuthorOnTrunkBranchIsNotTrunkMergeQueuePR": {
+			pRef:       trunkEnabled,
+			author:     "octocat",
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+		"TrunkDisabledIsNotTrunkMergeQueuePR": {
+			pRef:       &ProjectRef{},
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+		"HiddenProjectIsNotTrunkMergeQueuePR": {
+			pRef:       &ProjectRef{Hidden: utility.TruePtr(), CommitQueue: CommitQueueParams{TrunkEnabled: utility.TruePtr()}},
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, test.expected, test.pRef.IsTrunkMergeQueuePR(test.author, test.headBranch))
+		})
+	}
 }
 
 func TestCanEnableCommitQueue(t *testing.T) {

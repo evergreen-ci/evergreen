@@ -50,6 +50,8 @@ const (
 	keepDefinitionsComment  = "evergreen keep-definitions"
 	resetDefinitionsComment = "evergreen reset-definitions"
 
+	trunkMergeQueuePRPatchComment = "PR comments can't start patches on Trunk merge queue PRs."
+
 	refTags = "refs/tags/"
 
 	// skipCIDescriptionCharLimit is the maximum number of characters that will
@@ -1259,6 +1261,10 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 	}
 
 	if sender != nil {
+		if calledBy != patch.AutomatedCaller && projectRef.IsTrunkMergeQueuePR(pr.GetUser().GetLogin(), pr.Head.GetRef()) {
+			// A comment would start a new merge queue run, possibly with fewer tasks.
+			return gh.sc.AddCommentToPR(ctx, baseOwnerRepo[0], baseOwnerRepo[1], pr.GetNumber(), trunkMergeQueuePRPatchComment)
+		}
 		authorized, err := gh.authorizeGitHubUser(ctx, baseOwnerRepo[0], baseOwnerRepo[1], pr.GetNumber(), sender)
 		if !authorized {
 			return err

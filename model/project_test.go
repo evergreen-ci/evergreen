@@ -641,24 +641,28 @@ func TestPopulateExpansions(t *testing.T) {
 	mergeQueuePRPatch := patch.Patch{
 		Version: v.Id,
 		GithubPatchData: thirdparty.GithubPatch{
-			PRNumber:   43,
-			BaseOwner:  "my_org",
-			BaseRepo:   "my_repo",
-			HeadOwner:  "my_org",
-			HeadHash:   "def456",
-			BaseBranch: "main",
-			HeadBranch: "test_branch",
+			PRNumber:          43,
+			BaseOwner:         "my_org",
+			BaseRepo:          "my_repo",
+			HeadOwner:         "my_org",
+			HeadHash:          "def456",
+			BaseBranch:        "main",
+			HeadBranch:        "trunk-merge/pr-42/0d4f0f6a",
+			Author:            thirdparty.TrunkGitHubAppLogin,
+			TrunkMergeQueuePR: true,
 		},
 	}
 	require.NoError(mergeQueuePRPatch.Insert(t.Context()))
 	expansions, err = PopulateExpansions(t.Context(), taskDoc, &h, "")
 	require.NoError(err)
 	assert.Equal("github_merge_queue", expansions.Get("requester"))
+	assert.Equal("true", expansions.Get("is_commit_queue"))
+	assert.Equal("true", expansions.Get("is_merge_queue"))
 	assert.Equal("43", expansions.Get("github_pr_number"))
-	assert.Equal("test_branch", expansions.Get("github_pr_head_branch"))
+	assert.Equal("trunk-merge/pr-42/0d4f0f6a", expansions.Get("github_pr_head_branch"))
 	assert.Equal("main", expansions.Get("github_pr_base_branch"))
 	assert.Equal("def456", expansions.Get("github_commit"))
-	assert.False(expansions.Exists("github_head_branch"))
+	assert.Equal("trunk-merge/pr-42/0d4f0f6a", expansions.Get("github_head_branch"))
 	require.NoError(db.ClearCollections(patch.Collection))
 	require.NoError(VersionUpdateOne(t.Context(), bson.M{VersionIdKey: v.Id}, bson.M{
 		"$set": bson.M{VersionRequesterKey: evergreen.GithubPRRequester},

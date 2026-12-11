@@ -20,6 +20,7 @@ import (
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/mongodb/grip/message"
 	"github.com/mongodb/grip/send"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -1025,6 +1026,7 @@ func (s *githubStatusRefreshSuite) TestMergeQueuePatchWithIncompleteMergeDataErr
 	} {
 		s.Run(name, func() {
 			s.patchDoc.Alias = evergreen.CommitQueueAlias
+			s.patchDoc.GithubPatchData = thirdparty.GithubPatch{}
 			s.patchDoc.GithubMergeData = mergeData
 
 			job, ok := NewGithubStatusRefreshJob(s.patchDoc).(*githubStatusRefreshJob)
@@ -1061,4 +1063,22 @@ func (s *githubStatusRefreshSuite) getAndValidateStatus(sender *send.InternalSen
 	s.Equal("evergreen", status.Repo)
 	s.Equal("776f608b5b12cd27b8d931c8ee4ca0c13f857299", status.Ref)
 	return status
+}
+
+func TestNewGitHubStatusTargetsPRForTrunkMergeQueuePR(t *testing.T) {
+	j := &githubStatusRefreshJob{patch: &patch.Patch{
+		GithubPatchData: thirdparty.GithubPatch{
+			BaseOwner:         "evergreen-ci",
+			BaseRepo:          "evergreen",
+			HeadOwner:         "evergreen-ci",
+			HeadBranch:        thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a",
+			HeadHash:          "776f608b5b12cd27b8d931c8ee4ca0c13f857299",
+			Author:            thirdparty.TrunkGitHubAppLogin,
+			TrunkMergeQueuePR: true,
+		},
+	}}
+	status := j.newGitHubStatus()
+	assert.Equal(t, "evergreen-ci", status.Owner)
+	assert.Equal(t, "evergreen", status.Repo)
+	assert.Equal(t, "776f608b5b12cd27b8d931c8ee4ca0c13f857299", status.Ref)
 }

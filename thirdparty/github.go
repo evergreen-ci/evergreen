@@ -196,6 +196,9 @@ type GithubPatch struct {
 	// requires, always including the default context. It's empty if they
 	// weren't looked up, in which case every variant status is sent.
 	RequiredStatusContexts []string `bson:"required_status_contexts,omitempty"`
+	// TrunkMergeQueuePR is whether this is a Trunk merge queue PR in a project
+	// that has Trunk turned on. It's set when the patch is created.
+	TrunkMergeQueuePR bool `bson:"trunk_merge_queue_pr,omitempty"`
 }
 
 // IsPR returns whether this holds a GitHub PR's data. Use it, rather than the
@@ -229,6 +232,15 @@ func (p GithubPatch) ShouldSendVariantStatus(variant string) bool {
 	variants, recorded := p.RequiredVariants()
 	return !recorded || slices.Contains(variants, variant)
 }
+
+const (
+	// TrunkGitHubAppLogin is the GitHub login of the Trunk merge queue's
+	// GitHub App.
+	TrunkGitHubAppLogin = "trunk-io[bot]"
+	// TrunkMergeQueueTestBranchPrefix is the head branch prefix of Trunk merge
+	// queue PRs.
+	TrunkMergeQueueTestBranchPrefix = "trunk-merge/"
+)
 
 // GithubMergeGroup stores patch data for patches created from GitHub merge groups
 type GithubMergeGroup struct {

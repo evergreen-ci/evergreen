@@ -826,7 +826,9 @@ func (p *Patch) UpdateGithashProjectAndTasks(ctx context.Context) error {
 	return UpdateOne(ctx, query, update)
 }
 
-// IsGithubPRPatch returns true if the patch has GitHub PR data.
+// IsGithubPRPatch returns true if the patch has GitHub PR data. This includes
+// Trunk merge queue PRs, since they're tested on a PR and report to it. Check
+// IsMergeQueuePatch to exclude them.
 func (p *Patch) IsGithubPRPatch() bool {
 	return p.GithubPatchData.IsPR()
 }
@@ -837,9 +839,11 @@ func (p *Patch) IsPendingGithubPRAuthorization() bool {
 	return p.IsGithubPRPatch() && p.Version == ""
 }
 
-// IsMergeQueuePatch returns true if the the patch is part of GitHub's merge queue.
+// IsMergeQueuePatch returns true if the patch runs as a merge queue item,
+// either from a GitHub merge group or a Trunk merge queue PR. Use
+// GithubMergeData.IsMergeGroup to check for GitHub merge group data.
 func (p *Patch) IsMergeQueuePatch() bool {
-	return p.Alias == evergreen.CommitQueueAlias || p.GithubMergeData.IsMergeGroup()
+	return p.Alias == evergreen.CommitQueueAlias || p.GithubMergeData.IsMergeGroup() || p.GithubPatchData.TrunkMergeQueuePR
 }
 
 func (p *Patch) IsChild() bool {
@@ -1055,6 +1059,9 @@ func (p *Patch) SetIsReconfigured(ctx context.Context, isReconfigured bool) erro
 }
 
 func (p *Patch) GetRequester() string {
+	if p.GithubPatchData.TrunkMergeQueuePR {
+		return evergreen.GithubMergeRequester
+	}
 	if p.IsGithubPRPatch() {
 		return evergreen.GithubPRRequester
 	}
