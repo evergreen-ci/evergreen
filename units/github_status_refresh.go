@@ -231,7 +231,7 @@ func (j *githubStatusRefreshJob) fetch(ctx context.Context) error {
 // newGitHubStatus returns a status targeting the GitHub owner, repo, and
 // commit that the patch's statuses are reported to.
 func (j *githubStatusRefreshJob) newGitHubStatus() *message.GithubStatus {
-	if j.patch.IsMergeQueuePatch() {
+	if j.patch.GithubMergeData.IsMergeGroup() {
 		return &message.GithubStatus{
 			Owner: j.patch.GithubMergeData.Org,
 			Repo:  j.patch.GithubMergeData.Repo,

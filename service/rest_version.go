@@ -425,6 +425,10 @@ func (restapi restAPI) modifyVersionInfo(w http.ResponseWriter, r *http.Request)
 	}
 
 	if input.Activated != nil {
+		if err := model.CheckMergeQueueModification(v.Requester); err != nil {
+			gimlet.WriteJSONResponse(r.Context(), w, http.StatusBadRequest, responseError{Message: err.Error()})
+			return
+		}
 		if err := model.SetVersionActivation(r.Context(), v.Id, *input.Activated, user.Id); err != nil {
 			state := "inactive"
 			if *input.Activated {

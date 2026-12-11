@@ -242,7 +242,7 @@ func validateSourceCacheRepoComponents(owner, repo string) error {
 
 // sourceCacheNamespaceForTask returns the namespace the task's own artifact lives in.
 func sourceCacheNamespaceForTask(t *task.Task) string {
-	if t.Requester == evergreen.GithubPRRequester || t.Requester == evergreen.GithubMergeRequester {
+	if evergreen.IsGitHubPatchRequester(t.Requester) {
 		return evergreen.SourceCachePRNamespace
 	}
 	if !evergreen.IsPatchRequester(t.Requester) {
@@ -407,10 +407,10 @@ func buildModuleSourceCachePlan(ctx context.Context, t *task.Task, req apimodels
 }
 
 // sourceCachePRRevision returns the commit a PR or merge queue checkout leaves HEAD
-// at, mirroring the agent's prCheckoutCommit from the patch.
+// at, which the agent derives from the same patch data.
 func sourceCachePRRevision(ctx context.Context, t *task.Task) (string, error) {
-	// Only patch requesters have a PR head, and their versions always carry the patch's ObjectId.
-	if t.Requester != evergreen.GithubPRRequester && t.Requester != evergreen.GithubMergeRequester {
+	// Only patches can check out a PR, and their versions always carry the patch's ObjectId.
+	if !evergreen.IsPatchRequester(t.Requester) {
 		return "", nil
 	}
 	p, err := patch.FindOneId(ctx, t.Version)
@@ -420,17 +420,7 @@ func sourceCachePRRevision(ctx context.Context, t *task.Task) (string, error) {
 	if p == nil {
 		return "", nil
 	}
-	// A parent PR checkout leaves the working tree at unreviewed PR code.
-	if p.GitHubParentPRCheckout != nil && p.GitHubParentPRCheckout.ForSource {
-		return p.GitHubParentPRCheckout.HeadHash, nil
-	}
-	switch t.Requester {
-	case evergreen.GithubPRRequester:
-		return p.GithubPatchData.HeadHash, nil
-	case evergreen.GithubMergeRequester:
-		return p.GithubMergeData.HeadSHA, nil
-	}
-	return "", nil
+	return patch.PRCheckoutCommit(p.GitHubParentPRCheckout, p.GithubPatchData, p.GithubMergeData), nil
 }
 
 // sourceCacheSessionPolicy admits reads of the exact restore keys and writes of the

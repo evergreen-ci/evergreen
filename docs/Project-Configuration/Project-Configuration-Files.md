@@ -1118,14 +1118,17 @@ Every task has some expansions available by default:
 - `${github_org}` is the GitHub organization for the repo for the project
 - `${github_repo}` is the GitHub repo for the project
 - `${github_pr_number}` is the Github PR number associated with PR
-  patches. Patches from the merge queue will not have this expansion
-  because GitHub combines changes from multiple PRs in the queue.
-- `${github_pr_head_branch}` is the Github PR head branch name
+  patches. Patches from the GitHub merge queue will not have this expansion
+  because GitHub combines changes from multiple PRs in the queue. Patches
+  from the [Trunk merge queue](Merge-Queue#trunk-merge-queue) have it, since
+  Trunk tests on a draft PR; it is the number of that draft PR.
+- `${github_pr_head_branch}` is the Github PR head branch name. For the Trunk
+  merge queue, this looks like "trunk-merge/pr-515/<id>".
 - `${github_pr_base_branch}` is the Github PR base branch name
 - `${is_commit_queue}` is the legacy name for `${is_merge_queue}`. Use
   `${is_merge_queue}` instead.
 - `${is_merge_queue}` is the string "true" if this is a merge
-  queue task
+  queue task, including tasks from the Trunk merge queue
 - `${is_patch}` is "true" if the running task is in a patch build and
   undefined if it is not.
 - `${is_stepback}` is "true" if the running task was stepped back.
@@ -1227,6 +1230,10 @@ case of a single PR item in the queue, the integer following "/pr-" is the PR
 number. If multiple PRs are being tested together, that number belongs to one of
 the PRs. That is, since a merge queue build can belong to multiple PRs, you
 cannot depend on this number to enforce PR-specific behavior.
+
+For [Trunk merge queue](Merge-Queue#trunk-merge-queue) PRs,
+`${github_head_branch}` is the Trunk PR's head branch, which looks something
+like "trunk-merge/pr-515/0d4f0f6a".
 
 ### Task and Variant Tags
 

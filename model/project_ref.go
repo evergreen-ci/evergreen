@@ -449,6 +449,9 @@ type CommitQueueParams struct {
 	Enabled     *bool  `bson:"enabled" json:"enabled" yaml:"enabled"`
 	MergeMethod string `bson:"merge_method" json:"merge_method" yaml:"merge_method"`
 	Message     string `bson:"message,omitempty" json:"message,omitempty" yaml:"message"`
+	// TrunkEnabled indicates that the project uses the Trunk merge queue, so
+	// PRs that Trunk opens to test queued PRs run as merge queue tasks.
+	TrunkEnabled *bool `bson:"trunk_enabled,omitempty" json:"trunk_enabled,omitempty" yaml:"trunk_enabled,omitempty"`
 }
 
 // RepositoryErrorDetails indicates whether or not there is an invalid revision and if there is one,
@@ -686,6 +689,14 @@ func (p *ProjectRef) IsDebugSpawnHostsEnabled() bool {
 
 func (p *ProjectRef) IsHidden() bool {
 	return utility.FromBoolPtr(p.Hidden)
+}
+
+// IsMergeQueueTestPR returns whether the PR was opened by the Trunk merge
+// queue and the project has Trunk turned on. Hidden projects, which test PRs
+// on untracked branches, never do.
+func (p *ProjectRef) IsMergeQueueTestPR(author, headBranch string) bool {
+	return utility.FromBoolPtr(p.CommitQueue.TrunkEnabled) && !p.IsHidden() &&
+		author == thirdparty.TrunkGitHubAppLogin && strings.HasPrefix(headBranch, thirdparty.TrunkMergeQueueTestBranchPrefix)
 }
 
 func (p *ProjectRef) UseRepoSettings() bool {

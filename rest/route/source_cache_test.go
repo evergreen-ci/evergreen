@@ -177,7 +177,20 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 			insertPatchDoc: func(t *testing.T, versionID string) {
 				patchDoc := patch.Patch{
 					Id:              mgobson.ObjectIdHex(versionID),
-					GithubPatchData: thirdparty.GithubPatch{HeadHash: sourceCachePRHeadHash},
+					GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "some-org", HeadHash: sourceCachePRHeadHash},
+				}
+				require.NoError(t, patchDoc.Insert(t.Context()))
+			},
+			wantRestoreKeys: [][2]string{{"pr", sourceCachePRHeadHash}, {"base", "abc123"}},
+		},
+		// Merge queues like Trunk's finalize with only PR data, so the cache must key on the PR head.
+		"MergeQueueTaskWithPRDataResolvesPRHead": {
+			insertTask: true, requester: evergreen.GithubMergeRequester, revision: "abc123", owner: "some-org", repo: "some-repo",
+			expectedStatus: http.StatusOK,
+			insertPatchDoc: func(t *testing.T, versionID string) {
+				patchDoc := patch.Patch{
+					Id:              mgobson.ObjectIdHex(versionID),
+					GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "some-org", HeadHash: sourceCachePRHeadHash},
 				}
 				require.NoError(t, patchDoc.Insert(t.Context()))
 			},
@@ -430,7 +443,7 @@ func TestSourceCachePlan(t *testing.T) {
 			if tCase.head != "" {
 				patchDoc := patch.Patch{
 					Id:              mgobson.ObjectIdHex(versionID),
-					GithubPatchData: thirdparty.GithubPatch{HeadHash: tCase.head},
+					GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "some-org", HeadHash: tCase.head},
 				}
 				require.NoError(t, patchDoc.Insert(t.Context()))
 			}
@@ -470,12 +483,12 @@ func TestSourceCachePlanStackedPRsKeyOnDistinctHeads(t *testing.T) {
 	// The base PR and the upstack PR are ordinary PRs; each patch carries its own head.
 	basePatch := patch.Patch{
 		Id:              mgobson.ObjectIdHex(baseVersionID),
-		GithubPatchData: thirdparty.GithubPatch{HeadHash: baseHead},
+		GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "some-org", HeadHash: baseHead},
 	}
 	require.NoError(t, basePatch.Insert(t.Context()))
 	upstackPatch := patch.Patch{
 		Id:              mgobson.ObjectIdHex(upstackVersionID),
-		GithubPatchData: thirdparty.GithubPatch{HeadHash: upstackHead},
+		GithubPatchData: thirdparty.GithubPatch{PRNumber: 2, HeadOwner: "some-org", HeadHash: upstackHead},
 	}
 	require.NoError(t, upstackPatch.Insert(t.Context()))
 
@@ -532,7 +545,7 @@ func TestSourceCachePlanParentCheckoutKeysOnTheParentHead(t *testing.T) {
 
 	tsk := &task.Task{
 		Id:        sourceCacheTaskID + "_up",
-		Requester: evergreen.GithubPRRequester,
+		Requester: evergreen.PatchVersionRequester,
 		Version:   upstackVersionID,
 		Revision:  upstackHead,
 	}

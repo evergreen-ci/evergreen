@@ -616,7 +616,8 @@ func TestPopulateExpansions(t *testing.T) {
 		"$set": bson.M{VersionRequesterKey: evergreen.GithubPRRequester},
 	}))
 	p = patch.Patch{
-		Version: v.Id,
+		Version:         v.Id,
+		GithubPatchData: thirdparty.GithubPatch{HeadOwner: "my_org"},
 	}
 	require.NoError(p.Insert(t.Context()))
 	expansions, err = PopulateExpansions(t.Context(), taskDoc, &h, "")
@@ -634,12 +635,46 @@ func TestPopulateExpansions(t *testing.T) {
 	assert.True(expansions.Exists("github_commit"))
 	require.NoError(db.ClearCollections(patch.Collection))
 
+	require.NoError(VersionUpdateOne(t.Context(), bson.M{VersionIdKey: v.Id}, bson.M{
+		"$set": bson.M{VersionRequesterKey: evergreen.GithubMergeRequester},
+	}))
+	mergeQueuePRPatch := patch.Patch{
+		Version: v.Id,
+		GithubPatchData: thirdparty.GithubPatch{
+			PRNumber:         43,
+			BaseOwner:        "my_org",
+			BaseRepo:         "my_repo",
+			HeadOwner:        "my_org",
+			HeadHash:         "def456",
+			BaseBranch:       "main",
+			HeadBranch:       "trunk-merge/pr-42/0d4f0f6a",
+			Author:           thirdparty.TrunkGitHubAppLogin,
+			MergeQueueTestPR: true,
+		},
+	}
+	require.NoError(mergeQueuePRPatch.Insert(t.Context()))
+	expansions, err = PopulateExpansions(t.Context(), taskDoc, &h, "")
+	require.NoError(err)
+	assert.Equal("github_merge_queue", expansions.Get("requester"))
+	assert.Equal("true", expansions.Get("is_commit_queue"))
+	assert.Equal("true", expansions.Get("is_merge_queue"))
+	assert.Equal("43", expansions.Get("github_pr_number"))
+	assert.Equal("trunk-merge/pr-42/0d4f0f6a", expansions.Get("github_pr_head_branch"))
+	assert.Equal("main", expansions.Get("github_pr_base_branch"))
+	assert.Equal("def456", expansions.Get("github_commit"))
+	assert.Equal("trunk-merge/pr-42/0d4f0f6a", expansions.Get("github_head_branch"))
+	require.NoError(db.ClearCollections(patch.Collection))
+	require.NoError(VersionUpdateOne(t.Context(), bson.M{VersionIdKey: v.Id}, bson.M{
+		"$set": bson.M{VersionRequesterKey: evergreen.GithubPRRequester},
+	}))
+
 	patchDoc := &patch.Patch{
 		Version: v.Id,
 		GithubPatchData: thirdparty.GithubPatch{
 			PRNumber:   42,
 			BaseOwner:  "my_org",
 			BaseRepo:   "my_repo",
+			HeadOwner:  "my_org",
 			Author:     "octocat",
 			HeadHash:   "abc123",
 			BaseBranch: "main",

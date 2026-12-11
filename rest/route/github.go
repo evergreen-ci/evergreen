@@ -50,6 +50,8 @@ const (
 	keepDefinitionsComment  = "evergreen keep-definitions"
 	resetDefinitionsComment = "evergreen reset-definitions"
 
+	mergeQueueTestPRPatchComment = "PR comments can't start patches on merge queue test PRs."
+
 	refTags = "refs/tags/"
 
 	// skipCIDescriptionCharLimit is the maximum number of characters that will
@@ -554,6 +556,9 @@ func (gh *githubHookApi) rerunCheckRun(ctx context.Context, owner, repo string, 
 	}
 	if !slices.Contains(evergreen.TaskCompletedStatuses, taskToRestart.Status) {
 		return errors.Errorf("task '%s' is not in a completed state", taskIDFromCheckrun)
+	}
+	if err := model.CheckMergeQueueModification(taskToRestart.Requester); err != nil {
+		return errors.Wrapf(err, "restarting task '%s'", taskIDFromCheckrun)
 	}
 	githubUser, err := user.FindByGithubUID(ctx, uid)
 	if err != nil {
@@ -1259,6 +1264,10 @@ func (gh *githubHookApi) AddIntentForPR(ctx context.Context, pr *github.PullRequ
 	}
 
 	if sender != nil {
+		if calledBy != patch.AutomatedCaller && projectRef.IsMergeQueueTestPR(pr.GetUser().GetLogin(), pr.Head.GetRef()) {
+			// A comment would start a new merge queue run, possibly with fewer tasks.
+			return gh.sc.AddCommentToPR(ctx, baseOwnerRepo[0], baseOwnerRepo[1], pr.GetNumber(), mergeQueueTestPRPatchComment)
+		}
 		authorized, err := gh.authorizeGitHubUser(ctx, baseOwnerRepo[0], baseOwnerRepo[1], pr.GetNumber(), sender)
 		if !authorized {
 			return err

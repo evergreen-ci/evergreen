@@ -451,6 +451,26 @@ func (s *patchSuite) TestPatchFamilyOutcomeWithAbortedGitHubMergePatch() {
 	s.NotNil(n, "should create notification for aborted GitHub merge queue patch because the subscriber is the merge queue status check")
 }
 
+func (s *patchSuite) TestAbortedMergeQueueTestPRPatchStillReportsToPR() {
+	p := patch.Patch{
+		Id:              mgobson.NewObjectId(),
+		GithubPatchData: thirdparty.GithubPatch{HeadOwner: "evergreen-ci", MergeQueueTestPR: true},
+	}
+	v := model.Version{Id: p.Id.Hex(), Requester: evergreen.GithubMergeRequester, Aborted: true}
+	s.Require().NoError(v.Insert(s.ctx))
+
+	t := makePatchTriggers().(*patchTriggers)
+	t.patch = &p
+	for subscriberType, expected := range map[string]bool{
+		event.GithubPullRequestSubscriberType: false,
+		event.EmailSubscriberType:             true,
+	} {
+		suppressable, err := t.isNotificationSuppressableForAbort(s.ctx, &event.Subscription{Subscriber: event.Subscriber{Type: subscriberType}})
+		s.Require().NoError(err)
+		s.Equal(expected, suppressable, subscriberType)
+	}
+}
+
 func (s *patchSuite) TestGenerateRecordsPatchIDForGitHubStatusNotifications() {
 	s.data.Status = evergreen.VersionSucceeded
 	githubSub := event.Subscriber{

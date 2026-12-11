@@ -1267,10 +1267,6 @@ func IsGitHubPatchRequester(requester string) bool {
 	return requester == GithubPRRequester || requester == GithubMergeRequester
 }
 
-func IsGithubPRRequester(requester string) bool {
-	return requester == GithubPRRequester
-}
-
 func IsGitTagRequester(requester string) bool {
 	return requester == GitTagRequester
 }

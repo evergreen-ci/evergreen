@@ -20,6 +20,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
@@ -110,7 +111,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 		PatchTriggerAliases: []patch.PatchTriggerDefinition{
 			{Alias: "global patch trigger"},
 		},
-		CommitQueue:       CommitQueueParams{Enabled: utility.TruePtr()},
+		CommitQueue:       CommitQueueParams{Enabled: utility.TruePtr(), TrunkEnabled: utility.TruePtr()},
 		WorkstationConfig: WorkstationConfig{SetupCommands: []WorkstationSetupCommand{{Command: "my-command"}}},
 		TestSelection: TestSelectionSettings{
 			MainlineDefaultEnabled: utility.TruePtr(),
@@ -149,6 +150,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 
 	assert.True(t, mergedProject.CommitQueue.IsEnabled())
 	assert.Equal(t, "using repo commit queue", mergedProject.CommitQueue.Message)
+	assert.True(t, utility.FromBoolPtr(mergedProject.CommitQueue.TrunkEnabled))
 
 	assert.True(t, mergedProject.WorkstationConfig.ShouldGitClone())
 	assert.Len(t, mergedProject.WorkstationConfig.SetupCommands, 1)
@@ -3039,6 +3041,47 @@ func TestValidateEnabledRepotracker(t *testing.T) {
 	}
 	require.NoError(p4.Insert(t.Context()))
 	assert.NoError(p4.ValidateEnabledRepotracker())
+}
+
+func TestIsMergeQueueTestPR(t *testing.T) {
+	trunkEnabled := &ProjectRef{CommitQueue: CommitQueueParams{TrunkEnabled: utility.TruePtr()}}
+	for name, test := range map[string]struct {
+		pRef       *ProjectRef
+		author     string
+		headBranch string
+		expected   bool
+	}{
+		"TrunkTestPRIsMergeQueueTestPR": {
+			pRef:       trunkEnabled,
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+			expected:   true,
+		},
+		"TrunkAuthorOnOtherBranchIsNotMergeQueueTestPR": {
+			pRef:       trunkEnabled,
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-upgrade",
+		},
+		"OtherAuthorOnTrunkBranchIsNotMergeQueueTestPR": {
+			pRef:       trunkEnabled,
+			author:     "octocat",
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+		"TrunkDisabledIsNotMergeQueueTestPR": {
+			pRef:       &ProjectRef{},
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+		"HiddenProjectIsNotMergeQueueTestPR": {
+			pRef:       &ProjectRef{Hidden: utility.TruePtr(), CommitQueue: CommitQueueParams{TrunkEnabled: utility.TruePtr()}},
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, test.expected, test.pRef.IsMergeQueueTestPR(test.author, test.headBranch))
+		})
+	}
 }
 
 func TestCanEnableCommitQueue(t *testing.T) {
