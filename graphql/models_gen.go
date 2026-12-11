@@ -660,8 +660,9 @@ type TaskHistoryOpts struct {
 	TaskName          string        `json:"taskName"`
 	BuildVariant      string        `json:"buildVariant"`
 	CursorParams      *CursorParams `json:"cursorParams"`
-	Limit             *int          `json:"limit,omitempty"`
-	Date              *time.Time    `json:"date,omitempty"`
+	// Number of activated tasks to be returned in the history. Inactive tasks do not count toward this limit.
+	Limit *int       `json:"limit,omitempty"`
+	Date  *time.Time `json:"date,omitempty"`
 }
 
 type TaskHistoryPagination struct {

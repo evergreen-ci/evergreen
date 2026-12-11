@@ -9,6 +9,9 @@ input TaskHistoryOpts {
   taskName: String!
   buildVariant: String!
   cursorParams: CursorParams!
+  """
+  Number of activated tasks to be returned in the history. Inactive tasks do not count toward this limit.
+  """
   limit: Int = 50
   date: Time
 }
