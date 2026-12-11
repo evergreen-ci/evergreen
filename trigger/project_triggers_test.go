@@ -81,7 +81,7 @@ func TestGetMetadataFromArgs(t *testing.T) {
 			ListOptions: github.ListOptions{
 				PerPage: 1,
 			},
-		})
+		}, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, commits)
 

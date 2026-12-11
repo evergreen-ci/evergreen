@@ -1237,7 +1237,7 @@ func getManifestModule(ctx context.Context, projectRef *ProjectRef, module Modul
 		}, nil
 	}
 
-	revision, rule, err := resolveModuleRevision(ctx, owner, repo, module, requester, ingestTime)
+	revision, rule, err := resolveModuleRevision(ctx, projectRef, owner, repo, module, requester, ingestTime)
 	if err != nil {
 		return nil, err
 	}
@@ -1253,7 +1253,7 @@ func getManifestModule(ctx context.Context, projectRef *ProjectRef, module Modul
 
 // resolveModuleRevision returns the module commit to use for a version and how
 // it was chosen.
-func resolveModuleRevision(ctx context.Context, owner, repo string, module Module, requester string, ingestTime time.Time) (string, manifest.ModuleSelectionRule, error) {
+func resolveModuleRevision(ctx context.Context, projectRef *ProjectRef, owner, repo string, module Module, requester string, ingestTime time.Time) (string, manifest.ModuleSelectionRule, error) {
 	if module.Ref != "" {
 		return module.Ref, manifest.ModuleSelectionPinnedRef, nil
 	}
@@ -1285,7 +1285,7 @@ func resolveModuleRevision(ctx context.Context, owner, repo string, module Modul
 		SHA:         module.Branch,
 		Until:       until,
 		ListOptions: github.ListOptions{PerPage: 1},
-	})
+	}, projectRef.GetGitHubAppAuthForFallback(ctx))
 	if err != nil {
 		return "", "", errors.Wrapf(err, "retrieving git commit for module '%s' on branch '%s'", module.Name, module.Branch)
 	}

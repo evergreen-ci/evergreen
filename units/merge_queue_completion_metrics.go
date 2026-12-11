@@ -95,7 +95,7 @@ func (j *mergeQueueCompletionMetricsFallbackJob) Run(ctx context.Context) {
 
 func (j *mergeQueueCompletionMetricsFallbackJob) emitCompletionMetricsForPatch(ctx context.Context, recoveryAppAuth *githubapp.GithubAppAuth, p *patch.Patch) {
 	owner, repo := p.GithubMergeData.Org, p.GithubMergeData.Repo
-	if isRecoveryAppKnownNotInstalled(ctx, recoveryAppAuth, owner, repo) {
+	if recoveryAppAuth.IsKnownNotInstalled(ctx, owner, repo) {
 		return
 	}
 

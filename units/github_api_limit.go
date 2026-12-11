@@ -173,7 +173,7 @@ func (j *githubAPILimitJob) logRecoveryAppRateLimit(ctx context.Context) {
 
 	checkedOwners := map[string]bool{}
 	for _, pRef := range pRefs {
-		if checkedOwners[pRef.Owner] || isRecoveryAppKnownNotInstalled(ctx, recoveryAppAuth, pRef.Owner, pRef.Repo) {
+		if checkedOwners[pRef.Owner] || recoveryAppAuth.IsKnownNotInstalled(ctx, pRef.Owner, pRef.Repo) {
 			continue
 		}
 		limit, err := thirdparty.CheckGithubAPILimit(ctx, pRef.Owner, pRef.Repo, recoveryAppAuth)

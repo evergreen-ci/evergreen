@@ -258,6 +258,21 @@ func (p *ProjectRef) GetGitHubAppAuthForAPI(ctx context.Context) (*githubapp.Git
 	return appAuth, nil
 }
 
+// GetGitHubAppAuthForFallback returns this project's GitHub app auth for GitHub
+// API calls that can fall back to Evergreen's app.
+func (p *ProjectRef) GetGitHubAppAuthForFallback(ctx context.Context) *githubapp.GithubAppAuth {
+	ghAppAuth, err := p.GetGitHubAppAuthForAPI(ctx)
+	if err != nil {
+		grip.Warning(ctx, message.WrapError(err, message.Fields{
+			"message":            "error finding github app auth",
+			"project_id":         p.Id,
+			"project_identifier": p.Identifier,
+		}))
+		return nil
+	}
+	return ghAppAuth
+}
+
 // getGitHubAppAuthForProject retrieves the GitHub app auth for a project.
 // Returns nil (not an error) if the project ref or app auth cannot be found,
 // allowing callers to fall back to the internal app.
@@ -266,16 +281,7 @@ func getGitHubAppAuthForProject(ctx context.Context, projectID string) *githubap
 	if pRef == nil {
 		return nil
 	}
-	ghAppAuth, err := pRef.GetGitHubAppAuthForAPI(ctx)
-	if err != nil {
-		grip.Warning(ctx, message.WrapError(err, message.Fields{
-			"message":            "error finding github app auth",
-			"project_id":         projectID,
-			"project_identifier": pRef.Identifier,
-		}))
-		return nil
-	}
-	return ghAppAuth
+	return pRef.GetGitHubAppAuthForFallback(ctx)
 }
 
 // GetAndValidateCheckRunGitHubAppAuth returns the GitHub app auth for the task's project, if available. Returns an error
