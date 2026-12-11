@@ -74,3 +74,16 @@ func ModifyVersion(ctx context.Context, version Version, user user.DBUser, modif
 	}
 	return 0, nil
 }
+
+// CheckMergeQueueModification returns a 400 error if the requester is the
+// merge queue, since merge queue tasks can't be manually restarted, scheduled,
+// or unscheduled.
+func CheckMergeQueueModification(requester string) error {
+	if !evergreen.IsGithubMergeQueueRequester(requester) {
+		return nil
+	}
+	return gimlet.ErrorResponse{
+		StatusCode: http.StatusBadRequest,
+		Message:    "merge queue tasks cannot be manually restarted, scheduled, or unscheduled",
+	}
+}

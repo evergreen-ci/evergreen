@@ -557,6 +557,9 @@ func (gh *githubHookApi) rerunCheckRun(ctx context.Context, owner, repo string, 
 	if !slices.Contains(evergreen.TaskCompletedStatuses, taskToRestart.Status) {
 		return errors.Errorf("task '%s' is not in a completed state", taskIDFromCheckrun)
 	}
+	if err := model.CheckMergeQueueModification(taskToRestart.Requester); err != nil {
+		return errors.Wrapf(err, "restarting task '%s'", taskIDFromCheckrun)
+	}
 	githubUser, err := user.FindByGithubUID(ctx, uid)
 	if err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{
