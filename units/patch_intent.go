@@ -537,7 +537,7 @@ func (j *patchIntentProcessor) validatePatchedProject(ctx context.Context, patch
 	}
 
 	j.gitHubError = ProjectFailsValidation
-	return errors.Wrapf(catcher.Resolve(), "invalid patched project config")
+	return errors.Wrap(catcher.Resolve(), "invalid patched project config")
 }
 
 // setGitHubPatchingError sets the GitHub error message and returns it if
