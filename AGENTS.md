@@ -72,7 +72,8 @@ directive to them. Deprecated fields can be removed once a 14-day grace period h
 
 For potentially breaking GraphQL schema changes, run `bash scripts/check-mcp-router-compat.sh` locally. If it reports an
 incompatibility, tell the user what broke and suggest keeping the existing API with `@deprecated` or coordinating the
-change with the DevProd MCP router team.
+change with the router team in [#ask-devprod](https://mongodb.enterprise.slack.com/archives/C69UXN1CP)
+by tagging `@devprod-axis-oncall`.
 
 ### Swag Annotations (REST v2)
 

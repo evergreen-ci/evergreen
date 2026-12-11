@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# Checks the working tree's GraphQL schema against a local DevProd MCP router checkout.
-# Set ROUTER_DIR if the router isn't checked out next to Evergreen.
+# Checks the working tree's GraphQL schema against the DevProd MCP router's upstream main branch.
+# Set ROUTER_DIR to check against the committed revision of a local router checkout instead.
 set -o errexit
 set -o nounset
 set -o pipefail
@@ -11,23 +11,27 @@ if [ -n "${GOROOT:-}" ]; then
 fi
 
 evergreen_dir="$(git rev-parse --show-toplevel)"
-router_dir="${ROUTER_DIR:-$evergreen_dir/../devprod-mcp-router}"
-
-if [ ! -d "$router_dir" ]; then
-    echo "DevProd MCP router checkout not found at '$router_dir'." >&2
-    echo "Set ROUTER_DIR to a local checkout of 10gen/devprod-mcp-router." >&2
-    exit 1
-fi
-
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/mcp-router-compat.XXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
-git clone --quiet --depth 1 --no-local -- "$router_dir" "$scratch/devprod-mcp-router"
+
+router_checkout="$scratch/devprod-mcp-router"
+if [ -n "${ROUTER_DIR:-}" ]; then
+    if [ ! -d "$ROUTER_DIR" ]; then
+        echo "DevProd MCP router checkout not found at '$ROUTER_DIR'." >&2
+        exit 1
+    fi
+    git clone --quiet --depth 1 --no-local -- "$ROUTER_DIR" "$router_checkout"
+elif ! git clone --quiet --depth 1 --branch main -- \
+    https://github.com/10gen/devprod-mcp-router.git "$router_checkout"; then
+    echo "Set ROUTER_DIR to a local checkout of 10gen/devprod-mcp-router to run the check without cloning from GitHub." >&2
+    exit 1
+fi
 
 # The router's genqlient.yaml reads the schema from a sibling Evergreen directory.
 mkdir -p "$scratch/evergreen/graphql"
 ln -s "$evergreen_dir/graphql/schema" "$scratch/evergreen/graphql/schema"
 
-cd "$scratch/devprod-mcp-router"
+cd "$router_checkout"
 echo "Evergreen revision: $(git -C "$evergreen_dir" rev-parse HEAD)"
 echo "DevProd MCP router revision: $(git rev-parse HEAD)"
 
