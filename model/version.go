@@ -318,18 +318,31 @@ func setVersionStatus(ctx context.Context, versionId, newStatus string) (modifie
 // GetTimeSpent returns the total time_taken and makespan of a version for
 // each task that has finished running
 func (v *Version) GetTimeSpent(ctx context.Context) (time.Duration, time.Duration, error) {
-	query := db.Query(task.ByVersion(v.Id)).WithFields(
-		task.TimeTakenKey, task.StartTimeKey, task.FinishTimeKey, task.DisplayOnlyKey, task.ExecutionKey)
-	tasks, err := task.FindAllFirstExecution(ctx, query)
+	tasks, err := v.getTasksForTimeSpent(ctx)
 	if err != nil {
-		return 0, 0, errors.Wrapf(err, "getting tasks for version '%s'", v.Id)
-	}
-	if tasks == nil {
-		return 0, 0, errors.Errorf("no tasks found for version '%s'", v.Id)
+		return 0, 0, err
 	}
 
 	timeTaken, makespan := task.GetTimeSpent(tasks)
 	return timeTaken, makespan, nil
+}
+
+// getTasksForTimeSpent loads the version's first-execution task records needed
+// for timing calculations, including archived execution-0 records for tasks
+// that have been restarted.
+func (v *Version) getTasksForTimeSpent(ctx context.Context) ([]task.Task, error) {
+	query := db.Query(task.ByVersion(v.Id)).WithFields(
+		task.TimeTakenKey, task.StartTimeKey, task.FinishTimeKey,
+		task.DisplayOnlyKey, task.ExecutionKey, task.TagsKey)
+	tasks, err := task.FindAllFirstExecution(ctx, query)
+	if err != nil {
+		return nil, errors.Wrapf(err, "getting tasks for version '%s'", v.Id)
+	}
+	if tasks == nil {
+		return nil, errors.Errorf("no tasks found for version '%s'", v.Id)
+	}
+
+	return tasks, nil
 }
 
 // UpdateProjectStorageMethod updates the version's parser project storage
@@ -638,10 +651,10 @@ func (v *Version) UpdateAggregateTaskCosts(ctx context.Context) error {
 	return nil
 }
 
-// refreshFinishedVersionCosts recalculates the version's costs if the version
-// has already finished, so that S3 usage reported after the version finished is
-// included (e.g. for teardown group).
-func refreshFinishedVersionCosts(ctx context.Context, versionID string) error {
+// RefreshFinishedVersionCosts recalculates the version's costs if the version
+// has already finished, so that a task cost reported after the version finished
+// is included (e.g. S3 usage for teardown group, or EngFlow cost).
+func RefreshFinishedVersionCosts(ctx context.Context, versionID string) error {
 	v, err := VersionFindOne(ctx, VersionById(versionID).WithFields(VersionIdKey, VersionStatusKey))
 	if err != nil {
 		return errors.Wrapf(err, "finding version '%s'", versionID)
@@ -702,7 +715,7 @@ func TrackVersionS3CostForTask(ctx context.Context, taskID, versionID, source st
 		))
 	span.End()
 
-	return refreshFinishedVersionCosts(ctx, versionID)
+	return RefreshFinishedVersionCosts(ctx, versionID)
 }
 
 // GetHighestTaskExecution returns the highest execution number of all tasks in the version.

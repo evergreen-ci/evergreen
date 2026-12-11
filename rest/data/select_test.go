@@ -577,7 +577,7 @@ func TestDecorateQuarantineStatus(t *testing.T) {
 		filter.Add(checkedTests...)
 		require.NoError(t, task.NewTestResultService(env).AppendTestSelectionResults(ctx, record, task.TestSelectionResultsUpdate{CheckedTests: testresult.TestNameFilters{*filter}}))
 	}
-	recordLegacyTestResults := func(t *testing.T, info testresult.TestResultsInfo) {
+	recordTestResultsWithoutCheckedTests := func(t *testing.T, info testresult.TestResultsInfo) {
 		_, err := env.CedarDB().Collection(testresult.Collection).InsertOne(ctx, testresult.DbTaskTestResults{ID: info.ID(), Info: info})
 		require.NoError(t, err)
 	}
@@ -683,36 +683,15 @@ func TestDecorateQuarantineStatus(t *testing.T) {
 		assert.Empty(t, *requested)
 	})
 
-	t.Run("LegacyTaskRunWithTestSelectionEnabledAllowsQuarantiningAllTests", func(t *testing.T) {
+	t.Run("NoCheckedTestsShouldNotAllowQuarantine", func(t *testing.T) {
 		setup(t, execTask)
-		recordLegacyTestResults(t, execTaskInfo)
-		requested := statusServer(t, map[string]map[string]string{
-			"exec_task": {"TestFoo": "manually_quarantined", "TestBar": "stable"},
-		})
-
-		results := []testresult.TestResult{
-			{TaskID: "exec_task", TestName: "TestFoo"},
-			{TaskID: "exec_task", TestName: "TestBar"},
-		}
-		tsk := execTask
-		require.NoError(t, DecorateQuarantineStatus(ctx, env, &tsk, results))
-		assert.True(t, results[0].CanQuarantine)
-		assert.True(t, results[0].IsManuallyQuarantined)
-		assert.True(t, results[1].CanQuarantine)
-		assert.False(t, results[1].IsManuallyQuarantined)
-		assert.ElementsMatch(t, []string{"TestFoo", "TestBar"}, *requested)
-	})
-
-	t.Run("LegacyTaskRunWithTestSelectionDisabledCannotBeQuarantined", func(t *testing.T) {
-		tsk := execTask
-		tsk.TestSelectionEnabled = false
-		setup(t, tsk)
-		recordLegacyTestResults(t, execTaskInfo)
+		recordTestResultsWithoutCheckedTests(t, execTaskInfo)
 		requested := statusServer(t, map[string]map[string]string{
 			"exec_task": {"TestFoo": "manually_quarantined"},
 		})
 
 		results := []testresult.TestResult{{TaskID: "exec_task", TestName: "TestFoo"}}
+		tsk := execTask
 		require.NoError(t, DecorateQuarantineStatus(ctx, env, &tsk, results))
 		assert.False(t, results[0].CanQuarantine)
 		assert.False(t, results[0].IsManuallyQuarantined)
@@ -738,11 +717,11 @@ func TestDecorateQuarantineStatus(t *testing.T) {
 	t.Run("DisplayTaskUsesEachExecutionTaskRun", func(t *testing.T) {
 		execA := task.Task{Id: "exec_a", DisplayName: "task_a", HasTestResults: true, TaskOutputInfo: &taskOutput}
 		execB := task.Task{Id: "exec_b", DisplayName: "task_b", HasTestResults: true, TaskOutputInfo: &taskOutput}
-		legacyExecC := task.Task{Id: "exec_c", DisplayName: "task_c", HasTestResults: true, TaskOutputInfo: &taskOutput, TestSelectionEnabled: true}
-		setup(t, execA, execB, legacyExecC)
+		execC := task.Task{Id: "exec_c", DisplayName: "task_c", HasTestResults: true, TaskOutputInfo: &taskOutput, TestSelectionEnabled: true}
+		setup(t, execA, execB, execC)
 		recordCheckedTests(t, testresult.TestResultsInfo{Project: "p", Variant: "bv", TaskID: "exec_a", TaskName: "task_a", DisplayTaskName: "display_task"}, "TestA1")
 		recordCheckedTests(t, testresult.TestResultsInfo{Project: "p", Variant: "bv", TaskID: "exec_b", TaskName: "task_b", DisplayTaskName: "display_task"}, "TestB2")
-		recordLegacyTestResults(t, testresult.TestResultsInfo{Project: "p", Variant: "bv", TaskID: "exec_c", TaskName: "task_c", DisplayTaskName: "display_task"})
+		recordTestResultsWithoutCheckedTests(t, testresult.TestResultsInfo{Project: "p", Variant: "bv", TaskID: "exec_c", TaskName: "task_c", DisplayTaskName: "display_task"})
 		statusServer(t, map[string]map[string]string{
 			"task_a": {"TestA1": "manually_quarantined"},
 			"task_b": {"TestB1": "manually_quarantined", "TestB2": "manually_quarantined"},
@@ -768,8 +747,8 @@ func TestDecorateQuarantineStatus(t *testing.T) {
 		assert.False(t, results[1].IsManuallyQuarantined)
 		assert.True(t, results[2].CanQuarantine)
 		assert.True(t, results[2].IsManuallyQuarantined)
-		assert.True(t, results[3].CanQuarantine, "a legacy task run with test selection enabled allows quarantining every test")
-		assert.True(t, results[3].IsManuallyQuarantined)
+		assert.False(t, results[3].CanQuarantine, "exec_c has no recorded checked tests")
+		assert.False(t, results[3].IsManuallyQuarantined)
 	})
 }
 

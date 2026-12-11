@@ -203,7 +203,7 @@ func TestDistros(t *testing.T) {
 	res, err := config.Resolvers.Image().Distros(ctx, &image)
 	require.NoError(t, err)
 	require.Len(t, res, 2)
-	distroNames := []string{utility.FromStringPtr(res[0].Name), utility.FromStringPtr(res[1].Name)}
+	distroNames := []string{res[0].Id, res[1].Id}
 	assert.Contains(t, distroNames, "ubuntu1604-small")
 	assert.Contains(t, distroNames, "ubuntu1604-large")
 
@@ -212,7 +212,7 @@ func TestDistros(t *testing.T) {
 	res, err = config.Resolvers.Image().Distros(ctx, &image)
 	require.NoError(t, err)
 	require.Len(t, res, 3)
-	distroNames = []string{utility.FromStringPtr(res[0].Name), utility.FromStringPtr(res[1].Name), utility.FromStringPtr(res[2].Name)}
+	distroNames = []string{res[0].Id, res[1].Id, res[2].Id}
 	assert.Contains(t, distroNames, "ubuntu1604-small")
 	assert.Contains(t, distroNames, "ubuntu1604-large")
 	assert.Contains(t, distroNames, "ubuntu1604-admin")

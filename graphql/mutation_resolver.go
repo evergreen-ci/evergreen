@@ -316,7 +316,7 @@ func (r *mutationResolver) CreateDistro(ctx context.Context, opts CreateDistroIn
 // SaveDistro is the resolver for the saveDistro field. The entire distro object is provided as input (not just the updated fields) in order to validate all distro settings.
 func (r *mutationResolver) SaveDistro(ctx context.Context, opts SaveDistroInput) (*SaveDistroPayload, error) {
 	usr := mustHaveUser(ctx)
-	d := opts.Distro.ToService()
+	d := opts.Distro
 	oldDistro, err := distro.FindOneId(ctx, d.Id)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching distro '%s': %s", d.Id, err.Error()))
@@ -324,12 +324,6 @@ func (r *mutationResolver) SaveDistro(ctx context.Context, opts SaveDistroInput)
 	if oldDistro == nil {
 		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("distro '%s' not found", d.Id))
 	}
-	if opts.Distro.BootstrapSettings.ContainerIsolation == nil {
-		d.BootstrapSettings.ContainerIsolation = oldDistro.BootstrapSettings.ContainerIsolation
-		opts.Distro.BootstrapSettings.ContainerIsolation = &restModel.APIContainerIsolationSettings{}
-		opts.Distro.BootstrapSettings.ContainerIsolation.BuildFromService(d.BootstrapSettings.ContainerIsolation)
-	}
-
 	settings, err := evergreen.GetConfig(ctx)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting Evergreen configuration: %s", err.Error()))

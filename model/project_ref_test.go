@@ -3829,6 +3829,42 @@ func TestMergeWithProjectConfig(t *testing.T) {
 	require.NotNil(t, projectRef)
 }
 
+func TestMergeWithVersionControlledConfig(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		versionControlEnabled bool
+		expectedAliases       []string
+	}{
+		"VersionControlEnabledMergesProjectConfig": {
+			versionControlEnabled: true,
+			expectedAliases:       []string{"yaml-alias"},
+		},
+		"VersionControlDisabledIgnoresProjectConfig": {
+			versionControlEnabled: false,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(ProjectConfigCollection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(ProjectConfigCollection))
+			})
+			require.NoError(t, (&ProjectConfig{
+				Id:      "project-config",
+				Project: "project",
+				ProjectConfigFields: ProjectConfigFields{
+					GithubPRTriggerAliases: []string{"yaml-alias"},
+				},
+			}).Insert(t.Context()))
+
+			projectRef := &ProjectRef{
+				Id:                    "project",
+				VersionControlEnabled: utility.ToBoolPtr(tCase.versionControlEnabled),
+			}
+			require.NoError(t, projectRef.MergeWithVersionControlledConfig(t.Context(), ""))
+			assert.Equal(t, tCase.expectedAliases, projectRef.GithubPRTriggerAliases)
+		})
+	}
+}
+
 func TestSaveProjectPageForSection(t *testing.T) {
 	ctx := t.Context()
 

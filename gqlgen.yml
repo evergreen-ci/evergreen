@@ -117,9 +117,14 @@ models:
       USER_DATA:
         value: github.com/evergreen-ci/evergreen/model/distro.BootstrapMethodUserData
   BootstrapSettings:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIBootstrapSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.BootstrapSettings
+    fields:
+      communication:
+        resolver: true
+      method:
+        resolver: true
   BootstrapSettingsInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIBootstrapSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.BootstrapSettings
   BucketConfig:
     model: github.com/evergreen-ci/evergreen/rest/model.APIBucketConfig
   BucketsConfigInput:
@@ -162,12 +167,12 @@ models:
       RPC:
         value: github.com/evergreen-ci/evergreen/model/distro.CommunicationMethodRPC
   ContainerIsolationSettings:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIContainerIsolationSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.ContainerIsolationSettings
     fields:
       image:
         resolver: true
   ContainerIsolationSettingsInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIContainerIsolationSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.ContainerIsolationSettings
   ExecutionPlatform:
     model: github.com/evergreen-ci/evergreen/model/task.ExecutionPlatform
     enum_values:
@@ -196,9 +201,9 @@ models:
   EBSCostConfigInput:
     model: github.com/evergreen-ci/evergreen/rest/model.APIEBSCostConfig
   CostData:
-    model: github.com/evergreen-ci/evergreen/rest/model.APICostData
+    model: github.com/evergreen-ci/evergreen/model/distro.CostData
   CostDataInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APICostData
+    model: github.com/evergreen-ci/evergreen/model/distro.CostData
   CreateProjectInput:
     model: github.com/evergreen-ci/evergreen/rest/model.APIProjectRef
   DebugSpawnHostsConfig:
@@ -210,21 +215,31 @@ models:
   DiagnosticsConfigInput:
     model: github.com/evergreen-ci/evergreen/rest/model.APIDiagnosticsConfig
   DispatcherSettings:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIDispatcherSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.DispatcherSettings
+    fields:
+      version:
+        resolver: true
   DispatcherSettingsInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIDispatcherSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.DispatcherSettings
   DispatcherVersion:
     model: github.com/99designs/gqlgen/graphql.String
     enum_values:
       REVISED_WITH_DEPENDENCIES:
         value: github.com/evergreen-ci/evergreen.DispatcherVersionRevisedWithDependencies
   Distro:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIDistro
+    model: github.com/evergreen-ci/evergreen/model/distro.Distro
     fields:
-      id:
-        fieldName: "Name"
+      userSpawnAllowed:
+        fieldName: "SpawnAllowed"
+      name:
+        fieldName: "Id"
   DistroInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIDistro
+    model: github.com/evergreen-ci/evergreen/model/distro.Distro
+    fields:
+      userSpawnAllowed:
+        fieldName: "SpawnAllowed"
+      name:
+        fieldName: "Id"
   DockerConfig:
     model: github.com/evergreen-ci/evergreen/rest/model.APIDockerConfig
   DockerConfigInput:
@@ -234,13 +249,13 @@ models:
   EC2Key:
     model: github.com/evergreen-ci/evergreen/rest/model.APIEC2Key
   EnvVar:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIEnvVar
+    model: github.com/evergreen-ci/evergreen/model/distro.EnvVar
   EnvVarInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIEnvVar
+    model: github.com/evergreen-ci/evergreen/model/distro.EnvVar
   Expansion:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIExpansion
+    model: github.com/evergreen-ci/evergreen/model/distro.Expansion
   ExpansionInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIExpansion
+    model: github.com/evergreen-ci/evergreen/model/distro.Expansion
   ExternalLink:
     model: github.com/evergreen-ci/evergreen/rest/model.APIExternalLink
   ExternalLinkInput:
@@ -263,9 +278,12 @@ models:
   FileDiff:
     model: github.com/evergreen-ci/evergreen/model/patch.FileDiff
   FinderSettings:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIFinderSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.FinderSettings
+    fields:
+      version:
+        resolver: true
   FinderSettingsInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIFinderSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.FinderSettings
   FinderVersion:
     model: github.com/99designs/gqlgen/graphql.String
     enum_values:
@@ -324,9 +342,9 @@ models:
   GroupedTaskStatusCount:
     model: github.com/evergreen-ci/evergreen/model/task.GroupedTaskStatusCount
   HomeVolumeSettings:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIHomeVolumeSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.HomeVolumeSettings
   HomeVolumeSettingsInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIHomeVolumeSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.HomeVolumeSettings
   Host:
     model: github.com/evergreen-ci/evergreen/model/host.Host
     fields:
@@ -343,9 +361,12 @@ models:
   HourlyPatchTaskOverrideInput:
     model: github.com/evergreen-ci/evergreen/rest/model.APIHourlyPatchTaskOverride
   HostAllocatorSettings:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIHostAllocatorSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.HostAllocatorSettings
+    fields:
+      version:
+        resolver: true
   HostAllocatorSettingsInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIHostAllocatorSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.HostAllocatorSettings
   HostAllocatorVersion:
     model: github.com/99designs/gqlgen/graphql.String
     enum_values:
@@ -435,9 +456,9 @@ models:
   HostJasperConfigInput:
     model: github.com/evergreen-ci/evergreen/rest/model.APIHostJasperConfig
   IceCreamSettings:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIIceCreamSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.IceCreamSettings
   IceCreamSettingsInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIIceCreamSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.IceCreamSettings
   Image:
     model: github.com/evergreen-ci/evergreen/rest/model.APIImage
   ImageEvent:
@@ -600,6 +621,9 @@ models:
       parameters:
         resolver: true
   Patches:
+    extraFields:
+      options:
+        type: github.com/evergreen-ci/evergreen/model/patch.ProjectOrUserPatchesOptions
     fields:
       filteredPatchCount:
         resolver: true
@@ -634,18 +658,23 @@ models:
   PersistentDNSConfigInput:
     model: github.com/evergreen-ci/evergreen/rest/model.APIPersistentDNSConfig
   PlannerSettings:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIPlannerSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.PlannerSettings
+    fields:
+      groupVersions:
+        fieldName: "ShouldGroupVersions"
+      version:
+        resolver: true
   PlannerSettingsInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIPlannerSettings
+    model: github.com/evergreen-ci/evergreen/model/distro.PlannerSettings
   PlannerVersion:
     model: github.com/99designs/gqlgen/graphql.String
     enum_values:
       TUNABLE:
         value: github.com/evergreen-ci/evergreen.PlannerVersionTunable
   PreconditionScript:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIPreconditionScript
+    model: github.com/evergreen-ci/evergreen/model/distro.PreconditionScript
   PreconditionScriptInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIPreconditionScript
+    model: github.com/evergreen-ci/evergreen/model/distro.PreconditionScript
   PriorityLevel:
     model: github.com/99designs/gqlgen/graphql.String
     enum_values:
@@ -783,9 +812,9 @@ models:
   RepoWorkstationConfig:
     model: github.com/evergreen-ci/evergreen/rest/model.APIWorkstationConfig
   ResourceLimits:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIResourceLimits
+    model: github.com/evergreen-ci/evergreen/model/distro.ResourceLimits
   ResourceLimitsInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APIResourceLimits
+    model: github.com/evergreen-ci/evergreen/model/distro.ResourceLimits
   RestartAdminTasksOptions:
     model: github.com/evergreen-ci/evergreen/model.RestartOptions
     fields:
@@ -984,9 +1013,9 @@ models:
   TaskLogLinks:
     model: github.com/evergreen-ci/evergreen/rest/model.LogLinks
   TaskHostOverrides:
-    model: github.com/evergreen-ci/evergreen/rest/model.APITaskHostOverrides
+    model: github.com/evergreen-ci/evergreen/model/distro.TaskHostOverrides
   TaskHostOverridesInput:
-    model: github.com/evergreen-ci/evergreen/rest/model.APITaskHostOverrides
+    model: github.com/evergreen-ci/evergreen/model/distro.TaskHostOverrides
   TaskSpecifier:
     model: github.com/evergreen-ci/evergreen/rest/model.APITaskSpecifier
   TaskSpecifierInput:

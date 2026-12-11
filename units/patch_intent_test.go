@@ -429,6 +429,127 @@ func TestBuildGithubMergeDocOnRetryWithOwnPatchAlreadyInsertedDoesNotSkip(t *tes
 	assert.Equal(t, mergeGroupTestProjectID, patchDoc.Project)
 }
 
+func TestBuildGithubMergeDocTriggerAliasesFromProjectConfig(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		versionControlEnabled bool
+		expectedAliases       []string
+	}{
+		"VersionControlEnabledUsesYAMLAliases": {
+			versionControlEnabled: true,
+			expectedAliases:       []string{"yaml-mq-alias"},
+		},
+		"VersionControlDisabledIgnoresYAMLAliases": {
+			versionControlEnabled: false,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(testutil.TestSpan(t.Context(), t), 30*time.Second)
+			defer cancel()
+			require.NoError(t, db.ClearCollections(model.ProjectConfigCollection))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(model.ProjectConfigCollection))
+			})
+			env := setupMergeGroupDedupeTest(t)
+			require.NoError(t, (&model.ProjectConfig{
+				Id:      "project-config",
+				Project: mergeGroupTestProjectID,
+				ProjectConfigFields: model.ProjectConfigFields{
+					GithubMQTriggerAliases: []string{"yaml-mq-alias"},
+				},
+			}).Insert(ctx))
+
+			pRef, err := model.FindBranchProjectRef(ctx, mergeGroupTestProjectID)
+			require.NoError(t, err)
+			require.NotNil(t, pRef)
+			pRef.VersionControlEnabled = utility.ToBoolPtr(tCase.versionControlEnabled)
+			require.NoError(t, pRef.Replace(ctx))
+
+			intent := insertMergeGroupTestIntent(t, "merge-group-webhook")
+			j, ok := NewGitHubPatchIntentProcessor(env, mgobson.NewObjectId(), intent, mergeGroupTestProjectID).(*patchIntentProcessor)
+			require.True(t, ok)
+
+			patchDoc := intent.NewPatch()
+			_, _ = j.buildGithubMergeDoc(ctx, patchDoc)
+			assert.Equal(t, mergeGroupTestProjectID, patchDoc.Project)
+			assert.Equal(t, tCase.expectedAliases, patchDoc.Triggers.Aliases)
+		})
+	}
+}
+
+func TestBuildGithubPatchDocTriggerAliasesFromProjectConfig(t *testing.T) {
+	const projectID = "pr-project"
+	for tName, tCase := range map[string]struct {
+		versionControlEnabled bool
+		expectedAliases       []string
+	}{
+		"VersionControlEnabledUsesYAMLAliases": {
+			versionControlEnabled: true,
+			expectedAliases:       []string{"yaml-pr-alias"},
+		},
+		"VersionControlDisabledIgnoresYAMLAliases": {
+			versionControlEnabled: false,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(testutil.TestSpan(t.Context(), t), 30*time.Second)
+			defer cancel()
+			env := &mock.Environment{}
+			require.NoError(t, env.Configure(ctx))
+			env.EvergreenSettings.GithubPRCreatorOrg = "evergreen-ci"
+
+			collections := []string{model.ProjectRefCollection, model.ProjectConfigCollection, patch.IntentCollection}
+			require.NoError(t, db.ClearCollections(collections...))
+			t.Cleanup(func() {
+				assert.NoError(t, db.ClearCollections(collections...))
+			})
+			require.NoError(t, (&model.ProjectConfig{
+				Id:      "project-config",
+				Project: projectID,
+				ProjectConfigFields: model.ProjectConfigFields{
+					GithubPRTriggerAliases: []string{"yaml-pr-alias"},
+				},
+			}).Insert(ctx))
+			require.NoError(t, (&model.ProjectRef{
+				Id:                    projectID,
+				Enabled:               true,
+				Owner:                 "evergreen-ci",
+				Repo:                  "commit-queue-sandbox",
+				Branch:                "main",
+				PRTestingEnabled:      utility.TruePtr(),
+				VersionControlEnabled: utility.ToBoolPtr(tCase.versionControlEnabled),
+			}).Replace(ctx))
+
+			pr := &github.PullRequest{
+				Title: utility.ToStringPtr("Test title"),
+				Base: &github.PullRequestBranch{
+					SHA:  utility.ToStringPtr("ed42b5e51e81724c5258686a0b9d515a99696eac"),
+					Repo: &github.Repository{FullName: utility.ToStringPtr("evergreen-ci/commit-queue-sandbox")},
+					Ref:  utility.ToStringPtr("main"),
+				},
+				Head: &github.PullRequestBranch{
+					SHA:  utility.ToStringPtr("ed42b5e51e81724c5258686a0b9d515a99696eac"),
+					Repo: &github.Repository{FullName: utility.ToStringPtr("evergreen-ci/commit-queue-sandbox")},
+					Ref:  utility.ToStringPtr("feature"),
+				},
+				User: &github.User{
+					ID:    github.Int64(1),
+					Login: utility.ToStringPtr("octocat"),
+				},
+				Number: github.Int(1),
+			}
+			intent, err := patch.NewGithubIntent(ctx, "delivery-id", "", patch.AutomatedCaller, "", "", pr)
+			require.NoError(t, err)
+			require.NoError(t, intent.Insert(ctx))
+			j, ok := NewPatchIntentProcessor(env, mgobson.NewObjectId(), intent).(*patchIntentProcessor)
+			require.True(t, ok)
+
+			patchDoc := intent.NewPatch()
+			_, _ = j.buildGithubPatchDoc(ctx, patchDoc)
+			assert.Equal(t, tCase.expectedAliases, patchDoc.Triggers.Aliases)
+		})
+	}
+}
+
 // fetchDiffContent returns the vendored fixture diff, so the suite does not
 // depend on GitHub's diff endpoint, whose 503s broke CI.
 func (s *PatchIntentUnitsSuite) fetchDiffContent() string {
@@ -3212,6 +3333,74 @@ func TestCreateGitHubMergeSubscriptionTargetsMergeGroupForChildPatches(t *testin
 	assert.ElementsMatch(t, childIDs, foundChildIDs)
 }
 
+func TestIsGitHubUserAuthorizedForCI(t *testing.T) {
+	origInOrg, origWrite, origApp := githubUserInOrganization, githubUserHasWritePermission, appAuthorizedForOrg
+	t.Cleanup(func() {
+		githubUserInOrganization, githubUserHasWritePermission, appAuthorizedForOrg = origInOrg, origWrite, origApp
+	})
+	mockGitHub := func(inOrg, hasWrite, appAuthorized bool, appChecked *bool) {
+		githubUserInOrganization = func(context.Context, string, string) (bool, error) { return inOrg, nil }
+		githubUserHasWritePermission = func(context.Context, string, string, string) (bool, error) { return hasWrite, nil }
+		appAuthorizedForOrg = func(context.Context, string, int) (bool, error) {
+			if appChecked != nil {
+				*appChecked = true
+			}
+			return appAuthorized, nil
+		}
+	}
+	user := func(login string, id int64, userType string) *github.User {
+		return &github.User{Login: utility.ToStringPtr(login), ID: utility.ToInt64Ptr(id), Type: utility.ToStringPtr(userType)}
+	}
+
+	t.Run("NilUserIsRefused", func(t *testing.T) {
+		mockGitHub(true, true, true, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", nil)
+		require.NoError(t, err)
+		assert.False(t, authorized)
+	})
+	t.Run("OrgMemberIsAuthorized", func(t *testing.T) {
+		mockGitHub(true, false, false, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("member", 1, "User"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("WriteCollaboratorIsAuthorized", func(t *testing.T) {
+		mockGitHub(false, true, false, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("collaborator", 1, "User"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("TriageUserIsRefused", func(t *testing.T) {
+		appChecked := false
+		mockGitHub(false, false, true, &appChecked)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("triager", 1, "User"))
+		require.NoError(t, err)
+		assert.False(t, authorized)
+		assert.False(t, appChecked, "app authorization should only be checked for bots")
+	})
+	t.Run("OrgInstalledAppIsAuthorized", func(t *testing.T) {
+		mockGitHub(false, false, true, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("some-app[bot]", 123456, "Bot"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("UnknownAppIsRefused", func(t *testing.T) {
+		mockGitHub(false, false, false, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("some-app[bot]", 123456, "Bot"))
+		require.NoError(t, err)
+		assert.False(t, authorized)
+	})
+	t.Run("WritePermissionLookupFailureIsUnauthorized", func(t *testing.T) {
+		mockGitHub(false, false, false, nil)
+		githubUserHasWritePermission = func(context.Context, string, string, string) (bool, error) {
+			return false, errors.New("GitHub API unavailable")
+		}
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("collaborator", 1, "User"))
+		assert.NoError(t, err)
+		assert.False(t, authorized)
+	})
+}
+
 func TestCreateGitHubSubscriptionsOnlyNotifiesForRequiredVariants(t *testing.T) {
 	for tName, tCase := range map[string]struct {
 		requiredContexts []string
@@ -3413,7 +3602,7 @@ func TestIsUserAuthorized(t *testing.T) {
 				HeadRepo:  "base-repo",
 				PRNumber:  123,
 				Author:    "untrusted-name",
-				AuthorUID: githubDependabotUserID,
+				AuthorUID: thirdparty.GitHubDependabotUserID,
 			},
 		}
 
@@ -3459,7 +3648,7 @@ func TestIsUserAuthorized(t *testing.T) {
 				HeadRepo:  "fork-repo",
 				PRNumber:  123,
 				Author:    "untrusted-name",
-				AuthorUID: githubDependabotUserID,
+				AuthorUID: thirdparty.GitHubDependabotUserID,
 			},
 		}
 

@@ -4,7 +4,7 @@
       "_id": {
         "$oid": "5e4ff3abe3c3317e352062e4"
       },
-      "branch": "myProject",
+      "branch": "spruce",
       "author": "regular_user",
       "create_time": {
         "$date": "2020-01-01T00:00:01Z"
@@ -17,7 +17,7 @@
       "_id": {
         "$oid": "5e4ff3abe3c3317e352062e5"
       },
-      "branch": "myProject",
+      "branch": "spruce",
       "author": "regular_user",
       "create_time": {
         "$date": "2020-01-01T00:00:02Z"
@@ -30,7 +30,7 @@
       "_id": {
         "$oid": "5e4ff3abe3c3317e352062e6"
       },
-      "branch": "myProject",
+      "branch": "spruce",
       "author": "regular_user",
       "create_time": {
         "$date": "2020-01-01T00:00:03Z"
@@ -43,7 +43,7 @@
       "_id": {
         "$oid": "5e4ff3abe3c3317e352062e7"
       },
-      "branch": "myProject",
+      "branch": "spruce",
       "author": "regular_user",
       "create_time": {
         "$date": "2020-01-01T00:00:04Z"
@@ -57,7 +57,7 @@
       "_id": {
         "$oid": "5e4ff3abe3c3317e352062e8"
       },
-      "branch": "myProject",
+      "branch": "spruce",
       "author": "regular_user",
       "create_time": {
         "$date": "2020-01-01T00:00:05Z"
@@ -70,7 +70,7 @@
       "_id": {
         "$oid": "5e4ff3abe3c3317e352062e9"
       },
-      "branch": "myProject",
+      "branch": "spruce",
       "author": "regular_user",
       "create_time": {
         "$date": "2019-01-01T00:00:06Z"
@@ -83,7 +83,7 @@
       "_id": {
         "$oid": "6e4ff3abe3c3317e352062e9"
       },
-      "branch": "myProject",
+      "branch": "spruce",
       "author": "user1",
       "create_time": {
         "$date": "2019-01-01T00:00:06Z"
@@ -96,7 +96,7 @@
       "_id": {
         "$oid": "5e4ff3abe3c3317e352062f1"
       },
-      "branch": "myProject",
+      "branch": "evergreen",
       "author": "privileged_user",
       "create_time": {
         "$date": "2020-01-01T00:00:07Z"
@@ -108,7 +108,7 @@
   ],
   "project_ref": [
     {
-      "_id": "myProject",
+      "_id": "spruce",
       "identifier": "myProjectIdentifier"
     }
   ],

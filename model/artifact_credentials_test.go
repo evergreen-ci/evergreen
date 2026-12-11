@@ -6,6 +6,7 @@ import (
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/cloud/parameterstore/fakeparameter"
 	"github.com/evergreen-ci/evergreen/db"
+	"github.com/evergreen-ci/evergreen/mock"
 	"github.com/evergreen-ci/evergreen/model/artifact"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/stretchr/testify/assert"
@@ -42,6 +43,9 @@ func setupArtifactCredentials(t *testing.T, settings ArtifactCredentialSettings)
 }
 
 func TestArtifactCredentialResolver(t *testing.T) {
+	env := &mock.Environment{}
+	require.NoError(t, env.Configure(t.Context()))
+
 	staticFile := artifact.File{
 		Name: "Binaries", Bucket: "bucket", FileKey: "key", Visibility: artifact.Signed,
 		AWSKey: "AKIAFAKESTOREDKEY", AWSSecret: "fake-stored-secret",
@@ -83,7 +87,7 @@ func TestArtifactCredentialResolver(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setupArtifactCredentials(t, testCase.settings)
 
-			creds, err := NewArtifactCredentialResolver(testTaskID)(t.Context(), testCase.file)
+			creds, err := NewArtifactCredentialResolver(env, testTaskID)(t.Context(), testCase.file)
 			if testCase.hasErr {
 				assert.Error(t, err)
 			} else {
@@ -95,17 +99,18 @@ func TestArtifactCredentialResolver(t *testing.T) {
 
 	t.Run("DisablingFlagStopsResolutionEntirely", func(t *testing.T) {
 		setupArtifactCredentials(t, staticSettings)
-		flags := evergreen.ServiceFlags{LiveArtifactCredentialsDisabled: true}
-		require.NoError(t, flags.Set(t.Context()))
+		disabledEnv := &mock.Environment{}
+		require.NoError(t, disabledEnv.Configure(t.Context()))
+		disabledEnv.EvergreenSettings.ServiceFlags.LiveArtifactCredentialsDisabled = true
 
-		creds, err := NewArtifactCredentialResolver(testTaskID)(t.Context(), staticFile)
+		creds, err := NewArtifactCredentialResolver(disabledEnv, testTaskID)(t.Context(), staticFile)
 		require.NoError(t, err)
 		assert.Nil(t, creds)
 	})
 
 	t.Run("ResolutionIsCachedAcrossFilesOnTheSameTask", func(t *testing.T) {
 		setupArtifactCredentials(t, staticSettings)
-		resolver := NewArtifactCredentialResolver(testTaskID)
+		resolver := NewArtifactCredentialResolver(env, testTaskID)
 		creds, err := resolver(t.Context(), staticFile)
 		require.NoError(t, err)
 

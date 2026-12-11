@@ -319,6 +319,7 @@ For security reasons, commits by users outside of your organization will
 not automatically be run. A patch will still be created and must be
 manually authorized to run by a logged-in user.
 Any user with the project's "Submit and edit patches" permission can authorize another user's pending GitHub PR patch, allowing work to continue when the original author cannot authorize it.
+Likewise, only users in your organization or with write access to the repository can trigger CI by reopening a PR, adding a label to it, or commenting an Evergreen command on it. Dependabot and GitHub Actions are special-cased and are always allowed to do so.
 
 #### Label-Based PR Testing
 

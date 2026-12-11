@@ -47,6 +47,30 @@ You can use the `error exists` attribute to search for errors. Here's an example
 
 In the `WHERE` section there's two attributes present. One says "show errors" and the other identifies a project. In the graph under the query you can see the timespan when the errors happened, and if you click on "Traces" you can get links to a trace for each one.
 
+## Monitored Workload Makespan
+
+Projects can tag the tasks making up a workload they want to monitor with the
+`monitored_workload` task tag. When a version finishes, Evergreen publishes
+the makespan (the time between the earliest task start and the latest task
+finish) of the version's finished tasks carrying that tag on the
+`version-completion` span, in the attribute
+`evergreen.version.monitored_workload_makespan_seconds`. The attribute is
+omitted if no eligible task carries the tag. Display-only tasks and tasks
+that did not run are excluded. Calculating this server-side (rather than
+querying task spans in Honeycomb) is necessary because task spans are
+sampled, so aggregating their timings would be unreliable.
+
+### Querying the Monitored Workload Makespan
+
+For example, to track the monitored workload makespan of a project over time:
+
+```text
+WHERE name = version-completion
+WHERE evergreen.project.identifier = <project identifier>
+GROUP BY evergreen.version.id
+MAX(evergreen.version.monitored_workload_makespan_seconds)
+```
+
 ## Tag Validation Tracking
 
 Projects can require that tasks added by `generate.tasks` carry a tag with a

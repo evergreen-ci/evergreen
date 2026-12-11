@@ -106,6 +106,10 @@ func (j *githubPRLabeledJob) Run(ctx context.Context) {
 		return
 	}
 
+	if err := projectRef.MergeWithVersionControlledConfig(ctx, ""); err != nil {
+		j.AddRetryableError(err)
+		return
+	}
 	if err := model.AddLabelTriggeredTasksForPatch(ctx, j.env.Settings(), p, v, projectRef, j.Labels); err != nil {
 		j.AddRetryableError(errors.Wrap(err, "adding label-triggered tasks"))
 		return

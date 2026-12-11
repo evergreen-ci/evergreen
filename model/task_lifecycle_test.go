@@ -33,6 +33,8 @@ import (
 	"github.com/stretchr/testify/suite"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 var (
@@ -1134,6 +1136,176 @@ func TestUpdateVersionAndPatchStatusForBuilds(t *testing.T) {
 	dbPatch, err = patch.FindOneId(t.Context(), p.Id.Hex())
 	assert.NoError(t, err)
 	assert.Equal(t, evergreen.VersionFailed, dbPatch.Status)
+}
+
+func TestWaterfallVersionCompletionSpansAfterSystemFailureAndRestart(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(build.Collection, task.Collection, task.OldCollection, VersionCollection, ProjectRefCollection, ParserProjectCollection))
+
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(
+		sdktrace.WithSpanProcessor(utility.NewAttributeSpanProcessor()),
+		sdktrace.WithSpanProcessor(recorder),
+	)
+	previousTracer := tracer
+	tracer = provider.Tracer("test")
+	t.Cleanup(func() { tracer = previousTracer })
+
+	v := Version{Id: "version", Status: evergreen.VersionStarted, Requester: evergreen.RepotrackerVersionRequester, Identifier: "project"}
+	b := build.Build{Id: "build", Version: v.Id, Status: evergreen.BuildStarted, Activated: true}
+	upstream := task.Task{
+		Id:                "upstream",
+		Version:           v.Id,
+		BuildId:           b.Id,
+		Project:           v.Identifier,
+		Requester:         v.Requester,
+		Status:            evergreen.TaskStarted,
+		Activated:         true,
+		StartTime:         time.Now().Add(-time.Minute),
+		ExecutionPlatform: task.ExecutionPlatformContainer,
+	}
+	downstream := task.Task{
+		Id:                "downstream",
+		Version:           v.Id,
+		BuildId:           b.Id,
+		Project:           v.Identifier,
+		Requester:         v.Requester,
+		Status:            evergreen.TaskUndispatched,
+		Activated:         true,
+		DependsOn:         []task.Dependency{{TaskId: upstream.Id, Status: evergreen.TaskSucceeded}},
+		ExecutionPlatform: task.ExecutionPlatformContainer,
+	}
+	project := ProjectRef{Id: v.Identifier, Identifier: v.Identifier}
+	parserProject := ParserProject{Id: v.Id, Identifier: &v.Identifier}
+	require.NoError(t, project.Insert(ctx))
+	require.NoError(t, parserProject.Insert(ctx))
+	require.NoError(t, v.Insert(ctx))
+	require.NoError(t, b.Insert(ctx))
+	require.NoError(t, upstream.Insert(ctx))
+	require.NoError(t, downstream.Insert(ctx))
+
+	settings := testutil.TestConfig()
+	failure := task.GetSystemFailureDetails(evergreen.TaskDescriptionHeartbeat, "task never sent a heartbeat")
+	require.NoError(t, MarkEnd(ctx, settings, &upstream, evergreen.MonitorPackage, time.Now(), &failure))
+	dbVersion, err := VersionFindOneId(ctx, v.Id)
+	require.NoError(t, err)
+	require.NotNil(t, dbVersion)
+	require.Equal(t, evergreen.VersionFailed, dbVersion.Status)
+	require.True(t, requireTaskFromDB(ctx, t, downstream.Id).Blocked())
+
+	startTask := func(taskID string) *task.Task {
+		t.Helper()
+		require.NoError(t, task.UpdateOne(ctx, bson.M{task.IdKey: taskID, task.StatusKey: evergreen.TaskUndispatched},
+			bson.M{"$set": bson.M{task.StatusKey: evergreen.TaskDispatched}}))
+		taskToStart := requireTaskFromDB(ctx, t, taskID)
+		require.NoError(t, MarkStart(ctx, taskToStart, &StatusChanges{}))
+		return taskToStart
+	}
+
+	require.NoError(t, resetTask(ctx, upstream.Id, "test-user"))
+	success := apimodels.TaskEndDetail{Status: evergreen.TaskSucceeded, ExecutionPlatform: string(task.ExecutionPlatformContainer)}
+	restartedUpstream := startTask(upstream.Id)
+	require.NoError(t, MarkEnd(ctx, settings, restartedUpstream, "test-user", time.Now(), &success))
+	startedDownstream := startTask(downstream.Id)
+	require.NoError(t, MarkEnd(ctx, settings, startedDownstream, "test-user", time.Now(), &success))
+
+	var statuses []string
+	for _, span := range recorder.Ended() {
+		if span.Name() != "version-completion" {
+			continue
+		}
+		assert.False(t, span.Parent().IsValid())
+		assert.Contains(t, span.Attributes(), attribute.String(evergreen.VersionIDOtelAttribute, v.Id))
+		attrs := attribute.NewSet(span.Attributes()...)
+		versionStatus, _ := attrs.Value(attribute.Key(evergreen.VersionStatusOtelAttribute))
+		statuses = append(statuses, versionStatus.AsString())
+	}
+	assert.Equal(t, []string{evergreen.VersionFailed, evergreen.VersionSucceeded}, statuses)
+}
+
+func TestPatchVersionCompletionSpanWaitsForChildPatch(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(build.Collection, task.Collection, task.OldCollection, VersionCollection, patch.Collection, ProjectRefCollection, ParserProjectCollection))
+
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	previousTracer := tracer
+	tracer = provider.Tracer("test")
+	t.Cleanup(func() { tracer = previousTracer })
+
+	parentID := mgobson.NewObjectId()
+	childID := mgobson.NewObjectId()
+	parent := patch.Patch{
+		Id:      parentID,
+		Version: parentID.Hex(),
+		Status:  evergreen.VersionStarted,
+		Triggers: patch.TriggerInfo{
+			ChildPatches: []string{childID.Hex()},
+		},
+	}
+	child := patch.Patch{
+		Id:      childID,
+		Version: childID.Hex(),
+		Status:  evergreen.VersionStarted,
+		Triggers: patch.TriggerInfo{
+			ParentPatch: parentID.Hex(),
+		},
+	}
+	project := ProjectRef{Id: "project", Identifier: "project"}
+	require.NoError(t, project.Insert(ctx))
+
+	insertRunningPatchTask := func(p *patch.Patch) *task.Task {
+		t.Helper()
+		v := Version{
+			Id:            p.Version,
+			Status:        p.Status,
+			Requester:     evergreen.PatchVersionRequester,
+			Identifier:    project.Id,
+			ParentPatchID: p.Triggers.ParentPatch,
+		}
+		b := build.Build{Id: v.Id + "-build", Version: v.Id, Status: evergreen.BuildStarted, Activated: true}
+		patchTask := &task.Task{
+			Id:                v.Id + "-task",
+			Version:           v.Id,
+			BuildId:           b.Id,
+			Project:           v.Identifier,
+			Requester:         v.Requester,
+			Status:            evergreen.TaskStarted,
+			Activated:         true,
+			StartTime:         time.Now().Add(-time.Minute),
+			ExecutionPlatform: task.ExecutionPlatformContainer,
+		}
+		parserProject := ParserProject{Id: v.Id, Identifier: &v.Identifier}
+		require.NoError(t, parserProject.Insert(ctx))
+		require.NoError(t, p.Insert(ctx))
+		require.NoError(t, v.Insert(ctx))
+		require.NoError(t, b.Insert(ctx))
+		require.NoError(t, patchTask.Insert(ctx))
+		return patchTask
+	}
+	parentTask := insertRunningPatchTask(&parent)
+	childTask := insertRunningPatchTask(&child)
+
+	countCompletionSpans := func() int {
+		count := 0
+		for _, span := range recorder.Ended() {
+			if span.Name() == "version-completion" {
+				count++
+			}
+		}
+		return count
+	}
+	settings := testutil.TestConfig()
+	success := apimodels.TaskEndDetail{Status: evergreen.TaskSucceeded, ExecutionPlatform: string(task.ExecutionPlatformContainer)}
+	require.NoError(t, MarkEnd(ctx, settings, parentTask, "test-user", time.Now(), &success))
+	dbParent, err := patch.FindOneId(ctx, parent.Version)
+	require.NoError(t, err)
+	require.NotNil(t, dbParent)
+	require.Equal(t, evergreen.VersionSucceeded, dbParent.Status)
+	assert.Zero(t, countCompletionSpans())
+
+	require.NoError(t, MarkEnd(ctx, settings, childTask, "test-user", time.Now(), &success))
+	assert.Equal(t, 1, countCompletionSpans())
 }
 
 func TestUpdateBuildStatusForTaskReset(t *testing.T) {

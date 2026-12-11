@@ -12,6 +12,7 @@ import (
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/apimodels"
 	model1 "github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/distro"
 	"github.com/evergreen-ci/evergreen/model/host"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/rest/model"
@@ -381,8 +382,9 @@ type PatchTime struct {
 // Patches is the return value of the patches field for the User and Project types.
 // It contains an array Patches for either an individual user or a project.
 type Patches struct {
-	FilteredPatchCount int            `json:"filteredPatchCount"`
-	Patches            []*patch.Patch `json:"patches"`
+	FilteredPatchCount int                               `json:"filteredPatchCount"`
+	Patches            []*patch.Patch                    `json:"patches"`
+	options            patch.ProjectOrUserPatchesOptions `json:"-"`
 }
 
 // PatchesInput is the input value to the patches field for the User and Project types.
@@ -524,14 +526,14 @@ type SaveAdminSettingsInput struct {
 
 // SaveDistroInput is the input to the saveDistro mutation.
 type SaveDistroInput struct {
-	Distro *model.APIDistro      `json:"distro"`
+	Distro *distro.Distro        `json:"distro"`
 	OnSave DistroOnSaveOperation `json:"onSave"`
 }
 
 // Return type representing the updated distro and the number of hosts that were updated.
 type SaveDistroPayload struct {
-	Distro    *model.APIDistro `json:"distro"`
-	HostCount int              `json:"hostCount"`
+	Distro    *distro.Distro `json:"distro"`
+	HostCount int            `json:"hostCount"`
 }
 
 type ServiceFlag struct {

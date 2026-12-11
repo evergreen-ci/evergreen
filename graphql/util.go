@@ -51,7 +51,7 @@ const (
 	gitHashLength = 40 // A git hash contains 40 characters.
 )
 
-func (r *Resolver) buildViewableAPIDistros(ctx context.Context, usr *user.DBUser, distros []distro.Distro) ([]*restModel.APIDistro, error) {
+func (r *Resolver) filterViewableDistros(ctx context.Context, usr *user.DBUser, distros []distro.Distro) ([]*distro.Distro, error) {
 	viewableDistroIDs, err := usr.GetViewableDistroSettings(ctx, evergreen.GetEnvironment().RoleManager())
 	if err != nil {
 		return nil, errors.Wrapf(err, "getting viewable distros for user '%s'", usr.Username())
@@ -66,7 +66,7 @@ func (r *Resolver) buildViewableAPIDistros(ctx context.Context, usr *user.DBUser
 	}
 
 	userHasDistroCreatePermission := usr.HasDistroCreatePermission(ctx)
-	apiDistros := make([]*restModel.APIDistro, 0, len(distros))
+	result := make([]*distro.Distro, 0, len(distros))
 	for _, d := range distros {
 		if viewableDistros != nil {
 			if _, ok := viewableDistros[d.Id]; !ok {
@@ -77,11 +77,9 @@ func (r *Resolver) buildViewableAPIDistros(ctx context.Context, usr *user.DBUser
 			continue
 		}
 
-		apiDistro := &restModel.APIDistro{}
-		apiDistro.BuildFromService(d)
-		apiDistros = append(apiDistros, apiDistro)
+		result = append(result, &d)
 	}
-	return apiDistros, nil
+	return result, nil
 }
 
 // getGroupedFiles returns the files of a Task inside a GroupedFile struct
@@ -100,7 +98,7 @@ func getGroupedFiles(ctx context.Context, name string, taskID string, execution 
 		strippedFiles = artifact.StripHiddenFilesLazy(taskFiles, hasUser, baseURL, taskID, execution, artifactSignSecret)
 	} else {
 		var err error
-		strippedFiles, err = artifact.StripHiddenFiles(ctx, taskFiles, hasUser, model.NewArtifactCredentialResolver(taskID))
+		strippedFiles, err = artifact.StripHiddenFiles(ctx, taskFiles, hasUser, model.NewArtifactCredentialResolver(env, taskID))
 		if err != nil {
 			return nil, err
 		}
@@ -384,7 +382,7 @@ func mapHTTPStatusToGqlError(ctx context.Context, httpStatus int, err error) *gq
 		return InternalServerError.Send(ctx, err.Error())
 	case http.StatusNotFound:
 		return ResourceNotFound.Send(ctx, err.Error())
-	case http.StatusUnauthorized:
+	case http.StatusUnauthorized, http.StatusForbidden:
 		return Forbidden.Send(ctx, err.Error())
 	case http.StatusBadRequest:
 		return InputValidationError.Send(ctx, err.Error())
@@ -1450,13 +1448,7 @@ func setSingleTaskPriority(ctx context.Context, url string, taskID string, prior
 	return apiTask, err
 }
 
-// buildOptionsFromParentArgs builds patch query options from the parent resolver's args
-func buildOptionsFromParentArgs(ctx context.Context, fc *graphql.FieldContext) (patch.ProjectOrUserPatchesOptions, error) {
-	patchesInput, ok := fc.Parent.Args["patchesInput"].(PatchesInput)
-	if !ok {
-		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "failed to get patchesInput from parent args")
-	}
-
+func patchQueryOptions(patchesInput PatchesInput) patch.ProjectOrUserPatchesOptions {
 	opts := patch.ProjectOrUserPatchesOptions{
 		PatchName:     patchesInput.PatchName,
 		Statuses:      patchesInput.Statuses,
@@ -1467,37 +1459,11 @@ func buildOptionsFromParentArgs(ctx context.Context, fc *graphql.FieldContext) (
 		CountLimit:    utility.FromIntPtr(patchesInput.CountLimit),
 	}
 
-	// Handle merge queue filter
 	if utility.FromBoolPtr(patchesInput.OnlyMergeQueue) {
 		opts.Requesters = []string{evergreen.GithubMergeRequester}
 	}
 
-	// Get the parent object to determine if this is a project or user query.
-	// The parent.Parent should be a Project or User resolver.
-	if fc.Parent.Parent == nil {
-		// Fail closed: proceeding without either parent would return
-		// unfiltered patches.
-		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "patches field queried without a project or user parent")
-	}
-	switch grandparent := fc.Parent.Parent.Result.(type) {
-	case *restModel.APIProjectRef:
-		opts.Project = grandparent.Id
-	case *user.DBUser:
-		opts.Author = utility.ToStringPtr(grandparent.Id)
-		// User patches are not gated by @requireProjectAccess like project
-		// queries, so restrict them to the caller's permitted projects.
-		permittedProjects, err := data.PermittedProjectsForUserPatches(ctx, mustHaveUser(ctx), grandparent.Id)
-		if err != nil {
-			return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, fmt.Sprintf("resolving caller's permitted projects: %s", err.Error()))
-		}
-		opts.PermittedProjects = permittedProjects
-	default:
-		// Fail closed: only project and user parents are supported, and
-		// proceeding without either would return unfiltered patches.
-		return patch.ProjectOrUserPatchesOptions{}, InternalServerError.Send(ctx, "patches field queried without a project or user parent")
-	}
-
-	return opts, nil
+	return opts
 }
 
 // apiParsleyFiltersToService converts a list of APIParsleyFilters into the

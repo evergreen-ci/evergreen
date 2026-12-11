@@ -53,6 +53,11 @@ make swaggo-install swaggo-format     # verify-swaggo-fmt: realigns swagger comm
 make test-rest-openapi                # response fields in rest/model that are pointers/slices/maps without omitempty need extensions:"x-nullable" or "!x-nullable"
 ```
 
+### Database Indexes
+
+`scripts/indexes.js` isn't the source of truth for prod indexes. Check the indexes that actually exist in prod before
+relying on one for a query.
+
 ### CLI Changes
 
 Whenever modifying the `operations/` package (CLI commands), increment `ClientVersion` in `config.go`.
@@ -241,4 +246,5 @@ For opening PRs, follow the template in `.github/pull_request_template.md`:
 * Prefix with Jira ticket: `DEVPROD-XXXX: Description of change`
     * Example: `DEVPROD-1234: Add user authentication`
 * Include the Jira ticket in the placeholder on the first line of the description.
+* After opening a PR with DEVPROD-XXXX, make sure to update the description body with the created ticket.
 

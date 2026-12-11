@@ -125,6 +125,7 @@ func AttachHandler(app *gimlet.APIApp, opts HandlerOpts) {
 	app.AddRoute("/task/{task_id}/mark_git_ref_not_found").Version(2).Patch().Wrap(requireTask, rateLimit).RouteHandler(makeMarkMergeQueueGitRefNotFound())
 	app.AddRoute("/task/{task_id}/virtual_tasks/complete").Version(2).Post().Wrap(requireUserOrTaskAuthOnly, rateLimit).RouteHandler(makeCompleteVirtualTasks(env))
 	app.AddRoute("/task/{task_id}/virtual_tasks/prepare").Version(2).Post().Wrap(requireUserOrTaskAuthOnly, rateLimit).RouteHandler(makePrepareVirtualTasks(env))
+	app.AddRoute("/task/{task_id}/engflow_cost").Version(2).Post().Wrap(requireUserOrTaskAuthOnly, rateLimit).RouteHandler(makeReportTaskEngFlowCost())
 
 	// REST v2 API Routes
 	app.AddRoute("/").Version(2).Get().Wrap(requireUser, rateLimit).RouteHandler(makePlaceHolder())
@@ -252,7 +253,7 @@ func AttachHandler(app *gimlet.APIApp, opts HandlerOpts) {
 	app.AddRoute("/tasks/{task_id}").Version(2).Get().Wrap(requireUser, viewTasks, rateLimit).RouteHandler(makeGetTaskRoute(parsleyURL))
 	app.AddRoute("/tasks/{task_id}").Version(2).Patch().Wrap(requireUser, addProject, editTasks, rateLimit).RouteHandler(makeModifyTaskRoute())
 	// No auth or rate-limit middleware: this endpoint is hit by plain curl from tasks, so it uses in-band HMAC token authentication.
-	app.AddRoute("/tasks/{task_id}/artifact/sign").Version(2).Get().Handler(artifactSignHandler())
+	app.AddRoute("/tasks/{task_id}/artifact/sign").Version(2).Get().Handler(artifactSignHandler(env))
 	app.AddRoute("/tasks/{task_id}/artifacts/url").Version(2).Patch().Wrap(requireUser, addProject, requireProjectAdmin, editTasks, rateLimit).RouteHandler(makeUpdateArtifactURLRoute())
 	app.AddRoute("/tasks/{task_id}/annotations").Version(2).Get().Wrap(requireUser, viewAnnotations, rateLimit).RouteHandler(makeFetchAnnotationsByTask())
 	app.AddRoute("/tasks/{task_id}/annotation").Version(2).Put().Wrap(requireUser, editAnnotations, rateLimit).RouteHandler(makePutAnnotationsByTask())

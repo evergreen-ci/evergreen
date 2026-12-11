@@ -925,6 +925,15 @@ func (p *ProjectRef) MergeWithProjectConfig(ctx context.Context, version string)
 	return err
 }
 
+// MergeWithVersionControlledConfig merges the project config into the project ref if version control is
+// enabled for the project.
+func (p *ProjectRef) MergeWithVersionControlledConfig(ctx context.Context, version string) error {
+	if !p.IsVersionControlEnabled() {
+		return nil
+	}
+	return errors.Wrapf(p.MergeWithProjectConfig(ctx, version), "merging project config with project ref '%s'", p.Identifier)
+}
+
 // SetGitHubAppCredentials updates or creates an entry in
 // GithubAppAuth for the project ref. If the provided values
 // are empty, the entry is deleted.
@@ -1447,10 +1456,9 @@ func mergeProjectRefAfterFetch(ctx context.Context, pRef *ProjectRef, identifier
 		}
 		pRef = mergedRef
 	}
-	if includeProjectConfig && pRef.IsVersionControlEnabled() {
-		err := pRef.MergeWithProjectConfig(ctx, version)
-		if err != nil {
-			return nil, errors.Wrapf(err, "merging project config with project ref '%s'", pRef.Identifier)
+	if includeProjectConfig {
+		if err := pRef.MergeWithVersionControlledConfig(ctx, version); err != nil {
+			return nil, err
 		}
 	}
 	return pRef, nil

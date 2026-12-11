@@ -572,7 +572,8 @@ func (u *DBUser) GetViewableDistroSettings(ctx context.Context, roleManager giml
 	return viewableDistros, nil
 }
 
-// GetViewableProjects returns the lists of projects the user can view.
+// GetViewableProjects returns the IDs of projects where the user can view tasks.
+// A nil result with no error indicates that permissions are disabled for tests.
 func (u *DBUser) GetViewableProjects(ctx context.Context) ([]string, error) {
 	if evergreen.PermissionsDisabledForTests() {
 		return nil, nil
@@ -582,6 +583,9 @@ func (u *DBUser) GetViewableProjects(ctx context.Context) ([]string, error) {
 	viewableProjects, err := rolemanager.FindAllowedResources(ctx, roleManager, u.Roles(), evergreen.ProjectResourceType, evergreen.PermissionTasks, evergreen.TasksView.Value)
 	if err != nil {
 		return nil, err
+	}
+	if viewableProjects == nil {
+		return []string{}, nil
 	}
 	return viewableProjects, nil
 }
