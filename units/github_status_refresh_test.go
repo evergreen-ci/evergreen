@@ -20,6 +20,7 @@ import (
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/mongodb/grip/message"
 	"github.com/mongodb/grip/send"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -211,13 +212,13 @@ func (s *githubStatusRefreshSuite) TestResyncSendsOnlyFailedFinishedStatusesAndC
 	otherChild := s.insertChildPatch(evergreen.VersionSucceeded)
 	s.Require().NoError(db.UpdateId(s.ctx, patch.Collection, otherChild.Id, bson.M{"$set": bson.M{patch.ProjectKey: otherProject.Id}}))
 	s.Require().NoError(s.patchDoc.SetChildPatches(s.ctx))
-	s.markGitHubStatusResync("evergreen/myChildProjectIdentifier", "evergreen/running", "evergreen/done")
+	s.markGitHubStatusResync("evergreen/downstream/myChildProjectIdentifier", "evergreen/running", "evergreen/done")
 
 	job := s.runResync(s.env.InternalSender)
 	s.Require().NoError(job.Error())
 
 	status := s.getAndValidateStatus(s.env.InternalSender)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/downstream/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStateSuccess, status.State)
 	status = s.getAndValidateStatus(s.env.InternalSender)
 	s.Equal("evergreen/done", status.Context)
@@ -465,7 +466,7 @@ func (s *githubStatusRefreshSuite) TestStatusPending() {
 	// Child patch status
 	status = s.getAndValidateStatus(s.env.InternalSender)
 	s.Equal(fmt.Sprintf("https://example.com/version/%s/downstream-projects", childPatch.Id.Hex()), status.URL)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/downstream/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStatePending, status.State)
 	s.Equal("tasks are running", status.Description)
 
@@ -660,7 +661,7 @@ func (s *githubStatusRefreshSuite) TestStatusSucceeded() {
 	// Child patch status
 	status = s.getAndValidateStatus(s.env.InternalSender)
 	s.Equal(fmt.Sprintf("https://example.com/version/%s/downstream-projects", childPatch.Id.Hex()), status.URL)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/downstream/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStateSuccess, status.State)
 	s.Equal("patch finished in 11m0s", status.Description)
 
@@ -713,7 +714,7 @@ func (s *githubStatusRefreshSuite) TestStatusFailed() {
 	// Child patch status
 	status = s.getAndValidateStatus(s.env.InternalSender)
 	s.Equal(fmt.Sprintf("https://example.com/version/%s/downstream-projects", childPatch.Id.Hex()), status.URL)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/downstream/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStateFailure, status.State)
 	s.Equal("patch finished in 11m0s", status.Description)
 
@@ -881,7 +882,7 @@ func (s *githubStatusRefreshSuite) TestParentStatusFailsWhenChildPatchFails() {
 	s.Equal("patch finished in 12m0s", status.Description)
 
 	status = s.getAndValidateStatus(s.env.InternalSender)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/downstream/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStateFailure, status.State)
 	s.Equal("patch finished in 11m0s", status.Description)
 }
@@ -898,7 +899,7 @@ func (s *githubStatusRefreshSuite) TestParentStatusPendingWhenChildPatchIsRunnin
 	s.Equal("tasks are running", status.Description)
 
 	status = s.getAndValidateStatus(s.env.InternalSender)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/downstream/myChildProjectIdentifier", status.Context)
 	s.Equal(message.GithubStatePending, status.State)
 	s.Equal("tasks are running", status.Description)
 }
@@ -949,7 +950,7 @@ func (s *githubStatusRefreshSuite) TestMissingChildPatchSkipsParentStatusAndSend
 	s.ErrorContains(job.Error(), fmt.Sprintf("child patch '%s' not found", missingChildID))
 
 	status := s.getAndValidateStatus(s.env.InternalSender)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/downstream/myChildProjectIdentifier", status.Context)
 
 	status = s.getAndValidateStatus(s.env.InternalSender)
 	s.Equal("evergreen/myBuild", status.Context)
@@ -997,7 +998,7 @@ func (s *githubStatusRefreshSuite) TestMergeQueuePatchSendsStatusesToMergeGroup(
 	// Child patch status
 	status = s.getStatus(s.env.InternalSender)
 	s.validateMergeGroupTarget(status)
-	s.Equal("evergreen/myChildProjectIdentifier", status.Context)
+	s.Equal("evergreen/downstream/myChildProjectIdentifier", status.Context)
 
 	// Build status
 	status = s.getStatus(s.env.InternalSender)
@@ -1025,6 +1026,7 @@ func (s *githubStatusRefreshSuite) TestMergeQueuePatchWithIncompleteMergeDataErr
 	} {
 		s.Run(name, func() {
 			s.patchDoc.Alias = evergreen.CommitQueueAlias
+			s.patchDoc.GithubPatchData = thirdparty.GithubPatch{}
 			s.patchDoc.GithubMergeData = mergeData
 
 			job, ok := NewGithubStatusRefreshJob(s.patchDoc).(*githubStatusRefreshJob)
@@ -1061,4 +1063,22 @@ func (s *githubStatusRefreshSuite) getAndValidateStatus(sender *send.InternalSen
 	s.Equal("evergreen", status.Repo)
 	s.Equal("776f608b5b12cd27b8d931c8ee4ca0c13f857299", status.Ref)
 	return status
+}
+
+func TestNewGitHubStatusTargetsPRForTrunkMergeQueuePR(t *testing.T) {
+	j := &githubStatusRefreshJob{patch: &patch.Patch{
+		GithubPatchData: thirdparty.GithubPatch{
+			BaseOwner:         "evergreen-ci",
+			BaseRepo:          "evergreen",
+			HeadOwner:         "evergreen-ci",
+			HeadBranch:        thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a",
+			HeadHash:          "776f608b5b12cd27b8d931c8ee4ca0c13f857299",
+			Author:            thirdparty.TrunkGitHubAppLogin,
+			TrunkMergeQueuePR: true,
+		},
+	}}
+	status := j.newGitHubStatus()
+	assert.Equal(t, "evergreen-ci", status.Owner)
+	assert.Equal(t, "evergreen", status.Repo)
+	assert.Equal(t, "776f608b5b12cd27b8d931c8ee4ca0c13f857299", status.Ref)
 }

@@ -231,7 +231,7 @@ func (j *githubStatusRefreshJob) fetch(ctx context.Context) error {
 // newGitHubStatus returns a status targeting the GitHub owner, repo, and
 // commit that the patch's statuses are reported to.
 func (j *githubStatusRefreshJob) newGitHubStatus() *message.GithubStatus {
-	if j.patch.IsMergeQueuePatch() {
+	if j.patch.GithubMergeData.IsMergeGroup() {
 		return &message.GithubStatus{
 			Owner: j.patch.GithubMergeData.Org,
 			Repo:  j.patch.GithubMergeData.Repo,
@@ -291,7 +291,7 @@ func (j *githubStatusRefreshJob) sendChildPatchStatuses(ctx context.Context) {
 			j.AddError(errors.Wrapf(err, "finding project identifier for child patch '%s'", childPatch.Id.Hex()))
 			continue
 		}
-		status.Context, err = patch.GetGithubContextForChildPatch(projectIdentifier, j.patch, &childPatch)
+		status.Context, err = patch.GetGithubContextForChildPatch(projectIdentifier, j.patch, &childPatch, j.childPatches)
 		if err != nil {
 			j.AddError(errors.Wrapf(err, "getting github context for child patch '%s'", childPatch.Id.Hex()))
 			continue

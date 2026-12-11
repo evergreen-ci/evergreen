@@ -129,6 +129,15 @@ func (vh *versionPatchHandler) Parse(ctx context.Context, r *http.Request) error
 // Run calls the data model.SetVersionActivation function
 func (vh *versionPatchHandler) Run(ctx context.Context) gimlet.Responder {
 	u := MustHaveUser(ctx)
+	v, err := dbModel.VersionFindOne(ctx, dbModel.VersionById(vh.versionId).WithFields(dbModel.VersionRequesterKey))
+	if err != nil {
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding version '%s'", vh.versionId))
+	}
+	if v != nil {
+		if err := dbModel.CheckMergeQueueModification(v.Requester); err != nil {
+			return gimlet.MakeJSONErrorResponder(err)
+		}
+	}
 	if err := dbModel.SetVersionActivation(ctx, vh.versionId, utility.FromBoolPtr(vh.Activated), u.Id); err != nil {
 		state := "inactive"
 		if utility.FromBoolPtr(vh.Activated) {
@@ -418,6 +427,9 @@ func (h *versionActivateTasksHandler) Run(ctx context.Context) gimlet.Responder 
 			StatusCode: http.StatusNotFound,
 			Message:    fmt.Sprintf("version '%s' not found", h.versionId),
 		})
+	}
+	if err := dbModel.CheckMergeQueueModification(version.Requester); err != nil {
+		return gimlet.MakeJSONErrorResponder(err)
 	}
 
 	user := MustHaveUser(ctx)

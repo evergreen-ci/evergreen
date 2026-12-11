@@ -1,8 +1,10 @@
 package units
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -317,7 +319,6 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		}
 	}
 
-	validationCatcher := grip.NewBasicCatcher()
 	// Get and validate patched config
 	var patchedProjectConfig string
 	if patchedParserProject != nil {
@@ -340,21 +341,8 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		patchedParserProject = patchConfig.PatchedParserProject
 		patchedProjectConfig = patchConfig.PatchedProjectConfig
 	}
-	vErrs := validator.CheckProjectErrors(ctx, patchedProject)
-	vErrs = append(vErrs, validator.CheckProjectMixedValidations(ctx, patchedProject).AtLevel(validator.Error)...)
-	if len(vErrs) != 0 {
-		validationCatcher.Errorf("invalid patched config syntax: %s", validator.ValidationErrorsToString(vErrs))
-	}
-	if errs := validator.CheckProjectSettings(ctx, j.env.Settings(), patchedProject, pref, false).AtLevel(validator.Error); len(errs) != 0 {
-		validationCatcher.Errorf("invalid patched config for current project settings: %s", validator.ValidationErrorsToString(errs))
-	}
-
-	if errs := validator.CheckPatchedProjectConfigErrors(ctx, patchedProjectConfig).AtLevel(validator.Error); len(errs) != 0 {
-		validationCatcher.Errorf("invalid patched project config syntax: %s", validator.ValidationErrorsToString(errs))
-	}
-	if validationCatcher.HasErrors() {
-		j.gitHubError = ProjectFailsValidation
-		return errors.Wrapf(validationCatcher.Resolve(), "invalid patched project config")
+	if err = j.validatePatchedProject(ctx, patchedProject, patchedProjectConfig, pref); err != nil {
+		return err
 	}
 	if err = model.ValidatePatchModuleRepos(ctx, patchDoc, pref, patchedProject.Modules); err != nil {
 		if model.IsUntrustedModuleReposError(err) {
@@ -415,7 +403,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 
 	// Check again right before inserting because another intent for the same merge group may have
 	// created its patch while this one was talking to GitHub.
-	if patchDoc.IsMergeQueuePatch() && j.hasDuplicateMergeQueuePatch(ctx, patchDoc, pref.Id) {
+	if patchDoc.GithubMergeData.IsMergeGroup() && j.hasDuplicateMergeQueuePatch(ctx, patchDoc, pref.Id) {
 		return nil
 	}
 
@@ -472,7 +460,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 		catcher.Wrap(j.createGitHubSubscriptions(ctx, patchDoc), "creating GitHub PR patch subscriptions")
 	}
 
-	if patchDoc.IsMergeQueuePatch() {
+	if patchDoc.GithubMergeData.IsMergeGroup() {
 		catcher.Wrap(j.createGitHubMergeSubscription(ctx, patchDoc), "creating GitHub merge queue subscriptions")
 	}
 	// If some variants were filtered out, send success messages for those variants.
@@ -494,7 +482,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 	event.LogPatchStateChangeEvent(ctx, patchDoc.Id.Hex(), patchDoc.Status)
 
 	if canFinalize && j.intent.ShouldFinalizePatch() {
-		if _, err = model.FinalizePatch(ctx, patchDoc, j.intent.RequesterIdentity(), nil); err != nil {
+		if _, err = model.FinalizePatch(ctx, patchDoc, j.finalizeRequester(patchDoc), nil); err != nil {
 			if strings.Contains(err.Error(), thirdparty.Github502Error) {
 				j.gitHubError = GitHubInternalError
 			}
@@ -524,6 +512,42 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 	}
 
 	return catcher.Resolve()
+}
+
+// validatePatchedProject checks that the patched project and project config
+// are valid.
+func (j *patchIntentProcessor) validatePatchedProject(ctx context.Context, patchedProject *model.Project, patchedProjectConfig string, pref *model.ProjectRef) error {
+	ctx, span := tracer.Start(ctx, "validatePatchedProject")
+	defer span.End()
+
+	catcher := grip.NewBasicCatcher()
+	vErrs := validator.CheckProjectErrors(ctx, patchedProject)
+	vErrs = append(vErrs, validator.CheckProjectMixedValidations(ctx, patchedProject).AtLevel(validator.Error)...)
+	if len(vErrs) != 0 {
+		catcher.Errorf("invalid patched config syntax: %s", validator.ValidationErrorsToString(vErrs))
+	}
+	if errs := validator.CheckProjectSettings(ctx, j.env.Settings(), patchedProject, pref, false).AtLevel(validator.Error); len(errs) != 0 {
+		catcher.Errorf("invalid patched config for current project settings: %s", validator.ValidationErrorsToString(errs))
+	}
+	if errs := validator.CheckPatchedProjectConfigErrors(ctx, patchedProjectConfig).AtLevel(validator.Error); len(errs) != 0 {
+		catcher.Errorf("invalid patched project config syntax: %s", validator.ValidationErrorsToString(errs))
+	}
+	if !catcher.HasErrors() {
+		return nil
+	}
+
+	j.gitHubError = ProjectFailsValidation
+	return errors.Wrap(catcher.Resolve(), "invalid patched project config")
+}
+
+// finalizeRequester returns the requester to finalize the patch with. GitHub
+// PR patches use the patch's requester, since Trunk merge queue PRs run as
+// merge queue items.
+func (j *patchIntentProcessor) finalizeRequester(patchDoc *patch.Patch) string {
+	if j.IntentType == patch.GithubIntentType {
+		return patchDoc.GetRequester()
+	}
+	return j.intent.RequesterIdentity()
 }
 
 // setGitHubPatchingError sets the GitHub error message and returns it if
@@ -915,7 +939,10 @@ type triggerAliasGroup struct {
 	downstreamRevision string
 }
 
-func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) map[triggerAliasGroup][]patch.PatchTriggerDefinition {
+// groupTriggerDefinitions groups the definitions by the child patch they
+// share. The groups are sorted so that a parent's child patches are always
+// created in the same order, which keeps their GitHub status contexts stable.
+func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) [][]patch.PatchTriggerDefinition {
 	groups := make(map[triggerAliasGroup][]patch.PatchTriggerDefinition)
 	for _, def := range definitions {
 		group := triggerAliasGroup{
@@ -926,7 +953,19 @@ func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) map[tri
 		}
 		groups[group] = append(groups[group], def)
 	}
-	return groups
+	sortedGroups := slices.SortedFunc(maps.Keys(groups), func(a, b triggerAliasGroup) int {
+		return cmp.Or(
+			cmp.Compare(a.project, b.project),
+			cmp.Compare(a.status, b.status),
+			cmp.Compare(a.parentAsModule, b.parentAsModule),
+			cmp.Compare(a.downstreamRevision, b.downstreamRevision),
+		)
+	})
+	sortedDefinitions := make([][]patch.PatchTriggerDefinition, 0, len(sortedGroups))
+	for _, group := range sortedGroups {
+		sortedDefinitions = append(sortedDefinitions, groups[group])
+	}
+	return sortedDefinitions
 }
 
 // processTriggerDefinitions creates a child patch for each group of trigger
@@ -978,14 +1017,15 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 
 	aliasGroups := groupTriggerDefinitions(definitions)
 	triggerIntents := make([]patch.Intent, 0, len(aliasGroups))
-	for group, definitions := range aliasGroups {
+	for _, definitions := range aliasGroups {
+		first := definitions[0]
 		triggerIntent := patch.NewTriggerIntent(patch.TriggerIntentOptions{
 			ParentID:           p.Id.Hex(),
 			ParentProjectID:    p.Project,
-			ParentStatus:       group.status,
-			ProjectID:          group.project,
-			ParentAsModule:     group.parentAsModule,
-			DownstreamRevision: group.downstreamRevision,
+			ParentStatus:       first.Status,
+			ProjectID:          first.ChildProject,
+			ParentAsModule:     first.ParentAsModule,
+			DownstreamRevision: first.DownstreamRevision,
 			Requester:          p.GetRequester(),
 			Author:             p.Author,
 			Definitions:        definitions,
@@ -996,7 +1036,7 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 				"message":            "inserting trigger intent for child patch",
 				"source":             "patch-trigger",
 				"parent_patch_id":    p.Id.Hex(),
-				"downstream_project": group.project,
+				"downstream_project": first.ChildProject,
 			}))
 			return errors.Wrap(err, "inserting trigger intent")
 		}
@@ -1185,10 +1225,13 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 			patchDoc.GithubPatchData.BaseBranch)
 	}
 
+	patchDoc.GithubPatchData.TrunkMergeQueuePR = projectRef.IsTrunkMergeQueuePR(patchDoc.GithubPatchData.Author, patchDoc.GithubPatchData.HeadBranch)
 	if err = projectRef.MergeWithVersionControlledConfig(ctx, ""); err != nil {
 		return false, err
 	}
-	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 {
+	// Trunk merge queue PRs skip child patches, which would run as ordinary,
+	// restartable patches.
+	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 && !patchDoc.GithubPatchData.TrunkMergeQueuePR {
 		patchDoc.Triggers = patch.TriggerInfo{Aliases: triggerAliases}
 	}
 

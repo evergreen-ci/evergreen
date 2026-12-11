@@ -116,6 +116,58 @@ the behavior once they're in the merge queue.
 The temporary branch gets deleted only after the PR is merged, or if the PR
 fails the check or is removed from the queue.
 
+## Trunk Merge Queue
+
+Evergreen also recognizes the [Trunk merge queue](https://docs.trunk.io/merge-queue)
+in its default Draft PR mode. Trunk tests a queued PR by pushing a
+`trunk-merge/pr-<number>/<id>` branch and opening a draft PR from it, so the
+project must have automated PR testing enabled. PR comments can't start
+patches on these PRs, so manual PR testing isn't enough. The Trunk merge queue
+also has to be turned on in the project's merge queue settings. This setting
+only applies to branch projects, not to PRs on untracked branches.
+
+The Trunk GitHub App also has to be authorized to run PR patches, like other
+bot PR authors: it must be installed in the GitHub organization that Evergreen
+checks PR authors against, with write access to pull requests. Otherwise its
+PRs never run, since they can't be authorized by a PR comment or scheduled
+manually.
+
+Evergreen tests that draft PR like any other PR, with these differences:
+
+- Its version, builds, and tasks get the `github_merge_queue` requester
+  instead of `github_pr`, so they run like merge queue tasks: they get
+  merge queue scheduling priority and the version stops at the first
+  failed task.
+- Tasks and variants with `allowed_requesters` run as they would in the
+  merge queue. A task limited to `github_pr` won't run.
+- `${requester}` is `github_merge_queue` and `${is_merge_queue}` is
+  `"true"`.
+- It still posts PR statuses and check runs and keeps the `${github_pr_*}`
+  expansions.
+- Its tasks come from the PR alias, not the merge queue alias. Tasks that
+  should only run in the Trunk merge queue need to be in the PR alias with
+  `allowed_requesters` set to `github_merge_queue`.
+- [Build variant path filtering](Project-Configuration-Files.md#build-variant-path-filtering)
+  follows the merge queue settings, so
+  [disabling merge queue path filtering](Project-Configuration-Files.md#disabling-merge-queue-path-filtering)
+  also disables it for Trunk merge queue PRs.
+- Its tasks can't be restarted or rescheduled, and `evergreen retry` and
+  `evergreen patch` PR comments don't work on it.
+- GitHub PR trigger aliases don't run for it.
+
+Anyone who can push to a `trunk-merge/*` branch can change the code that runs
+with merge queue treatment. Any PR that Trunk lets someone enqueue, including
+fork PRs, also runs this way, even if its own PR patch was never authorized.
+That code gets the merge queue's credentials:
+
+- The merge queue GitHub token permission group applies, and requesters
+  without a permission group get all permissions. If you restrict the GitHub
+  token permissions for PRs, also set them for the merge queue.
+- [ec2.assume_role](Project-Commands#assumerole-aws-setup) uses an external ID
+  that includes the requester (`[project_id]-github_merge_request`), so any
+  role that trusts the merge queue external ID can also be assumed by Trunk
+  merge queue PRs.
+
 ## Merge Queue Settings
 
 GitHub's merge queue docs and UI hints can be confusing. The descriptions of the

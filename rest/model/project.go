@@ -271,12 +271,16 @@ type APICommitQueueParams struct {
 	MergeMethod *string `json:"merge_method" extensions:"!x-nullable"`
 	// Message to display when users interact with the commit queue.
 	Message *string `json:"message" extensions:"!x-nullable"`
+	// Whether the project uses the Trunk merge queue, so PRs that Trunk opens
+	// to test queued PRs run as merge queue tasks.
+	TrunkEnabled *bool `json:"trunk_enabled" extensions:"x-nullable"`
 }
 
 func (cqParams *APICommitQueueParams) BuildFromService(params model.CommitQueueParams) {
 	cqParams.Enabled = utility.BoolPtrCopy(params.Enabled)
 	cqParams.MergeMethod = utility.ToStringPtr(params.MergeMethod)
 	cqParams.Message = utility.ToStringPtr(params.Message)
+	cqParams.TrunkEnabled = utility.BoolPtrCopy(params.TrunkEnabled)
 }
 
 func (cqParams *APICommitQueueParams) ToService() model.CommitQueueParams {
@@ -284,6 +288,7 @@ func (cqParams *APICommitQueueParams) ToService() model.CommitQueueParams {
 	serviceParams.Enabled = utility.BoolPtrCopy(cqParams.Enabled)
 	serviceParams.MergeMethod = utility.FromStringPtr(cqParams.MergeMethod)
 	serviceParams.Message = utility.FromStringPtr(cqParams.Message)
+	serviceParams.TrunkEnabled = utility.BoolPtrCopy(cqParams.TrunkEnabled)
 
 	return serviceParams
 }

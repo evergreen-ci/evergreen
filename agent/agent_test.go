@@ -22,6 +22,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
+	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
@@ -3114,7 +3115,7 @@ func (s *AgentSuite) TestUpsertCheckRun() {
 	s.NoError(f.Close())
 
 	s.tc.taskConfig.Task.CheckRunPath = utility.ToStringPtr(f.Name())
-	s.tc.taskConfig.Task.Requester = evergreen.GithubPRRequester
+	s.tc.taskConfig.GithubPatchData = thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat"}
 
 	s.tc.taskConfig.Expansions.Put("checkRun_key", "checkRun_value")
 	checkRunOutput, err := buildCheckRun(s.ctx, s.tc)
@@ -3141,9 +3142,13 @@ func (s *AgentSuite) TestUpsertEmptyCheckRun() {
 	defer os.Remove(f.Name())
 
 	s.tc.taskConfig.Task.CheckRunPath = utility.ToStringPtr("")
-	s.tc.taskConfig.Task.Requester = evergreen.GithubPRRequester
 
 	checkRunOutput, err := buildCheckRun(s.ctx, s.tc)
+	s.NoError(err)
+	s.Nil(checkRunOutput, "a task without a PR should not upsert a check run")
+
+	s.tc.taskConfig.GithubPatchData = thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat"}
+	checkRunOutput, err = buildCheckRun(s.ctx, s.tc)
 	s.NoError(err)
 	s.NotNil(checkRunOutput)
 

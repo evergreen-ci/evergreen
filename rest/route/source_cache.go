@@ -240,9 +240,11 @@ func validateSourceCacheRepoComponents(owner, repo string) error {
 	return nil
 }
 
-// sourceCacheNamespaceForTask returns the namespace the task's own artifact lives in.
-func sourceCacheNamespaceForTask(t *task.Task) string {
-	if t.Requester == evergreen.GithubPRRequester || t.Requester == evergreen.GithubMergeRequester {
+// sourceCacheNamespaceForTask returns the namespace the task's own artifact lives
+// in. prRevision is the PR commit the task checks out, if any; a task that checks
+// out PR code always lives in the PR namespace, whatever its requester.
+func sourceCacheNamespaceForTask(t *task.Task, prRevision string) string {
+	if prRevision != "" || evergreen.IsGitHubPatchRequester(t.Requester) {
 		return evergreen.SourceCachePRNamespace
 	}
 	if !evergreen.IsPatchRequester(t.Requester) {
@@ -314,12 +316,12 @@ func buildSourceCachePlan(ctx context.Context, t *task.Task, pRef *model.Project
 	if err != nil {
 		return nil, err
 	}
-	namespace := sourceCacheNamespaceForTask(t)
-	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheNamespaceAttribute, namespace))
 	prRevision, err := sourceCachePRRevision(ctx, t)
 	if err != nil {
 		return nil, errors.Wrap(err, "resolving the PR head")
 	}
+	namespace := sourceCacheNamespaceForTask(t, prRevision)
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheNamespaceAttribute, namespace))
 	// A git-tag build's own git describe --tags only works on a tree that has
 	// the trigger tag, so the agent must know a refresh failure cost it the tag.
 	tagTriggered := evergreen.IsGitTagRequester(t.Requester)
@@ -384,7 +386,8 @@ func buildModuleSourceCachePlan(ctx context.Context, t *task.Task, req apimodels
 	}
 
 	// The requester decides the namespace, so patch, PR, and merge queue tasks never write the base cache a mainline build restores.
-	namespace := sourceCacheNamespaceForTask(t)
+	// Modules never check out PR code, so there's no PR revision to consider.
+	namespace := sourceCacheNamespaceForTask(t, "")
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheNamespaceAttribute, namespace))
 
 	// Base holds the tree mainline produced; a patch may restore it, never overwrite it.
@@ -407,10 +410,10 @@ func buildModuleSourceCachePlan(ctx context.Context, t *task.Task, req apimodels
 }
 
 // sourceCachePRRevision returns the commit a PR or merge queue checkout leaves HEAD
-// at, mirroring the agent's prCheckoutCommit from the patch.
+// at, which the agent derives from the same patch data.
 func sourceCachePRRevision(ctx context.Context, t *task.Task) (string, error) {
-	// Only patch requesters have a PR head, and their versions always carry the patch's ObjectId.
-	if t.Requester != evergreen.GithubPRRequester && t.Requester != evergreen.GithubMergeRequester {
+	// Only patches can check out a PR, and their versions always carry the patch's ObjectId.
+	if !evergreen.IsPatchRequester(t.Requester) {
 		return "", nil
 	}
 	p, err := patch.FindOneId(ctx, t.Version)
@@ -420,17 +423,7 @@ func sourceCachePRRevision(ctx context.Context, t *task.Task) (string, error) {
 	if p == nil {
 		return "", nil
 	}
-	// A parent PR checkout leaves the working tree at unreviewed PR code.
-	if p.GitHubParentPRCheckout != nil && p.GitHubParentPRCheckout.ForSource {
-		return p.GitHubParentPRCheckout.HeadHash, nil
-	}
-	switch t.Requester {
-	case evergreen.GithubPRRequester:
-		return p.GithubPatchData.HeadHash, nil
-	case evergreen.GithubMergeRequester:
-		return p.GithubMergeData.HeadSHA, nil
-	}
-	return "", nil
+	return patch.PRCheckoutCommit(p.GitHubParentPRCheckout, p.GithubPatchData, p.GithubMergeData), nil
 }
 
 // sourceCacheSessionPolicy admits reads of the exact restore keys and writes of the
