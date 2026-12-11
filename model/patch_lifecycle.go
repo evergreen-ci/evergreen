@@ -436,6 +436,12 @@ func getPatchedProjectYAML(ctx context.Context, projectRef *ProjectRef, opts *Ge
 // configuration. Also returns the condensed yaml string for storage. The error
 // returned can be a validation error.
 func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *patch.Patch) (*Project, *PatchConfig, error) {
+	ctx, span := tracer.Start(ctx, "GetPatchedProject", trace.WithAttributes(
+		attribute.String(evergreen.PatchIDOtelAttribute, p.Id.Hex()),
+		attribute.String(evergreen.ProjectIDOtelAttribute, p.Project),
+	))
+	defer span.End()
+
 	if p.Version != "" {
 		return nil, nil, errors.Errorf("patch '%s' already finalized", p.Version)
 	}
@@ -510,6 +516,12 @@ func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *pat
 // latest commit information from GitHub and applying the patch to the latest
 // remote configuration. The error returned can be a validation error.
 func GetPatchedProjectConfig(ctx context.Context, p *patch.Patch) (string, error) {
+	ctx, span := tracer.Start(ctx, "GetPatchedProjectConfig", trace.WithAttributes(
+		attribute.String(evergreen.PatchIDOtelAttribute, p.Id.Hex()),
+		attribute.String(evergreen.ProjectIDOtelAttribute, p.Project),
+	))
+	defer span.End()
+
 	if p.Version != "" {
 		return "", errors.Errorf("patch '%s' already finalized", p.Version)
 	}
@@ -1221,40 +1233,16 @@ func getLoadProjectOptsForPatch(ctx context.Context, p *patch.Patch) (*ProjectRe
 		moduleRepoChecker: newPatchModuleRepoChecker(projectRef, p),
 	}
 
-	autoUpdateRevisions, err := prefetchAutoUpdateModuleRevisions(ctx, p, projectRef, &opts)
-	if err != nil {
-		grip.Warning(ctx, message.WrapError(err, message.Fields{
-			"message":  "failed to pre-fetch auto-update module revisions",
-			"patch_id": p.Id.Hex(),
-			"project":  p.Project,
-		}))
-	} else if len(autoUpdateRevisions) > 0 {
-		opts.AutoUpdateModuleRevisions = autoUpdateRevisions
-	}
-
 	return projectRef, &opts, nil
 }
 
-// prefetchAutoUpdateModuleRevisions fetches the latest revisions for modules with auto_update set
-func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, projectRef *ProjectRef, opts *GetProjectOpts) (map[string]string, error) {
-	projectFileBytes, err := getPatchedProjectYAML(ctx, projectRef, opts, p)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting patched project file as YAML")
-	}
-	type modules struct {
-		Modules []Module `yaml:"modules"`
-	}
-	var projectModulesOnly modules
-	if err := yaml.Unmarshal(projectFileBytes, &projectModulesOnly); err != nil {
-		return nil, errors.Wrap(err, "parsing modules from project YAML")
-	}
-
-	if len(projectModulesOnly.Modules) == 0 {
-		return nil, nil
-	}
+// setAutoUpdateModuleRevisions sets the latest revisions for the patch's
+// modules that have auto_update set.
+func setAutoUpdateModuleRevisions(ctx context.Context, opts *GetProjectOpts, modules []Module) {
+	p := opts.PatchOpts.patch
 
 	autoUpdateRevisions := make(map[string]string)
-	for _, module := range projectModulesOnly.Modules {
+	for _, module := range modules {
 		if module.AutoUpdate {
 			owner, repo, err := module.GetOwnerAndRepo()
 			if err != nil {
@@ -1264,12 +1252,13 @@ func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, proj
 			if err := opts.moduleRepoChecker.check(ctx, module.Name, owner, repo); err != nil {
 				continue
 			}
-			mfstModule, err := getManifestModule(ctx, projectRef, module, evergreen.PatchVersionRequester, p.IngestTime)
+			mfstModule, err := getManifestModule(ctx, opts.Ref, module, evergreen.PatchVersionRequester, p.IngestTime)
 			if err != nil {
 				grip.Warning(ctx, message.WrapError(err, message.Fields{
 					"message":     "failed to get revision for module",
 					"module_name": module.Name,
 					"patch_id":    p.Id.Hex(),
+					"project_id":  p.Project,
 				}))
 				continue
 			}
@@ -1279,7 +1268,9 @@ func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, proj
 		}
 	}
 
-	return autoUpdateRevisions, nil
+	if len(autoUpdateRevisions) > 0 {
+		opts.AutoUpdateModuleRevisions = autoUpdateRevisions
+	}
 }
 
 // FinalizeOrSubscribeChildPatch finalizes the child patch, or subscribes it to

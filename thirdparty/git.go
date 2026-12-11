@@ -242,13 +242,13 @@ func ParseGitVersion(version string) (string, error) {
 // GetGitHubFileFromGit retrieves a single file's contents from GitHub using
 // git. If a worktree is specified, it will retrieve the file using that
 // preloaded git worktree. Ref must be a commit hash or branch.
-func GetGitHubFileFromGit(ctx context.Context, owner, repo, ref, file, worktree string) ([]byte, error) {
+func GetGitHubFileFromGit(ctx context.Context, owner, repo, ref, file, worktree string) (fileContent []byte, err error) {
 	ctx, span := tracer.Start(ctx, "GetGitHubFileFromGit")
 	defer span.End()
+	defer func() { recordGitSpanError(span, err) }()
 
 	var dir string
 	if worktree == "" {
-		var err error
 		dir, err = GitCloneMinimal(ctx, owner, repo, ref)
 		if err != nil {
 			return nil, errors.Wrap(err, "git cloning repository")
@@ -266,13 +266,13 @@ func GetGitHubFileFromGit(ctx context.Context, owner, repo, ref, file, worktree 
 		dir = worktree
 	}
 
-	fileContent, err := getGitHubFileWithCache(ctx, span, owner, repo, ref, dir, file)
+	fileContent, err = getGitHubFileWithCache(ctx, span, owner, repo, ref, dir, file)
 	return fileContent, errors.Wrap(err, "restoring git file")
 }
 
 // GitOperationTimeout is the maximum time to wait for a git operation to
 // complete.
-const GitOperationTimeout = 15 * time.Second
+const GitOperationTimeout = 10 * time.Second
 
 // gitOperationWaitDelay bounds how long to wait for a single git command to
 // return after the command times out. This is intentionally short because git
@@ -283,13 +283,14 @@ const gitOperationWaitDelay = 100 * time.Millisecond
 // app. The minimal clone contains only git metadata for the one revision and
 // has no file content. Callers are expected to clean up the returned git
 // directory when it is no longer needed.
-func GitCloneMinimal(ctx context.Context, owner, repo, revision string) (string, error) {
+func GitCloneMinimal(ctx context.Context, owner, repo, revision string) (cloneDir string, err error) {
 	ctx, span := tracer.Start(ctx, "gitCloneMinimal", trace.WithAttributes(
 		attribute.String(githubOwnerAttribute, owner),
 		attribute.String(githubRepoAttribute, repo),
 		attribute.String(githubRefAttribute, revision),
 	))
 	defer span.End()
+	defer func() { recordGitSpanError(span, err) }()
 
 	ctx, cancel := context.WithTimeout(ctx, GitOperationTimeout)
 	defer cancel()
@@ -346,6 +347,16 @@ func GitCloneMinimal(ctx context.Context, owner, repo, revision string) (string,
 	}
 
 	return tmpDir, nil
+}
+
+// recordGitSpanError marks the span as errored if the git operation failed. A
+// missing file is an expected outcome, so it is not recorded as an error.
+func recordGitSpanError(span trace.Span, err error) {
+	if err == nil || IsFileNotFound(err) {
+		return
+	}
+	span.RecordError(err)
+	span.SetStatus(codes.Error, err.Error())
 }
 
 var fullCommitSHARegexp = regexp.MustCompile("(?i)^[0-9a-f]{40}$")
@@ -461,9 +472,10 @@ func parseLsRemote(output string, refs []string) (string, bool) {
 // It does not perform a checkout. Callers are assumed to have already cloned
 // the repo into gitDir and HEAD is assumed to be already pointing to the
 // desired revision.
-func GitCreateWorktree(ctx context.Context, gitDir, worktreeDir string) error {
+func GitCreateWorktree(ctx context.Context, gitDir, worktreeDir string) (err error) {
 	ctx, span := tracer.Start(ctx, "GitCreateWorktree")
 	defer span.End()
+	defer func() { recordGitSpanError(span, err) }()
 
 	ctx, cancel := context.WithTimeout(ctx, GitOperationTimeout)
 	defer cancel()
@@ -503,7 +515,7 @@ const gitErrorFileNotFound = "did not match any file(s) known to git"
 // GitRestoreFile restores a git file within the given git directory and returns
 // its contents. Callers are assumed to have already cloned the repo into dir
 // and HEAD is assumed to be already pointing to the desired revision.
-func GitRestoreFile(ctx context.Context, owner, repo, revision, gitDir string, fileName string) ([]byte, error) {
+func GitRestoreFile(ctx context.Context, owner, repo, revision, gitDir string, fileName string) (contents []byte, err error) {
 	ctx, span := tracer.Start(ctx, "GitRestoreFile", trace.WithAttributes(
 		attribute.String(githubOwnerAttribute, owner),
 		attribute.String(githubRepoAttribute, repo),
@@ -511,6 +523,7 @@ func GitRestoreFile(ctx context.Context, owner, repo, revision, gitDir string, f
 		attribute.String(githubPathAttribute, fileName),
 	))
 	defer span.End()
+	defer func() { recordGitSpanError(span, err) }()
 
 	ctx, cancel := context.WithTimeout(ctx, GitOperationTimeout)
 	defer cancel()
@@ -560,7 +573,7 @@ func GitRestoreFile(ctx context.Context, owner, repo, revision, gitDir string, f
 		return nil, errors.Wrapf(err, "validating file '%s' is not a symlink", fileName)
 	}
 
-	contents, err := os.ReadFile(filepath.Join(gitDir, fileName))
+	contents, err = os.ReadFile(filepath.Join(gitDir, fileName))
 	if err != nil {
 		return nil, errors.Wrapf(err, "reading restored file '%s'", fileName)
 	}
