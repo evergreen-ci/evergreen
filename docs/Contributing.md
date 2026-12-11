@@ -24,7 +24,7 @@ Every accepted PR must also:
 - Have a human-readable description that follows the [pull request template](https://github.com/evergreen-ci/evergreen/blob/main/.github/pull_request_template.md).
 - Have a Jira ticket whose description explains the context and reasoning behind the change. A ticket created from the PR starts as a copy of the PR description, so update it.
 - Have an author who answers review questions. We close PRs after 2 weeks without a response.
-- Follow up work: if the change is needed for downstream work, link the ticket in which the change will be used.
+- Link the ticket for any downstream work that depends on this change.
 
 ## Filing an Evergreen ticket
 
@@ -32,7 +32,7 @@ File tickets in the [DEVPROD Jira project](https://jira.mongodb.org/projects/DEV
 
 - **Impact:** who is affected, how often, and whether you're blocked or have a workaround.
 - **Goal:** what you're trying to accomplish and how you'd use this.
-- **Details:** anything we'd need to act on it, like a link to an example task or patch, any screenshot you mention, or a deadline date.
+- **Details:** anything we'd need to act on it, like a link to an example task or patch, any screenshot you mention, a deadline date, or the ticket for downstream work that depends on this.
 
 The team triages new tickets once a week. If something is high impact or a priority, post it in [#ask-devprod](https://mongodb.enterprise.slack.com/archives/C69UXN1CP).
 
