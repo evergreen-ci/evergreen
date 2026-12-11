@@ -1474,8 +1474,8 @@ func (a *Agent) upsertCheckRun(ctx context.Context, tc *taskContext) error {
 
 func buildCheckRun(ctx context.Context, tc *taskContext) (*apimodels.CheckRunOutput, error) {
 	fileNamePointer := tc.taskConfig.Task.CheckRunPath
-	// no checkRun specified
-	if fileNamePointer == nil || !evergreen.IsGithubPRRequester(tc.taskConfig.Task.Requester) {
+	// Check runs can only be posted to a PR.
+	if fileNamePointer == nil || !tc.taskConfig.GithubPatchData.IsPR() {
 		return nil, nil
 	}
 

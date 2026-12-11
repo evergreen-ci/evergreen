@@ -1339,8 +1339,9 @@ func TestCheckRunHandlerRun(t *testing.T) {
 	}
 	require.NoError(t, p.Insert(t.Context()))
 	pMany := patch.Patch{
-		Id:      patch.NewId(manyVersionID),
-		Version: manyVersionID,
+		Id:              patch.NewId(manyVersionID),
+		Version:         manyVersionID,
+		GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "owner"},
 	}
 	require.NoError(t, pMany.Insert(t.Context()))
 
@@ -1426,7 +1427,41 @@ tasks:
 		resp := h.Run(taskCtx)
 		require.NotNil(t, resp)
 		assert.Equal(t, http.StatusOK, resp.Status())
-		assert.Contains(t, fmt.Sprintf("%v", resp.Data()), "requester is not a github patch")
+		assert.Contains(t, fmt.Sprintf("%v", resp.Data()), "is not from a GitHub PR")
+	})
+	t.Run("PatchWithoutPRDataShouldSkip", func(t *testing.T) {
+		t1 := task.Task{
+			Id:        "t1_cli_patch",
+			Project:   projectID,
+			Version:   versionID,
+			Requester: evergreen.PatchVersionRequester,
+		}
+		require.NoError(t, t1.Insert(t.Context()))
+		t.Cleanup(func() { require.NoError(t, db.Clear(task.Collection)) })
+
+		h := &checkRunHandler{}
+		taskCtx := context.WithValue(t.Context(), model.ApiTaskKey, &t1)
+		resp := h.Run(taskCtx)
+		require.NotNil(t, resp)
+		assert.Equal(t, http.StatusOK, resp.Status())
+		assert.Contains(t, fmt.Sprintf("%v", resp.Data()), "is not from a GitHub PR")
+	})
+	t.Run("AdminFinalizedPRPatchShouldNotSkip", func(t *testing.T) {
+		t2 := task.Task{
+			Id:        "t2_admin_finalized",
+			Project:   projectID,
+			Version:   manyVersionID,
+			Requester: evergreen.PatchVersionRequester,
+		}
+		require.NoError(t, t2.Insert(t.Context()))
+		t.Cleanup(func() { require.NoError(t, db.Clear(task.Collection)) })
+
+		h := &checkRunHandler{}
+		taskCtx := context.WithValue(t.Context(), model.ApiTaskKey, &t2)
+		resp := h.Run(taskCtx)
+		require.NotNil(t, resp)
+		assert.Equal(t, http.StatusBadRequest, resp.Status())
+		assert.Contains(t, fmt.Sprintf("%v", resp.Data()), "does not have a GitHub app configured")
 	})
 	t.Run("ManyCheckRunsNoAuthShouldReturnError", func(t *testing.T) {
 		t2 := task.Task{
