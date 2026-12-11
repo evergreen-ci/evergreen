@@ -88,6 +88,8 @@ func TestRepoBuildFromService(t *testing.T) {
 
 	require.NotNil(t, apiRef.CommitQueue.Enabled)
 	assert.False(t, *apiRef.CommitQueue.Enabled)
+	require.NotNil(t, apiRef.CommitQueue.TrunkEnabled)
+	assert.False(t, *apiRef.CommitQueue.TrunkEnabled)
 
 	require.NotNil(t, apiRef.TestSelection.Allowed)
 	assert.False(t, *apiRef.TestSelection.Allowed)
