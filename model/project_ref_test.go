@@ -1,9 +1,11 @@
 package model
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +29,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 func TestFindOneProjectRef(t *testing.T) {
@@ -4525,12 +4528,13 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 	oldActivateAt := base
 	newActivateAt := base.Add(time.Hour)
 
-	insertOldVersion := func() {
+	insertLegacyVersion := func(t *testing.T, order int) {
+		t.Helper()
 		require.NoError(t, db.Insert(t.Context(), VersionCollection, Version{
 			Id:                  "old",
 			Identifier:          "proj",
 			Requester:           evergreen.RepotrackerVersionRequester,
-			RevisionOrderNumber: 1,
+			RevisionOrderNumber: order,
 			BuildVariants: []VersionBuildStatus{
 				{
 					BuildVariant: "ubuntu",
@@ -4544,12 +4548,13 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 			},
 		}))
 	}
-	insertNewVersion := func() {
+	insertBatchTimes := func(t *testing.T, order int) {
+		t.Helper()
 		bt := &VersionTaskBatchTimes{
 			Id:         "new",
 			Identifier: "proj",
 			Requester:  evergreen.RepotrackerVersionRequester,
-			Order:      2,
+			Order:      order,
 			BuildVariants: []BuildVariantTaskBatchTime{
 				{
 					BuildVariant: "ubuntu",
@@ -4565,10 +4570,42 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 		require.NoError(t, bt.Upsert(t.Context()))
 	}
 
+	t.Run("FindsNewerLegacyActivation", func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
+		insertLegacyVersion(t, 3)
+		insertBatchTimes(t, 2)
+
+		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "task0")
+		require.NoError(t, err)
+		require.NotNil(t, status)
+		assert.True(t, status.ActivateAt.Equal(oldActivateAt))
+	})
+
+	ctx := t.Context()
+	indexes := evergreen.GetEnvironment().DB().Collection(VersionCollection).Indexes()
+	indexSpecs, err := indexes.ListSpecifications(ctx)
+	require.NoError(t, err)
+	orderIndexKeys, err := bson.Marshal(versionProjectRequesterOrderIndex)
+	require.NoError(t, err)
+	if !slices.ContainsFunc(indexSpecs, func(index *mongo.IndexSpecification) bool {
+		return bytes.Equal(index.KeysDocument, orderIndexKeys)
+	}) {
+		name, err := indexes.CreateOne(ctx, mongo.IndexModel{Keys: versionProjectRequesterOrderIndex})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, err := indexes.DropOne(context.WithoutCancel(ctx), name)
+			require.NoError(t, err)
+		})
+	}
+
 	t.Run("MoreRecentVersionInCollectionWins", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
-		insertOldVersion()
-		insertNewVersion()
+		insertLegacyVersion(t, 1)
+		insertBatchTimes(t, 2)
+
+		legacy, err := findVersionByLastTaskActivation(t.Context(), "proj", "ubuntu", "task0", 2)
+		require.NoError(t, err)
+		assert.Nil(t, legacy)
 
 		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "task0")
 		require.NoError(t, err)
@@ -4576,9 +4613,22 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 		assert.True(t, status.ActivateAt.Equal(newActivateAt))
 	})
 
+	t.Run("LegacyActivationWinsOnEqualOrder", func(t *testing.T) {
+		for _, order := range []int{2, 0} {
+			require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
+			insertLegacyVersion(t, order)
+			insertBatchTimes(t, order)
+
+			status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "task0")
+			require.NoError(t, err)
+			require.NotNil(t, status)
+			assert.True(t, status.ActivateAt.Equal(oldActivateAt), "order %d", order)
+		}
+	})
+
 	t.Run("FallsBackToVersionDocument", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
-		insertOldVersion()
+		insertLegacyVersion(t, 1)
 
 		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "task0")
 		require.NoError(t, err)
@@ -4588,7 +4638,7 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 
 	t.Run("NoMatch", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
-		insertOldVersion()
+		insertLegacyVersion(t, 1)
 
 		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "nonexistent")
 		require.NoError(t, err)
