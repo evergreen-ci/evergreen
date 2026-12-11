@@ -898,17 +898,26 @@ func (p *Patch) GetPatchIndex(parentPatch *Patch) (int, error) {
 	return -1, nil
 }
 
-// GetGithubContextForChildPatch returns the github context for the given child patch, to be used in github statuses.
-func GetGithubContextForChildPatch(projectIdentifier string, parentPatch, childPatch *Patch) (string, error) {
+// GetGithubContextForChildPatch returns the GitHub status context for the
+// given child patch, which is evergreen/downstream/<projectIdentifier>. If the
+// parent has more than one child patch for the same project, the later ones
+// are numbered by their order in the parent's child patches, e.g.
+// evergreen/downstream/<projectIdentifier>/2.
+func GetGithubContextForChildPatch(projectIdentifier string, parentPatch, childPatch *Patch, childPatches []Patch) (string, error) {
 	patchIndex, err := childPatch.GetPatchIndex(parentPatch)
 	if err != nil {
 		return "", errors.Wrap(err, "getting child patch index")
 	}
-	githubContext := fmt.Sprintf("evergreen/%s", projectIdentifier)
-	// If there are multiple child patches, add the index to ensure these don't overlap,
-	// since there can be multiple for the same child project.
-	if patchIndex > 0 {
-		githubContext = fmt.Sprintf("evergreen/%s/%d", projectIdentifier, patchIndex)
+	githubContext := thirdparty.GithubStatusDownstreamContextPrefix + projectIdentifier
+	earlierChildren := parentPatch.Triggers.ChildPatches[:max(patchIndex, 0)]
+	position := 1
+	for _, sibling := range childPatches {
+		if sibling.Project == childPatch.Project && slices.Contains(earlierChildren, sibling.Id.Hex()) {
+			position++
+		}
+	}
+	if position > 1 {
+		githubContext = fmt.Sprintf("%s/%d", githubContext, position)
 	}
 	return githubContext, nil
 }

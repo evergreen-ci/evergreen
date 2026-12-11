@@ -2527,6 +2527,73 @@ func TestMakeMergeQueueDescriptionOmitsMergeBaseWhenEmpty(t *testing.T) {
 	assert.Equal(t, "GitHub Merge Queue: I'm a commit! (0e312ff)", makeMergeQueueDescription(mergeGroup))
 }
 
+func TestGroupTriggerDefinitions(t *testing.T) {
+	// childContexts creates a child patch for each group of definitions, in
+	// order, and returns each child's GitHub status context by alias.
+	childContexts := func(t *testing.T, definitions []patch.PatchTriggerDefinition) map[string]string {
+		parent := &patch.Patch{Id: mgobson.NewObjectId()}
+		var children []patch.Patch
+		var aliases []string
+		for _, group := range groupTriggerDefinitions(definitions) {
+			require.NotEmpty(t, group)
+			child := patch.Patch{
+				Id:       mgobson.NewObjectId(),
+				Project:  group[0].ChildProject,
+				Triggers: patch.TriggerInfo{ParentPatch: parent.Id.Hex()},
+			}
+			children = append(children, child)
+			aliases = append(aliases, group[0].Alias)
+			parent.Triggers.ChildPatches = append(parent.Triggers.ChildPatches, child.Id.Hex())
+		}
+		contexts := map[string]string{}
+		for i, child := range children {
+			githubContext, err := patch.GetGithubContextForChildPatch(child.Project, parent, &child, children)
+			require.NoError(t, err)
+			contexts[aliases[i]] = githubContext
+		}
+		return contexts
+	}
+
+	for name, tc := range map[string]struct {
+		definitions []patch.PatchTriggerDefinition
+		expected    map[string]string
+	}{
+		"ChildrenOfDifferentProjectsShouldNotBeNumbered": {
+			definitions: []patch.PatchTriggerDefinition{
+				{Alias: "pine", ChildProject: "Pine"},
+				{Alias: "spruce", ChildProject: "Spruce"},
+			},
+			expected: map[string]string{
+				"pine":   "evergreen/downstream/Pine",
+				"spruce": "evergreen/downstream/Spruce",
+			},
+		},
+		"ChildrenOfSameProjectShouldBeNumberedWithinThatProject": {
+			definitions: []patch.PatchTriggerDefinition{
+				{Alias: "pine", ChildProject: "Pine"},
+				{Alias: "spruce", ChildProject: "Spruce"},
+				{Alias: "pine-on-failure", ChildProject: "Pine", Status: evergreen.VersionFailed},
+			},
+			expected: map[string]string{
+				"pine":            "evergreen/downstream/Pine",
+				"spruce":          "evergreen/downstream/Spruce",
+				"pine-on-failure": "evergreen/downstream/Pine/2",
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reversed := slices.Clone(tc.definitions)
+			slices.Reverse(reversed)
+			// Grouping used to iterate over a map, so repeat to make sure the
+			// contexts don't depend on the order of the groups.
+			for range 20 {
+				assert.Equal(t, tc.expected, childContexts(t, tc.definitions))
+				assert.Equal(t, tc.expected, childContexts(t, reversed))
+			}
+		})
+	}
+}
+
 func (s *PatchIntentUnitsSuite) TestFilterOutIgnoredVariants() {
 	testCases := []struct {
 		name                    string

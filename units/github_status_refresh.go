@@ -291,7 +291,7 @@ func (j *githubStatusRefreshJob) sendChildPatchStatuses(ctx context.Context) {
 			j.AddError(errors.Wrapf(err, "finding project identifier for child patch '%s'", childPatch.Id.Hex()))
 			continue
 		}
-		status.Context, err = patch.GetGithubContextForChildPatch(projectIdentifier, j.patch, &childPatch)
+		status.Context, err = patch.GetGithubContextForChildPatch(projectIdentifier, j.patch, &childPatch, j.childPatches)
 		if err != nil {
 			j.AddError(errors.Wrapf(err, "getting github context for child patch '%s'", childPatch.Id.Hex()))
 			continue

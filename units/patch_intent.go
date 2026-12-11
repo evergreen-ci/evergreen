@@ -1,8 +1,10 @@
 package units
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -915,7 +917,10 @@ type triggerAliasGroup struct {
 	downstreamRevision string
 }
 
-func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) map[triggerAliasGroup][]patch.PatchTriggerDefinition {
+// groupTriggerDefinitions groups the definitions by the child patch they
+// share. The groups are sorted so that a parent's child patches are always
+// created in the same order, which keeps their GitHub status contexts stable.
+func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) [][]patch.PatchTriggerDefinition {
 	groups := make(map[triggerAliasGroup][]patch.PatchTriggerDefinition)
 	for _, def := range definitions {
 		group := triggerAliasGroup{
@@ -926,7 +931,19 @@ func groupTriggerDefinitions(definitions []patch.PatchTriggerDefinition) map[tri
 		}
 		groups[group] = append(groups[group], def)
 	}
-	return groups
+	sortedGroups := slices.SortedFunc(maps.Keys(groups), func(a, b triggerAliasGroup) int {
+		return cmp.Or(
+			cmp.Compare(a.project, b.project),
+			cmp.Compare(a.status, b.status),
+			cmp.Compare(a.parentAsModule, b.parentAsModule),
+			cmp.Compare(a.downstreamRevision, b.downstreamRevision),
+		)
+	})
+	sortedDefinitions := make([][]patch.PatchTriggerDefinition, 0, len(sortedGroups))
+	for _, group := range sortedGroups {
+		sortedDefinitions = append(sortedDefinitions, groups[group])
+	}
+	return sortedDefinitions
 }
 
 // processTriggerDefinitions creates a child patch for each group of trigger
@@ -978,14 +995,15 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 
 	aliasGroups := groupTriggerDefinitions(definitions)
 	triggerIntents := make([]patch.Intent, 0, len(aliasGroups))
-	for group, definitions := range aliasGroups {
+	for _, definitions := range aliasGroups {
+		first := definitions[0]
 		triggerIntent := patch.NewTriggerIntent(patch.TriggerIntentOptions{
 			ParentID:           p.Id.Hex(),
 			ParentProjectID:    p.Project,
-			ParentStatus:       group.status,
-			ProjectID:          group.project,
-			ParentAsModule:     group.parentAsModule,
-			DownstreamRevision: group.downstreamRevision,
+			ParentStatus:       first.Status,
+			ProjectID:          first.ChildProject,
+			ParentAsModule:     first.ParentAsModule,
+			DownstreamRevision: first.DownstreamRevision,
 			Requester:          p.GetRequester(),
 			Author:             p.Author,
 			Definitions:        definitions,
@@ -996,7 +1014,7 @@ func processTriggerDefinitions(ctx context.Context, p *patch.Patch, env evergree
 				"message":            "inserting trigger intent for child patch",
 				"source":             "patch-trigger",
 				"parent_patch_id":    p.Id.Hex(),
-				"downstream_project": group.project,
+				"downstream_project": first.ChildProject,
 			}))
 			return errors.Wrap(err, "inserting trigger intent")
 		}

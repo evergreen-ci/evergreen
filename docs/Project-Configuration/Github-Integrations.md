@@ -82,7 +82,7 @@ Evergreen sends these statuses to GitHub, which you can use as required status c
 
 - `evergreen` for the whole patch.
 - `evergreen/<build_variant_name>` for each build variant. This uses the variant's `name`, not its display name.
-- `evergreen/<child_project_identifier>` for each child patch. If a patch has more than one child patch, you can't reliably require child patch statuses, since their names can change from one patch to the next.
+- `evergreen/downstream/<child_project_identifier>` for each child patch. If a patch has more than one child patch from the same project, the later ones are numbered, for example `evergreen/downstream/<child_project_identifier>/2`.
 
 On PRs, Evergreen only sends a variant's status if the base branch requires it. The `evergreen` status and child patch statuses are always sent, and merge queue patches still send a status for every variant.
 
