@@ -212,7 +212,8 @@ func TestTarGzCommandMakeArchive(t *testing.T) {
 				defer f.Close()
 				defer gz.Close()
 
-				So(extractTarballArchive(t.Context(), tarReader, outputDir, []string{}, false), ShouldBeNil)
+				_, extractErr := extractTarballArchive(t.Context(), tarReader, outputDir, []string{}, false)
+				So(extractErr, ShouldBeNil)
 				assert.DirExists(t, filepath.Join(outputDir, "dir1"))
 				assert.DirExists(t, filepath.Join(outputDir, "dir1", "dir2"))
 			})

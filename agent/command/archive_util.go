@@ -219,27 +219,31 @@ FileLoop:
 	return numFilesArchived, nil
 }
 
-func extractTarball(ctx context.Context, reader io.Reader, rootPath string, excludes []string, preserveSymlinks bool) error {
+func extractTarball(ctx context.Context, reader io.Reader, rootPath string, excludes []string, preserveSymlinks bool) ([]string, error) {
 	// wrap the reader in a gzip reader and a tar reader
 	gzipReader, err := pgzip.NewReader(reader)
 	if err != nil {
-		return errors.Wrap(err, "creating gzip reader")
+		return nil, errors.Wrap(err, "creating gzip reader")
 	}
 
 	tarReader := tar.NewReader(gzipReader)
-	err = extractTarballArchive(ctx, tarReader, rootPath, excludes, preserveSymlinks)
+	skipped, err := extractTarballArchive(ctx, tarReader, rootPath, excludes, preserveSymlinks)
 	if err != nil {
-		return errors.Wrapf(err, "extracting path '%s'", rootPath)
+		return nil, errors.Wrapf(err, "extracting path '%s'", rootPath)
 	}
 
-	return nil
+	return skipped, nil
 }
 
 // extractTarballArchive unpacks the tar.Reader into rootPath. When
 // preserveSymlinks is true, symlink entries are recreated with their original
-// (possibly relative) targets, validated to stay within rootPath; otherwise
+// (possibly relative) targets, validated to stay within rootPath; a symlink
+// whose target is absolute or escapes rootPath is skipped with a warning and
+// reported in the returned paths rather than failing the extraction. Otherwise
 // symlink targets are interpreted relative to rootPath.
-func extractTarballArchive(ctx context.Context, tarReader *tar.Reader, rootPath string, excludes []string, preserveSymlinks bool) error {
+func extractTarballArchive(ctx context.Context, tarReader *tar.Reader, rootPath string, excludes []string, preserveSymlinks bool) ([]string, error) {
+	var skippedSymlinks []string
+
 	// Link files and symlink files are extracted after all other files are extracted.
 	linkFiles := []func() error{}
 tarReaderLoop:
@@ -250,23 +254,23 @@ tarReaderLoop:
 			// we can do the link and symlink files.
 			for _, f := range linkFiles {
 				if err := f(); err != nil {
-					return errors.Wrap(err, "")
+					return nil, errors.Wrap(err, "")
 				}
 			}
-			return nil
+			return skippedSymlinks, nil
 		}
 		if err != nil {
 			// This is an unexpected error.
-			return errors.Wrap(errors.WithStack(err), "getting next tar entry")
+			return nil, errors.Wrap(errors.WithStack(err), "getting next tar entry")
 		}
 		if err := ctx.Err(); err != nil {
-			return errors.Wrap(err, "extraction operation canceled")
+			return nil, errors.Wrap(err, "extraction operation canceled")
 		}
 
 		name := hdr.Name
 		linkname := hdr.Linkname
 		if err := validateRelativePath(name, rootPath); err != nil {
-			return errors.Wrapf(err, "artifact path name '%s' should be relative to the root path", name)
+			return nil, errors.Wrapf(err, "artifact path name '%s' should be relative to the root path", name)
 		}
 
 		namePath := filepath.Join(rootPath, name)
@@ -279,10 +283,15 @@ tarReaderLoop:
 			// relative to the root path.
 			if hdr.Typeflag == tar.TypeSymlink && preserveSymlinks {
 				if err := validateSymlinkTarget(linkname, namePath, rootPath); err != nil {
-					return errors.Wrapf(err, "validating symlink target '%s' for '%s'", linkname, name)
+					// An absolute or escaping target references the producing
+					// host's filesystem and can never resolve here (bazel
+					// regenerates its convenience symlinks), so skip the entry.
+					grip.Warningf(ctx, "Skipping symlink '%s' with an unusable target: %s", name, err)
+					skippedSymlinks = append(skippedSymlinks, name)
+					continue tarReaderLoop
 				}
 			} else if err := validateRelativePath(linkname, rootPath); err != nil {
-				return errors.Wrapf(err, "artifact path link name '%s' should be relative to the root path", linkname)
+				return nil, errors.Wrapf(err, "artifact path link name '%s' should be relative to the root path", linkname)
 			}
 		}
 
@@ -296,7 +305,7 @@ tarReaderLoop:
 		case tar.TypeDir:
 			// Tar entry for a directory.
 			if err = os.MkdirAll(namePath, 0755); err != nil {
-				return errors.WithStack(err)
+				return nil, errors.WithStack(err)
 			}
 		case tar.TypeLink:
 			// Tar entry for a hard link.
@@ -333,15 +342,15 @@ tarReaderLoop:
 			// Tar entry for a regular file.
 			// First, ensure the file's parent directory exists.
 			if err = os.MkdirAll(filepath.Dir(namePath), 0755); err != nil {
-				return errors.WithStack(err)
+				return nil, errors.WithStack(err)
 			}
 
 			err := writeFileWithContentsAndPermission(ctx, namePath, tarReader, os.FileMode(hdr.Mode))
 			if err != nil {
-				return err
+				return nil, err
 			}
 		default:
-			return errors.Errorf("unknown file type '%c' in archive", hdr.Typeflag)
+			return nil, errors.Errorf("unknown file type '%c' in archive", hdr.Typeflag)
 		}
 	}
 }
