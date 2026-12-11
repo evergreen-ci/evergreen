@@ -570,19 +570,20 @@ func (s *taskDAGDispatchServiceSuite) TestConstructor() {
 	s.Equal(60*time.Second, service.ttl)
 	s.NotEqual(utility.ZeroTime, service.lastUpdated)
 
-	s.Len(service.itemNodeMap, 100)
-	s.Len(service.nodeItemMap, 100)
-	s.Len(service.sorted, 100)
+	queue := service.currentQueue(nil)
+	s.Len(queue.itemNodeMap, 100)
+	s.Len(queue.nodeItemMap, 100)
+	s.Len(queue.sorted, 100)
 
-	s.Len(service.taskGroups, 4, "")
-	s.Contains(service.taskGroups, compositeGroupID("group_1", "variant_1", "project_1", "version_1"))
-	s.Contains(service.taskGroups, compositeGroupID("group_2", "variant_1", "project_1", "version_1"))
-	s.Contains(service.taskGroups, compositeGroupID("group_1", "variant_2", "project_1", "version_1"))
-	s.Contains(service.taskGroups, compositeGroupID("group_1", "variant_1", "project_1", "version_2"))
-	s.Len(service.taskGroups[compositeGroupID("group_1", "variant_1", "project_1", "version_1")].tasks, 20)
-	s.Len(service.taskGroups[compositeGroupID("group_2", "variant_1", "project_1", "version_1")].tasks, 20)
-	s.Len(service.taskGroups[compositeGroupID("group_1", "variant_2", "project_1", "version_1")].tasks, 20)
-	s.Len(service.taskGroups[compositeGroupID("group_1", "variant_1", "project_1", "version_2")].tasks, 20)
+	s.Len(queue.taskGroups, 4, "")
+	s.Contains(queue.taskGroups, compositeGroupID("group_1", "variant_1", "project_1", "version_1"))
+	s.Contains(queue.taskGroups, compositeGroupID("group_2", "variant_1", "project_1", "version_1"))
+	s.Contains(queue.taskGroups, compositeGroupID("group_1", "variant_2", "project_1", "version_1"))
+	s.Contains(queue.taskGroups, compositeGroupID("group_1", "variant_1", "project_1", "version_2"))
+	s.Len(queue.taskGroups[compositeGroupID("group_1", "variant_1", "project_1", "version_1")].tasks, 20)
+	s.Len(queue.taskGroups[compositeGroupID("group_2", "variant_1", "project_1", "version_1")].tasks, 20)
+	s.Len(queue.taskGroups[compositeGroupID("group_1", "variant_2", "project_1", "version_1")].tasks, 20)
+	s.Len(queue.taskGroups[compositeGroupID("group_1", "variant_1", "project_1", "version_2")].tasks, 20)
 
 	expectedOrder := []string{
 		"0",  // ''
@@ -687,8 +688,8 @@ func (s *taskDAGDispatchServiceSuite) TestConstructor() {
 		"99", // 'group_1_variant_1_project_1_version_2'
 	}
 
-	for i, node := range service.sorted {
-		taskQueueItem := service.nodeItemMap[node.ID()]
+	for i, node := range queue.sorted {
+		taskQueueItem := queue.nodeItemMap[node.ID()]
 		s.Equal(taskQueueItem.Id, expectedOrder[i])
 	}
 }
@@ -883,12 +884,13 @@ func (s *taskDAGDispatchServiceSuite) TestAddingEdgeWithMissingNodes() {
 	}
 
 	// There is no Node for the <to> task.Id: "5" in the task_queue.
-	err = service.addEdge(context.Background(), "2", "5")
+	queue := service.currentQueue(nil)
+	err = queue.addEdge(context.Background(), "2", "5")
 	s.Error(err)
 	s.Contains(err.Error(), "is not present in the DAG", nil)
 
 	// There is no Node for the <from> task.Id: "5" in the task_queue.
-	err = service.addEdge(context.Background(), "5", "2")
+	err = queue.addEdge(context.Background(), "5", "2")
 	s.NoError(err)
 
 	t1.Status = evergreen.TaskFailed
@@ -1105,7 +1107,7 @@ func (s *taskDAGDispatchServiceSuite) TestFindNextTaskThreadSafe() {
 	wg.Wait()
 
 	dispatchedCount := 0
-	for _, item := range service.nodeItemMap {
+	for _, item := range service.currentQueue(nil).nodeItemMap {
 		if item.IsDispatched {
 			dispatchedCount++
 		}
@@ -1171,7 +1173,7 @@ func (s *taskDAGDispatchServiceSuite) TestFindNextTaskGroupTaskThreadSafe() {
 	wg.Wait()
 
 	dispatchedCount := 0
-	for _, item := range service.nodeItemMap {
+	for _, item := range service.currentQueue(nil).nodeItemMap {
 		if item.IsDispatched {
 			dispatchedCount++
 		}
@@ -1230,7 +1232,7 @@ func (s *taskDAGDispatchServiceSuite) TestFindNextTaskGroupTaskThreadSafe() {
 	wg.Wait()
 
 	dispatchedCount = 0
-	for _, item := range service.nodeItemMap {
+	for _, item := range service.currentQueue(nil).nodeItemMap {
 		if item.IsDispatched {
 			dispatchedCount++
 		}
@@ -1562,7 +1564,7 @@ func (s *taskDAGDispatchServiceSuite) TestFindNextTask() {
 	}
 
 	// Make another 19 requests for a task, passing an "empty" TaskSpec{} - all 19 dispatched tasks should be standalone tasks.
-	// The dispatch order of the 19 standalone tasks is dependent on the Node order of basicCachedDAGDispatcherImpl.sorted (for our particular set of test tasks and dependencies)
+	// The dispatch order of the 19 standalone tasks depends on the queue's sorted nodes for this set of tasks and dependencies.
 	expectedStandaloneTaskOrder := []string{"5", "10", "15", "20", "25", "30", "50", "45", "40", "35", "55", "60", "80", "75", "70", "65", "85", "90", "95"}
 	for i := range 19 {
 		next = service.FindNextTask(s.ctx, spec, utility.ZeroTime)
@@ -1655,7 +1657,7 @@ func (s *taskDAGDispatchServiceSuite) TestTaskGroupTasksRunningHostsVersusMaxHos
 	s.Equal("0", next.Id)
 	skipsCtx := NewDispatchSkipsContext(s.ctx)
 	next = service.FindNextTask(skipsCtx, spec, utility.ZeroTime)
-	// The next task, according to the order of basicCachedDAGDispatcherImpl.sorted is from task group "group_1_variant_1_version_1".
+	// The next task in the sorted queue is from task group "group_1_variant_1_version_1".
 	// However, runningHosts < maxHosts is false for this task group, so we cannot dispatch this task.
 	s.NotEqual("1", next.Id)
 	// Skipping the task group at its max hosts should be recorded.
@@ -1714,7 +1716,7 @@ func (s *taskDAGDispatchServiceSuite) TestTaskGroupWithExternalDependency() {
 	}
 	taskGroupID := compositeGroupID(spec.Group, spec.BuildVariant, spec.Project, spec.Version)
 	s.taskQueue.Queue = s.refreshTaskQueue(s.ctx, service)
-	taskGroup := service.taskGroups[taskGroupID]
+	taskGroup := service.currentQueue(nil).taskGroups[taskGroupID]
 	next = service.FindNextTask(s.ctx, spec, utility.ZeroTime)
 	s.Require().NotNil(next)
 	s.Equal(expectedOrder[0], next.Id)
