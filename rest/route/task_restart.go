@@ -138,9 +138,6 @@ func resetTask(ctx context.Context, settings *evergreen.Settings, taskId, userna
 			Message:    "cannot restart only failed execution tasks and a specific set of execution tasks at the same time",
 		}
 	}
-	if err := serviceModel.CheckMergeQueueModification(t.Requester); err != nil {
-		return err
-	}
 	if err := serviceModel.ValidateExecutionTasksToRestart(t, execTaskIDs); err != nil {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
