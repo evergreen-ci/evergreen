@@ -388,7 +388,7 @@ func authenticateSpecialUser(r *http.Request, requiredUsername, username, apiKey
 			Message:    fmt.Sprintf("user '%s' not found", username),
 		})
 	}
-	if u.APIKey != apiKey {
+	if u.APIKey == "" || u.APIKey != apiKey {
 		return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
 			StatusCode: http.StatusUnauthorized,
 			Message:    "not authorized",

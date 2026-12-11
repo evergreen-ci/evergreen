@@ -1590,12 +1590,32 @@ func TestAddOrUpdateServiceUser(t *testing.T) {
 		assert.Equal(t, created.APIKey, updated.APIKey)
 	})
 
-	t.Run("MeshIDLinkedToAnotherUserShouldError", func(t *testing.T) {
+	t.Run("NewUserWithMeshIDsShouldNotGetAPIKey", func(t *testing.T) {
 		require.NoError(t, db.Clear(Collection))
-		require.NoError(t, AddOrUpdateServiceUser(t.Context(), DBUser{Id: "other", OnlyAPI: true, MeshIDs: []string{meshID}}))
-		err := AddOrUpdateServiceUser(t.Context(), DBUser{Id: "backstage", OnlyAPI: true, MeshIDs: []string{meshID}})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "already linked to user 'other'")
+		require.NoError(t, AddOrUpdateServiceUser(t.Context(), DBUser{Id: "backstage", OnlyAPI: true, MeshIDs: []string{meshID}}))
+		dbUser, err := FindOneById(t.Context(), "backstage")
+		require.NoError(t, err)
+		require.NotNil(t, dbUser)
+		assert.Empty(t, dbUser.APIKey)
+		assert.Equal(t, []string{meshID}, dbUser.MeshIDs)
+	})
+
+	t.Run("AddingMeshIDsToExistingUserShouldKeepAPIKey", func(t *testing.T) {
+		require.NoError(t, db.Clear(Collection))
+		u := DBUser{Id: "backstage", OnlyAPI: true}
+		require.NoError(t, AddOrUpdateServiceUser(t.Context(), u))
+		created, err := FindOneById(t.Context(), u.Id)
+		require.NoError(t, err)
+		require.NotNil(t, created)
+		require.NotEmpty(t, created.APIKey)
+
+		u.MeshIDs = []string{meshID}
+		require.NoError(t, AddOrUpdateServiceUser(t.Context(), u))
+		updated, err := FindOneById(t.Context(), u.Id)
+		require.NoError(t, err)
+		require.NotNil(t, updated)
+		assert.Equal(t, created.APIKey, updated.APIKey)
+		assert.Equal(t, []string{meshID}, updated.MeshIDs)
 	})
 
 	t.Run("NonSPIFFEMeshIDShouldError", func(t *testing.T) {

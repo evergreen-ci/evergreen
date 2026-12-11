@@ -64,4 +64,12 @@ func TestUserFromSPIFFEID(t *testing.T) {
 		require.NotNil(t, u)
 		assert.Equal(t, spiffeID, u.Username())
 	})
+
+	t.Run("UnlinkedSPIFFEIDShouldReturnUntypedNil", func(t *testing.T) {
+		require.NoError(t, db.Clear(user.Collection))
+
+		u, err := UserFromSPIFFEID(t.Context(), spiffeID)
+		require.NoError(t, err)
+		assert.True(t, u == nil, "should return an untyped nil, not a nil *user.DBUser")
+	})
 }

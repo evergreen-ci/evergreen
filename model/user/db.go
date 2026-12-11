@@ -210,13 +210,14 @@ func FindByRole(ctx context.Context, role string) ([]DBUser, error) {
 	return res, errors.Wrapf(err, "finding users with role '%s'", role)
 }
 
-// AddOrUpdateServiceUser upserts a service user by ID. If it's a new user and
-// no API key is given, it generates a new API key for the user.
+// AddOrUpdateServiceUser upserts a service user by ID. If it's a new user
+// without mesh IDs and no API key is given, it generates a new API key for the
+// user. A new user with mesh IDs doesn't get an API key.
 func AddOrUpdateServiceUser(ctx context.Context, u DBUser) error {
 	if !u.OnlyAPI {
 		return errors.New("cannot update a non-service user")
 	}
-	if err := checkMeshIDs(ctx, u.Id, u.MeshIDs); err != nil {
+	if err := validateMeshIDs(u.MeshIDs); err != nil {
 		return err
 	}
 	query := bson.M{
@@ -232,31 +233,18 @@ func AddOrUpdateServiceUser(ctx context.Context, u DBUser) error {
 	update := bson.M{"$set": setFields}
 	if u.APIKey != "" {
 		setFields[APIKeyKey] = u.APIKey
-	} else {
+	} else if len(u.MeshIDs) == 0 {
 		update["$setOnInsert"] = bson.M{APIKeyKey: utility.RandomString()}
 	}
 	_, err := UpsertOne(ctx, query, update)
 	return err
 }
 
-func checkMeshIDs(ctx context.Context, userID string, meshIDs []string) error {
-	if len(meshIDs) == 0 {
-		return nil
-	}
+func validateMeshIDs(meshIDs []string) error {
 	for _, meshID := range meshIDs {
 		if !strings.HasPrefix(meshID, "spiffe://") {
 			return errors.Errorf("mesh ID '%s' must start with 'spiffe://'", meshID)
 		}
-	}
-	linkedUser, err := FindOne(ctx, db.Query(bson.M{
-		MeshIDsKey: bson.M{"$in": meshIDs},
-		IdKey:      bson.M{"$ne": userID},
-	}))
-	if err != nil {
-		return errors.Wrap(err, "finding users linked to mesh IDs")
-	}
-	if linkedUser != nil {
-		return errors.Errorf("mesh IDs are already linked to user '%s'", linkedUser.Id)
 	}
 	return nil
 }
