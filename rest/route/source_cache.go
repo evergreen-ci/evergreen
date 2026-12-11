@@ -240,9 +240,11 @@ func validateSourceCacheRepoComponents(owner, repo string) error {
 	return nil
 }
 
-// sourceCacheNamespaceForTask returns the namespace the task's own artifact lives in.
-func sourceCacheNamespaceForTask(t *task.Task) string {
-	if evergreen.IsGitHubPatchRequester(t.Requester) {
+// sourceCacheNamespaceForTask returns the namespace the task's own artifact lives
+// in. prRevision is the PR commit the task checks out, if any; a task that checks
+// out PR code always lives in the PR namespace, whatever its requester.
+func sourceCacheNamespaceForTask(t *task.Task, prRevision string) string {
+	if prRevision != "" || evergreen.IsGitHubPatchRequester(t.Requester) {
 		return evergreen.SourceCachePRNamespace
 	}
 	if !evergreen.IsPatchRequester(t.Requester) {
@@ -314,12 +316,12 @@ func buildSourceCachePlan(ctx context.Context, t *task.Task, pRef *model.Project
 	if err != nil {
 		return nil, err
 	}
-	namespace := sourceCacheNamespaceForTask(t)
-	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheNamespaceAttribute, namespace))
 	prRevision, err := sourceCachePRRevision(ctx, t)
 	if err != nil {
 		return nil, errors.Wrap(err, "resolving the PR head")
 	}
+	namespace := sourceCacheNamespaceForTask(t, prRevision)
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheNamespaceAttribute, namespace))
 	// A git-tag build's own git describe --tags only works on a tree that has
 	// the trigger tag, so the agent must know a refresh failure cost it the tag.
 	tagTriggered := evergreen.IsGitTagRequester(t.Requester)
@@ -384,7 +386,8 @@ func buildModuleSourceCachePlan(ctx context.Context, t *task.Task, req apimodels
 	}
 
 	// The requester decides the namespace, so patch, PR, and merge queue tasks never write the base cache a mainline build restores.
-	namespace := sourceCacheNamespaceForTask(t)
+	// Modules never check out PR code, so there's no PR revision to consider.
+	namespace := sourceCacheNamespaceForTask(t, "")
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String(sourceCacheNamespaceAttribute, namespace))
 
 	// Base holds the tree mainline produced; a patch may restore it, never overwrite it.

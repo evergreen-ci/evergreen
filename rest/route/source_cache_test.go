@@ -295,6 +295,7 @@ func TestSourceCacheKeysAreIsolatedPerProject(t *testing.T) {
 func TestSourceCacheNamespaceForTask(t *testing.T) {
 	for tName, tCase := range map[string]struct {
 		requester     string
+		prRevision    string
 		insertPatch   bool
 		wantNamespace string
 	}{
@@ -319,6 +320,11 @@ func TestSourceCacheNamespaceForTask(t *testing.T) {
 			requester:     evergreen.PatchVersionRequester,
 			wantNamespace: evergreen.SourceCacheCLINamespace,
 		},
+		"CLIPatchThatChecksOutAPRGetsThePRNamespace": {
+			requester:     evergreen.PatchVersionRequester,
+			prRevision:    sourceCachePRHeadHash,
+			wantNamespace: evergreen.SourceCachePRNamespace,
+		},
 	} {
 		t.Run(tName, func(t *testing.T) {
 			require.NoError(t, db.ClearCollections(patch.Collection))
@@ -330,7 +336,7 @@ func TestSourceCacheNamespaceForTask(t *testing.T) {
 			}
 
 			tsk := &task.Task{Id: sourceCacheTaskID, Requester: tCase.requester, Version: versionID}
-			assert.Equal(t, tCase.wantNamespace, sourceCacheNamespaceForTask(tsk))
+			assert.Equal(t, tCase.wantNamespace, sourceCacheNamespaceForTask(tsk, tCase.prRevision))
 		})
 	}
 }
@@ -431,6 +437,11 @@ func TestSourceCachePlan(t *testing.T) {
 			requester:   evergreen.PatchVersionRequester,
 			insertPatch: true,
 			want:        [][2]string{{"cli", "abc123"}, {"base", "abc123"}},
+		},
+		"AdminFinalizedPRRestoresThePRHeadThenTheBaseArtifact": {
+			requester: evergreen.PatchVersionRequester,
+			head:      "55ca6286e3e4f4fba5d0448333fa99fc5a404a73",
+			want:      [][2]string{{"pr", "55ca6286e3e4f4fba5d0448333fa99fc5a404a73"}, {"base", "abc123"}},
 		},
 	} {
 		t.Run(tName, func(t *testing.T) {
@@ -559,7 +570,8 @@ func TestSourceCachePlanParentCheckoutKeysOnTheParentHead(t *testing.T) {
 	require.NoError(t, err)
 
 	// The saved tree is the parent's, so the artifact is keyed on the parent head.
-	_, saveRevision := sourceCachePlanKeyParts(plan.saveKey.Key)
+	saveNamespace, saveRevision := sourceCachePlanKeyParts(plan.saveKey.Key)
+	assert.Equal(t, evergreen.SourceCachePRNamespace, saveNamespace)
 	assert.Equal(t, parentHead, saveRevision)
 }
 
