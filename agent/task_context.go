@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -498,6 +499,13 @@ func (a *Agent) makeTaskConfig(ctx context.Context, tc *taskContext) (*internal.
 		// is additional protection against leaking the secret due to situations
 		// like a bug that unintentionally logs it.
 		taskConfig.InternalRedactions.PutAndRedact(globals.HostSecret, a.opts.HostSecret)
+	}
+
+	// Global git config files can hold credentials that were added outside
+	// any task, so the task's redaction list does not know them; scan the
+	// files and register what they hold.
+	for i, secret := range globalConfigSecrets(a.opts.HomeDirectory) {
+		taskConfig.InternalRedactions.PutAndRedact(fmt.Sprintf("host_global_config_secret_%d", i), secret)
 	}
 
 	return taskConfig, nil
