@@ -1,6 +1,6 @@
 DEVPROD-XXXX
 
-<!-- Tip: To have Jira automatically create a ticket, prefix the pull request title with DEVPROD-XXXX verbatim. Ticket will be created when the PR is marked as ready for review (not when a draft is opened). -->
+<!-- A Jira ticket is required. To have Jira automatically create one, prefix the pull request title with DEVPROD-XXXX verbatim. Ticket will be created when the PR is marked as ready for review (not when a draft is opened). -->
 
 ### Description
 
