@@ -2443,8 +2443,8 @@ func TestGroupTriggerDefinitions(t *testing.T) {
 				{Alias: "spruce", ChildProject: "Spruce"},
 			},
 			expected: map[string]string{
-				"pine":   "evergreen/child/Pine",
-				"spruce": "evergreen/child/Spruce",
+				"pine":   "evergreen/downstream/Pine",
+				"spruce": "evergreen/downstream/Spruce",
 			},
 		},
 		"ChildrenOfSameProjectShouldBeNumberedWithinThatProject": {
@@ -2454,9 +2454,9 @@ func TestGroupTriggerDefinitions(t *testing.T) {
 				{Alias: "pine-on-failure", ChildProject: "Pine", Status: evergreen.VersionFailed},
 			},
 			expected: map[string]string{
-				"pine":            "evergreen/child/Pine",
-				"spruce":          "evergreen/child/Spruce",
-				"pine-on-failure": "evergreen/child/Pine/2",
+				"pine":            "evergreen/downstream/Pine",
+				"spruce":          "evergreen/downstream/Spruce",
+				"pine-on-failure": "evergreen/downstream/Pine/2",
 			},
 		},
 	} {

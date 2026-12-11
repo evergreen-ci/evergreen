@@ -45,9 +45,9 @@ const (
 	GithubInvestigation        = "Github API Limit Investigation"
 	PRDiffTooLargeErrorMessage = "the diff exceeded the maximum"
 	GithubStatusDefaultContext = "evergreen"
-	// GithubStatusChildContextPrefix prefixes the status contexts of child
+	// GithubStatusDownstreamContextPrefix prefixes the status contexts of child
 	// patches.
-	GithubStatusChildContextPrefix = GithubStatusDefaultContext + "/child/"
+	GithubStatusDownstreamContextPrefix = GithubStatusDefaultContext + "/downstream/"
 )
 
 const (
@@ -202,7 +202,7 @@ func (p GithubPatch) RequiredVariants() ([]string, bool) {
 	}
 	var variants []string
 	for _, statusContext := range p.RequiredStatusContexts {
-		if strings.HasPrefix(statusContext, GithubStatusChildContextPrefix) {
+		if strings.HasPrefix(statusContext, GithubStatusDownstreamContextPrefix) {
 			continue
 		}
 		if variant, ok := strings.CutPrefix(statusContext, GithubStatusDefaultContext+"/"); ok {

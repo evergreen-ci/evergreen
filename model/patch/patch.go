@@ -899,17 +899,16 @@ func (p *Patch) GetPatchIndex(parentPatch *Patch) (int, error) {
 }
 
 // GetGithubContextForChildPatch returns the GitHub status context for the
-// given child patch, which is evergreen/child/<projectIdentifier>. If the
+// given child patch, which is evergreen/downstream/<projectIdentifier>. If the
 // parent has more than one child patch for the same project, the later ones
 // are numbered by their order in the parent's child patches, e.g.
-// evergreen/child/<projectIdentifier>/2. childPatches are the parent's child
-// patches.
+// evergreen/downstream/<projectIdentifier>/2.
 func GetGithubContextForChildPatch(projectIdentifier string, parentPatch, childPatch *Patch, childPatches []Patch) (string, error) {
 	patchIndex, err := childPatch.GetPatchIndex(parentPatch)
 	if err != nil {
 		return "", errors.Wrap(err, "getting child patch index")
 	}
-	githubContext := thirdparty.GithubStatusChildContextPrefix + projectIdentifier
+	githubContext := thirdparty.GithubStatusDownstreamContextPrefix + projectIdentifier
 	earlierChildren := parentPatch.Triggers.ChildPatches[:max(patchIndex, 0)]
 	position := 1
 	for _, sibling := range childPatches {
