@@ -1123,7 +1123,7 @@ Every task has some expansions available by default:
   from the [Trunk merge queue](Merge-Queue#trunk-merge-queue) have it, since
   Trunk tests on a draft PR; it is the number of that draft PR.
 - `${github_pr_head_branch}` is the Github PR head branch name. For the Trunk
-  merge queue, this looks like "trunk-merge/pr-515/<id>".
+  merge queue, this looks like `trunk-merge/pr-515/<id>`.
 - `${github_pr_base_branch}` is the Github PR base branch name
 - `${is_commit_queue}` is the legacy name for `${is_merge_queue}`. Use
   `${is_merge_queue}` instead.
