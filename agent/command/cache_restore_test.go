@@ -1,10 +1,14 @@
 package command
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/aws/smithy-go"
 	"github.com/evergreen-ci/pail"
+	"github.com/mongodb/grip"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -154,4 +158,25 @@ func TestClassifyCacheDownloadErr(t *testing.T) {
 			assert.Equal(t, tc.expected, classifyCacheDownloadErr(tc.err))
 		})
 	}
+}
+
+func TestCacheRestoreExtractUnusableSymlinkFailsStrictly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink preservation is not supported on Windows")
+	}
+	ctx := t.Context()
+	logger := grip.NewJournaler("test")
+
+	srcDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(srcDir, "bin"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "real.txt"), []byte("payload"), 0644))
+	require.NoError(t, os.Symlink("/usr/bin/python3", filepath.Join(srcDir, "bin", "python3")))
+	archive := filepath.Join(t.TempDir(), "cache.tgz")
+	require.NoError(t, makeCacheArchive(ctx, srcDir, []string{srcDir}, archive, logger, true))
+
+	c := &cacheRestore{}
+	c.PreserveSymlinks = true
+	err := c.extract(ctx, archive, t.TempDir())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bin/python3")
 }

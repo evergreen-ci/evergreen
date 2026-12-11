@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/aws/smithy-go"
 	"github.com/evergreen-ci/evergreen"
@@ -176,5 +177,13 @@ func (c *cacheRestore) extract(ctx context.Context, archivePath, dest string) er
 	}
 	defer f.Close()
 
-	return errors.Wrap(extractTarball(ctx, f, dest, []string{}, c.PreserveSymlinks), "extracting tarball")
+	// Skipped symlinks fail the restore rather than reporting a cache hit on a tree missing entries (e.g. a cached venv's interpreter), so the install step the hit would skip still runs.
+	skipped, err := extractTarball(ctx, f, dest, []string{}, c.PreserveSymlinks)
+	if err != nil {
+		return errors.Wrap(err, "extracting tarball")
+	}
+	if len(skipped) > 0 {
+		return errors.Errorf("cache archive contains symlink(s) whose targets cannot be restored: %s", strings.Join(skipped, ", "))
+	}
+	return nil
 }
