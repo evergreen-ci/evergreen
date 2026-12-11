@@ -20,10 +20,13 @@ import (
 	"github.com/evergreen-ci/evergreen/rest/data"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/thirdparty"
+	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/anser/bsonutil"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // AdminEvents is the resolver for the adminEvents field.
@@ -1208,7 +1211,8 @@ func (r *queryResolver) TaskHistory(ctx context.Context, options TaskHistoryOpts
 
 	preloadVersions := shouldPreloadTaskHistoryVersions(ctx)
 	apiTasks := []*restModel.APITask{}
-	versionIDs := make([]string, 0, len(tasks))
+	var versionIDs []string
+	seenVersions := map[string]struct{}{}
 	for _, t := range tasks {
 		apiTask := &restModel.APITask{}
 		if err = apiTask.BuildFromService(ctx, &t, nil); err != nil {
@@ -1216,8 +1220,19 @@ func (r *queryResolver) TaskHistory(ctx context.Context, options TaskHistoryOpts
 		}
 		apiTasks = append(apiTasks, apiTask)
 		if preloadVersions && t.Version != "" {
-			versionIDs = append(versionIDs, t.Version)
+			if _, seen := seenVersions[t.Version]; !seen {
+				seenVersions[t.Version] = struct{}{}
+				versionIDs = append(versionIDs, t.Version)
+			}
 		}
+	}
+	span := trace.SpanFromContext(ctx)
+	span.SetAttributes(
+		attribute.Int("evergreen.task_history.version_preload_count", len(versionIDs)),
+		attribute.String("evergreen.task_history.project_id", projectId),
+	)
+	if caller := gimlet.GetUser(ctx); caller != nil {
+		span.SetAttributes(attribute.String("gimlet.user.id", caller.Username()))
 	}
 	loaders.PreloadVersions(ctx, versionIDs)
 
