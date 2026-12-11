@@ -160,6 +160,10 @@ type ClientSettings struct {
 
 	OAuth OAuth `json:"oauth,omitempty" yaml:"oauth,omitempty"`
 
+	// UseMeshIdentity indicates that the CLI relies on the Kanopy mesh to
+	// authenticate its requests, so it does not send any credentials itself.
+	UseMeshIdentity bool `json:"use_mesh_identity" yaml:"use_mesh_identity,omitempty"`
+
 	// StagingEnvironment configures which staging environment to point to.
 	StagingEnvironment string `json:"staging_environment,omitempty" yaml:"staging_environment,omitempty"`
 }
@@ -267,7 +271,9 @@ func (s *ClientSettings) setupRestCommunicator(ctx context.Context, printMessage
 	}
 
 	c.SetAPIUser(s.User)
-	c.SetAPIKey(s.APIKey)
+	if !s.UseMeshIdentity {
+		c.SetAPIKey(s.APIKey)
+	}
 
 	useOAuth, reason := s.shouldUseOAuth(ctx, c)
 	if useOAuth {
@@ -301,7 +307,7 @@ func (s *ClientSettings) setupRestCommunicator(ctx context.Context, printMessage
 }
 
 func (s *ClientSettings) shouldUseOAuth(ctx context.Context, c client.Communicator) (should bool, reason string) {
-	if s.DoNotUseOAuth {
+	if s.DoNotUseOAuth || s.UseMeshIdentity {
 		return false, ""
 	}
 
@@ -437,8 +443,15 @@ func (s *ClientSettings) getLegacyClients() (*legacyClient, *legacyClient, error
 	}
 	restComm.Close()
 
+	apiKey := s.APIKey
+	oauthToken := s.OAuth.AccessTokenIfNotExpired()
+	if s.UseMeshIdentity {
+		apiKey = ""
+		oauthToken = ""
+	}
+
 	// create client for the REST APIs
-	root := s.getApiServerHost(s.OAuth.AccessTokenIfNotExpired() != "")
+	root := s.getApiServerHost(oauthToken != "")
 	apiURL, err := url.Parse(root)
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "parsing API server URL from settings file")
@@ -448,8 +461,8 @@ func (s *ClientSettings) getLegacyClients() (*legacyClient, *legacyClient, error
 		APIRoot:            root,
 		APIRootV2:          root + "/rest/v2",
 		User:               s.User,
-		APIKey:             s.APIKey,
-		OAuthAccessToken:   s.OAuth.AccessTokenIfNotExpired(),
+		APIKey:             apiKey,
+		OAuthAccessToken:   oauthToken,
 		stagingEnvironment: s.StagingEnvironment,
 	}
 
@@ -457,8 +470,8 @@ func (s *ClientSettings) getLegacyClients() (*legacyClient, *legacyClient, error
 		APIRoot:            apiURL.Scheme + "://" + apiURL.Host + "/rest/v1",
 		APIRootV2:          apiURL.Scheme + "://" + apiURL.Host + "/rest/v2",
 		User:               s.User,
-		APIKey:             s.APIKey,
-		OAuthAccessToken:   s.OAuth.AccessTokenIfNotExpired(),
+		APIKey:             apiKey,
+		OAuthAccessToken:   oauthToken,
 		stagingEnvironment: s.StagingEnvironment,
 	}
 

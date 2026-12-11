@@ -2,10 +2,15 @@ package operations
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/rest/client"
 	"github.com/stretchr/testify/assert"
@@ -287,6 +292,11 @@ func TestShouldUseOAuth(t *testing.T) {
 			expectedResult: true,
 		},
 		{
+			name:           "MeshIdentityShouldNotUseOAuth",
+			settings:       &ClientSettings{UseMeshIdentity: true},
+			expectedResult: false,
+		},
+		{
 			name:           "HumanUserWithAPIKey",
 			settings:       &ClientSettings{APIKey: "key"},
 			expectedResult: true,
@@ -319,6 +329,76 @@ func TestShouldUseOAuth(t *testing.T) {
 			}
 			result, _ := test.settings.shouldUseOAuth(t.Context(), mock)
 			assert.Equal(t, test.expectedResult, result)
+		})
+	}
+}
+
+func TestClientSettingsRequestCredentials(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		settings            ClientSettings
+		expectAPIKeyHeaders bool
+	}{
+		"StaticAuthShouldSendAPIKey": {
+			settings: ClientSettings{
+				User:          "service-user",
+				APIKey:        "api-key",
+				DoNotUseOAuth: true,
+			},
+			expectAPIKeyHeaders: true,
+		},
+		"MeshIdentityShouldNotSendStaticCredentials": {
+			settings: ClientSettings{
+				User:   "service-user",
+				APIKey: "api-key",
+				OAuth: OAuth{
+					AccessToken: "oauth-token",
+					Expiry:      time.Now().Add(time.Hour),
+				},
+				UseMeshIdentity: true,
+			},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			var mu sync.Mutex
+			var receivedHeaders []http.Header
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				receivedHeaders = append(receivedHeaders, r.Header.Clone())
+				mu.Unlock()
+				_, _ = w.Write([]byte("{}"))
+			}))
+			t.Cleanup(srv.Close)
+
+			settings := tCase.settings
+			settings.APIServerHost = srv.URL
+
+			comm, err := settings.setupRestCommunicator(t.Context(), false)
+			require.NoError(t, err)
+			t.Cleanup(comm.Close)
+			_, err = comm.GetBannerMessage(t.Context())
+			require.NoError(t, err)
+
+			ac, rc, err := settings.getLegacyClients()
+			require.NoError(t, err)
+			for _, legacy := range []*legacyClient{ac, rc} {
+				resp, err := legacy.get2("status", nil)
+				require.NoError(t, err)
+				require.NoError(t, resp.Body.Close())
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			require.NotEmpty(t, receivedHeaders)
+			for _, header := range receivedHeaders {
+				assert.Empty(t, header.Get(evergreen.AuthorizationHeader), "should not send an OAuth token")
+				if tCase.expectAPIKeyHeaders {
+					assert.Equal(t, settings.User, header.Get(evergreen.APIUserHeader))
+					assert.Equal(t, settings.APIKey, header.Get(evergreen.APIKeyHeader))
+				} else {
+					assert.Empty(t, header.Get(evergreen.APIUserHeader), "should not send API user")
+					assert.Empty(t, header.Get(evergreen.APIKeyHeader), "should not send API key")
+				}
+			}
 		})
 	}
 }
