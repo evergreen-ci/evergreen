@@ -691,10 +691,10 @@ func (p *ProjectRef) IsHidden() bool {
 	return utility.FromBoolPtr(p.Hidden)
 }
 
-// IsMergeQueueTestPR returns whether the PR was opened by the Trunk merge
+// IsTrunkMergeQueuePR returns whether the PR was opened by the Trunk merge
 // queue and the project has Trunk turned on. Hidden projects, which test PRs
 // on untracked branches, never do.
-func (p *ProjectRef) IsMergeQueueTestPR(author, headBranch string) bool {
+func (p *ProjectRef) IsTrunkMergeQueuePR(author, headBranch string) bool {
 	return utility.FromBoolPtr(p.CommitQueue.TrunkEnabled) && !p.IsHidden() &&
 		author == thirdparty.TrunkGitHubAppLogin && strings.HasPrefix(headBranch, thirdparty.TrunkMergeQueueTestBranchPrefix)
 }

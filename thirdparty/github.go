@@ -196,9 +196,9 @@ type GithubPatch struct {
 	// requires, always including the default context. It's empty if they
 	// weren't looked up, in which case every variant status is sent.
 	RequiredStatusContexts []string `bson:"required_status_contexts,omitempty"`
-	// MergeQueueTestPR is whether this is a Trunk merge queue PR in a project
+	// TrunkMergeQueuePR is whether this is a Trunk merge queue PR in a project
 	// that has Trunk turned on. It's set when the patch is created.
-	MergeQueueTestPR bool `bson:"merge_queue_test_pr,omitempty"`
+	TrunkMergeQueuePR bool `bson:"trunk_merge_queue_pr,omitempty"`
 }
 
 // IsPR returns whether this holds a GitHub PR's data. Use it, rather than the

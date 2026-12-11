@@ -451,10 +451,10 @@ func (s *patchSuite) TestPatchFamilyOutcomeWithAbortedGitHubMergePatch() {
 	s.NotNil(n, "should create notification for aborted GitHub merge queue patch because the subscriber is the merge queue status check")
 }
 
-func (s *patchSuite) TestAbortedMergeQueueTestPRPatchStillReportsToPR() {
+func (s *patchSuite) TestAbortedTrunkMergeQueuePRPatchStillReportsToPR() {
 	p := patch.Patch{
 		Id:              mgobson.NewObjectId(),
-		GithubPatchData: thirdparty.GithubPatch{HeadOwner: "evergreen-ci", MergeQueueTestPR: true},
+		GithubPatchData: thirdparty.GithubPatch{HeadOwner: "evergreen-ci", TrunkMergeQueuePR: true},
 	}
 	v := model.Version{Id: p.Id.Hex(), Requester: evergreen.GithubMergeRequester, Aborted: true}
 	s.Require().NoError(v.Insert(s.ctx))

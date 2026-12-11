@@ -1002,7 +1002,7 @@ func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
 	})
 }
 
-func TestAddIntentForPRRejectsCommentsOnMergeQueueTestPRs(t *testing.T) {
+func TestAddIntentForPRRejectsCommentsOnTrunkMergeQueuePRs(t *testing.T) {
 	owner := "evergreen-ci"
 	repoName := "evergreen"
 	fullName := owner + "/" + repoName

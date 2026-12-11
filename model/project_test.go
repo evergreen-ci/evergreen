@@ -641,15 +641,15 @@ func TestPopulateExpansions(t *testing.T) {
 	mergeQueuePRPatch := patch.Patch{
 		Version: v.Id,
 		GithubPatchData: thirdparty.GithubPatch{
-			PRNumber:         43,
-			BaseOwner:        "my_org",
-			BaseRepo:         "my_repo",
-			HeadOwner:        "my_org",
-			HeadHash:         "def456",
-			BaseBranch:       "main",
-			HeadBranch:       "trunk-merge/pr-42/0d4f0f6a",
-			Author:           thirdparty.TrunkGitHubAppLogin,
-			MergeQueueTestPR: true,
+			PRNumber:          43,
+			BaseOwner:         "my_org",
+			BaseRepo:          "my_repo",
+			HeadOwner:         "my_org",
+			HeadHash:          "def456",
+			BaseBranch:        "main",
+			HeadBranch:        "trunk-merge/pr-42/0d4f0f6a",
+			Author:            thirdparty.TrunkGitHubAppLogin,
+			TrunkMergeQueuePR: true,
 		},
 	}
 	require.NoError(mergeQueuePRPatch.Insert(t.Context()))

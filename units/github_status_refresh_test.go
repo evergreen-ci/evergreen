@@ -1065,16 +1065,16 @@ func (s *githubStatusRefreshSuite) getAndValidateStatus(sender *send.InternalSen
 	return status
 }
 
-func TestNewGitHubStatusTargetsPRForMergeQueueTestPR(t *testing.T) {
+func TestNewGitHubStatusTargetsPRForTrunkMergeQueuePR(t *testing.T) {
 	j := &githubStatusRefreshJob{patch: &patch.Patch{
 		GithubPatchData: thirdparty.GithubPatch{
-			BaseOwner:        "evergreen-ci",
-			BaseRepo:         "evergreen",
-			HeadOwner:        "evergreen-ci",
-			HeadBranch:       thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a",
-			HeadHash:         "776f608b5b12cd27b8d931c8ee4ca0c13f857299",
-			Author:           thirdparty.TrunkGitHubAppLogin,
-			MergeQueueTestPR: true,
+			BaseOwner:         "evergreen-ci",
+			BaseRepo:          "evergreen",
+			HeadOwner:         "evergreen-ci",
+			HeadBranch:        thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a",
+			HeadHash:          "776f608b5b12cd27b8d931c8ee4ca0c13f857299",
+			Author:            thirdparty.TrunkGitHubAppLogin,
+			TrunkMergeQueuePR: true,
 		},
 	}}
 	status := j.newGitHubStatus()

@@ -3043,7 +3043,7 @@ func TestValidateEnabledRepotracker(t *testing.T) {
 	assert.NoError(p4.ValidateEnabledRepotracker())
 }
 
-func TestIsMergeQueueTestPR(t *testing.T) {
+func TestIsTrunkMergeQueuePR(t *testing.T) {
 	trunkEnabled := &ProjectRef{CommitQueue: CommitQueueParams{TrunkEnabled: utility.TruePtr()}}
 	for name, test := range map[string]struct {
 		pRef       *ProjectRef
@@ -3051,35 +3051,35 @@ func TestIsMergeQueueTestPR(t *testing.T) {
 		headBranch string
 		expected   bool
 	}{
-		"TrunkTestPRIsMergeQueueTestPR": {
+		"TrunkBranchFromTrunkAppIsTrunkMergeQueuePR": {
 			pRef:       trunkEnabled,
 			author:     thirdparty.TrunkGitHubAppLogin,
 			headBranch: "trunk-merge/pr-515/0d4f0f6a",
 			expected:   true,
 		},
-		"TrunkAuthorOnOtherBranchIsNotMergeQueueTestPR": {
+		"TrunkAuthorOnOtherBranchIsNotTrunkMergeQueuePR": {
 			pRef:       trunkEnabled,
 			author:     thirdparty.TrunkGitHubAppLogin,
 			headBranch: "trunk-upgrade",
 		},
-		"OtherAuthorOnTrunkBranchIsNotMergeQueueTestPR": {
+		"OtherAuthorOnTrunkBranchIsNotTrunkMergeQueuePR": {
 			pRef:       trunkEnabled,
 			author:     "octocat",
 			headBranch: "trunk-merge/pr-515/0d4f0f6a",
 		},
-		"TrunkDisabledIsNotMergeQueueTestPR": {
+		"TrunkDisabledIsNotTrunkMergeQueuePR": {
 			pRef:       &ProjectRef{},
 			author:     thirdparty.TrunkGitHubAppLogin,
 			headBranch: "trunk-merge/pr-515/0d4f0f6a",
 		},
-		"HiddenProjectIsNotMergeQueueTestPR": {
+		"HiddenProjectIsNotTrunkMergeQueuePR": {
 			pRef:       &ProjectRef{Hidden: utility.TruePtr(), CommitQueue: CommitQueueParams{TrunkEnabled: utility.TruePtr()}},
 			author:     thirdparty.TrunkGitHubAppLogin,
 			headBranch: "trunk-merge/pr-515/0d4f0f6a",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, test.expected, test.pRef.IsMergeQueueTestPR(test.author, test.headBranch))
+			assert.Equal(t, test.expected, test.pRef.IsTrunkMergeQueuePR(test.author, test.headBranch))
 		})
 	}
 }

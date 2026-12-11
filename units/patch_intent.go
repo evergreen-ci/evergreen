@@ -1225,13 +1225,13 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 			patchDoc.GithubPatchData.BaseBranch)
 	}
 
+	patchDoc.GithubPatchData.TrunkMergeQueuePR = projectRef.IsTrunkMergeQueuePR(patchDoc.GithubPatchData.Author, patchDoc.GithubPatchData.HeadBranch)
 	if err = projectRef.MergeWithVersionControlledConfig(ctx, ""); err != nil {
 		return false, err
 	}
-	patchDoc.GithubPatchData.MergeQueueTestPR = projectRef.IsMergeQueueTestPR(patchDoc.GithubPatchData.Author, patchDoc.GithubPatchData.HeadBranch)
 	// Trunk merge queue PRs skip child patches, which would run as ordinary,
 	// restartable patches.
-	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 && !patchDoc.GithubPatchData.MergeQueueTestPR {
+	if triggerAliases := projectRef.GithubPRTriggerAliasesForLabels(patchDoc.GithubPatchData.Labels); len(triggerAliases) > 0 && !patchDoc.GithubPatchData.TrunkMergeQueuePR {
 		patchDoc.Triggers = patch.TriggerInfo{Aliases: triggerAliases}
 	}
 

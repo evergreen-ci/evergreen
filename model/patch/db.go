@@ -81,8 +81,8 @@ var (
 	TriggerInfoChildrenCompletedTimeKey = bsonutil.MustHaveTag(TriggerInfo{}, "ChildrenCompletedTime")
 
 	// BSON fields for thirdparty.Github
-	githubPatchHeadOwnerKey        = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "HeadOwner")
-	githubPatchMergeQueueTestPRKey = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "MergeQueueTestPR")
+	githubPatchHeadOwnerKey         = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "HeadOwner")
+	githubPatchTrunkMergeQueuePRKey = bsonutil.MustHaveTag(thirdparty.GithubPatch{}, "TrunkMergeQueuePR")
 
 	// BSON fields for thirdparty.GithubMergeGroup
 	githubMergeGroupOrgKey                   = bsonutil.MustHaveTag(thirdparty.GithubMergeGroup{}, "Org")
@@ -180,9 +180,9 @@ type ProjectOrUserPatchesOptions struct {
 var requesterExpression = bson.M{
 	"$switch": bson.M{
 		"branches": []bson.M{
-			// Should match the Trunk merge queue test PR check in GetRequester().
+			// Should match the Trunk merge queue PR check in GetRequester().
 			{
-				"case": bson.M{"$eq": []any{"$" + bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchMergeQueueTestPRKey), true}},
+				"case": bson.M{"$eq": []any{"$" + bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchTrunkMergeQueuePRKey), true}},
 				"then": evergreen.GithubMergeRequester,
 			},
 			// Should match implementation of IsGithubPRPatch().
@@ -266,7 +266,7 @@ func buildPatchFilterPipeline(opts ProjectOrUserPatchesOptions, includeSort bool
 				},
 			},
 			{AliasKey: evergreen.CommitQueueAlias},
-			{bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchMergeQueueTestPRKey): true},
+			{bsonutil.GetDottedKeyName(githubPatchDataKey, githubPatchTrunkMergeQueuePRKey): true},
 		}
 	}
 

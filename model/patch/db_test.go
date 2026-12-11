@@ -119,7 +119,7 @@ func TestProjectOrUserPatchesRequestersOption(t *testing.T) {
 			}
 			patches, err := ProjectOrUserPatchesPage(ctx, opts)
 			assert.NoError(t, err)
-			assert.ElementsMatch(t, []string{"GH Merge Patch", "Trunk Merge Queue Test PR Patch"}, patchDescriptions(patches))
+			assert.ElementsMatch(t, []string{"GH Merge Patch", "Trunk Merge Queue PR Patch"}, patchDescriptions(patches))
 
 			count, err := ProjectOrUserPatchesCount(ctx, opts)
 			assert.NoError(t, err)
@@ -148,7 +148,7 @@ func TestProjectOrUserPatchesRequestersOption(t *testing.T) {
 			}
 			patches, err := ProjectOrUserPatchesPage(ctx, opts)
 			assert.NoError(t, err)
-			assert.ElementsMatch(t, []string{"GH Merge Patch", "Trunk Merge Queue Test PR Patch", "Patch Request Patch"}, patchDescriptions(patches))
+			assert.ElementsMatch(t, []string{"GH Merge Patch", "Trunk Merge Queue PR Patch", "Patch Request Patch"}, patchDescriptions(patches))
 
 			count, err := ProjectOrUserPatchesCount(ctx, opts)
 			assert.NoError(t, err)
@@ -212,14 +212,14 @@ func TestProjectOrUserPatchesRequestersOption(t *testing.T) {
 			trunkPatch := Patch{
 				Id:          bson.NewObjectId(),
 				Project:     "evergreen",
-				Description: "Trunk Merge Queue Test PR Patch",
+				Description: "Trunk Merge Queue PR Patch",
 				GithubPatchData: thirdparty.GithubPatch{
-					PRNumber:         2,
-					HeadOwner:        "me",
-					HeadRepo:         "evergreen",
-					HeadBranch:       "trunk-merge/pr-1/0d4f0f6a",
-					Author:           thirdparty.TrunkGitHubAppLogin,
-					MergeQueueTestPR: true,
+					PRNumber:          2,
+					HeadOwner:         "me",
+					HeadRepo:          "evergreen",
+					HeadBranch:        "trunk-merge/pr-1/0d4f0f6a",
+					Author:            thirdparty.TrunkGitHubAppLogin,
+					TrunkMergeQueuePR: true,
 				},
 			}
 			assert.NoError(t, trunkPatch.Insert(t.Context()))

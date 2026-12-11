@@ -1278,7 +1278,7 @@ func PopulateExpansions(ctx context.Context, t *task.Task, h *host.Host, knownHo
 			// for the GitHub merge queue or "trunk-merge/pr-515/0d4f0f6a" for
 			// the Trunk merge queue.
 			headBranch := p.GithubMergeData.HeadBranch
-			if p.GithubPatchData.MergeQueueTestPR {
+			if p.GithubPatchData.TrunkMergeQueuePR {
 				headBranch = p.GithubPatchData.HeadBranch
 			}
 			expansions.Put("github_head_branch", headBranch)

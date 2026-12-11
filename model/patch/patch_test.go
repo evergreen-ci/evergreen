@@ -560,10 +560,10 @@ func TestGetRequester(t *testing.T) {
 	trunkPatch := Patch{
 		Id: bson.NewObjectId(),
 		GithubPatchData: thirdparty.GithubPatch{
-			HeadOwner:        "me",
-			HeadBranch:       "trunk-merge/pr-1/0d4f0f6a",
-			Author:           thirdparty.TrunkGitHubAppLogin,
-			MergeQueueTestPR: true,
+			HeadOwner:         "me",
+			HeadBranch:        "trunk-merge/pr-1/0d4f0f6a",
+			Author:            thirdparty.TrunkGitHubAppLogin,
+			TrunkMergeQueuePR: true,
 		},
 	}
 

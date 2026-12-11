@@ -135,7 +135,7 @@ func (t *patchTriggers) isNotificationSuppressableForAbort(ctx context.Context, 
 		// the GitHub merge queue.
 		return false, nil
 	}
-	if sub.Subscriber.Type == event.GithubPullRequestSubscriberType && t.patch.GithubPatchData.MergeQueueTestPR {
+	if sub.Subscriber.Type == event.GithubPullRequestSubscriberType && t.patch.GithubPatchData.TrunkMergeQueuePR {
 		// Trunk merge queue PRs get their status on the PR, and failing fast
 		// aborts the rest of the run.
 		return false, nil

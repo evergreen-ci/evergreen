@@ -974,7 +974,7 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 			// tasks selected by the alias must finish in order for the
 			// build/version to be finished. This includes Trunk merge queue test
 			// PRs, which are finalized with the merge queue requester.
-			ActivatedTasksAreEssentialToSucceed: requester == evergreen.GithubPRRequester || p.GithubPatchData.MergeQueueTestPR,
+			ActivatedTasksAreEssentialToSucceed: requester == evergreen.GithubPRRequester || p.GithubPatchData.TrunkMergeQueuePR,
 			TestSelectionParams:                 tsParams,
 		}
 		var build *build.Build

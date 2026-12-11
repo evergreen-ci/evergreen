@@ -1709,7 +1709,7 @@ func (s *PatchIntentUnitsSuite) TestProcessGitHubIntentForTrunkMergeQueuePRCreat
 
 	headBranch := thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a"
 	pr := &github.PullRequest{
-		Title:  utility.ToStringPtr("Trunk merge queue test PR"),
+		Title:  utility.ToStringPtr("Trunk merge queue PR"),
 		Number: github.Int(s.githubPatchData.PRNumber),
 		Base: &github.PullRequestBranch{
 			SHA:  github.String(s.hash),
@@ -1739,7 +1739,7 @@ func (s *PatchIntentUnitsSuite) TestProcessGitHubIntentForTrunkMergeQueuePRCreat
 	dbPatch, err := patch.FindOne(s.ctx, patch.ById(j.PatchID))
 	s.Require().NoError(err)
 	s.Require().NotNil(dbPatch)
-	s.True(dbPatch.GithubPatchData.MergeQueueTestPR)
+	s.True(dbPatch.GithubPatchData.TrunkMergeQueuePR)
 	s.Empty(dbPatch.Triggers.Aliases)
 	s.Equal(evergreen.GithubPRAlias, dbPatch.Alias)
 
