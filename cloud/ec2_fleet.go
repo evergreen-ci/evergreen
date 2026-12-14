@@ -769,6 +769,9 @@ func (m *ec2FleetManager) uploadLaunchTemplate(ctx context.Context, h *host.Host
 			NestedVirtualization: types.NestedVirtualizationSpecificationEnabled,
 		}
 	}
+	if ec2Settings.Tenancy != "" {
+		launchTemplate.Placement = &types.LaunchTemplatePlacementRequest{Tenancy: types.Tenancy(ec2Settings.Tenancy)}
+	}
 
 	if ec2Settings.IAMInstanceProfileARN != "" {
 		launchTemplate.IamInstanceProfile = &types.LaunchTemplateIamInstanceProfileSpecificationRequest{Arn: aws.String(ec2Settings.IAMInstanceProfileARN)}
