@@ -1203,6 +1203,7 @@ func (a *Agent) runTeardownGroupCommands(ctx context.Context, tc *taskContext) {
 
 // reportS3Usage reports the task's final accumulated S3 usage.
 func (a *Agent) reportS3Usage(ctx context.Context, tc *taskContext) {
+	// Snapshot avoids racing with senders still shutting down.
 	grip.Error(ctx, errors.Wrap(a.comm.ReportS3Usage(ctx, tc.task, tc.s3Usage.Snapshot(ctx), true), "reporting S3 usage"))
 }
 
