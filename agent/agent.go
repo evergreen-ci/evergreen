@@ -51,7 +51,8 @@ const (
 var (
 	shouldExitAttribute = fmt.Sprintf("%s.should_exit", hostAttribute)
 	// globalFilesToCleanup are used for cleaning up at the end of the task; these files are appended to the home directory.
-	globalFilesToCleanup = []string{".gitconfig", ".git-credentials", ".netrc"}
+	// Must stay in sync with the redaction scan list, which adds the system-wide git config.
+	globalFilesToCleanup = globalHomeConfigFiles
 )
 
 // Agent manages the data necessary to run tasks in a runtime environment.

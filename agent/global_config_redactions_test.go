@@ -30,6 +30,22 @@ func TestSecretsFromFiles(t *testing.T) {
 		assert.Equal(t, []string{"netrc1234567"}, secretsFromFiles([]string{path}))
 	})
 
+	t.Run("OneLineNetrcPasswordsAreExtracted", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), ".netrc")
+		require.NoError(t, os.WriteFile(path, []byte("machine github.com login someone password netrc1234567\n"), 0600))
+		assert.Equal(t, []string{"netrc1234567"}, secretsFromFiles([]string{path}))
+	})
+
+	t.Run("XDGConfigIsScanned", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".config", "git"), 0700))
+		path := filepath.Join(dir, ".config", "git", "config")
+		require.NoError(t, os.WriteFile(path, []byte(`[url "https://x-access-token:xdgtoken123@github.com/"]
+	insteadOf = git@github.com:
+`), 0600))
+		assert.Equal(t, []string{"xdgtoken123"}, globalConfigSecrets(dir))
+	})
+
 	t.Run("UsernameOnlyUserInfoIsOnlyASecretInTokenFormat", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), ".gitconfig")
 		require.NoError(t, os.WriteFile(path, []byte(`[url "https://x-access-token@github.com/"]

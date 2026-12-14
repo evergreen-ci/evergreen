@@ -4,13 +4,19 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
-// globalConfigFiles are the host-level files that may hold credential-bearing
-// URLs. Credentials in them are added outside any task, so the task's
-// redaction list does not know them.
-var globalConfigFiles = []string{"/etc/gitconfig", ".gitconfig", ".git-credentials", ".netrc"}
+// globalHomeConfigFiles are the home-directory files that may hold
+// credential-bearing URLs. The agent also cleans these up between tasks
+// (globalFilesToCleanup in agent.go), so the two lists must not drift.
+var globalHomeConfigFiles = []string{".gitconfig", ".config/git/config", ".git-credentials", ".netrc"}
+
+// globalConfigFiles is the full scan list: the home-directory files plus the
+// system-wide git config. Credentials in them are added outside any task, so
+// the task's redaction list does not know them.
+var globalConfigFiles = append(slices.Clone(globalHomeConfigFiles), "/etc/gitconfig")
 
 // maxGlobalConfigRedactions caps the scan so a pathological credential file
 // cannot make every log line pay for hundreds of replacements.
@@ -20,8 +26,9 @@ const maxGlobalConfigRedactions = 32
 // file; the password component is the secret.
 var credentialURLPattern = regexp.MustCompile(`(?i)\b(?:https?|git|ssh)://([^@\s"']+)@`)
 
-// netrcPasswordPattern matches the password field of a .netrc entry.
-var netrcPasswordPattern = regexp.MustCompile(`(?m)^\s*password\s+(\S+)`)
+// netrcPasswordPattern matches the password field of a .netrc entry. Entries
+// are often written all on one line, so the password need not start a line.
+var netrcPasswordPattern = regexp.MustCompile(`password\s+(\S+)`)
 
 // globalConfigSecrets scans the host's global git config files and returns the
 // credential values found in them so they can be registered for redaction.
@@ -54,9 +61,6 @@ func secretsFromFiles(paths []string) []string {
 	}
 
 	for _, path := range paths {
-		if len(secrets) >= maxGlobalConfigRedactions {
-			return secrets
-		}
 		content, err := os.ReadFile(path)
 		if err != nil {
 			// The files are optional.
@@ -64,16 +68,13 @@ func secretsFromFiles(paths []string) []string {
 		}
 		for _, match := range credentialURLPattern.FindAllStringSubmatch(string(content), -1) {
 			add(passwordFromUserInfo(match[1]))
-			if len(secrets) >= maxGlobalConfigRedactions {
-				break
-			}
 		}
 		for _, match := range netrcPasswordPattern.FindAllStringSubmatch(string(content), -1) {
 			add(match[1])
-			if len(secrets) >= maxGlobalConfigRedactions {
-				break
-			}
 		}
+	}
+	if len(secrets) > maxGlobalConfigRedactions {
+		secrets = secrets[:maxGlobalConfigRedactions]
 	}
 	return secrets
 }
