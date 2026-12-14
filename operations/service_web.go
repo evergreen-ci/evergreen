@@ -231,7 +231,10 @@ func startupTracerProvider(ctx context.Context, traceEndpoint string) (*sdktrace
 	}
 
 	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exp),
+		sdktrace.WithBatcher(exp,
+			sdktrace.WithMaxQueueSize(65536),          // default 2048
+			sdktrace.WithExportTimeout(2*time.Minute), // default 30s
+		),
 		sdktrace.WithResource(resource),
 	)
 	tp.RegisterSpanProcessor(utility.NewAttributeSpanProcessor())
