@@ -9,6 +9,8 @@ import (
 	"github.com/evergreen-ci/evergreen/db"
 	"github.com/mongodb/anser/bsonutil"
 	adb "github.com/mongodb/anser/db"
+	"github.com/mongodb/grip"
+	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -244,7 +246,13 @@ func findVersionByLastTaskActivation(ctx context.Context, projectID, variant, ta
 	var commandErr mongo.CommandError
 	if errors.As(err, &commandErr) && commandErr.Name == "BadValue" &&
 		commandErr.HasErrorMessage("hint provided does not correspond to an existing index") {
-		return VersionFindOne(ctx, query)
+		grip.Error(ctx, message.Fields{
+			"message":    "missing index for legacy batchtime lookup",
+			"collection": VersionCollection,
+			"index":      versionProjectRequesterOrderIndex,
+			"project":    projectID,
+			"error_code": commandErr.Code,
+		})
 	}
 	return version, err
 }
