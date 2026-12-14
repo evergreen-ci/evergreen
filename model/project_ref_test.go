@@ -1,11 +1,9 @@
 package model
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -4523,6 +4521,7 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 	t.Cleanup(func() {
 		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
 	})
+	require.NoError(t, db.EnsureIndex(VersionCollection, mongo.IndexModel{Keys: versionProjectRequesterOrderIndex}))
 
 	base := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
 	oldActivateAt := base
@@ -4580,23 +4579,6 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 		require.NotNil(t, status)
 		assert.True(t, status.ActivateAt.Equal(oldActivateAt))
 	})
-
-	ctx := t.Context()
-	indexes := evergreen.GetEnvironment().DB().Collection(VersionCollection).Indexes()
-	indexSpecs, err := indexes.ListSpecifications(ctx)
-	require.NoError(t, err)
-	orderIndexKeys, err := bson.Marshal(versionProjectRequesterOrderIndex)
-	require.NoError(t, err)
-	if !slices.ContainsFunc(indexSpecs, func(index *mongo.IndexSpecification) bool {
-		return bytes.Equal(index.KeysDocument, orderIndexKeys)
-	}) {
-		name, err := indexes.CreateOne(ctx, mongo.IndexModel{Keys: versionProjectRequesterOrderIndex})
-		require.NoError(t, err)
-		t.Cleanup(func() {
-			_, err := indexes.DropOne(context.WithoutCancel(ctx), name)
-			require.NoError(t, err)
-		})
-	}
 
 	t.Run("MoreRecentVersionInCollectionWins", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
