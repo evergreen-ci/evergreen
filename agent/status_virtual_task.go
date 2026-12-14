@@ -24,9 +24,7 @@ type virtualTaskTestResults struct {
 	TaskID      string                               `json:"task_id"`
 	Execution   int                                  `json:"execution"`
 	TestResults *command.VirtualTaskTestResultsInput `json:"test_results,omitempty"`
-	// TaskLogFile is the path (absolute or relative to the working directory)
-	// of a file to upload as the virtual task's task log.
-	TaskLogFile string `json:"task_log_file,omitempty"`
+	TaskLogFile string                               `json:"task_log_file,omitempty"`
 }
 
 // virtualTaskTestResultsResponse contains the per-virtual-task outcomes of
@@ -41,11 +39,9 @@ type virtualTaskTestResultsResult struct {
 	Error       string                            `json:"error,omitempty"`
 }
 
-// uploadVirtualTaskTestResultsHandler uploads test results and task logs for
-// virtual tasks. It returns each task's test result stats so the caller can
-// push-complete the tasks itself.
-// Callers are expected to upload all test results for a virtual task in a
-// single request.
+// uploadVirtualTaskTestResultsHandler doesn't push-complete the tasks; callers
+// do that with the returned test result stats. Callers are expected to upload
+// all test results for a virtual task in a single request.
 func (a *Agent) uploadVirtualTaskTestResultsHandler(w http.ResponseWriter, r *http.Request) {
 	payload, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -102,11 +98,8 @@ func (a *Agent) uploadVirtualTaskTestResultsHandler(w http.ResponseWriter, r *ht
 	}
 }
 
-// uploadVirtualTaskTestResults prepares and uploads test results and task logs
-// for each of the given virtual tasks using the runner's task output, and
-// returns the per-task outcomes. A failure to upload an individual task's
-// outputs is reported in that task's result rather than failing the whole
-// request.
+// uploadVirtualTaskTestResults reports a failure to upload an individual task's
+// outputs in that task's result rather than failing the whole request.
 func (tc *taskContext) uploadVirtualTaskTestResults(ctx context.Context, comm client.Communicator, req virtualTaskTestResultsRequest) (*virtualTaskTestResultsResponse, error) {
 	prepared := make(map[string]apimodels.VirtualTaskPreparationResult, len(req.Tasks))
 	for i := 0; i < len(req.Tasks); i += evergreen.MaxVirtualTaskBatchSize {

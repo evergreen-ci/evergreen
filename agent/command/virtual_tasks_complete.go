@@ -31,13 +31,9 @@ type virtualTaskCompletionFile struct {
 	TestResults      *VirtualTaskTestResultsInput         `json:"test_results,omitempty"`
 	Artifacts        []apimodels.VirtualTaskArtifact      `json:"artifacts,omitempty"`
 	ExternalMetadata *apimodels.ExternalExecutionMetadata `json:"external_metadata,omitempty"`
-	// TaskLogFile is the path (absolute or relative to the working directory)
-	// of a file to upload as the virtual task's task log.
-	TaskLogFile string `json:"task_log_file,omitempty"`
+	TaskLogFile      string                               `json:"task_log_file,omitempty"`
 }
 
-// hasUploads returns whether the virtual task has any output that must be
-// uploaded on its behalf before it is push-completed.
 func (e virtualTaskCompletionFile) hasUploads() bool {
 	return e.TestResults != nil || e.TaskLogFile != ""
 }
@@ -160,8 +156,6 @@ func (c *completeVirtualTasks) Execute(ctx context.Context, comm client.Communic
 	return errors.WithStack(catcher.Resolve())
 }
 
-// processVirtualTaskCompletions uploads task logs and test results and
-// push-completes the provided virtual task completion entries.
 func processVirtualTaskCompletions(ctx context.Context, comm client.Communicator, logger client.LoggerProducer, conf *internal.TaskConfig, entries []virtualTaskCompletionFile) error {
 	catcher := grip.NewBasicCatcher()
 
@@ -187,9 +181,8 @@ func processVirtualTaskCompletions(ctx context.Context, comm client.Communicator
 	return catcher.Resolve()
 }
 
-// partitionCompletions splits entries into completions that have nothing to
-// upload and those with a task log or test results to upload. Tasks that are
-// duplicate or contain invalid test results are dropped and reported as errors.
+// partitionCompletions drops entries that are duplicates or have invalid test
+// results and reports them as errors.
 func partitionCompletions(entries []virtualTaskCompletionFile) (withoutUploads []apimodels.VirtualTaskCompletion, withUploads []virtualTaskCompletionFile, err error) {
 	catcher := grip.NewBasicCatcher()
 	withoutUploads = make([]apimodels.VirtualTaskCompletion, 0, len(entries))
@@ -215,9 +208,8 @@ func partitionCompletions(entries []virtualTaskCompletionFile) (withoutUploads [
 	return withoutUploads, withUploads, catcher.Resolve()
 }
 
-// uploadForCompletions prepares each entry's virtual task, uploads its task log
-// and test results, and returns the completions to push. Tasks that fail to
-// prepare are logged and skipped.
+// uploadForCompletions skips tasks that fail to prepare or no-op, so they're
+// left out of the returned completions.
 func uploadForCompletions(ctx context.Context, comm client.Communicator, logger client.LoggerProducer, conf *internal.TaskConfig, entries []virtualTaskCompletionFile) ([]apimodels.VirtualTaskCompletion, error) {
 	if len(entries) == 0 {
 		return nil, nil
@@ -255,10 +247,8 @@ func uploadForCompletions(ctx context.Context, comm client.Communicator, logger 
 	return completions, catcher.Resolve()
 }
 
-// uploadEntryOutputs uploads the task log and test results for a virtual task
-// and returns its push-completion data, including test result stats. The
-// completion is returned even if an upload fails, in which case it only has
-// the outputs that were uploaded successfully.
+// uploadEntryOutputs returns the completion even if an upload fails, with only
+// the outputs that uploaded successfully.
 func uploadEntryOutputs(ctx context.Context, logger client.LoggerProducer, conf *internal.TaskConfig, entry virtualTaskCompletionFile, prep apimodels.VirtualTaskPreparationResult) (apimodels.VirtualTaskCompletion, error) {
 	catcher := grip.NewBasicCatcher()
 	if entry.TaskLogFile != "" {
@@ -275,9 +265,8 @@ func uploadEntryOutputs(ctx context.Context, logger client.LoggerProducer, conf 
 	return entry.toCompletion(stats), catcher.Resolve()
 }
 
-// prepareVirtualTasks prepares virtual tasks for uploads by validating and
-// locking them. If the preparation succeeds and the task is ready for uploads,
-// it returns all the prepared virtual tasks and their task info.
+// prepareVirtualTasks validates and locks the virtual tasks so they can't be
+// dispatched while their outputs are uploaded.
 func prepareVirtualTasks(ctx context.Context, comm client.Communicator, td client.TaskData, logger client.LoggerProducer, entries []virtualTaskCompletionFile) (map[string]apimodels.VirtualTaskPreparationResult, error) {
 	preparations := make([]apimodels.VirtualTaskPreparation, len(entries))
 	for i, entry := range entries {

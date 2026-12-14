@@ -15,8 +15,6 @@ import (
 
 func TestUploadTaskLogFileForOutput(t *testing.T) {
 	setup := func(t *testing.T) task.Task {
-		// An undispatched task has no task output of its own, so this checks
-		// that the log is written through the explicit output.
 		return task.Task{
 			Id:        "virtual",
 			Project:   "project",
