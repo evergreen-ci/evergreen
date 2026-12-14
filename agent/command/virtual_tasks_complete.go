@@ -31,6 +31,15 @@ type virtualTaskCompletionFile struct {
 	TestResults      *VirtualTaskTestResultsInput         `json:"test_results,omitempty"`
 	Artifacts        []apimodels.VirtualTaskArtifact      `json:"artifacts,omitempty"`
 	ExternalMetadata *apimodels.ExternalExecutionMetadata `json:"external_metadata,omitempty"`
+	// TaskLogFile is the path (absolute or relative to the working directory)
+	// of a file to upload as the virtual task's task log.
+	TaskLogFile string `json:"task_log_file,omitempty"`
+}
+
+// hasUploads returns whether the virtual task has any output that must be
+// uploaded on its behalf before it is push-completed.
+func (e virtualTaskCompletionFile) hasUploads() bool {
+	return e.TestResults != nil || e.TaskLogFile != ""
 }
 
 // VirtualTaskTestResultsInput describes the test result files to parse and upload
@@ -151,63 +160,65 @@ func (c *completeVirtualTasks) Execute(ctx context.Context, comm client.Communic
 	return errors.WithStack(catcher.Resolve())
 }
 
-// processVirtualTaskCompletions uploads test results and push-completes the
-// provided virtual task completion entries.
+// processVirtualTaskCompletions uploads task logs and test results and
+// push-completes the provided virtual task completion entries.
 func processVirtualTaskCompletions(ctx context.Context, comm client.Communicator, logger client.LoggerProducer, conf *internal.TaskConfig, entries []virtualTaskCompletionFile) error {
 	catcher := grip.NewBasicCatcher()
 
-	withoutTestResults, withTestResults, err := partitionCompletions(entries)
+	withoutUploads, withUploads, err := partitionCompletions(entries)
 	catcher.Wrap(err, "partitioning virtual task completions")
 
-	if len(withoutTestResults) > 0 {
-		catcher.Wrap(completeVirtualTaskBatches(ctx, comm, logger, conf, withoutTestResults), "push-completing virtual tasks without test results")
+	if len(withoutUploads) > 0 {
+		catcher.Wrap(completeVirtualTaskBatches(ctx, comm, logger, conf, withoutUploads), "push-completing virtual tasks without uploads")
 	}
 
-	for i := 0; i < len(withTestResults); i += evergreen.MaxVirtualTaskBatchSize {
-		end := min(i+evergreen.MaxVirtualTaskBatchSize, len(withTestResults))
-		batch := withTestResults[i:end]
+	for i := 0; i < len(withUploads); i += evergreen.MaxVirtualTaskBatchSize {
+		end := min(i+evergreen.MaxVirtualTaskBatchSize, len(withUploads))
+		batch := withUploads[i:end]
 
-		completions, err := uploadTestResultsForCompletions(ctx, comm, logger, conf, batch)
-		catcher.Wrapf(err, "uploading test results for virtual tasks (batch between indexes %d-%d)", i, end)
+		completions, err := uploadForCompletions(ctx, comm, logger, conf, batch)
+		catcher.Wrapf(err, "uploading task logs and test results for virtual tasks (batch between indexes %d-%d)", i, end)
 
 		if len(completions) > 0 {
-			catcher.Wrapf(completeVirtualTaskBatches(ctx, comm, logger, conf, completions), "push-completing virtual tasks with test results (batch between indexes %d-%d)", i, end)
+			catcher.Wrapf(completeVirtualTaskBatches(ctx, comm, logger, conf, completions), "push-completing virtual tasks with uploads (batch between indexes %d-%d)", i, end)
 		}
 	}
 
 	return catcher.Resolve()
 }
 
-// partitionCompletions splits entries into completions that have no test
-// results to upload and those with test results to upload. Tasks that are
+// partitionCompletions splits entries into completions that have nothing to
+// upload and those with a task log or test results to upload. Tasks that are
 // duplicate or contain invalid test results are dropped and reported as errors.
-func partitionCompletions(entries []virtualTaskCompletionFile) (withoutTestResults []apimodels.VirtualTaskCompletion, withTestResults []virtualTaskCompletionFile, err error) {
+func partitionCompletions(entries []virtualTaskCompletionFile) (withoutUploads []apimodels.VirtualTaskCompletion, withUploads []virtualTaskCompletionFile, err error) {
 	catcher := grip.NewBasicCatcher()
-	withoutTestResults = make([]apimodels.VirtualTaskCompletion, 0, len(entries))
-	seenTestResults := map[string]bool{}
+	withoutUploads = make([]apimodels.VirtualTaskCompletion, 0, len(entries))
+	seenUploads := map[string]bool{}
 	for _, entry := range entries {
-		if entry.TestResults == nil {
-			withoutTestResults = append(withoutTestResults, entry.toCompletion(nil))
+		if !entry.hasUploads() {
+			withoutUploads = append(withoutUploads, entry.toCompletion(nil))
 			continue
 		}
-		if err := entry.TestResults.Validate(); err != nil {
-			catcher.Wrapf(err, "virtual task '%s'", entry.TaskID)
+		if entry.TestResults != nil {
+			if err := entry.TestResults.Validate(); err != nil {
+				catcher.Wrapf(err, "virtual task '%s'", entry.TaskID)
+				continue
+			}
+		}
+		if seenUploads[entry.TaskID] {
+			catcher.Errorf("virtual task '%s' specifies test results or a task log more than once", entry.TaskID)
 			continue
 		}
-		if seenTestResults[entry.TaskID] {
-			catcher.Errorf("virtual task '%s' specifies test results more than once", entry.TaskID)
-			continue
-		}
-		seenTestResults[entry.TaskID] = true
-		withTestResults = append(withTestResults, entry)
+		seenUploads[entry.TaskID] = true
+		withUploads = append(withUploads, entry)
 	}
-	return withoutTestResults, withTestResults, catcher.Resolve()
+	return withoutUploads, withUploads, catcher.Resolve()
 }
 
-// uploadTestResultsForCompletions prepares each entry's virtual task, uploads its
-// test results, and returns the completions to push. Tasks that fail to prepare
-// or upload are logged and skipped.
-func uploadTestResultsForCompletions(ctx context.Context, comm client.Communicator, logger client.LoggerProducer, conf *internal.TaskConfig, entries []virtualTaskCompletionFile) ([]apimodels.VirtualTaskCompletion, error) {
+// uploadForCompletions prepares each entry's virtual task, uploads its task log
+// and test results, and returns the completions to push. Tasks that fail to
+// prepare are logged and skipped.
+func uploadForCompletions(ctx context.Context, comm client.Communicator, logger client.LoggerProducer, conf *internal.TaskConfig, entries []virtualTaskCompletionFile) ([]apimodels.VirtualTaskCompletion, error) {
 	if len(entries) == 0 {
 		return nil, nil
 	}
@@ -215,55 +226,58 @@ func uploadTestResultsForCompletions(ctx context.Context, comm client.Communicat
 
 	td := client.TaskData{ID: conf.Task.Id, Secret: conf.Task.Secret}
 	prepared, err := prepareVirtualTasks(ctx, comm, td, logger, entries)
-	catcher.Wrap(err, "preparing virtual tasks for test result upload")
+	catcher.Wrap(err, "preparing virtual tasks for upload")
 
 	completions := make([]apimodels.VirtualTaskCompletion, 0, len(entries))
 	for _, entry := range entries {
 		prep, ok := prepared[entry.TaskID]
 		if !ok {
-			// The task could not be prepared for uploading test results, so it
-			// cannot have its test results safely pushed.
-			logger.Task().Warningf(ctx, "Skipping test results for virtual task '%s' because it could not be prepared for upload", entry.TaskID)
+			// The task could not be prepared for upload, so it cannot safely
+			// have its task log or test results pushed.
+			logger.Task().Warningf(ctx, "Skipping virtual task '%s' because it could not be prepared for upload.", entry.TaskID)
 			continue
 		}
 		if prep.Reason != "" {
-			logger.Task().Infof(ctx, "Skipping test result upload for virtual task '%s': %s", entry.TaskID, prep.Reason)
+			logger.Task().Infof(ctx, "Skipping uploads for virtual task '%s': %s", entry.TaskID, prep.Reason)
 			continue
 		}
 
-		completion, err := uploadEntryTestResults(ctx, logger, conf, entry, prep)
+		completion, err := uploadEntryOutputs(ctx, logger, conf, entry, prep)
 		if err != nil {
-			logger.Task().Errorf(ctx, "Test result upload for virtual task '%s' failed: %s", entry.TaskID, err)
+			logger.Task().Errorf(ctx, "Upload for virtual task '%s' failed: %s", entry.TaskID, err)
 			catcher.Errorf("virtual task '%s': %s", entry.TaskID, err)
-			// Populate the push-completion data for the task with its declared
-			// status even if the upload failed. This avoids leaving the task
-			// stuck in an intermediate state where the virtual task has
-			// CompletedBy set but no finished state. Its test logs and results
-			// will be incomplete.
-			completions = append(completions, entry.toCompletion(nil))
-			continue
 		}
-		completions = append(completions, *completion)
+		// Push-complete the task with its declared status even if an upload
+		// failed. This avoids leaving the task stuck in an intermediate state
+		// where the virtual task has CompletedBy set but no finished state.
+		completions = append(completions, completion)
 	}
 	return completions, catcher.Resolve()
 }
 
-// uploadEntryTestResults uploads the test results for a virtual task and
-// returns its push-completion data, including test result stats.
-func uploadEntryTestResults(ctx context.Context, logger client.LoggerProducer, conf *internal.TaskConfig, entry virtualTaskCompletionFile, prep apimodels.VirtualTaskPreparationResult) (*apimodels.VirtualTaskCompletion, error) {
-	stats, err := ProcessVirtualTaskTestResultFiles(ctx, conf, logger, *prep.TestResultsInfo, prep.TaskCreateTime, *entry.TestResults)
-	if err != nil {
-		return nil, err
+// uploadEntryOutputs uploads the task log and test results for a virtual task
+// and returns its push-completion data, including test result stats. The
+// completion is returned even if an upload fails, in which case it only has
+// the outputs that were uploaded successfully.
+func uploadEntryOutputs(ctx context.Context, logger client.LoggerProducer, conf *internal.TaskConfig, entry virtualTaskCompletionFile, prep apimodels.VirtualTaskPreparationResult) (apimodels.VirtualTaskCompletion, error) {
+	catcher := grip.NewBasicCatcher()
+	if entry.TaskLogFile != "" {
+		catcher.Wrap(UploadVirtualTaskLog(ctx, conf, *prep.TestResultsInfo, entry.TaskLogFile), "uploading task log")
 	}
 
-	completion := entry.toCompletion(stats)
-	return &completion, nil
+	var stats *apimodels.VirtualTaskTestResults
+	if entry.TestResults != nil {
+		var err error
+		stats, err = ProcessVirtualTaskTestResultFiles(ctx, conf, logger, *prep.TestResultsInfo, prep.TaskCreateTime, *entry.TestResults)
+		catcher.Wrap(err, "uploading test results")
+	}
+
+	return entry.toCompletion(stats), catcher.Resolve()
 }
 
-// prepareVirtualTasks prepares a virtual task to upload test results by
-// validating and locking the given virtual tasks. If the preparation succeeds
-// and the task is ready to have test results uploaded, it returns all the
-// prepared virtual tasks and their task info.
+// prepareVirtualTasks prepares virtual tasks for uploads by validating and
+// locking them. If the preparation succeeds and the task is ready for uploads,
+// it returns all the prepared virtual tasks and their task info.
 func prepareVirtualTasks(ctx context.Context, comm client.Communicator, td client.TaskData, logger client.LoggerProducer, entries []virtualTaskCompletionFile) (map[string]apimodels.VirtualTaskPreparationResult, error) {
 	preparations := make([]apimodels.VirtualTaskPreparation, len(entries))
 	for i, entry := range entries {

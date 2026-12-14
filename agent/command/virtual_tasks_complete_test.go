@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -280,6 +281,61 @@ func TestCompleteVirtualTasksExecute(t *testing.T) {
 			assert.Equal(t, 1, comm.CompleteVirtualTasksCallCount)
 			require.Len(t, comm.CompleteVirtualTasksCompletions, 1)
 			assert.Nil(t, comm.CompleteVirtualTasksCompletions[0].TestResults)
+		},
+		"TaskLogUploadedUnderVirtualTaskAndTaskPushCompleted": func(ctx context.Context, t *testing.T, comm *client.Mock, logger client.LoggerProducer, conf *internal.TaskConfig) {
+			conf.Task.TaskOutputInfo = agentutil.InitializeTaskOutput(t)
+			require.NoError(t, os.WriteFile(filepath.Join(conf.WorkDir, "fetch.log"), []byte("shard 1 could not be fetched\n"), 0644))
+			require.NoError(t, utility.WriteJSONFile(filepath.Join(conf.WorkDir, "results.json"), []virtualTaskCompletionFile{
+				{
+					TaskID:      "task1",
+					Execution:   0,
+					Status:      evergreen.TaskFailed,
+					TaskLogFile: "fetch.log",
+				},
+			}))
+
+			cmd := &completeVirtualTasks{Files: []string{"results.json"}}
+			require.NoError(t, cmd.Execute(ctx, comm, logger, conf))
+
+			assert.Equal(t, 1, comm.PrepareVirtualTasksCallCount)
+			assert.Equal(t, 1, comm.CompleteVirtualTasksCallCount)
+
+			vTask := task.Task{Id: "task1", Status: evergreen.TaskFailed, TaskOutputInfo: conf.Task.TaskOutputInfo}
+			it, err := vTask.GetTaskLogs(ctx, task.TaskLogGetOptions{LogType: task.TaskLogTypeTask})
+			require.NoError(t, err)
+			var lines []string
+			for it.Next() {
+				lines = append(lines, it.Item().Data)
+			}
+			assert.NoError(t, it.Close())
+			require.NoError(t, it.Err())
+			assert.Equal(t, []string{"shard 1 could not be fetched"}, lines)
+		},
+		"TaskLogUploadFailureStillCompletesWithTestResultsAndErrors": func(ctx context.Context, t *testing.T, comm *client.Mock, logger client.LoggerProducer, conf *internal.TaskConfig) {
+			conf.Task.TaskOutputInfo = agentutil.InitializeTaskOutput(t)
+			require.NoError(t, utility.WriteJSONFile(filepath.Join(conf.WorkDir, "native.json"), nativeTestResults{Results: []nativeTestResult{
+				{TestFile: "test1", Status: evergreen.TestSucceededStatus},
+			}}))
+			require.NoError(t, utility.WriteJSONFile(filepath.Join(conf.WorkDir, "results.json"), []virtualTaskCompletionFile{
+				{
+					TaskID:    "task1",
+					Execution: 0,
+					Status:    evergreen.TaskSucceeded,
+					TestResults: &VirtualTaskTestResultsInput{Files: []VirtualTaskTestResultFileGroup{
+						{Type: virtualTestResultTypeNative, Files: []string{"native.json"}},
+					}},
+					TaskLogFile: "missing.log",
+				},
+			}))
+
+			cmd := &completeVirtualTasks{Files: []string{"results.json"}}
+			err := cmd.Execute(ctx, comm, logger, conf)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "uploading task log")
+			assert.Equal(t, 1, comm.CompleteVirtualTasksCallCount)
+			require.Len(t, comm.CompleteVirtualTasksCompletions, 1)
+			require.NotNil(t, comm.CompleteVirtualTasksCompletions[0].TestResults)
+			assert.Equal(t, 1, comm.CompleteVirtualTasksCompletions[0].TestResults.Stats.TotalCount)
 		},
 		"InvalidTestResultTypeErrorsWithoutPreparing": func(ctx context.Context, t *testing.T, comm *client.Mock, logger client.LoggerProducer, conf *internal.TaskConfig) {
 			require.NoError(t, utility.WriteJSONFile(filepath.Join(conf.WorkDir, "results.json"), []virtualTaskCompletionFile{
