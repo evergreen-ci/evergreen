@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -13,13 +12,14 @@ import (
 // (globalFilesToCleanup in agent.go), so the two lists must not drift.
 var globalHomeConfigFiles = []string{".gitconfig", ".config/git/config", ".git-credentials", ".netrc"}
 
-// globalConfigFiles is the full scan list: the home-directory files plus the
-// system-wide git config. Credentials in them are added outside any task, so
+// globalConfigFiles is the full scan list: the system-wide git config plus the
+// home-directory files. Credentials in them are added outside any task, so
 // the task's redaction list does not know them.
-var globalConfigFiles = append(slices.Clone(globalHomeConfigFiles), "/etc/gitconfig")
+var globalConfigFiles = append([]string{"/etc/gitconfig"}, globalHomeConfigFiles...)
 
-// maxGlobalConfigRedactions caps the scan so a pathological credential file
-// cannot make every log line pay for hundreds of replacements.
+// maxGlobalConfigRedactions caps how many secrets get registered, so a
+// pathological credential file cannot make every log line pay for hundreds of
+// replacements. The scan itself is unbounded, but these files are tiny.
 const maxGlobalConfigRedactions = 32
 
 // credentialURLPattern matches credential-bearing URLs anywhere in a config
@@ -28,6 +28,8 @@ var credentialURLPattern = regexp.MustCompile(`(?i)\b(?:https?|git|ssh)://([^@\s
 
 // netrcPasswordPattern matches the password field of a .netrc entry. Entries
 // are often written all on one line, so the password need not start a line.
+// It is only applied to .netrc files; elsewhere the word "password" is too
+// likely to appear in a non-secret context.
 var netrcPasswordPattern = regexp.MustCompile(`password\s+(\S+)`)
 
 // globalConfigSecrets scans the host's global git config files and returns the
@@ -69,8 +71,10 @@ func secretsFromFiles(paths []string) []string {
 		for _, match := range credentialURLPattern.FindAllStringSubmatch(string(content), -1) {
 			add(passwordFromUserInfo(match[1]))
 		}
-		for _, match := range netrcPasswordPattern.FindAllStringSubmatch(string(content), -1) {
-			add(match[1])
+		if strings.HasSuffix(path, ".netrc") {
+			for _, match := range netrcPasswordPattern.FindAllStringSubmatch(string(content), -1) {
+				add(match[1])
+			}
 		}
 	}
 	if len(secrets) > maxGlobalConfigRedactions {

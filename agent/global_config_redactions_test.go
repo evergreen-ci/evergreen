@@ -36,6 +36,12 @@ func TestSecretsFromFiles(t *testing.T) {
 		assert.Equal(t, []string{"netrc1234567"}, secretsFromFiles([]string{path}))
 	})
 
+	t.Run("PasswordsOutsideNetrcFilesAreIgnored", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), ".gitconfig")
+		require.NoError(t, os.WriteFile(path, []byte("# the password reset happened on 2026-01-01\n"), 0600))
+		assert.Empty(t, secretsFromFiles([]string{path}))
+	})
+
 	t.Run("XDGConfigIsScanned", func(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".config", "git"), 0700))
