@@ -1756,6 +1756,7 @@ func (s *AgentSuite) TestFinishPrevTaskAndNextTaskIsInNewTaskGroup() {
 
 	s.True(shouldSetupGroup, "if the next task is in a new task group, shouldSetupGroup should be true")
 	s.Empty(taskDirectory)
+	s.Len(s.mockCommunicator.ReportedS3Usages, 1, "S3 usage should only be reported once by teardown group")
 
 }
 
@@ -1764,6 +1765,7 @@ func (s *AgentSuite) TestFinishPrevTaskWithSameTaskGroupAndAlreadyRanSetupGroup(
 	const versionID = "task_group_version"
 	const buildID = "build_id"
 	tc := &taskContext{
+		task: client.TaskData{ID: "some_task_id"},
 		taskConfig: &internal.TaskConfig{
 			Task: task.Task{
 				Id:             "some_task_id",
@@ -1779,6 +1781,10 @@ func (s *AgentSuite) TestFinishPrevTaskWithSameTaskGroupAndAlreadyRanSetupGroup(
 		ranSetupGroup: true,
 		oomTracker:    &mock.OOMTracker{},
 	}
+	tc.s3Usage.Init()
+	tc.s3Usage.Artifacts.Count = 2
+	tc.s3Usage.Artifacts.PutRequests = 3
+	tc.s3Usage.Artifacts.UploadBytes = 1024
 	nextTask := &apimodels.NextTaskResponse{
 		TaskId:    "another_task_id",
 		TaskGroup: taskGroup,
@@ -1790,6 +1796,12 @@ func (s *AgentSuite) TestFinishPrevTaskWithSameTaskGroupAndAlreadyRanSetupGroup(
 
 	s.False(shouldSetupGroup, "if the next task is in the same group as the previous task and we already ran the setup group, shouldSetupGroup should be false")
 	s.Equal("task_directory", taskDirectory)
+
+	s.Require().Len(s.mockCommunicator.ReportedS3Usages, 1, "previous task group task should report its own S3 usage even though teardown group does not run")
+	reported := s.mockCommunicator.ReportedS3Usages[0]
+	s.Equal(2, reported.Artifacts.Count)
+	s.Equal(3, reported.Artifacts.PutRequests)
+	s.EqualValues(1024, reported.Artifacts.UploadBytes)
 }
 
 func (s *AgentSuite) TestFinishPrevTaskWithSameTaskGroupButDidNotRunSetupGroup() {
