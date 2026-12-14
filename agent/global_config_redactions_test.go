@@ -38,7 +38,7 @@ func TestSecretsFromFiles(t *testing.T) {
 
 	t.Run("PasswordsOutsideNetrcFilesAreIgnored", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), ".gitconfig")
-		require.NoError(t, os.WriteFile(path, []byte("# the password reset happened on 2026-01-01\n"), 0600))
+		require.NoError(t, os.WriteFile(path, []byte("# the password rotation happened on 2026-01-01\n"), 0600))
 		assert.Empty(t, secretsFromFiles([]string{path}))
 	})
 
