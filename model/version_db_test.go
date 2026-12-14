@@ -18,35 +18,40 @@ func TestVersionByMostRecentNonIgnored(t *testing.T) {
 	assert.NoError(t, db.ClearCollections(VersionCollection))
 	ts := time.Now()
 	v1 := Version{
-		Id:         "v1",
-		Identifier: "proj",
-		Requester:  evergreen.RepotrackerVersionRequester,
-		CreateTime: ts.Add(-1 * time.Second),
+		Id:                  "v1",
+		Identifier:          "proj",
+		Requester:           evergreen.RepotrackerVersionRequester,
+		CreateTime:          ts.Add(-1 * time.Second),
+		RevisionOrderNumber: 2,
 	}
 	v2 := Version{
-		Id:         "v2",
-		Identifier: "proj",
-		Requester:  evergreen.RepotrackerVersionRequester,
-		CreateTime: ts.Add(-2 * time.Minute), // created too early.
+		Id:                  "v2",
+		Identifier:          "proj",
+		Requester:           evergreen.RepotrackerVersionRequester,
+		CreateTime:          ts.Add(-2 * time.Minute), // created too early.
+		RevisionOrderNumber: 1,
 	}
 	v3 := Version{
-		Id:         "v3",
-		Identifier: "proj",
-		Requester:  evergreen.RepotrackerVersionRequester,
-		CreateTime: ts.Add(time.Minute), // created too late.
+		Id:                  "v3",
+		Identifier:          "proj",
+		Requester:           evergreen.RepotrackerVersionRequester,
+		CreateTime:          ts.Add(time.Minute), // created too late.
+		RevisionOrderNumber: 4,
 	}
 	// Should not get picked even though it is the most recent.
 	v4 := Version{
-		Id:         "v4",
-		Identifier: "proj",
-		Requester:  evergreen.AdHocRequester,
-		CreateTime: ts,
+		Id:                  "v4",
+		Identifier:          "proj",
+		Requester:           evergreen.AdHocRequester,
+		CreateTime:          ts,
+		RevisionOrderNumber: 3,
 	}
 
 	assert.NoError(t, db.InsertMany(t.Context(), VersionCollection, v1, v2, v3, v4))
 
 	v, err := VersionFindOne(t.Context(), VersionByMostRecentNonIgnored("proj", ts))
-	assert.NoError(t, err)
+	require.NoError(t, err)
+	require.NotNil(t, v)
 	assert.Equal(t, "v1", v.Id)
 }
 
