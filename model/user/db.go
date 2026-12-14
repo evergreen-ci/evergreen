@@ -228,9 +228,15 @@ func AddOrUpdateServiceUser(ctx context.Context, u DBUser) error {
 		RolesKey:        u.SystemRoles,
 		OnlyAPIKey:      true,
 		EmailAddressKey: u.EmailAddress,
-		MeshIDsKey:      u.MeshIDs,
 	}
 	update := bson.M{"$set": setFields}
+	if len(u.MeshIDs) > 0 {
+		setFields[MeshIDsKey] = u.MeshIDs
+	} else {
+		// Unset the field instead of storing an empty array because a unique
+		// index treats every empty or missing value as a duplicate.
+		update["$unset"] = bson.M{MeshIDsKey: 1}
+	}
 	if u.APIKey != "" {
 		setFields[APIKeyKey] = u.APIKey
 	} else if len(u.MeshIDs) == 0 {

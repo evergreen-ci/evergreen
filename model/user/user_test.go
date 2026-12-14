@@ -1618,6 +1618,19 @@ func TestAddOrUpdateServiceUser(t *testing.T) {
 		assert.Equal(t, []string{meshID}, updated.MeshIDs)
 	})
 
+	t.Run("NoMeshIDsShouldLeaveFieldUnset", func(t *testing.T) {
+		require.NoError(t, db.Clear(Collection))
+		u := DBUser{Id: "backstage", OnlyAPI: true, MeshIDs: []string{meshID}}
+		require.NoError(t, AddOrUpdateServiceUser(t.Context(), u))
+		u.MeshIDs = nil
+		require.NoError(t, AddOrUpdateServiceUser(t.Context(), u))
+		require.NoError(t, AddOrUpdateServiceUser(t.Context(), DBUser{Id: "treebeard", OnlyAPI: true}))
+
+		count, err := db.Count(t.Context(), Collection, bson.M{MeshIDsKey: bson.M{"$exists": true}})
+		require.NoError(t, err)
+		assert.Zero(t, count)
+	})
+
 	t.Run("NonSPIFFEMeshIDShouldError", func(t *testing.T) {
 		require.NoError(t, db.Clear(Collection))
 		err := AddOrUpdateServiceUser(t.Context(), DBUser{Id: "backstage", OnlyAPI: true, MeshIDs: []string{"backstage-sa"}})
