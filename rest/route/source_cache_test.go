@@ -177,7 +177,20 @@ func TestSourceCacheCredentialsRun(t *testing.T) {
 			insertPatchDoc: func(t *testing.T, versionID string) {
 				patchDoc := patch.Patch{
 					Id:              mgobson.ObjectIdHex(versionID),
-					GithubPatchData: thirdparty.GithubPatch{HeadHash: sourceCachePRHeadHash},
+					GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "some-org", HeadHash: sourceCachePRHeadHash},
+				}
+				require.NoError(t, patchDoc.Insert(t.Context()))
+			},
+			wantRestoreKeys: [][2]string{{"pr", sourceCachePRHeadHash}, {"base", "abc123"}},
+		},
+		// Merge queues like Trunk's finalize with only PR data, so the cache must key on the PR head.
+		"MergeQueueTaskWithPRDataResolvesPRHead": {
+			insertTask: true, requester: evergreen.GithubMergeRequester, revision: "abc123", owner: "some-org", repo: "some-repo",
+			expectedStatus: http.StatusOK,
+			insertPatchDoc: func(t *testing.T, versionID string) {
+				patchDoc := patch.Patch{
+					Id:              mgobson.ObjectIdHex(versionID),
+					GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "some-org", HeadHash: sourceCachePRHeadHash},
 				}
 				require.NoError(t, patchDoc.Insert(t.Context()))
 			},
@@ -282,6 +295,7 @@ func TestSourceCacheKeysAreIsolatedPerProject(t *testing.T) {
 func TestSourceCacheNamespaceForTask(t *testing.T) {
 	for tName, tCase := range map[string]struct {
 		requester     string
+		prRevision    string
 		insertPatch   bool
 		wantNamespace string
 	}{
@@ -306,6 +320,11 @@ func TestSourceCacheNamespaceForTask(t *testing.T) {
 			requester:     evergreen.PatchVersionRequester,
 			wantNamespace: evergreen.SourceCacheCLINamespace,
 		},
+		"CLIPatchThatChecksOutAPRGetsThePRNamespace": {
+			requester:     evergreen.PatchVersionRequester,
+			prRevision:    sourceCachePRHeadHash,
+			wantNamespace: evergreen.SourceCachePRNamespace,
+		},
 	} {
 		t.Run(tName, func(t *testing.T) {
 			require.NoError(t, db.ClearCollections(patch.Collection))
@@ -317,7 +336,7 @@ func TestSourceCacheNamespaceForTask(t *testing.T) {
 			}
 
 			tsk := &task.Task{Id: sourceCacheTaskID, Requester: tCase.requester, Version: versionID}
-			assert.Equal(t, tCase.wantNamespace, sourceCacheNamespaceForTask(tsk))
+			assert.Equal(t, tCase.wantNamespace, sourceCacheNamespaceForTask(tsk, tCase.prRevision))
 		})
 	}
 }
@@ -419,6 +438,11 @@ func TestSourceCachePlan(t *testing.T) {
 			insertPatch: true,
 			want:        [][2]string{{"cli", "abc123"}, {"base", "abc123"}},
 		},
+		"AdminFinalizedPRRestoresThePRHeadThenTheBaseArtifact": {
+			requester: evergreen.PatchVersionRequester,
+			head:      "55ca6286e3e4f4fba5d0448333fa99fc5a404a73",
+			want:      [][2]string{{"pr", "55ca6286e3e4f4fba5d0448333fa99fc5a404a73"}, {"base", "abc123"}},
+		},
 	} {
 		t.Run(tName, func(t *testing.T) {
 			require.NoError(t, db.ClearCollections(task.Collection, model.ProjectRefCollection, patch.Collection))
@@ -430,7 +454,7 @@ func TestSourceCachePlan(t *testing.T) {
 			if tCase.head != "" {
 				patchDoc := patch.Patch{
 					Id:              mgobson.ObjectIdHex(versionID),
-					GithubPatchData: thirdparty.GithubPatch{HeadHash: tCase.head},
+					GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "some-org", HeadHash: tCase.head},
 				}
 				require.NoError(t, patchDoc.Insert(t.Context()))
 			}
@@ -470,12 +494,12 @@ func TestSourceCachePlanStackedPRsKeyOnDistinctHeads(t *testing.T) {
 	// The base PR and the upstack PR are ordinary PRs; each patch carries its own head.
 	basePatch := patch.Patch{
 		Id:              mgobson.ObjectIdHex(baseVersionID),
-		GithubPatchData: thirdparty.GithubPatch{HeadHash: baseHead},
+		GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "some-org", HeadHash: baseHead},
 	}
 	require.NoError(t, basePatch.Insert(t.Context()))
 	upstackPatch := patch.Patch{
 		Id:              mgobson.ObjectIdHex(upstackVersionID),
-		GithubPatchData: thirdparty.GithubPatch{HeadHash: upstackHead},
+		GithubPatchData: thirdparty.GithubPatch{PRNumber: 2, HeadOwner: "some-org", HeadHash: upstackHead},
 	}
 	require.NoError(t, upstackPatch.Insert(t.Context()))
 
@@ -532,7 +556,7 @@ func TestSourceCachePlanParentCheckoutKeysOnTheParentHead(t *testing.T) {
 
 	tsk := &task.Task{
 		Id:        sourceCacheTaskID + "_up",
-		Requester: evergreen.GithubPRRequester,
+		Requester: evergreen.PatchVersionRequester,
 		Version:   upstackVersionID,
 		Revision:  upstackHead,
 	}
@@ -546,7 +570,8 @@ func TestSourceCachePlanParentCheckoutKeysOnTheParentHead(t *testing.T) {
 	require.NoError(t, err)
 
 	// The saved tree is the parent's, so the artifact is keyed on the parent head.
-	_, saveRevision := sourceCachePlanKeyParts(plan.saveKey.Key)
+	saveNamespace, saveRevision := sourceCachePlanKeyParts(plan.saveKey.Key)
+	assert.Equal(t, evergreen.SourceCachePRNamespace, saveNamespace)
 	assert.Equal(t, parentHead, saveRevision)
 }
 

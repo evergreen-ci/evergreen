@@ -131,6 +131,7 @@ func TestBuildPostRestoreCommand(t *testing.T) {
 		conf := sourceCacheTestConfig()
 		conf.Task.Requester = evergreen.GithubPRRequester
 		conf.GithubPatchData.PRNumber = 9001
+		conf.GithubPatchData.HeadOwner = "some-org"
 		conf.GithubPatchData.HeadHash = prHead
 		return conf
 	}
@@ -294,7 +295,8 @@ func TestPostRestoreCommandFetchesTagsSavedAfterTheArchive(t *testing.T) {
 	f, err := os.Open(archive)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, f.Close()) })
-	require.NoError(t, extractTarball(ctx, f, consumerDir, []string{}, true))
+	_, err = extractTarball(ctx, f, consumerDir, []string{}, true)
+	require.NoError(t, err)
 	// The extracted config keeps the producer's insteadOf rewrite, so origin
 	// resolves to the local bare remote.
 
@@ -379,13 +381,15 @@ func TestPRCheckoutBoundedFetchGitDescribe(t *testing.T) {
 			f, err := os.Open(archive)
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, f.Close()) })
-			require.NoError(t, extractTarball(ctx, f, consumerDir, []string{}, true))
+			_, err = extractTarball(ctx, f, consumerDir, []string{}, true)
+			require.NoError(t, err)
 
 			comm := client.NewMock("http://localhost.com")
 			conf := sourceCacheTestConfig()
 			conf.WorkDir = consumerWorkDir
 			conf.Task.Requester = evergreen.GithubPRRequester
 			conf.GithubPatchData.PRNumber = 9001
+			conf.GithubPatchData.HeadOwner = "some-org"
 			conf.GithubPatchData.HeadHash = prHead
 			taskLogger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
 			require.NoError(t, err)
@@ -427,6 +431,8 @@ func TestPRFetchModeSpanAttribute(t *testing.T) {
 
 	conf := sourceCacheTestConfig()
 	conf.Task.Requester = evergreen.GithubPRRequester
+	conf.GithubPatchData.PRNumber = 9001
+	conf.GithubPatchData.HeadOwner = "some-org"
 	conf.GithubPatchData.HeadHash = strings.Repeat("a", 40)
 	ctx, span := provider.Tracer("test").Start(t.Context(), "git.get_project")
 	setPRFetchModeSpanAttr(ctx, conf, prFetchMinDepth)
@@ -583,7 +589,8 @@ func TestSourceCacheArchiveRestoresIntoADifferentDirectory(t *testing.T) {
 	f, err := os.Open(archive)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, f.Close()) })
-	require.NoError(t, extractTarball(ctx, f, consumer.projectDir(), []string{}, true))
+	_, err = extractTarball(ctx, f, consumer.projectDir(), []string{}, true)
+	require.NoError(t, err)
 
 	top, err := os.ReadFile(filepath.Join(consumer.projectDir(), "top.txt"))
 	require.NoError(t, err)
@@ -807,6 +814,7 @@ func TestSourceCacheHealsOnlyTheKeyItWrites(t *testing.T) {
 		conf := sourceCacheTestConfig()
 		conf.Task.Requester = evergreen.GithubPRRequester
 		conf.GithubPatchData.PRNumber = 9001
+		conf.GithubPatchData.HeadOwner = "some-org"
 		conf.GithubPatchData.HeadHash = prHead
 		return conf
 	}
@@ -930,7 +938,8 @@ func TestSourceCacheExtractMarksAnUndecodableArtifactCorrupt(t *testing.T) {
 
 	t.Run("UndecodableArchiveIsMarkedAndHealed", func(t *testing.T) {
 		sc := newCache(t)
-		require.Error(t, sc.extractArchive(ctx, strings.NewReader("this is not a gzip stream"), remoteKey))
+		_, err := sc.extractArchive(ctx, strings.NewReader("this is not a gzip stream"), remoteKey)
+		require.Error(t, err)
 		assert.Equal(t, remoteKey, sc.corruptRemoteKey)
 		assert.True(t, sc.healsCorruptArtifact())
 	})
@@ -946,7 +955,8 @@ func TestSourceCacheExtractMarksAnUndecodableArtifactCorrupt(t *testing.T) {
 		t.Cleanup(func() { assert.NoError(t, f.Close()) })
 
 		sc := newCache(t)
-		require.NoError(t, sc.extractArchive(ctx, f, remoteKey))
+		_, err = sc.extractArchive(ctx, f, remoteKey)
+		require.NoError(t, err)
 		assert.Empty(t, sc.corruptRemoteKey)
 		assert.False(t, sc.healsCorruptArtifact())
 	})
@@ -1197,4 +1207,45 @@ func TestModulePostRestoreCommandFailsOnWrongRevision(t *testing.T) {
 	headBytes, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output()
 	require.NoError(t, err)
 	assert.NoError(t, c.runCommands(ctx, logger, conf, c.buildPostRestoreCommand(nil, moduleDir, opts, strings.TrimSpace(string(headBytes)), false)))
+}
+
+func TestSourceCacheSkippedSymlinkTracking(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink preservation is not supported on Windows")
+	}
+	ctx := t.Context()
+
+	comm := client.NewMock("http://localhost.com")
+	conf := sourceCacheTestConfig()
+	logger, err := comm.GetLoggerProducer(ctx, &conf.Task, nil)
+	require.NoError(t, err)
+
+	workDir, _ := newRepoWithLocalOrigin(t)
+	repoDir := filepath.Join(workDir, "src")
+
+	// A tracked symlink pointing outside the repo exists in every clone (as a
+	// dangling link), while an untracked one never does.
+	require.NoError(t, os.Symlink("/usr/bin/python3", filepath.Join(repoDir, "untracked-link")))
+	runGit := func(args ...string) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repoDir}, args...)...)
+		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		require.NoError(t, cmd.Run())
+	}
+	require.NoError(t, os.Symlink("/usr/bin/python3", filepath.Join(repoDir, "tracked-link")))
+	runGit("add", "tracked-link")
+	runGit("commit", "--allow-empty", "-m", "add tracked symlink")
+
+	t.Run("UntrackedSkipMatchesClone", func(t *testing.T) {
+		require.NoError(t, checkSkippedSymlinks(ctx, logger, repoDir, []string{"untracked-link", "does-not-exist"}))
+	})
+
+	t.Run("TrackedSkipFallsBackToClone", func(t *testing.T) {
+		err := checkSkippedSymlinks(ctx, logger, repoDir, []string{"untracked-link", "tracked-link"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "tracked-link")
+	})
+
+	t.Run("NoSkipsIsNoOp", func(t *testing.T) {
+		require.NoError(t, checkSkippedSymlinks(ctx, logger, repoDir, nil))
+	})
 }

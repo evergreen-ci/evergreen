@@ -53,6 +53,11 @@ make swaggo-install swaggo-format     # verify-swaggo-fmt: realigns swagger comm
 make test-rest-openapi                # response fields in rest/model that are pointers/slices/maps without omitempty need extensions:"x-nullable" or "!x-nullable"
 ```
 
+### Database Indexes
+
+`scripts/indexes.js` isn't the source of truth for prod indexes. Check the indexes that actually exist in prod before
+relying on one for a query.
+
 ### CLI Changes
 
 Whenever modifying the `operations/` package (CLI commands), increment `ClientVersion` in `config.go`.
@@ -69,6 +74,11 @@ if there are multiple changes on the same day.
 
 Do not suddenly remove or delete GraphQL fields. Fields should be marked for removal by adding a `@deprecated` 
 directive to them. Deprecated fields can be removed once a 14-day grace period has elapsed.
+
+For potentially breaking GraphQL schema changes, run `bash scripts/check-mcp-router-compat.sh` locally. If it reports an
+incompatibility, tell the user what broke and suggest keeping the existing API with `@deprecated` or coordinating the
+change with the router team in [#ask-devprod](https://mongodb.enterprise.slack.com/archives/C69UXN1CP)
+by tagging `@devprod-axis-oncall`.
 
 ### Swag Annotations (REST v2)
 
@@ -241,4 +251,5 @@ For opening PRs, follow the template in `.github/pull_request_template.md`:
 * Prefix with Jira ticket: `DEVPROD-XXXX: Description of change`
     * Example: `DEVPROD-1234: Add user authentication`
 * Include the Jira ticket in the placeholder on the first line of the description.
+* After opening a PR with DEVPROD-XXXX, make sure to update the description body with the created ticket.
 

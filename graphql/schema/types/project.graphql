@@ -147,6 +147,7 @@ input CommitQueueParamsInput {
   enabled: Boolean
   mergeMethod: String
   message: String
+  trunkEnabled: Boolean
 }
 
 input WorkstationConfigInput {
@@ -321,6 +322,7 @@ type CommitQueueParams {
   enabled: Boolean
   mergeMethod: String!
   message: String!
+  trunkEnabled: Boolean
 }
 
 type WorkstationConfig {

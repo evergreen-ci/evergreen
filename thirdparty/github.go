@@ -45,6 +45,9 @@ const (
 	GithubInvestigation        = "Github API Limit Investigation"
 	PRDiffTooLargeErrorMessage = "the diff exceeded the maximum"
 	GithubStatusDefaultContext = "evergreen"
+	// GithubStatusDownstreamContextPrefix prefixes the status contexts of child
+	// patches.
+	GithubStatusDownstreamContextPrefix = GithubStatusDefaultContext + "/downstream/"
 )
 
 const (
@@ -193,6 +196,16 @@ type GithubPatch struct {
 	// requires, always including the default context. It's empty if they
 	// weren't looked up, in which case every variant status is sent.
 	RequiredStatusContexts []string `bson:"required_status_contexts,omitempty"`
+	// TrunkMergeQueuePR is whether this is a Trunk merge queue PR in a project
+	// that has Trunk turned on. It's set when the patch is created.
+	TrunkMergeQueuePR bool `bson:"trunk_merge_queue_pr,omitempty"`
+}
+
+// IsPR returns whether this holds a GitHub PR's data. Use it, rather than the
+// requester, to decide whether a patch checks out a PR head or sends statuses
+// to a PR.
+func (p GithubPatch) IsPR() bool {
+	return p.HeadOwner != ""
 }
 
 // RequiredVariants returns the build variants whose statuses the base branch
@@ -203,6 +216,9 @@ func (p GithubPatch) RequiredVariants() ([]string, bool) {
 	}
 	var variants []string
 	for _, statusContext := range p.RequiredStatusContexts {
+		if strings.HasPrefix(statusContext, GithubStatusDownstreamContextPrefix) {
+			continue
+		}
 		if variant, ok := strings.CutPrefix(statusContext, GithubStatusDefaultContext+"/"); ok {
 			variants = append(variants, variant)
 		}
@@ -216,6 +232,15 @@ func (p GithubPatch) ShouldSendVariantStatus(variant string) bool {
 	variants, recorded := p.RequiredVariants()
 	return !recorded || slices.Contains(variants, variant)
 }
+
+const (
+	// TrunkGitHubAppLogin is the GitHub login of the Trunk merge queue's
+	// GitHub App.
+	TrunkGitHubAppLogin = "trunk-io[bot]"
+	// TrunkMergeQueueTestBranchPrefix is the head branch prefix of Trunk merge
+	// queue PRs.
+	TrunkMergeQueueTestBranchPrefix = "trunk-merge/"
+)
 
 // GithubMergeGroup stores patch data for patches created from GitHub merge groups
 type GithubMergeGroup struct {
@@ -273,6 +298,13 @@ type GithubMergeGroup struct {
 	// the ref was already invalidated and deleted because the failure in this case is
 	// not the task's fault).
 	InvalidatedByUpstream bool `bson:"invalidated_by_upstream,omitempty"`
+}
+
+// IsMergeGroup returns whether this holds a GitHub merge group's data. Use it,
+// rather than the requester, to decide whether a patch checks out a merge
+// group.
+func (g GithubMergeGroup) IsMergeGroup() bool {
+	return g.HeadSHA != ""
 }
 
 const (

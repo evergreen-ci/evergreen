@@ -21,7 +21,7 @@ func (r *imageResolver) Distros(ctx context.Context, obj *model.APIImage) ([]*di
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("finding distros for image '%s': %s", imageID, err.Error()))
 	}
 
-	viewableDistros, err := r.buildViewableAPIDistros(ctx, usr, distros)
+	viewableDistros, err := r.filterViewableDistros(ctx, usr, distros)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}

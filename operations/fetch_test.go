@@ -144,12 +144,13 @@ func TestResetGitRemoteToSSH(t *testing.T) {
 
 	require.NoError(t, clone(t.Context(), opts))
 
-	// check that the remote is reset to SSH
-	cmd := exec.Command("git", "-C", opts.rootDir, "remote", "-v")
+	// Check the remote's raw configured value rather than `git remote -v`,
+	// whose output applies url.insteadOf rewrites. Some hosts configure
+	// global rewrites, which would make the assertion host-dependent.
+	cmd := exec.Command("git", "-C", opts.rootDir, "config", "--get", "remote.origin.url")
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err)
-	assert.Contains(t, string(output), "git@github.com:")
-	assert.NotContains(t, string(output), "https:")
+	assert.Equal(t, "git@github.com:evergreen-ci/sample.git\n", string(output))
 }
 
 func TestGetArtifactFolderName(t *testing.T) {
