@@ -30,6 +30,14 @@ func TestEC2AssumeRoleParse(t *testing.T) {
 			}
 			assert.Error(t, c.ParseParams(map[string]any{}))
 		},
+		"ParsesTagWorkloadIdentity": func(t *testing.T) {
+			c := &ec2AssumeRole{}
+			require.NoError(t, c.ParseParams(map[string]any{
+				"role_arn":              "randomRoleArn1234567890",
+				"tag_workload_identity": true,
+			}))
+			assert.True(t, c.TagWorkloadIdentity)
+		},
 		"SucceedsWithValidParams": func(t *testing.T) {
 			c := &ec2AssumeRole{
 				RoleARN:         "randomRoleArn1234567890",
