@@ -98,10 +98,10 @@ type Mutation {
   abortTask(taskId: String! @requireProjectAccess(permission: TASKS, access: EDIT)): Task!
   overrideTaskDependencies(taskId: String! @requireProjectAccess(permission: TASKS, access: EDIT)): Task!
   restartTask(taskId: String! @requireProjectAccess(permission: TASKS, access: EDIT), failedOnly: Boolean!, executionTaskIds: [String!]): Task!
-  scheduleTasks(versionId: String! @requireProjectAccess(permission: TASKS, access: EDIT), taskIds: [String!]!): [Task!]!
+  scheduleTasks(versionId: String! @requireProjectAccess(permission: TASKS, access: EDIT), taskIds: [String!]!): [Task!]! @deprecated(reason: "Use scheduleTasksByIds instead")
   setTaskPriority(taskId: String! @requireProjectAccess(permission: TASKS, access: EDIT), priority: Int!): Task!
   setTaskPriorities(taskPriorities: [TaskPriority!]!): [Task!]! # Has directive on TaskPriority.
-  unscheduleTask(taskId: String! @requireProjectAccess(permission: TASKS, access: EDIT)): Task!
+  unscheduleTask(taskId: String! @requireProjectAccess(permission: TASKS, access: EDIT)): Task! @deprecated(reason: "Use unscheduleTasksByIds instead")
   
   # test
   quarantineTest(opts: QuarantineTestInput!): TestResult!
