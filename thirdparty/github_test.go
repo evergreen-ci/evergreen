@@ -189,7 +189,7 @@ func (s *githubSuite) TestGetGithubCommits() {
 			Page: 0,
 		},
 	}
-	githubCommits, _, err := GetGithubCommits(s.ctx, "evergreen-ci", "sample", listOpts)
+	githubCommits, _, err := GetGithubCommits(s.ctx, "evergreen-ci", "sample", listOpts, nil)
 	s.NoError(err)
 	s.Len(githubCommits, 18)
 }
@@ -202,7 +202,7 @@ func (s *githubSuite) TestGetGithubCommitsUntil() {
 			Page: 0,
 		},
 	}
-	githubCommits, _, err := GetGithubCommits(s.ctx, "evergreen-ci", "sample", listOpts)
+	githubCommits, _, err := GetGithubCommits(s.ctx, "evergreen-ci", "sample", listOpts, nil)
 	s.NoError(err)
 	s.Len(githubCommits, 4)
 }
@@ -283,7 +283,7 @@ func (s *githubSuite) TestMergeQueueRefExists() {
 
 func (s *githubSuite) TestGithubMergeBaseRevision() {
 	rev, err := GetGithubMergeBaseRevision(s.ctx, "evergreen-ci", "evergreen",
-		"105bbb4b34e7da59c42cb93d92954710b1f101ee", "49bb297759edd1284ef6adee665180e7b7bac299")
+		"105bbb4b34e7da59c42cb93d92954710b1f101ee", "49bb297759edd1284ef6adee665180e7b7bac299", nil)
 	s.NoError(err)
 	s.Equal("2c282735952d7b15e5af7075f483a896783dc2a4", rev)
 }
@@ -374,7 +374,7 @@ func (s *githubSuite) TestGetPullRequestMergeBase() {
 		},
 		Number: utility.ToIntPtr(666),
 	}
-	hash, err := GetPullRequestMergeBase(s.ctx, evergreen666PR)
+	hash, err := GetPullRequestMergeBase(s.ctx, evergreen666PR, nil)
 	s.NoError(err)
 	s.Equal("61d770097ca0515e46d29add8f9b69e9d9272b94", hash)
 
@@ -404,7 +404,7 @@ func (s *githubSuite) TestGetPullRequestMergeBase() {
 			Number: utility.ToIntPtr(802),
 		}
 
-		hash, err = GetPullRequestMergeBase(s.ctx, commitQueueSandboxPR)
+		hash, err = GetPullRequestMergeBase(s.ctx, commitQueueSandboxPR, nil)
 		s.NoError(err)
 		s.Equal(expectedMergeBase, hash)
 	})
@@ -427,7 +427,7 @@ func (s *githubSuite) TestGetPullRequestMergeBase() {
 	s.ctx, s.cancel = context.WithTimeout(context.Background(), 30*time.Second)
 	s.Require().NotNil(s.ctx)
 	s.Require().NotNil(s.cancel)
-	hash, err = GetPullRequestMergeBase(s.ctx, coniferPR)
+	hash, err = GetPullRequestMergeBase(s.ctx, coniferPR, nil)
 	s.Error(err)
 	s.Empty(hash)
 }
@@ -452,14 +452,30 @@ func (s *githubSuite) TestGetGithubPullRequestDiff() {
 		BaseBranch: "main",
 	}
 
-	diff, summaries, err := GetGithubPullRequestDiff(s.ctx, p)
+	diff, summaries, err := GetGithubPullRequestDiff(s.ctx, p, nil)
 	s.NoError(err)
 	s.Len(summaries, 2)
 	s.Contains(diff, "diff --git a/cli/host.go b/cli/host.go")
 }
 
+func (s *githubSuite) TestRunGitHubOpWithFallbackShouldUseInternalAppWhenExternalAppFails() {
+	// An invalid private key makes the project's app fail.
+	invalidAuth := &githubapp.GithubAppAuth{
+		Id:         "test-project",
+		AppID:      12345,
+		PrivateKey: []byte("not-a-valid-rsa-key"),
+	}
+	opCalled := false
+	err := runGitHubOp(s.ctx, "evergreen-ci", "evergreen", "caller", invalidAuth, true, retryConfig{}, func(_ context.Context, _ *githubapp.GitHubClient) error {
+		opCalled = true
+		return nil
+	})
+	s.NoError(err)
+	s.True(opCalled)
+}
+
 func (s *githubSuite) TestGetBranchProtectionRules() {
-	_, err := GetEvergreenBranchProtectionRules(s.ctx, "evergreen-ci", "evergreen", "main")
+	_, err := GetEvergreenBranchProtectionRules(s.ctx, "evergreen-ci", "evergreen", "main", nil)
 	s.NoError(err)
 }
 
@@ -476,7 +492,7 @@ func (s *githubSuite) TestGetCommitComparisonStatus() {
 		{base: newerCommit, head: olderCommit, expected: "behind"},
 		{base: olderCommit, head: olderCommit, expected: "identical"},
 	} {
-		status, err := GetCommitComparisonStatus(s.ctx, "evergreen-ci", "sample", tc.base, tc.head)
+		status, err := GetCommitComparisonStatus(s.ctx, "evergreen-ci", "sample", tc.base, tc.head, nil)
 		s.Require().NoError(err)
 		s.Equal(tc.expected, status, "comparing '%s' to '%s'", tc.base, tc.head)
 	}
@@ -668,10 +684,66 @@ func TestRunGitHubOpNoFallback(t *testing.T) {
 		return nil
 	}
 
-	err := runGitHubOp(ctx, "owner", "repo", "caller", invalidAuth, false, op)
+	err := runGitHubOp(ctx, "owner", "repo", "caller", invalidAuth, false, retryConfig{retry: true}, op)
 	require.Error(t, err)
 	assert.False(t, opCalled, "op should not be called when token creation fails")
 	assert.Contains(t, err.Error(), "getting installation token with external GitHub app")
+}
+
+func TestRememberIfExternalAppUnusable(t *testing.T) {
+	missingPermissionErr := &github.ErrorResponse{
+		Response: &http.Response{StatusCode: http.StatusForbidden},
+		Message:  resourceNotAccessibleMessage,
+	}
+	for tName, tCase := range map[string]struct {
+		appID               int64
+		err                 error
+		expectedReason      string
+		skipsSameOperation  bool
+		skipsOtherOperation bool
+	}{
+		"NotInstalledShouldSkipAppForEveryOperationOnRepo": {
+			appID:               1001,
+			err:                 errors.Wrap(githubapp.ErrGitHubAppNotInstalled, "getting installation token"),
+			expectedReason:      "not_installed",
+			skipsSameOperation:  true,
+			skipsOtherOperation: true,
+		},
+		"MissingPermissionShouldSkipAppOnlyForThatOperation": {
+			appID:              1002,
+			err:                errors.Wrap(missingPermissionErr, "getting diff"),
+			expectedReason:     "missing_permission",
+			skipsSameOperation: true,
+		},
+		"MissingPermissionFromParsedResponseShouldSkipAppOnlyForThatOperation": {
+			appID:              1003,
+			err:                APIRequestError{StatusCode: http.StatusForbidden, Message: resourceNotAccessibleMessage},
+			expectedReason:     "missing_permission",
+			skipsSameOperation: true,
+		},
+		"SecondaryRateLimitShouldNotSkipApp": {
+			appID: 1004,
+			err: &github.ErrorResponse{
+				Response: &http.Response{StatusCode: http.StatusForbidden},
+				Message:  "You have exceeded a secondary rate limit",
+			},
+		},
+		"NotFoundShouldNotSkipApp": {
+			appID: 1005,
+			err:   APIRequestError{StatusCode: http.StatusNotFound, Message: "Not Found"},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			ctx := t.Context()
+			appAuth := &githubapp.GithubAppAuth{AppID: tCase.appID}
+
+			reason := rememberIfExternalAppUnusable(ctx, appAuth, "owner", "repo", "op", tCase.err)
+			assert.Equal(t, tCase.expectedReason, reason)
+			assert.Equal(t, tCase.skipsSameOperation, isExternalAppUnusable(ctx, appAuth, "owner", "repo", "op"))
+			assert.Equal(t, tCase.skipsOtherOperation, isExternalAppUnusable(ctx, appAuth, "owner", "repo", "other-op"))
+			assert.False(t, isExternalAppUnusable(ctx, appAuth, "owner", "other-repo", "op"))
+		})
+	}
 }
 
 func TestBuildGithubHeadPRURL(t *testing.T) {
@@ -769,6 +841,55 @@ func TestGithubAppSlugForUser(t *testing.T) {
 				assert.NoError(t, err)
 			}
 			assert.Equal(t, test.expectedSlug, slug)
+		})
+	}
+}
+
+func TestIsExternalAppError(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		err      error
+		expected bool
+	}{
+		"TokenErrorShouldFallBack": {
+			err:      externalAppTokenError{errors.New("invalid private key")},
+			expected: true,
+		},
+		"UnauthorizedShouldFallBack": {
+			err:      &github.ErrorResponse{Response: &http.Response{StatusCode: http.StatusUnauthorized}},
+			expected: true,
+		},
+		"MissingPermissionShouldFallBack": {
+			err:      errors.Wrap(APIRequestError{StatusCode: http.StatusForbidden, Message: resourceNotAccessibleMessage}, "getting commits"),
+			expected: true,
+		},
+		"PrimaryRateLimitShouldFallBack": {
+			err:      &github.RateLimitError{},
+			expected: true,
+		},
+		"SecondaryRateLimitShouldFallBack": {
+			err:      &github.AbuseRateLimitError{},
+			expected: true,
+		},
+		"ServerErrorShouldFallBack": {
+			err:      APIRequestError{StatusCode: http.StatusBadGateway},
+			expected: true,
+		},
+		"NotFoundShouldFallBack": {
+			err:      APIRequestError{StatusCode: http.StatusNotFound, Message: "Not Found"},
+			expected: true,
+		},
+		"BranchNotProtectedShouldNotFallBack": {
+			err: github.ErrBranchNotProtected,
+		},
+		"DiffTooLargeShouldNotFallBack": {
+			err: &github.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotAcceptable}, Message: PRDiffTooLargeErrorMessage},
+		},
+		"ErrorWithoutStatusCodeShouldNotFallBack": {
+			err: APIResponseError{"nil response from GitHub"},
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			assert.Equal(t, tCase.expected, isExternalAppError(tCase.err))
 		})
 	}
 }

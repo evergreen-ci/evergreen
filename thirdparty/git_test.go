@@ -162,7 +162,7 @@ func TestGitLsRemote(t *testing.T) {
 		sha, err := GitLsRemote(t.Context(), "evergreen-ci", "sample", "refs/heads/main")
 		require.NoError(t, err)
 
-		commits, _, err := GetGithubCommits(t.Context(), "evergreen-ci", "sample", &github.CommitsListOptions{SHA: "main", ListOptions: github.ListOptions{PerPage: 1}})
+		commits, _, err := GetGithubCommits(t.Context(), "evergreen-ci", "sample", &github.CommitsListOptions{SHA: "main", ListOptions: github.ListOptions{PerPage: 1}}, nil)
 		require.NoError(t, err)
 		require.Len(t, commits, 1)
 		assert.Equal(t, commits[0].GetSHA(), sha)

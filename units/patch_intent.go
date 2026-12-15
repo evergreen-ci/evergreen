@@ -16,6 +16,7 @@ import (
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/event"
+	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
@@ -66,6 +67,8 @@ type patchIntentProcessor struct {
 
 	user   *user.DBUser
 	intent patch.Intent
+
+	gitHubAppAuth *githubapp.GithubAppAuth
 
 	gitHubError string
 }
@@ -309,7 +312,7 @@ func (j *patchIntentProcessor) finishPatch(ctx context.Context, patchDoc *patch.
 	}
 
 	if j.IntentType == patch.GithubIntentType && pref.OldestAllowedMergeBase != "" {
-		isMergeBaseAllowed, err := thirdparty.IsMergeBaseAllowed(ctx, patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo, pref.OldestAllowedMergeBase, patchDoc.GithubPatchData.MergeBase)
+		isMergeBaseAllowed, err := thirdparty.IsMergeBaseAllowed(ctx, patchDoc.GithubPatchData.BaseOwner, patchDoc.GithubPatchData.BaseRepo, pref.OldestAllowedMergeBase, patchDoc.GithubPatchData.MergeBase, j.gitHubAppAuth)
 		if err != nil {
 			return errors.Wrap(err, "checking if merge base is allowed")
 		}
@@ -1151,7 +1154,7 @@ func resolveCliPatchBaseRevision(ctx context.Context, projectRef *model.ProjectR
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	commit, err := thirdparty.GetCommitEvent(ctx, projectRef.Owner, projectRef.Repo, revision, nil)
+	commit, err := thirdparty.GetCommitEvent(ctx, projectRef.Owner, projectRef.Repo, revision, projectRef.GetGitHubAppAuthForFallback(ctx))
 	if err != nil {
 		catcher := grip.NewBasicCatcher()
 		catcher.Add(gitErr)
@@ -1271,6 +1274,7 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 	patchDoc.Author = j.user.Id
 	patchDoc.Project = projectRef.Id
 	j.ProjectID = projectRef.Id
+	j.gitHubAppAuth = projectRef.GetGitHubAppAuthForFallback(ctx)
 
 	// Skip creating a patch for the superseded commit to avoid testing with the
 	// wrong diff; the newer push creates its own intent that builds the correct
@@ -1295,7 +1299,7 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 		return isMember, errors.New("not creating a patch because the pull request has newer commits")
 	}
 
-	patchContent, summaries, err := thirdparty.GetGithubPullRequestDiff(ctx, patchDoc.GithubPatchData)
+	patchContent, summaries, err := thirdparty.GetGithubPullRequestDiff(ctx, patchDoc.GithubPatchData, j.gitHubAppAuth)
 	if err != nil {
 		// Expected error when the PR diff is more than 3000 lines or 300 files.
 		if strings.Contains(err.Error(), thirdparty.PRDiffTooLargeErrorMessage) {
@@ -1331,7 +1335,7 @@ func (j *patchIntentProcessor) buildGithubPatchDoc(ctx context.Context, patchDoc
 // names of changed files for the patch. The file diffs will not be available
 // for the patch, even if this succeeds.
 func (j *patchIntentProcessor) getChangedFilenamesForLargePRs(ctx context.Context, patchDoc *patch.Patch) error {
-	summaries, err := thirdparty.GetGitHubPullRequestFiles(ctx, patchDoc.GithubPatchData)
+	summaries, err := thirdparty.GetGitHubPullRequestFiles(ctx, patchDoc.GithubPatchData, j.gitHubAppAuth)
 	if err != nil {
 		return errors.Wrap(err, "getting files for large PR")
 	}
@@ -1425,6 +1429,7 @@ func (j *patchIntentProcessor) buildGithubMergeDoc(ctx context.Context, patchDoc
 	patchDoc.Author = j.user.Id
 	patchDoc.Project = projectRef.Id
 	j.ProjectID = projectRef.Id
+	j.gitHubAppAuth = projectRef.GetGitHubAppAuthForFallback(ctx)
 	patchDoc.Description = makeMergeQueueDescription(patchDoc.GithubMergeData)
 
 	if err = projectRef.MergeWithVersionControlledConfig(ctx, ""); err != nil {
@@ -1483,7 +1488,7 @@ func (j *patchIntentProcessor) hasDuplicateMergeQueuePatch(ctx context.Context, 
 }
 
 func (j *patchIntentProcessor) getChangedFilesForGithubMerge(ctx context.Context, patchDoc *patch.Patch) error {
-	summaries, err := thirdparty.GetChangedFilesBetweenCommits(ctx, patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.Githash, patchDoc.GithubMergeData.HeadSHA)
+	summaries, err := thirdparty.GetChangedFilesBetweenCommits(ctx, patchDoc.GithubMergeData.Org, patchDoc.GithubMergeData.Repo, patchDoc.Githash, patchDoc.GithubMergeData.HeadSHA, j.gitHubAppAuth)
 	if err != nil {
 		return errors.Wrapf(err, "getting changed files for merge queue patch '%s'", patchDoc.Id.Hex())
 	}
@@ -1950,7 +1955,7 @@ func (j *patchIntentProcessor) gitHubStatusRuleTarget(patchDoc *patch.Patch, pro
 // return it, because we might have permission to send statuses but not to get the rules.
 // It also returns whether every lookup succeeded.
 func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context, owner, repo, branch string) ([]string, bool) {
-	branchProtectionRules, bpErr := thirdparty.GetEvergreenBranchProtectionRules(ctx, owner, repo, branch)
+	branchProtectionRules, bpErr := thirdparty.GetEvergreenBranchProtectionRules(ctx, owner, repo, branch, j.gitHubAppAuth)
 	grip.Error(ctx, message.WrapError(bpErr, message.Fields{
 		"job":      j.ID(),
 		"job_type": j.Type,
@@ -1961,7 +1966,7 @@ func (j *patchIntentProcessor) getEvergreenRulesForStatuses(ctx context.Context,
 		"patch":    j.PatchID.Hex(),
 	}))
 
-	rulesetRules, rulesetErr := thirdparty.GetEvergreenRulesetRules(ctx, owner, repo, branch)
+	rulesetRules, rulesetErr := thirdparty.GetEvergreenRulesetRules(ctx, owner, repo, branch, j.gitHubAppAuth)
 	grip.Error(ctx, message.WrapError(rulesetErr, message.Fields{
 		"job":      j.ID(),
 		"job_type": j.Type,
