@@ -157,9 +157,8 @@ func getTaskLogs(ctx context.Context, task Task, getOpts TaskLogGetOptions) (log
 	}
 
 	if output.TaskLogs.BucketConfig.Type == "" {
-		// This handles an edge case where a virtual task was stranded by a
-		// runner that did not push-complete the task. A stranded virtual task
-		// has no task logs anyway, so this simply avoids hitting an error
+		// A task that finished without actually running (e.g. a stranded
+		// virtual task) has no task logs, so this avoids hitting an error
 		// below.
 		return log.EmptyIterator(), nil
 	}
