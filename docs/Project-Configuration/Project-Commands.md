@@ -1921,7 +1921,7 @@ Note: CLI tools that run on Evergreen (such as DSI) might also have their own ti
 
 ## virtual_tasks.complete
 
-This command uploads test results and push-completes [virtual
+This command uploads test results and task logs and push-completes [virtual
 tasks](Virtual-Tasks) by submitting their final results to Evergreen.
 
 - If a virtual task is already finished or already running, the command will
@@ -1931,8 +1931,10 @@ tasks](Virtual-Tasks) by submitting their final results to Evergreen.
 - If a task is not virtual or is not in the same version as the runner, the
   command will fail.
 
-If any task fails to upload test results or push-complete, the command will
-fail and log errors for the failed tasks.
+If any task fails to upload its test results or task log, or fails to
+push-complete, the command will fail and log errors for the failed tasks. A
+task whose upload fails is still push-completed with its `status`, without the
+output that failed to upload.
 
 ```yaml
 - command: virtual_tasks.complete
@@ -1984,7 +1986,8 @@ example:
     "external_metadata": {
       "engflow_invocation_id": "inv-xyz",
       "shard_id": "shard-3"
-    }
+    },
+    "task_log_file": "virtual_task_logs/<task_id>/task.log"
   }
 ]
 ```
@@ -2030,3 +2033,9 @@ Fields:
     `region` to the bucket's AWS region (e.g. `us-east-2`).
 - `external_metadata`: optional metadata identifying the external execution
   that produced the results.
+- `task_log_file`: optional path (absolute or relative to the task's working
+  directory) of a file to upload as the virtual task's task log. Each line of
+  the file becomes a line of the task log, which is shown in the task's Logs tab
+  and returned by the task log APIs like a task log of a task that ran on a
+  host. Use it to explain the task's result, for example why the runner failed
+  the task when the failure isn't in its test results.

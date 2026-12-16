@@ -21,9 +21,10 @@ type virtualTaskTestResultsRequest struct {
 }
 
 type virtualTaskTestResults struct {
-	TaskID      string                              `json:"task_id"`
-	Execution   int                                 `json:"execution"`
-	TestResults command.VirtualTaskTestResultsInput `json:"test_results"`
+	TaskID      string                               `json:"task_id"`
+	Execution   int                                  `json:"execution"`
+	TestResults *command.VirtualTaskTestResultsInput `json:"test_results,omitempty"`
+	TaskLogFile string                               `json:"task_log_file,omitempty"`
 }
 
 // virtualTaskTestResultsResponse contains the per-virtual-task outcomes of
@@ -38,11 +39,9 @@ type virtualTaskTestResultsResult struct {
 	Error       string                            `json:"error,omitempty"`
 }
 
-// uploadVirtualTaskTestResultsHandler uploads test results for virtual tasks.
-// It returns each task's test result stats so the caller can push-complete the
-// tasks itself.
-// Callers are expected to upload all test results for a virtual task in a
-// single request.
+// uploadVirtualTaskTestResultsHandler doesn't push-complete the tasks; callers
+// do that with the returned test result stats. Callers are expected to upload
+// all test results for a virtual task in a single request.
 func (a *Agent) uploadVirtualTaskTestResultsHandler(w http.ResponseWriter, r *http.Request) {
 	payload, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -58,6 +57,10 @@ func (a *Agent) uploadVirtualTaskTestResultsHandler(w http.ResponseWriter, r *ht
 	catcher := grip.NewBasicCatcher()
 	catcher.NewWhen(len(req.Tasks) == 0, "must specify at least one virtual task")
 	for _, task := range req.Tasks {
+		if task.TestResults == nil {
+			catcher.ErrorfWhen(task.TaskLogFile == "", "virtual task '%s' must specify test_results or task_log_file", task.TaskID)
+			continue
+		}
 		catcher.Wrapf(task.TestResults.Validate(), "virtual task '%s'", task.TaskID)
 	}
 	if catcher.HasErrors() {
@@ -95,10 +98,8 @@ func (a *Agent) uploadVirtualTaskTestResultsHandler(w http.ResponseWriter, r *ht
 	}
 }
 
-// uploadVirtualTaskTestResults prepares and uploads test results for each of the
-// given virtual tasks using the runner's task output, and returns the per-task
-// outcomes. A failure to upload an individual task's results is reported in that
-// task's result rather than failing the whole request.
+// uploadVirtualTaskTestResults reports a failure to upload an individual task's
+// outputs in that task's result rather than failing the whole request.
 func (tc *taskContext) uploadVirtualTaskTestResults(ctx context.Context, comm client.Communicator, req virtualTaskTestResultsRequest) (*virtualTaskTestResultsResponse, error) {
 	prepared := make(map[string]apimodels.VirtualTaskPreparationResult, len(req.Tasks))
 	for i := 0; i < len(req.Tasks); i += evergreen.MaxVirtualTaskBatchSize {
@@ -130,19 +131,25 @@ func (tc *taskContext) uploadEntryTestResults(ctx context.Context, prep apimodel
 	result := virtualTaskTestResultsResult{TaskID: task.TaskID}
 
 	if prep.TaskID == "" {
-		result.Error = "virtual task was not prepared for test result upload"
+		result.Error = "virtual task was not prepared for upload"
 		return result
 	}
 	if prep.Outcome != apimodels.VirtualTaskCompletionOutcomeSuccess || prep.Reason != "" {
-		result.Error = errors.Errorf("cannot upload test results for virtual task '%s': %s", task.TaskID, prep.Reason).Error()
+		result.Error = errors.Errorf("cannot upload for virtual task '%s': %s", task.TaskID, prep.Reason).Error()
 		return result
 	}
 
-	stats, err := command.ProcessVirtualTaskTestResultFiles(ctx, tc.taskConfig, tc.logger, *prep.TestResultsInfo, prep.TaskCreateTime, task.TestResults)
-	if err != nil {
-		result.Error = err.Error()
-		return result
+	catcher := grip.NewBasicCatcher()
+	if task.TaskLogFile != "" {
+		catcher.Wrap(command.UploadVirtualTaskLog(ctx, tc.taskConfig, *prep.TestResultsInfo, task.TaskLogFile), "uploading task log")
 	}
-	result.TestResults = stats
+	if task.TestResults != nil {
+		stats, err := command.ProcessVirtualTaskTestResultFiles(ctx, tc.taskConfig, tc.logger, *prep.TestResultsInfo, prep.TaskCreateTime, *task.TestResults)
+		catcher.Wrap(err, "uploading test results")
+		result.TestResults = stats
+	}
+	if catcher.HasErrors() {
+		result.Error = catcher.Resolve().Error()
+	}
 	return result
 }

@@ -53,22 +53,25 @@ restarted to run on a host](#activation-and-execution-lifecycle).
 
 The runner pushes results for virtual tasks using the
 [`virtual_tasks.complete`](Project-Commands#virtual_taskscomplete) agent command.
-The runner can push a task's status, test results, artifacts, and external
-execution metadata.
+The runner can push a task's status, test results, task log, artifacts, and
+external execution metadata. A pushed task log is shown in the task's Logs tab
+like the task log of a task that ran on a host, so it's a good place to explain
+a result that the test results don't, such as the runner failing to fetch
+them.
 
 ### Push-Completing a Virtual Task Programmatically
 
 As an alternative to the `virtual_tasks.complete` command, uploading test
 results and push-completion can be done programmatically.
 
-To upload a virtual task's test results programmatically, you can send test
-results to the runner's local status server endpoint, which uploads the results
-and returns the test result stats. See [Uploading Virtual Task Test
+To upload a virtual task's test results or task log programmatically, you can
+send them to the runner's local status server endpoint, which uploads them and
+returns the test result stats. See [Uploading Virtual Task Test
 Results](Task-Runtime-Behavior#uploading-virtual-task-test-results).
 
-Once any test results have been uploaded for a virtual task, the task can be
-push-completed directly by a user that has task admin permissions by making a
-request to the Evergreen application:
+Once any test results and task log have been uploaded for a virtual task, the
+task can be push-completed directly by a user that has task admin permissions by
+making a request to the Evergreen application:
 
 ```txt
 POST /rest/v2/task/{runner_task_id}/virtual_tasks/complete
