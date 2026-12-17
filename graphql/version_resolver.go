@@ -584,6 +584,10 @@ func (r *versionResolver) UpstreamProject(ctx context.Context, obj *model.Versio
 			Revision: obj.TriggerSHA,
 		}
 	}
+	if err := checkProjectAccess(ctx, projectID, ProjectPermissionTasks, AccessLevelView); err != nil {
+		// The downstream version should remain readable when the upstream project is restricted.
+		return nil, nil
+	}
 	upstreamProjectRef, err := model.FindBranchProjectRefSecondary(ctx, projectID)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching upstream project '%s': %s", projectID, err.Error()))

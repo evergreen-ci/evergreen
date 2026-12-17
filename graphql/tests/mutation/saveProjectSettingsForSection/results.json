@@ -353,7 +353,8 @@
           "saveProjectSettingsForSection": {
             "projectRef": {
               "commitQueue": {
-                "enabled": true
+                "enabled": true,
+                "trunkEnabled": true
               }
             },
             "vars": {

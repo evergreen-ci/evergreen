@@ -258,6 +258,21 @@ func (p *ProjectRef) GetGitHubAppAuthForAPI(ctx context.Context) (*githubapp.Git
 	return appAuth, nil
 }
 
+// GetGitHubAppAuthForFallback returns this project's GitHub app auth for GitHub
+// API calls that can fall back to Evergreen's app.
+func (p *ProjectRef) GetGitHubAppAuthForFallback(ctx context.Context) *githubapp.GithubAppAuth {
+	ghAppAuth, err := p.GetGitHubAppAuthForAPI(ctx)
+	if err != nil {
+		grip.Warning(ctx, message.WrapError(err, message.Fields{
+			"message":            "error finding github app auth",
+			"project_id":         p.Id,
+			"project_identifier": p.Identifier,
+		}))
+		return nil
+	}
+	return ghAppAuth
+}
+
 // getGitHubAppAuthForProject retrieves the GitHub app auth for a project.
 // Returns nil (not an error) if the project ref or app auth cannot be found,
 // allowing callers to fall back to the internal app.
@@ -266,16 +281,7 @@ func getGitHubAppAuthForProject(ctx context.Context, projectID string) *githubap
 	if pRef == nil {
 		return nil
 	}
-	ghAppAuth, err := pRef.GetGitHubAppAuthForAPI(ctx)
-	if err != nil {
-		grip.Warning(ctx, message.WrapError(err, message.Fields{
-			"message":            "error finding github app auth",
-			"project_id":         projectID,
-			"project_identifier": pRef.Identifier,
-		}))
-		return nil
-	}
-	return ghAppAuth
+	return pRef.GetGitHubAppAuthForFallback(ctx)
 }
 
 // GetAndValidateCheckRunGitHubAppAuth returns the GitHub app auth for the task's project, if available. Returns an error
@@ -449,6 +455,9 @@ type CommitQueueParams struct {
 	Enabled     *bool  `bson:"enabled" json:"enabled" yaml:"enabled"`
 	MergeMethod string `bson:"merge_method" json:"merge_method" yaml:"merge_method"`
 	Message     string `bson:"message,omitempty" json:"message,omitempty" yaml:"message"`
+	// TrunkEnabled indicates that the project uses the Trunk merge queue, so
+	// PRs that Trunk opens to test queued PRs run as merge queue tasks.
+	TrunkEnabled *bool `bson:"trunk_enabled,omitempty" json:"trunk_enabled,omitempty" yaml:"trunk_enabled,omitempty"`
 }
 
 // RepositoryErrorDetails indicates whether or not there is an invalid revision and if there is one,
@@ -686,6 +695,14 @@ func (p *ProjectRef) IsDebugSpawnHostsEnabled() bool {
 
 func (p *ProjectRef) IsHidden() bool {
 	return utility.FromBoolPtr(p.Hidden)
+}
+
+// IsTrunkMergeQueuePR returns whether the PR was opened by the Trunk merge
+// queue and the project has Trunk turned on. Hidden projects, which test PRs
+// on untracked branches, never do.
+func (p *ProjectRef) IsTrunkMergeQueuePR(author, headBranch string) bool {
+	return utility.FromBoolPtr(p.CommitQueue.TrunkEnabled) && !p.IsHidden() &&
+		author == thirdparty.TrunkGitHubAppLogin && strings.HasPrefix(headBranch, thirdparty.TrunkMergeQueueTestBranchPrefix)
 }
 
 func (p *ProjectRef) UseRepoSettings() bool {

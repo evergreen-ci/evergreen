@@ -44,6 +44,9 @@ type DBUser struct {
 	FavoriteProjects []string         `bson:"favorite_projects"`
 	OnlyAPI          bool             `bson:"only_api,omitempty"`
 	ParsleyFilters   []parsley.Filter `bson:"parsley_filters"`
+	// MeshIDs are the Kanopy mesh identities (SPIFFE IDs) that authenticate as
+	// this user. Only service users can have them.
+	MeshIDs []string `bson:"mesh_ids,omitempty"`
 	// NumScheduledPatchTasks tracks the number of patch tasks the user has
 	// scheduled within the last hour that count against the general patch
 	// scheduling limit. Some projects may have custom scheduling limits

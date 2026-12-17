@@ -185,6 +185,27 @@ func uploadVirtualTaskTestLogs(ctx context.Context, conf *internal.TaskConfig, l
 	return nil
 }
 
+// UploadVirtualTaskLog uploads the file at path (absolute or relative to the
+// runner's working directory) as the task log of the virtual task identified by
+// info.
+func UploadVirtualTaskLog(ctx context.Context, conf *internal.TaskConfig, info testresult.TestResultsInfo, path string) error {
+	output := conf.Task.TaskOutputInfo
+	if output == nil {
+		return errors.New("runner task output info is not set")
+	}
+	vTask := task.Task{
+		Id:        info.TaskID,
+		Execution: info.Execution,
+		Project:   info.Project,
+	}
+	opts := redactor.RedactionOptions{
+		Expansions:         conf.NewExpansions,
+		Redacted:           conf.Redacted,
+		InternalRedactions: conf.InternalRedactions,
+	}
+	return taskoutput.UploadTaskLogFileForOutput(ctx, vTask, output.TaskLogs, resolveWorkingDirectory(conf.WorkDir, path), opts, conf.S3Usage)
+}
+
 // referencedTestLogPaths returns the unique test log paths referenced by the
 // results' log info, excluding parsed test logs that are uploaded directly.
 func referencedTestLogPaths(logs []testlog.TestLog, results []testresult.TestResult) []string {

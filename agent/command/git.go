@@ -308,16 +308,7 @@ func (c *gitFetchProject) buildSourceCloneCommand(conf *internal.TaskConfig, opt
 // prCheckoutCommit returns the commit a PR or merge queue checkout leaves HEAD
 // at, or "" when the task does no PR checkout.
 func prCheckoutCommit(conf *internal.TaskConfig) string {
-	if conf.GitHubParentPRCheckout != nil && conf.GitHubParentPRCheckout.ForSource {
-		return conf.GitHubParentPRCheckout.HeadHash
-	}
-	switch conf.Task.Requester {
-	case evergreen.GithubPRRequester:
-		return conf.GithubPatchData.HeadHash
-	case evergreen.GithubMergeRequester:
-		return conf.GithubMergeData.HeadSHA
-	}
-	return ""
+	return patch.PRCheckoutCommit(conf.GitHubParentPRCheckout, conf.GithubPatchData, conf.GithubMergeData)
 }
 
 func isFullGitSHA(hash string) bool {
@@ -364,7 +355,7 @@ func prFetchMode(conf *internal.TaskConfig) string {
 	if commitToTest == "" {
 		return ""
 	}
-	if conf.Task.Requester == evergreen.GithubMergeRequester {
+	if conf.GithubMergeData.IsMergeGroup() {
 		return prFetchModeMergeBranch
 	}
 	return prFetchModeForHash(commitToTest)
@@ -1123,7 +1114,7 @@ var mergeQueueRefExists = thirdparty.MergeQueueRefExists
 // mergeQueueRefDeleted reports whether this merge queue task's head ref is gone from GitHub, meaning the
 // queue item merged or was kicked out. It reports false whenever there is no definite answer to be had.
 func mergeQueueRefDeleted(ctx context.Context, comm client.Communicator, conf *internal.TaskConfig, userToken string, opts cloneOpts) (bool, error) {
-	if conf.Task.Requester != evergreen.GithubMergeRequester || conf.GithubMergeData.HeadBranch == "" {
+	if !conf.GithubMergeData.IsMergeGroup() || conf.GithubMergeData.HeadBranch == "" {
 		return false, nil
 	}
 
@@ -1391,7 +1382,7 @@ func (c *gitFetchProject) getModuleRevision(ctx context.Context, conf *internal.
 	if p != nil {
 		modulePatch := p.FindModule(module.Name)
 		if modulePatch != nil {
-			if conf.Task.Requester == evergreen.GithubMergeRequester {
+			if conf.GithubMergeData.IsMergeGroup() {
 				c.logModuleRevision(ctx, logger, module.Branch, module.Name, "defaulting to HEAD for merge")
 				return module.Branch, nil
 			} else {
@@ -1666,11 +1657,7 @@ func (c *gitFetchProject) applyPatch(ctx context.Context, logger client.LoggerPr
 // usesGitHubParentPRCheckout reports whether the main project checkout should use
 // a GitHub PR or merge-queue ref instead of the task revision.
 func usesGitHubParentPRCheckout(conf *internal.TaskConfig) bool {
-	if conf.GitHubParentPRCheckout != nil && conf.GitHubParentPRCheckout.ForSource {
-		return true
-	}
-	return conf.Task.ParentPatchID == "" &&
-		(conf.GithubPatchData.PRNumber != 0 || conf.GithubMergeData.HeadSHA != "")
+	return prCheckoutCommit(conf) != ""
 }
 
 // shouldSkipApplyingPatches reports whether git apply should be skipped for this patch task.

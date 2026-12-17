@@ -107,6 +107,7 @@ type RepoCommitQueueParams {
   enabled: Boolean!
   mergeMethod: String!
   message: String!
+  trunkEnabled: Boolean!
 }
 
 type RepoWorkstationConfig {

@@ -733,7 +733,7 @@ func TestServiceUserOperations(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, db.Clear(user.Collection))
 
-	body := `{ "user_id": "foo", "display_name": "service", "roles": ["one", "two"], "email_address":"myemail@mailplace.com" }`
+	body := `{ "user_id": "foo", "display_name": "service", "roles": ["one", "two"], "email_address":"myemail@mailplace.com", "mesh_ids": ["spiffe://cluster.local/ns/foo/sa/foo-sa"] }`
 	request, err := http.NewRequest(http.MethodPost, "", bytes.NewBuffer([]byte(body)))
 	require.NoError(t, err)
 	handler := makeUpdateServiceUser()
@@ -750,6 +750,7 @@ func TestServiceUserOperations(t *testing.T) {
 	assert.Equal(t, "foo", *users[0].UserID)
 	assert.Equal(t, "service", *users[0].DisplayName)
 	assert.Equal(t, []string{"one", "two"}, users[0].Roles)
+	assert.Equal(t, []string{"spiffe://cluster.local/ns/foo/sa/foo-sa"}, users[0].MeshIDs)
 	assert.Equal(t, "myemail@mailplace.com", *users[0].EmailAddress)
 	assert.True(t, users[0].OnlyApi)
 

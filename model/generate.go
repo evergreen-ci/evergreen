@@ -308,7 +308,16 @@ func (g *GeneratedProject) saveNewBuildsAndTasks(ctx context.Context, settings *
 		return GenerateTasksCounts{}, errors.Errorf("project '%s' not found", p.Identifier)
 	}
 
-	if v.Requester == evergreen.GithubPRRequester {
+	var patchDoc *patch.Patch
+	// This will only be populated for patches, not mainline commits.
+	if evergreen.IsPatchRequester(v.Requester) {
+		patchDoc, err = patch.FindOneId(ctx, v.Id)
+		if err != nil {
+			return GenerateTasksCounts{}, errors.Wrapf(err, "finding patch '%s'", v.Id)
+		}
+	}
+
+	if patchDoc != nil && patchDoc.IsGithubPRPatch() {
 		numCheckRuns := p.GetNumCheckRunsFromTaskVariantPairs(newTVPairs)
 		if err := VerifyCheckRunLimit(numCheckRuns, settings.GitHubCheckRun.CheckRunLimit, projectRef.HasGitHubAppAuth(ctx)); err != nil {
 			return GenerateTasksCounts{}, err
@@ -364,19 +373,12 @@ func (g *GeneratedProject) saveNewBuildsAndTasks(ctx context.Context, settings *
 		ActivatedTasksAreEssentialToSucceed: g.Task.IsEssentialToSucceed,
 		ExplicitlyGeneratedTasks:            g.ExplicitlyGeneratedTasks,
 	}
-	// This will only be populated for patches, not mainline commits.
-	if evergreen.IsPatchRequester(v.Requester) {
-		patchDoc, err := patch.FindOneId(ctx, v.Id)
+	if patchDoc != nil {
+		tsParams, err := newTestSelectionParams(patchDoc)
 		if err != nil {
-			return GenerateTasksCounts{}, errors.Wrapf(err, "finding patch '%s'", v.Id)
+			return GenerateTasksCounts{}, errors.Wrap(err, "making test selection params for task creation")
 		}
-		if patchDoc != nil {
-			tsParams, err := newTestSelectionParams(patchDoc)
-			if err != nil {
-				return GenerateTasksCounts{}, errors.Wrap(err, "making test selection params for task creation")
-			}
-			creationInfo.TestSelectionParams = *tsParams
-		}
+		creationInfo.TestSelectionParams = *tsParams
 	}
 
 	activatedTasksInExistingBuilds, activatedDependenciesFromTasksInExistingBuilds, err := addNewTasksToExistingBuilds(ctx, creationInfo, existingBuilds, evergreen.GenerateTasksActivator)

@@ -22,6 +22,7 @@ type APIDBUser struct {
 	// will be set to true if the user represents a service user
 	OnlyApi                   bool               `json:"only_api"`
 	Roles                     []string           `json:"roles" extensions:"x-nullable"`
+	MeshIDs                   []string           `json:"mesh_ids" extensions:"x-nullable"`
 	HasTokenExchangePending   bool               `json:"has_token_exchange_pending"`
 	TokenAccessTokenExpiresAt *time.Time         `json:"token_access_token_expires_at" extensions:"x-nullable"`
 	ParsleyFilters            []APIParsleyFilter `json:"parsley_filters" extensions:"!x-nullable"`
@@ -35,6 +36,7 @@ func (s *APIDBUser) BuildFromService(usr user.DBUser) {
 	s.UserID = utility.ToStringPtr(usr.Id)
 	s.EmailAddress = utility.ToStringPtr(usr.EmailAddress)
 	s.Roles = usr.SystemRoles
+	s.MeshIDs = usr.MeshIDs
 	s.OnlyApi = usr.OnlyAPI
 
 	userSettings := APIUserSettings{}
@@ -69,6 +71,7 @@ func (s *APIDBUser) ToService() (*user.DBUser, error) {
 	out.Id = utility.FromStringPtr(s.UserID)
 	out.EmailAddress = utility.FromStringPtr(s.EmailAddress)
 	out.SystemRoles = s.Roles
+	out.MeshIDs = s.MeshIDs
 	out.OnlyAPI = s.OnlyApi
 	out.BetaFeatures = s.BetaFeatures.ToService()
 

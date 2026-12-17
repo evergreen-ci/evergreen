@@ -1678,6 +1678,89 @@ func (s *PatchIntentUnitsSuite) TestProcessGitHubIntentWithMergeBase() {
 	s.Equal(MergeBaseTooOld, j.gitHubError)
 }
 
+func (s *PatchIntentUnitsSuite) TestProcessGitHubIntentForTrunkMergeQueuePRCreatesMergeQueueVersion() {
+	testutil.ConfigureIntegrationTest(s.T(), s.env.Settings())
+
+	pRef, err := model.FindBranchProjectRef(s.ctx, s.project)
+	s.Require().NoError(err)
+	s.Require().NotNil(pRef)
+	pRef.CommitQueue.TrunkEnabled = utility.TruePtr()
+	pRef.GithubPRTriggerAliases = []string{"child"}
+	s.Require().NoError(pRef.Replace(s.ctx))
+
+	const trunkUID = 1234
+	originalGetGitHubUserByID := getGitHubUserByID
+	originalGitHubUserInOrganization := githubUserInOrganization
+	originalAppAuthorizedForOrg := appAuthorizedForOrg
+	s.T().Cleanup(func() {
+		getGitHubUserByID = originalGetGitHubUserByID
+		githubUserInOrganization = originalGitHubUserInOrganization
+		appAuthorizedForOrg = originalAppAuthorizedForOrg
+	})
+	getGitHubUserByID = func(ctx context.Context, userID int) (*github.User, error) {
+		return &github.User{ID: utility.ToInt64Ptr(int64(userID)), Login: utility.ToStringPtr(thirdparty.TrunkGitHubAppLogin), Type: utility.ToStringPtr("Bot")}, nil
+	}
+	githubUserInOrganization = func(ctx context.Context, org, username string) (bool, error) {
+		return false, nil
+	}
+	appAuthorizedForOrg = func(ctx context.Context, org string, userID int) (bool, error) {
+		return userID == trunkUID, nil
+	}
+
+	headBranch := thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a"
+	pr := &github.PullRequest{
+		Title:  utility.ToStringPtr("Trunk merge queue PR"),
+		Number: github.Int(s.githubPatchData.PRNumber),
+		Base: &github.PullRequestBranch{
+			SHA:  github.String(s.hash),
+			Ref:  github.String("main"),
+			Repo: &github.Repository{FullName: github.String("evergreen-ci/evergreen")},
+		},
+		Head: &github.PullRequestBranch{
+			SHA:  github.String(s.hash),
+			Ref:  github.String(headBranch),
+			Repo: &github.Repository{FullName: github.String("evergreen-ci/evergreen")},
+		},
+		User: &github.User{
+			ID:    github.Int64(trunkUID),
+			Login: github.String(thirdparty.TrunkGitHubAppLogin),
+		},
+	}
+	intent, err := patch.NewGithubIntent(s.ctx, "id", "", "", "", s.hash, pr)
+	s.Require().NoError(err)
+	s.Require().NotNil(intent)
+	s.Require().NoError(intent.Insert(s.ctx))
+
+	j := NewPatchIntentProcessor(s.env, mgobson.NewObjectId(), intent).(*patchIntentProcessor)
+	patchDoc := intent.NewPatch()
+	s.Require().NoError(j.finishPatch(s.ctx, patchDoc))
+	s.Empty(j.gitHubError)
+
+	dbPatch, err := patch.FindOne(s.ctx, patch.ById(j.PatchID))
+	s.Require().NoError(err)
+	s.Require().NotNil(dbPatch)
+	s.True(dbPatch.GithubPatchData.TrunkMergeQueuePR)
+	s.Empty(dbPatch.Triggers.Aliases)
+	s.Equal(evergreen.GithubPRAlias, dbPatch.Alias)
+
+	subs, err := event.FindSubscriptionsByAttributes(s.ctx, event.ResourceTypePatch, event.Attributes{ID: []string{dbPatch.Id.Hex()}})
+	s.Require().NoError(err)
+	s.Require().NotEmpty(subs)
+	for _, sub := range subs {
+		s.Equal(event.GithubPullRequestSubscriberType, sub.Subscriber.Type)
+	}
+
+	tasks, err := task.Find(s.ctx, task.ByVersion(dbPatch.Version))
+	s.Require().NoError(err)
+	s.Require().NotEmpty(tasks)
+	for _, tsk := range tasks {
+		s.Equal(evergreen.GithubMergeRequester, tsk.Requester)
+		if tsk.Activated && !tsk.DisplayOnly {
+			s.True(tsk.IsEssentialToSucceed, "activated task '%s' should be essential to succeed", tsk.Id)
+		}
+	}
+}
+
 func (s *PatchIntentUnitsSuite) TestProcessCliPatchIntent() {
 	flags := evergreen.ServiceFlags{
 		GithubPRTestingDisabled: true,
@@ -1685,7 +1768,7 @@ func (s *PatchIntentUnitsSuite) TestProcessCliPatchIntent() {
 	s.NoError(evergreen.SetServiceFlags(s.ctx, flags))
 
 	testutil.ConfigureIntegrationTest(s.T(), s.env.Settings())
-	patchContent, summaries, err := thirdparty.GetGithubPullRequestDiff(s.ctx, s.githubPatchData)
+	patchContent, summaries, err := thirdparty.GetGithubPullRequestDiff(s.ctx, s.githubPatchData, nil)
 	s.Require().NoError(err)
 	s.Require().Len(summaries, 2)
 	s.NotEmpty(patchContent)
@@ -1753,7 +1836,7 @@ func (s *PatchIntentUnitsSuite) TestProcessCliPatchIntentWithoutFinalizing() {
 
 	testutil.ConfigureIntegrationTest(s.T(), s.env.Settings())
 
-	patchContent, summaries, err := thirdparty.GetGithubPullRequestDiff(s.ctx, s.githubPatchData)
+	patchContent, summaries, err := thirdparty.GetGithubPullRequestDiff(s.ctx, s.githubPatchData, nil)
 	s.Require().NoError(err)
 	s.Require().Len(summaries, 2)
 	s.NotEmpty(patchContent)
@@ -2525,6 +2608,73 @@ func TestMakeMergeQueueDescription(t *testing.T) {
 func TestMakeMergeQueueDescriptionOmitsMergeBaseWhenEmpty(t *testing.T) {
 	mergeGroup := thirdparty.GithubMergeGroup{HeadSHA: "0e312ffabcdefghijklmnop", HeadCommit: "I'm a commit!"}
 	assert.Equal(t, "GitHub Merge Queue: I'm a commit! (0e312ff)", makeMergeQueueDescription(mergeGroup))
+}
+
+func TestGroupTriggerDefinitions(t *testing.T) {
+	// childContexts creates a child patch for each group of definitions, in
+	// order, and returns each child's GitHub status context by alias.
+	childContexts := func(t *testing.T, definitions []patch.PatchTriggerDefinition) map[string]string {
+		parent := &patch.Patch{Id: mgobson.NewObjectId()}
+		var children []patch.Patch
+		var aliases []string
+		for _, group := range groupTriggerDefinitions(definitions) {
+			require.NotEmpty(t, group)
+			child := patch.Patch{
+				Id:       mgobson.NewObjectId(),
+				Project:  group[0].ChildProject,
+				Triggers: patch.TriggerInfo{ParentPatch: parent.Id.Hex()},
+			}
+			children = append(children, child)
+			aliases = append(aliases, group[0].Alias)
+			parent.Triggers.ChildPatches = append(parent.Triggers.ChildPatches, child.Id.Hex())
+		}
+		contexts := map[string]string{}
+		for i, child := range children {
+			githubContext, err := patch.GetGithubContextForChildPatch(child.Project, parent, &child, children)
+			require.NoError(t, err)
+			contexts[aliases[i]] = githubContext
+		}
+		return contexts
+	}
+
+	for name, tc := range map[string]struct {
+		definitions []patch.PatchTriggerDefinition
+		expected    map[string]string
+	}{
+		"ChildrenOfDifferentProjectsShouldNotBeNumbered": {
+			definitions: []patch.PatchTriggerDefinition{
+				{Alias: "pine", ChildProject: "Pine"},
+				{Alias: "spruce", ChildProject: "Spruce"},
+			},
+			expected: map[string]string{
+				"pine":   "evergreen/downstream/Pine",
+				"spruce": "evergreen/downstream/Spruce",
+			},
+		},
+		"ChildrenOfSameProjectShouldBeNumberedWithinThatProject": {
+			definitions: []patch.PatchTriggerDefinition{
+				{Alias: "pine", ChildProject: "Pine"},
+				{Alias: "spruce", ChildProject: "Spruce"},
+				{Alias: "pine-on-failure", ChildProject: "Pine", Status: evergreen.VersionFailed},
+			},
+			expected: map[string]string{
+				"pine":            "evergreen/downstream/Pine",
+				"spruce":          "evergreen/downstream/Spruce",
+				"pine-on-failure": "evergreen/downstream/Pine/2",
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reversed := slices.Clone(tc.definitions)
+			slices.Reverse(reversed)
+			// Grouping used to iterate over a map, so repeat to make sure the
+			// contexts don't depend on the order of the groups.
+			for range 20 {
+				assert.Equal(t, tc.expected, childContexts(t, tc.definitions))
+				assert.Equal(t, tc.expected, childContexts(t, reversed))
+			}
+		})
+	}
 }
 
 func (s *PatchIntentUnitsSuite) TestFilterOutIgnoredVariants() {
@@ -3333,6 +3483,74 @@ func TestCreateGitHubMergeSubscriptionTargetsMergeGroupForChildPatches(t *testin
 	assert.ElementsMatch(t, childIDs, foundChildIDs)
 }
 
+func TestIsGitHubUserAuthorizedForCI(t *testing.T) {
+	origInOrg, origWrite, origApp := githubUserInOrganization, githubUserHasWritePermission, appAuthorizedForOrg
+	t.Cleanup(func() {
+		githubUserInOrganization, githubUserHasWritePermission, appAuthorizedForOrg = origInOrg, origWrite, origApp
+	})
+	mockGitHub := func(inOrg, hasWrite, appAuthorized bool, appChecked *bool) {
+		githubUserInOrganization = func(context.Context, string, string) (bool, error) { return inOrg, nil }
+		githubUserHasWritePermission = func(context.Context, string, string, string) (bool, error) { return hasWrite, nil }
+		appAuthorizedForOrg = func(context.Context, string, int) (bool, error) {
+			if appChecked != nil {
+				*appChecked = true
+			}
+			return appAuthorized, nil
+		}
+	}
+	user := func(login string, id int64, userType string) *github.User {
+		return &github.User{Login: utility.ToStringPtr(login), ID: utility.ToInt64Ptr(id), Type: utility.ToStringPtr(userType)}
+	}
+
+	t.Run("NilUserIsRefused", func(t *testing.T) {
+		mockGitHub(true, true, true, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", nil)
+		require.NoError(t, err)
+		assert.False(t, authorized)
+	})
+	t.Run("OrgMemberIsAuthorized", func(t *testing.T) {
+		mockGitHub(true, false, false, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("member", 1, "User"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("WriteCollaboratorIsAuthorized", func(t *testing.T) {
+		mockGitHub(false, true, false, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("collaborator", 1, "User"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("TriageUserIsRefused", func(t *testing.T) {
+		appChecked := false
+		mockGitHub(false, false, true, &appChecked)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("triager", 1, "User"))
+		require.NoError(t, err)
+		assert.False(t, authorized)
+		assert.False(t, appChecked, "app authorization should only be checked for bots")
+	})
+	t.Run("OrgInstalledAppIsAuthorized", func(t *testing.T) {
+		mockGitHub(false, false, true, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("some-app[bot]", 123456, "Bot"))
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+	t.Run("UnknownAppIsRefused", func(t *testing.T) {
+		mockGitHub(false, false, false, nil)
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("some-app[bot]", 123456, "Bot"))
+		require.NoError(t, err)
+		assert.False(t, authorized)
+	})
+	t.Run("WritePermissionLookupFailureIsUnauthorized", func(t *testing.T) {
+		mockGitHub(false, false, false, nil)
+		githubUserHasWritePermission = func(context.Context, string, string, string) (bool, error) {
+			return false, errors.New("GitHub API unavailable")
+		}
+		authorized, err := IsGitHubUserAuthorizedForCI(t.Context(), "mongodb", "evergreen-ci", "evergreen", user("collaborator", 1, "User"))
+		assert.NoError(t, err)
+		assert.False(t, authorized)
+	})
+}
+
 func TestCreateGitHubSubscriptionsOnlyNotifiesForRequiredVariants(t *testing.T) {
 	for tName, tCase := range map[string]struct {
 		requiredContexts []string
@@ -3534,7 +3752,7 @@ func TestIsUserAuthorized(t *testing.T) {
 				HeadRepo:  "base-repo",
 				PRNumber:  123,
 				Author:    "untrusted-name",
-				AuthorUID: githubDependabotUserID,
+				AuthorUID: thirdparty.GitHubDependabotUserID,
 			},
 		}
 
@@ -3580,7 +3798,7 @@ func TestIsUserAuthorized(t *testing.T) {
 				HeadRepo:  "fork-repo",
 				PRNumber:  123,
 				Author:    "untrusted-name",
-				AuthorUID: githubDependabotUserID,
+				AuthorUID: thirdparty.GitHubDependabotUserID,
 			},
 		}
 

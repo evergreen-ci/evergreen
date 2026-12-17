@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -71,11 +70,11 @@ func main() {
 	}
 	packages = strings.Split(strings.Replace(packageList, "-", "/", -1), " ")
 	dirname, _ := os.Getwd()
-	cwd := filepath.Base(dirname)
 
 	for _, pkg := range packages {
 		pkgDir := "./"
-		if cwd != pkg {
+		// The makefile names the top-level package "evergreen", which isn't a subdirectory.
+		if pkg != "evergreen" {
 			pkgDir += pkg
 		}
 		splitLintArgs := strings.Split(lintArgs, " ")

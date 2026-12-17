@@ -3,7 +3,10 @@ package auth
 import (
 	"testing"
 
+	"github.com/evergreen-ci/evergreen/db"
+	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestKanopyDisplayName(t *testing.T) {
@@ -35,5 +38,38 @@ func TestNewKanopyUsernameFromEmail(t *testing.T) {
 
 	t.Run("NoExpectedDomainsShouldReturnEmpty", func(t *testing.T) {
 		assert.Empty(t, NewKanopyUsernameFromEmail(nil)("sam.smith@mongodb.com"))
+	})
+}
+
+func TestUserFromSPIFFEID(t *testing.T) {
+	const spiffeID = "spiffe://cluster.local/ns/backstage/sa/backstage-sa"
+
+	t.Run("LinkedSPIFFEIDShouldReturnServiceUser", func(t *testing.T) {
+		require.NoError(t, db.Clear(user.Collection))
+		require.NoError(t, (&user.DBUser{Id: "backstage", OnlyAPI: true, MeshIDs: []string{spiffeID}}).Insert(t.Context()))
+		require.NoError(t, (&user.DBUser{Id: spiffeID}).Insert(t.Context()))
+
+		u, err := UserFromSPIFFEID(t.Context(), spiffeID)
+		require.NoError(t, err)
+		require.NotNil(t, u)
+		assert.Equal(t, "backstage", u.Username())
+	})
+
+	t.Run("UserNamedAfterSPIFFEIDShouldBeReturnedUntilLinked", func(t *testing.T) {
+		require.NoError(t, db.Clear(user.Collection))
+		require.NoError(t, (&user.DBUser{Id: spiffeID}).Insert(t.Context()))
+
+		u, err := UserFromSPIFFEID(t.Context(), spiffeID)
+		require.NoError(t, err)
+		require.NotNil(t, u)
+		assert.Equal(t, spiffeID, u.Username())
+	})
+
+	t.Run("UnlinkedSPIFFEIDShouldReturnUntypedNil", func(t *testing.T) {
+		require.NoError(t, db.Clear(user.Collection))
+
+		u, err := UserFromSPIFFEID(t.Context(), spiffeID)
+		require.NoError(t, err)
+		assert.True(t, u == nil, "should return an untyped nil, not a nil *user.DBUser")
 	})
 }

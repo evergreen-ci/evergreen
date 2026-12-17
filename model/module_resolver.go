@@ -10,6 +10,7 @@ import (
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
+	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/manifest"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/evergreen/util"
@@ -39,8 +40,10 @@ type ModuleResolver struct {
 	// beforeOrder is the order number previous versions must be below.
 	beforeOrder int
 
-	mu       sync.Mutex
-	resolved map[string]*manifest.Module
+	mu              sync.Mutex
+	resolved        map[string]*manifest.Module
+	ghAppAuth       *githubapp.GithubAppAuth
+	ghAppAuthLoaded bool
 }
 
 // ModuleResolverOpts describes the version whose module commits are being
@@ -270,6 +273,16 @@ func (r *ModuleResolver) resolve(ctx context.Context, module Module) (*manifest.
 	return mod, nil
 }
 
+// getGitHubAppAuth returns the project's GitHub app for module commit lookups.
+// Callers must hold r.mu.
+func (r *ModuleResolver) getGitHubAppAuth(ctx context.Context) *githubapp.GithubAppAuth {
+	if !r.ghAppAuthLoaded {
+		r.ghAppAuth = r.projectRef.GetGitHubAppAuthForFallback(ctx)
+		r.ghAppAuthLoaded = true
+	}
+	return r.ghAppAuth
+}
+
 // isTriggeredByModule returns whether the version was triggered by a commit
 // to one of the modules in the previous version's manifest.
 func (r *ModuleResolver) isTriggeredByModule() bool {
@@ -340,7 +353,7 @@ func (r *ModuleResolver) newerModuleCommit(ctx context.Context, moduleName strin
 	grip.Info(ctx, logFields("comparing module commits with GitHub"))
 	ghCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	status, err := thirdparty.GetCommitComparisonStatus(ghCtx, candidate.Owner, candidate.Repo, previous.Revision, candidate.Revision)
+	status, err := thirdparty.GetCommitComparisonStatus(ghCtx, candidate.Owner, candidate.Repo, previous.Revision, candidate.Revision, r.getGitHubAppAuth(ctx))
 	if err != nil {
 		grip.Warning(ctx, message.WrapError(err, logFields("comparing module commits with GitHub, using candidate commit")))
 		return candidate

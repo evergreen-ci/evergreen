@@ -305,6 +305,10 @@ will refuse to show a green check until all those tasks finish running.
 If you'd like the option of creating patches but wouldn't like it to happen automatically,
 you can enable "Manual Testing".
 
+The [Trunk merge queue](../Project-Configuration/Merge-Queue#trunk-merge-queue) tests queued
+PRs on draft PRs, so it needs "Automated Testing" enabled; PR comments can't start patches
+on them. Trunk also has to be turned on in the project's merge queue settings.
+
 ![github_settings.png](../images/github_settings.png)
 
 You can also have tasks run for a _different_ project for
@@ -319,6 +323,7 @@ For security reasons, commits by users outside of your organization will
 not automatically be run. A patch will still be created and must be
 manually authorized to run by a logged-in user.
 Any user with the project's "Submit and edit patches" permission can authorize another user's pending GitHub PR patch, allowing work to continue when the original author cannot authorize it.
+Likewise, only users in your organization or with write access to the repository can trigger CI by reopening a PR, adding a label to it, or commenting an Evergreen command on it. Dependabot and GitHub Actions are special-cased and are always allowed to do so.
 
 #### Label-Based PR Testing
 
@@ -950,6 +955,8 @@ patch_aliases:
 ### Merge Queue Aliases
 
 These apply to the [GitHub merge queue integration](../Project-Configuration/Merge-Queue).
+The [Trunk merge queue](../Project-Configuration/Merge-Queue#trunk-merge-queue) uses the PR
+aliases instead.
 The legacy `commit_queue_aliases` key is still accepted.
 
 ```yaml

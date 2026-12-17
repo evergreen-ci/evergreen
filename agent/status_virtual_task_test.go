@@ -5,11 +5,16 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/evergreen-ci/evergreen/agent/command"
+	"github.com/evergreen-ci/evergreen/agent/internal"
 	"github.com/evergreen-ci/evergreen/agent/internal/client"
+	"github.com/evergreen-ci/evergreen/agent/internal/testutil"
 	"github.com/evergreen-ci/evergreen/apimodels"
+	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/testresult"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
@@ -44,6 +49,28 @@ func TestUploadVirtualTaskTestResultsHandler(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/virtual_tasks/test_results", bytes.NewReader([]byte(body)))
 			a.uploadVirtualTaskTestResultsHandler(rec, req)
 			assert.Equal(t, http.StatusBadRequest, rec.Code)
+		},
+		"NoTestResultsOrTaskLogErrors": func(ctx context.Context, t *testing.T, a *Agent) {
+			rec := httptest.NewRecorder()
+			body := `{"tasks":[{"task_id":"virtual_task","execution":0}]}`
+			req := httptest.NewRequest(http.MethodPost, "/virtual_tasks/test_results", bytes.NewReader([]byte(body)))
+			a.uploadVirtualTaskTestResultsHandler(rec, req)
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), "must specify test_results or task_log_file")
+		},
+		"TaskLogWithoutTestResultsIsAccepted": func(ctx context.Context, t *testing.T, a *Agent) {
+			a.uploadVirtualTaskTestResults = func(ctx context.Context, req virtualTaskTestResultsRequest) (*virtualTaskTestResultsResponse, error) {
+				require.Len(t, req.Tasks, 1)
+				assert.Nil(t, req.Tasks[0].TestResults)
+				assert.Equal(t, "fetch.log", req.Tasks[0].TaskLogFile)
+				return &virtualTaskTestResultsResponse{Results: []virtualTaskTestResultsResult{{TaskID: "virtual_task"}}}, nil
+			}
+
+			rec := httptest.NewRecorder()
+			body := `{"tasks":[{"task_id":"virtual_task","execution":0,"task_log_file":"fetch.log"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/virtual_tasks/test_results", bytes.NewReader([]byte(body)))
+			a.uploadVirtualTaskTestResultsHandler(rec, req)
+			assert.Equal(t, http.StatusOK, rec.Code)
 		},
 		"SuccessReturnsStats": func(ctx context.Context, t *testing.T, a *Agent) {
 			a.uploadVirtualTaskTestResults = func(ctx context.Context, req virtualTaskTestResultsRequest) (*virtualTaskTestResultsResponse, error) {
@@ -94,7 +121,7 @@ func TestTaskContextUploadVirtualTaskTestResults(t *testing.T) {
 		{
 			TaskID:    "virtual_task",
 			Execution: 0,
-			TestResults: command.VirtualTaskTestResultsInput{
+			TestResults: &command.VirtualTaskTestResultsInput{
 				Files: []command.VirtualTaskTestResultFileGroup{{Type: "native", Files: []string{"results.json"}}},
 			},
 		},
@@ -119,6 +146,28 @@ func TestTaskContextUploadVirtualTaskTestResults(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, resp.Results, 1)
 			assert.Contains(t, resp.Results[0].Error, "task is already running")
+		},
+		"TaskLogUploadFailureReportsErrorWithTestResults": func(ctx context.Context, t *testing.T, tc *taskContext, comm *client.Mock) {
+			workDir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(workDir, "results.json"), []byte(`{"results":[{"test_file":"test1","status":"pass"}]}`), 0644))
+			tc.taskConfig = &internal.TaskConfig{
+				Task:    task.Task{Id: "runner", TaskOutputInfo: testutil.InitializeTaskOutput(t)},
+				WorkDir: workDir,
+			}
+			logger, err := comm.GetLoggerProducer(ctx, &tc.taskConfig.Task, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, logger.Close()) })
+			tc.logger = logger
+
+			req := request
+			req.Tasks = []virtualTaskTestResults{request.Tasks[0]}
+			req.Tasks[0].TaskLogFile = "missing.log"
+			resp, err := tc.uploadVirtualTaskTestResults(ctx, comm, req)
+			require.NoError(t, err)
+			require.Len(t, resp.Results, 1)
+			assert.Contains(t, resp.Results[0].Error, "uploading task log")
+			require.NotNil(t, resp.Results[0].TestResults)
+			assert.Equal(t, 1, resp.Results[0].TestResults.Stats.TotalCount)
 		},
 	} {
 		t.Run(tName, func(t *testing.T) {
