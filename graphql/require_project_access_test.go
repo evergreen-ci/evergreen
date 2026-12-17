@@ -12,6 +12,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/stretchr/testify/require"
+	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
 func TestRequireProjectAccess(t *testing.T) {
@@ -156,6 +157,35 @@ func TestRequireProjectAccessForSettings(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, res)
 	require.Equal(t, 4, callCount)
+}
+
+func TestRequireProjectAccessTaskLookupErrors(t *testing.T) {
+	missingTaskID := bson.NewObjectId().Hex()
+	args := map[string]any{"taskId": missingTaskID}
+	next := func(context.Context) (any, error) {
+		return nil, nil
+	}
+
+	t.Run("MissingTaskReturnsNotFoundWithoutLogging", func(t *testing.T) {
+		res, err := RequireProjectAccess(t.Context(), args, next, ProjectPermissionTasks, AccessLevelView)
+		require.Nil(t, res)
+		var gqlErr *gqlerror.Error
+		require.ErrorAs(t, err, &gqlErr)
+		require.Equal(t, ResourceNotFound, gqlErr.Extensions["code"])
+		require.Equal(t, "finding project for task '"+missingTaskID+"': task not found", gqlErr.Message)
+		require.False(t, shouldLogGraphQLError(err))
+	})
+
+	t.Run("LookupTimeoutReturnsInternalErrorAndLogs", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 0)
+		defer cancel()
+		res, err := RequireProjectAccess(ctx, args, next, ProjectPermissionTasks, AccessLevelView)
+		require.Nil(t, res)
+		var gqlErr *gqlerror.Error
+		require.ErrorAs(t, err, &gqlErr)
+		require.Equal(t, InternalServerError, gqlErr.Extensions["code"])
+		require.True(t, shouldLogGraphQLError(err))
+	})
 }
 
 func TestRequireProjectAccessForTasks(t *testing.T) {

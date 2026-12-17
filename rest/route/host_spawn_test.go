@@ -40,6 +40,15 @@ func TestHostPostHandler(t *testing.T) {
 	}
 
 	for tName, tCase := range map[string]func(ctx context.Context, t *testing.T, env *mock.Environment, rh *hostPostHandler, u *user.DBUser, d *distro.Distro){
+		"TaskWithoutProjectReturnsNotFound": func(ctx context.Context, t *testing.T, _ *mock.Environment, rh *hostPostHandler, _ *user.DBUser, _ *distro.Distro) {
+			tsk := &task.Task{Id: "task-without-project"}
+			require.NoError(t, tsk.Insert(ctx))
+			rh.options.TaskID = tsk.Id
+
+			resp := rh.Run(ctx)
+			require.NotNil(t, resp)
+			assert.Equal(t, http.StatusNotFound, resp.Status(), resp.Data())
+		},
 		"SpawnsHostForTask": func(ctx context.Context, t *testing.T, env *mock.Environment, rh *hostPostHandler, u *user.DBUser, d *distro.Distro) {
 			tsk := &task.Task{
 				Id:      "task",
