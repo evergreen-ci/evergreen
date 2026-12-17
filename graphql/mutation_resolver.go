@@ -332,6 +332,14 @@ func (r *mutationResolver) SaveDistro(ctx context.Context, opts SaveDistroInput)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
+	// CheckDistro skips image validation for IaC-managed distros, but UI edits should still catch typos.
+	if d.IsIaCManaged {
+		imageValidationErrs, err := validator.ValidateImageID(ctx, d)
+		if err != nil {
+			return nil, InternalServerError.Send(ctx, err.Error())
+		}
+		validationErrs = append(validationErrs, imageValidationErrs...)
+	}
 	if len(validationErrs) != 0 {
 		return nil, InputValidationError.Send(ctx, fmt.Sprintf("validating changes for distro '%s': '%s'", d.Id, validationErrs.String()))
 	}
