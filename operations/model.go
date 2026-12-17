@@ -300,7 +300,7 @@ func (s *ClientSettings) setupRestCommunicator(ctx context.Context, printMessage
 		}
 	}
 	if printMessages {
-		printUserMessages(ctx, c, !s.AutoUpgradeCLI)
+		s.printUserMessages(ctx, c)
 	}
 
 	return c, nil
@@ -360,6 +360,22 @@ func (s *ClientSettings) getApiServerHost(useCorp bool) string {
 	return s.APIServerHost
 }
 
+// isCorpOrPublicEvergreenHost returns whether the URL points to one of
+// Evergreen's corp or public hosts.
+func isCorpOrPublicEvergreenHost(apiServerHost string) bool {
+	parsed, err := url.Parse(apiServerHost)
+	if err != nil {
+		return false
+	}
+	for _, corpOrPublicHost := range []string{stagingCorpHost, stagingNonCorpHost, prodCorpHost, prodNonCorpHost} {
+		parsedCorpOrPublicHost, err := url.Parse(corpOrPublicHost)
+		if err == nil && strings.EqualFold(parsed.Hostname(), parsedCorpOrPublicHost.Hostname()) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkCLIVersion checks if the CLI version is too old and errors if it is.
 // It also temporarily sets the OAuth fields in the client settings and saves it.
 // This is to support migrating to OAuth authentication for DEVPROD-4160.
@@ -385,7 +401,7 @@ func (s *ClientSettings) checkCLIVersion(ctx context.Context, c client.Communica
 }
 
 // printUserMessages prints any available info messages.
-func printUserMessages(ctx context.Context, c client.Communicator, checkForUpdate bool) {
+func (s *ClientSettings) printUserMessages(ctx context.Context, c client.Communicator) {
 	banner, err := c.GetBannerMessage(ctx)
 	if err != nil {
 		grip.Debug(ctx, errors.Wrap(err, "getting banner messages"))
@@ -393,7 +409,11 @@ func printUserMessages(ctx context.Context, c client.Communicator, checkForUpdat
 		grip.Noticef(ctx, "Banner: %s", banner)
 	}
 
-	if checkForUpdate {
+	if s.UseMeshIdentity && isCorpOrPublicEvergreenHost(s.APIServerHost) {
+		fmt.Fprintf(os.Stderr, "Warning: use_mesh_identity is enabled but api_server_host '%s' is a corp or public Evergreen URL. Mesh identity authentication requires api_server_host to be a mesh-internal Evergreen URL.\n", s.APIServerHost)
+	}
+
+	if !s.AutoUpgradeCLI {
 		update, err := checkUpdate(ctx, c, true, false)
 		if err != nil {
 			grip.Debug(ctx, err)

@@ -403,6 +403,38 @@ func TestClientSettingsRequestCredentials(t *testing.T) {
 	}
 }
 
+func TestIsCorpOrPublicEvergreenHost(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		apiServerHost        string
+		expectedCorpOrPublic bool
+	}{
+		"ProdNonCorpHostShouldBeCorpOrPublic": {
+			apiServerHost:        prodNonCorpHost,
+			expectedCorpOrPublic: true,
+		},
+		"StagingCorpHostWithoutAPIPathShouldBeCorpOrPublic": {
+			apiServerHost:        "https://evergreen.staging.corp.mongodb.com",
+			expectedCorpOrPublic: true,
+		},
+		"TrailingSlashShouldBeCorpOrPublic": {
+			apiServerHost:        "https://evergreen.corp.mongodb.com/api/",
+			expectedCorpOrPublic: true,
+		},
+		"MeshInternalHostShouldNotBeCorpOrPublic": {
+			apiServerHost:        "http://example-service.example-namespace.svc.cluster.local/api",
+			expectedCorpOrPublic: false,
+		},
+		"UnparseableHostShouldNotBeCorpOrPublic": {
+			apiServerHost:        "://evergreen.mongodb.com",
+			expectedCorpOrPublic: false,
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			assert.Equal(t, tCase.expectedCorpOrPublic, isCorpOrPublicEvergreenHost(tCase.apiServerHost))
+		})
+	}
+}
+
 func TestIsFirstDateBefore(t *testing.T) {
 	tests := []struct {
 		name          string
