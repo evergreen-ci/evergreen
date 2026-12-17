@@ -64,11 +64,14 @@ func CheckDistro(ctx context.Context, d *distro.Distro, s *evergreen.Settings, n
 		validationErrs = append(validationErrs, v(ctx, d, s)...)
 	}
 
-	imageValidationErrs, err := validateImageID(ctx, d)
-	if err != nil {
-		return nil, err
+	// IaC-managed distros may reference an image that hasn't been built yet.
+	if !d.IsIaCManaged {
+		imageValidationErrs, err := ValidateImageID(ctx, d)
+		if err != nil {
+			return nil, err
+		}
+		validationErrs = append(validationErrs, imageValidationErrs...)
 	}
-	validationErrs = append(validationErrs, imageValidationErrs...)
 
 	return validationErrs, nil
 }
@@ -558,7 +561,8 @@ func validateAliases(d *distro.Distro, allDistroAliases, allDistroIDs []string) 
 	return validationErrs
 }
 
-func validateImageID(ctx context.Context, d *distro.Distro) (ValidationErrors, error) {
+// ValidateImageID checks that the distro's image ID, if set, is an available image.
+func ValidateImageID(ctx context.Context, d *distro.Distro) (ValidationErrors, error) {
 	var validationErrs ValidationErrors
 
 	// Only validate if image ID exists, as it may be blank.

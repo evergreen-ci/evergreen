@@ -739,26 +739,63 @@ func TestValidateImageID(t *testing.T) {
 	testutil.ConfigureIntegrationTest(t, testConfig)
 	require.NoError(t, testConfig.RuntimeEnvironments.Set(t.Context()))
 
-	validationErrs, err := validateImageID(t.Context(), &distro.Distro{
+	validationErrs, err := ValidateImageID(t.Context(), &distro.Distro{
 		Id:      "distro",
 		ImageID: "a-totally-made-up-image-name",
 	})
 	assert.NotNil(t, validationErrs)
 	assert.Nil(t, err)
 
-	validationErrs, err = validateImageID(t.Context(), &distro.Distro{
+	validationErrs, err = ValidateImageID(t.Context(), &distro.Distro{
 		Id:      "distro",
 		ImageID: "ubuntu2404",
 	})
 	assert.Nil(t, validationErrs)
 	assert.Nil(t, err)
 
-	validationErrs, err = validateImageID(t.Context(), &distro.Distro{
+	validationErrs, err = ValidateImageID(t.Context(), &distro.Distro{
 		Id:      "distro",
 		ImageID: "",
 	})
 	assert.Nil(t, validationErrs)
 	assert.Nil(t, err)
+}
+
+func TestCheckDistroImageID(t *testing.T) {
+	testConfig := testutil.TestConfig()
+	testutil.ConfigureIntegrationTest(t, testConfig)
+	require.NoError(t, testConfig.RuntimeEnvironments.Set(t.Context()))
+
+	makeDistro := func(isIaCManaged bool) *distro.Distro {
+		return &distro.Distro{Id: "a", Arch: "linux_amd64", User: "a", WorkDir: "a",
+			Provider: evergreen.ProviderNameEc2Fleet,
+			ProviderSettingsList: []*birch.Document{birch.NewDocument(
+				birch.EC.String("ami", "a"),
+				birch.EC.String("key_name", "a"),
+				birch.EC.String("instance_type", "a"),
+				birch.EC.SliceString("security_group_ids", []string{"a"}),
+			)},
+			PlannerSettings:       distro.PlannerSettings{Version: evergreen.PlannerVersionTunable},
+			BootstrapSettings:     distro.BootstrapSettings{Method: distro.BootstrapMethodLegacySSH, Communication: distro.CommunicationMethodLegacySSH},
+			FinderSettings:        distro.FinderSettings{Version: evergreen.FinderVersionLegacy},
+			DispatcherSettings:    distro.DispatcherSettings{Version: evergreen.DispatcherVersionRevisedWithDependencies},
+			HostAllocatorSettings: distro.HostAllocatorSettings{Version: evergreen.HostAllocatorUtilization},
+			ImageID:               "a-totally-made-up-image-name",
+			IsIaCManaged:          isIaCManaged,
+		}
+	}
+
+	t.Run("UnknownImageForManualDistroShouldError", func(t *testing.T) {
+		verrs, err := CheckDistro(t.Context(), makeDistro(false), testConfig, false)
+		require.NoError(t, err)
+		require.Len(t, verrs, 1)
+		assert.Contains(t, verrs[0].Message, "is not an available image")
+	})
+	t.Run("UnknownImageForIaCManagedDistroShouldSucceed", func(t *testing.T) {
+		verrs, err := CheckDistro(t.Context(), makeDistro(true), testConfig, false)
+		require.NoError(t, err)
+		assert.Empty(t, verrs)
+	})
 }
 
 func TestEnsureHasValidPlannerSettingsMergeQueueTargetTime(t *testing.T) {
