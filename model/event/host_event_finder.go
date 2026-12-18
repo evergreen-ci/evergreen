@@ -2,11 +2,11 @@ package event
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/anser/bsonutil"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
@@ -82,7 +82,7 @@ func AllRecentHostEventsAreSystemFailed(ctx context.Context, hostId string, host
 	}
 
 	for _, stat := range statuses {
-		if !utility.StringSliceContains(evergreen.TaskSystemFailureStatuses, stat) {
+		if !slices.Contains(evergreen.TaskSystemFailureStatuses, stat) {
 			return false
 		}
 	}

@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -72,11 +73,13 @@ var (
 	DistroIdKey                   = bsonutil.MustHaveTag(Task{}, "DistroId")
 	SecondaryDistrosKey           = bsonutil.MustHaveTag(Task{}, "SecondaryDistros")
 	BuildVariantKey               = bsonutil.MustHaveTag(Task{}, "BuildVariant")
+	BuildVariantTagsKey           = bsonutil.MustHaveTag(Task{}, "BuildVariantTags")
 	DependsOnKey                  = bsonutil.MustHaveTag(Task{}, "DependsOn")
 	UnattainableDependencyKey     = bsonutil.MustHaveTag(Task{}, "UnattainableDependency")
 	OverrideDependenciesKey       = bsonutil.MustHaveTag(Task{}, "OverrideDependencies")
 	NumDependentsKey              = bsonutil.MustHaveTag(Task{}, "NumDependents")
 	DisplayNameKey                = bsonutil.MustHaveTag(Task{}, "DisplayName")
+	TagsKey                       = bsonutil.MustHaveTag(Task{}, "Tags")
 	ExecutionPlatformKey          = bsonutil.MustHaveTag(Task{}, "ExecutionPlatform")
 	HostIdKey                     = bsonutil.MustHaveTag(Task{}, "HostId")
 	AgentVersionKey               = bsonutil.MustHaveTag(Task{}, "AgentVersion")
@@ -88,6 +91,7 @@ var (
 	CheckRunIdKey                 = bsonutil.MustHaveTag(Task{}, "CheckRunId")
 	RevisionOrderNumberKey        = bsonutil.MustHaveTag(Task{}, "RevisionOrderNumber")
 	RequesterKey                  = bsonutil.MustHaveTag(Task{}, "Requester")
+	TriggerTypeKey                = bsonutil.MustHaveTag(Task{}, "TriggerType")
 	StatusKey                     = bsonutil.MustHaveTag(Task{}, "Status")
 	DetailsKey                    = bsonutil.MustHaveTag(Task{}, "Details")
 	AbortedKey                    = bsonutil.MustHaveTag(Task{}, "Aborted")
@@ -121,7 +125,6 @@ var (
 	IsGithubCheckKey              = bsonutil.MustHaveTag(Task{}, "IsGithubCheck")
 	HostCreateDetailsKey          = bsonutil.MustHaveTag(Task{}, "HostCreateDetails")
 
-	GeneratedJSONAsStringKey      = bsonutil.MustHaveTag(Task{}, "GeneratedJSONAsString")
 	GeneratedJSONStorageMethodKey = bsonutil.MustHaveTag(Task{}, "GeneratedJSONStorageMethod")
 	GenerateTasksErrorKey         = bsonutil.MustHaveTag(Task{}, "GenerateTasksError")
 	GeneratedTasksToActivateKey   = bsonutil.MustHaveTag(Task{}, "GeneratedTasksToActivate")
@@ -130,6 +133,7 @@ var (
 	NumActivatedGeneratedTasksKey = bsonutil.MustHaveTag(Task{}, "NumActivatedGeneratedTasks")
 	ResetWhenFinishedKey          = bsonutil.MustHaveTag(Task{}, "ResetWhenFinished")
 	ResetFailedWhenFinishedKey    = bsonutil.MustHaveTag(Task{}, "ResetFailedWhenFinished")
+	ExecutionTasksToRestartKey    = bsonutil.MustHaveTag(Task{}, "ExecutionTasksToRestart")
 	NumAutomaticRestartsKey       = bsonutil.MustHaveTag(Task{}, "NumAutomaticRestarts")
 	IsAutomaticRestartKey         = bsonutil.MustHaveTag(Task{}, "IsAutomaticRestart")
 	DisplayStatusKey              = bsonutil.MustHaveTag(Task{}, "DisplayStatus")
@@ -547,10 +551,12 @@ func ByCommit(revision, buildVariant, displayName, project, requester string) bs
 	}
 }
 
-// ByPreviousCommit creates a query on Evergreen as the requester on a previous revision with the same buildVariant, displayName and project
-func ByPreviousCommit(buildVariant, displayName, project, requester string, order int) bson.M {
+// ByPreviousCommit creates a query for tasks on a previous revision with the same buildVariant, displayName and project.
+func ByPreviousCommit(buildVariant, displayName, project string, order int) bson.M {
 	return bson.M{
-		RequesterKey:           requester,
+		RequesterKey: bson.M{
+			"$in": evergreen.SystemVersionRequesterTypes,
+		},
 		BuildVariantKey:        buildVariant,
 		DisplayNameKey:         displayName,
 		ProjectKey:             project,
@@ -558,16 +564,33 @@ func ByPreviousCommit(buildVariant, displayName, project, requester string, orde
 	}
 }
 
-func ByBeforeRevision(revisionOrder int, buildVariant, displayName, project, requester string) (bson.M, []string) {
-	return bson.M{
-		BuildVariantKey: buildVariant,
-		DisplayNameKey:  displayName,
-		RequesterKey:    requester,
+// ByBeforeRevisionForStepback finds tasks for the same build variant, display
+// name, and project as t before the given revision order, sorted from latest
+// to earliest. It matches tasks with t's requester, unless includePushTriggers
+// is set and t is in a mainline or push-triggered version, in which case it
+// matches tasks in both mainline and push-triggered versions.
+func ByBeforeRevisionForStepback(revisionOrder int, t *Task, includePushTriggers bool) (bson.M, []string) {
+	q := bson.M{
+		BuildVariantKey: t.BuildVariant,
+		DisplayNameKey:  t.DisplayName,
 		RevisionOrderNumberKey: bson.M{
 			"$lt": revisionOrder,
 		},
-		ProjectKey: project,
-	}, []string{"-" + RevisionOrderNumberKey}
+		ProjectKey: t.Project,
+	}
+	if includePushTriggers && t.isMainlineOrPushTriggered() {
+		maps.Copy(q, mainlineAndPushTriggeredQuery())
+	} else {
+		q[RequesterKey] = t.Requester
+	}
+	return q, []string{"-" + RevisionOrderNumberKey}
+}
+
+func mainlineAndPushTriggeredQuery() bson.M {
+	return bson.M{"$or": []bson.M{
+		{RequesterKey: evergreen.RepotrackerVersionRequester},
+		{RequesterKey: evergreen.TriggerRequester, TriggerTypeKey: evergreen.ProjectTriggerLevelPush},
+	}}
 }
 
 func ByActivatedBeforeRevisionWithStatuses(revisionOrder int, statuses []string, buildVariant string, displayName string, project string) (bson.M, []string) {
@@ -1262,13 +1285,10 @@ func FindOne(ctx context.Context, query db.Q) (*Task, error) {
 	return task, err
 }
 
-// FindOneId returns a single task with the given ID, excluding the
-// GeneratedJSONAsString field which can be very large. Use
-// FindOneIdWithGeneratedJSON if the generated JSON is needed.
+// FindOneId returns a single task with the given ID.
 func FindOneId(ctx context.Context, id string) (*Task, error) {
 	task := &Task{}
-	query := db.Query(bson.M{IdKey: id}).Project(bson.M{GeneratedJSONAsStringKey: 0})
-	err := db.FindOneQ(ctx, Collection, query, task)
+	err := db.FindOneQ(ctx, Collection, db.Query(bson.M{IdKey: id}), task)
 	if adb.ResultsNotFound(err) {
 		return nil, nil
 	}
@@ -1276,16 +1296,6 @@ func FindOneId(ctx context.Context, id string) (*Task, error) {
 		return nil, errors.Wrap(err, "finding task by ID")
 	}
 	return task, nil
-}
-
-// FindOneIdWithGeneratedJSON returns a single task with the given ID,
-// including the GeneratedJSONAsString field.
-//
-// TODO (DEVPROD-41456): delete this function. Once no task stores its generated
-// JSON in the DB, FindOneId is equivalent.
-func FindOneIdWithGeneratedJSON(ctx context.Context, id string) (*Task, error) {
-	task, err := FindOne(ctx, db.Query(bson.M{IdKey: id}))
-	return task, errors.Wrap(err, "finding task by ID with generated JSON")
 }
 
 // FindByIdExecution returns a single task with the given ID and execution. If
@@ -1410,6 +1420,63 @@ func FindStuckDispatching(ctx context.Context) ([]Task, error) {
 	return tasks, nil
 }
 
+// FindStrandedVirtualTasks returns virtual tasks that are awaiting
+// push-completion by a runner task but cannot be push-completed because the
+// runner is already finished.
+//
+// This has some known limitations in edge cases around detecting restarted
+// runner tasks. Virtual tasks don't record the runner's execution that intended
+// to push-complete it, which can create ambiguity in whether the runner is
+// really finished with that virtual task execution or not.
+// For example, if a runner is aborted (leaving the virtual task stranded) and
+// then restarted, this will not return the virtual task because the runner's
+// latest execution might still push-complete the virtual task.
+func FindStrandedVirtualTasks(ctx context.Context) ([]Task, error) {
+	awaitingPushCompletion, err := FindAll(ctx, db.Query(bson.M{
+		IsVirtualKey:   true,
+		CompletedByKey: bson.M{"$exists": true},
+		StatusKey:      evergreen.TaskUndispatched,
+	}))
+	if adb.ResultsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.Wrap(err, "finding virtual tasks awaiting push-completion")
+	}
+	if len(awaitingPushCompletion) == 0 {
+		return nil, nil
+	}
+
+	runnerTaskIDs := make([]string, 0, len(awaitingPushCompletion))
+	for _, t := range awaitingPushCompletion {
+		runnerTaskIDs = append(runnerTaskIDs, t.CompletedBy)
+	}
+	runners, err := FindAll(ctx, db.Query(bson.M{IdKey: bson.M{"$in": runnerTaskIDs}}).WithFields(IdKey, StatusKey))
+	if adb.ResultsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.Wrap(err, "finding runner tasks that are push-completing virtual tasks")
+	}
+	finishedRunners := map[string]bool{}
+	for _, r := range runners {
+		if r.IsFinished() {
+			finishedRunners[r.Id] = true
+		}
+	}
+
+	// Virtual tasks that are awaiting push-completion but their runner task is
+	// already finished are stranded because the runner is not going to
+	// push-complete them.
+	var stranded []Task
+	for _, t := range awaitingPushCompletion {
+		if finishedRunners[t.CompletedBy] {
+			stranded = append(stranded, t)
+		}
+	}
+	return stranded, nil
+}
+
 // FindAllTaskIDsFromVersion returns a list of task IDs associated with a version.
 func FindAllTaskIDsFromVersion(ctx context.Context, versionId string) ([]string, error) {
 	q := db.Query(ByVersion(versionId)).WithFields(IdKey)
@@ -1433,6 +1500,20 @@ func CountActivatedTasksForVersion(ctx context.Context, versionId string) (int, 
 		VersionKey:   versionId,
 		ActivatedKey: true,
 	}))
+}
+
+// HasActivatedUnfinishedTasksForVersion returns whether the version has
+// activated tasks that haven't finished.
+func HasActivatedUnfinishedTasksForVersion(ctx context.Context, versionID string) (bool, error) {
+	t, err := FindOne(ctx, db.Query(bson.M{
+		VersionKey:   versionID,
+		ActivatedKey: true,
+		StatusKey:    bson.M{"$nin": evergreen.TaskCompletedStatuses},
+	}).WithFields(IdKey))
+	if err != nil {
+		return false, err
+	}
+	return t != nil, nil
 }
 
 // HasActivatedDependentTasks returns true if there are active tasks waiting on the given task.
@@ -1515,7 +1596,7 @@ func Find(ctx context.Context, filter bson.M) ([]Task, error) {
 	if !exists {
 		filter[DisplayOnlyKey] = bson.M{"$ne": true}
 	}
-	query := db.Query(filter).Project(bson.M{GeneratedJSONAsStringKey: 0})
+	query := db.Query(filter)
 	err := db.FindAllQ(ctx, Collection, query, &tasks)
 
 	return tasks, err
@@ -1676,6 +1757,33 @@ func FindProjectForTask(ctx context.Context, taskID string) (string, error) {
 		return "", errors.New("task not found")
 	}
 	return t.Project, nil
+}
+
+// FindProjectsForTasks returns the distinct project IDs of the given tasks using a single query. It also returns the
+// IDs of any tasks that could not be found.
+func FindProjectsForTasks(ctx context.Context, taskIDs []string) ([]string, []string, error) {
+	if len(taskIDs) == 0 {
+		return nil, nil, nil
+	}
+	tasks, err := FindAll(ctx, db.Query(ByIds(taskIDs)).WithFields(ProjectKey))
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "finding tasks")
+	}
+
+	foundTaskIDs := make(map[string]bool, len(tasks))
+	projectIDs := make([]string, 0, len(tasks))
+	for _, t := range tasks {
+		foundTaskIDs[t.Id] = true
+		projectIDs = append(projectIDs, t.Project)
+	}
+
+	notFoundTaskIDs := []string{}
+	for _, id := range taskIDs {
+		if !foundTaskIDs[id] {
+			notFoundTaskIDs = append(notFoundTaskIDs, id)
+		}
+	}
+	return utility.UniqueStrings(projectIDs), notFoundTaskIDs, nil
 }
 
 func FindActivatedByVersionWithoutDisplay(ctx context.Context, versionId string) ([]Task, error) {
@@ -1871,17 +1979,17 @@ func GetTasksByVersion(ctx context.Context, versionID string, opts GetTasksByVer
 	if err != nil {
 		return nil, 0, errors.Wrap(err, "getting tasks by version pipeline")
 	}
-	if len(opts.Sorts) > 0 {
-		sortPipeline := []bson.M{}
 
+	resultsPipeline := []bson.M{}
+	if len(opts.Sorts) > 0 {
 		sortFields := bson.D{}
 		var hasIDSort bool
 		for _, singleSort := range opts.Sorts {
 			if singleSort.Key == DisplayStatusKey || singleSort.Key == BaseTaskStatusKey {
-				sortPipeline = append(sortPipeline, addStatusColorSort(singleSort.Key))
+				resultsPipeline = append(resultsPipeline, addStatusColorSort(singleSort.Key))
 				sortFields = append(sortFields, bson.E{Key: "__" + singleSort.Key, Value: singleSort.Order})
 			} else if singleSort.Key == TimeTakenKey {
-				sortPipeline = append(sortPipeline, recalculateTimeTaken())
+				resultsPipeline = append(resultsPipeline, recalculateTimeTaken())
 				sortFields = append(sortFields, bson.E{Key: singleSort.Key, Value: singleSort.Order})
 			} else {
 				sortFields = append(sortFields, bson.E{Key: singleSort.Key, Value: singleSort.Order})
@@ -1894,43 +2002,27 @@ func GetTasksByVersion(ctx context.Context, versionID string, opts GetTasksByVer
 		if !hasIDSort {
 			sortFields = append(sortFields, bson.E{Key: IdKey, Value: 1})
 		}
-
-		sortPipeline = append(sortPipeline, bson.M{
-			"$sort": sortFields,
-		})
-
-		pipeline = append(pipeline, sortPipeline...)
+		resultsPipeline = append(resultsPipeline, bson.M{"$sort": sortFields})
 	}
-
 	if len(opts.FieldsToProject) > 0 {
 		fieldKeys := bson.M{}
 		for _, field := range opts.FieldsToProject {
 			fieldKeys[field] = 1
 		}
-		pipeline = append(pipeline, bson.M{
-			"$project": fieldKeys,
-		})
+		resultsPipeline = append(resultsPipeline, bson.M{"$project": fieldKeys})
 	}
-
-	// If there is a limit we should calculate the total count before we apply the limit and pagination
+	// Keep the sort and limit in the same facet branch so MongoDB can use a top-N sort.
 	if opts.Limit > 0 {
-		paginatePipeline := []bson.M{}
-		paginatePipeline = append(paginatePipeline, bson.M{
-			"$skip": opts.Page * opts.Limit,
-		})
-		paginatePipeline = append(paginatePipeline, bson.M{
-			"$limit": opts.Limit,
-		})
-		// Use a $facet to perform separate aggregations for $count and to sort and paginate the results in the same query
-		tasksAndCountPipeline := bson.M{
-			"$facet": bson.M{
-				"count": []bson.M{
-					{"$count": "count"},
-				},
-				"tasks": paginatePipeline,
-			},
-		}
-		pipeline = append(pipeline, tasksAndCountPipeline)
+		resultsPipeline = append(resultsPipeline,
+			bson.M{"$skip": opts.Page * opts.Limit},
+			bson.M{"$limit": opts.Limit},
+		)
+		pipeline = append(pipeline, bson.M{"$facet": bson.M{
+			"count": []bson.M{{"$count": "count"}},
+			"tasks": resultsPipeline,
+		}})
+	} else {
+		pipeline = append(pipeline, resultsPipeline...)
 	}
 
 	env := evergreen.GetEnvironment()
@@ -2256,6 +2348,8 @@ type GetTasksByVersionOptions struct {
 	BaseStatuses               []string
 	Variants                   []string
 	TaskNames                  []string
+	TaskTags                   []string
+	VariantTags                []string
 	Page                       int
 	Limit                      int
 	FieldsToProject            []string
@@ -2263,21 +2357,21 @@ type GetTasksByVersionOptions struct {
 	IncludeExecutionTasks      bool
 	IncludeNeverActivatedTasks bool // NeverActivated tasks are tasks that lack an activation time
 	BaseVersionID              string
+	ExcludeTaskIDs             []string
 }
 
 func getTasksByVersionPipeline(versionID string, opts GetTasksByVersionOptions) ([]bson.M, error) {
 	shouldPopulateBaseTask := opts.BaseVersionID != ""
 	match := bson.M{}
 
+	if len(opts.ExcludeTaskIDs) > 0 {
+		match[IdKey] = bson.M{"$nin": opts.ExcludeTaskIDs}
+	}
+
 	if shouldPopulateBaseTask {
 		match[VersionKey] = bson.M{"$in": []string{versionID, opts.BaseVersionID}}
 	} else {
 		match[VersionKey] = versionID
-	}
-
-	// GeneratedJSON can often be large, so we filter it out by default
-	projectOut := bson.M{
-		GeneratedJSONAsStringKey: 0,
 	}
 
 	// Filter on task name if it exists
@@ -2291,11 +2385,8 @@ func getTasksByVersionPipeline(versionID string, opts GetTasksByVersionOptions) 
 	if !opts.IncludeNeverActivatedTasks {
 		match[ActivatedTimeKey] = bson.M{"$ne": utility.ZeroTime}
 	}
-	// $match must precede $project so the version index can drive the query;
-	// a leading $project can force a collection scan.
 	pipeline := []bson.M{
 		{"$match": match},
-		{"$project": projectOut},
 	}
 
 	if !opts.IncludeExecutionTasks {
@@ -2435,41 +2526,29 @@ func getTasksByVersionPipeline(versionID string, opts GetTasksByVersionOptions) 
 			},
 		})
 
-		// Sort the tasks by their _id to ensure that they are in the same order as the original tasks
-		pipeline = append(pipeline, bson.M{
-			"$sort": bson.M{
-				"_id": 1,
-			},
-		})
+		if len(opts.Sorts) == 0 {
+			// Preserve task order when no explicit sort is applied later.
+			pipeline = append(pipeline, bson.M{
+				"$sort": bson.M{IdKey: 1},
+			})
+		}
 	}
 
-	if len(opts.Statuses) > 0 && !opts.IncludeExecutionTasks {
-		// A display task should be included when its own display status matches the
-		// filter or when any of its execution tasks matches.
-		const executionTaskStatusesKey = "execution_task_statuses"
-		pipeline = append(pipeline, bson.M{
-			"$lookup": bson.M{
-				"from":         Collection,
-				"localField":   ExecutionTasksKey,
-				"foreignField": IdKey,
-				"pipeline": []bson.M{
-					{"$project": bson.M{DisplayStatusCacheKey: 1, "_id": 0}},
-				},
-				"as": executionTaskStatusesKey,
-			},
-		})
-		pipeline = append(pipeline, bson.M{
-			"$match": bson.M{
-				"$or": []bson.M{
-					{DisplayStatusKey: bson.M{"$in": opts.Statuses}},
-					{bsonutil.GetDottedKeyName(executionTaskStatusesKey, DisplayStatusCacheKey): bson.M{"$in": opts.Statuses}},
-				},
-			},
-		})
-		pipeline = append(pipeline, bson.M{
-			"$project": bson.M{executionTaskStatusesKey: 0},
-		})
-	} else if len(opts.Statuses) > 0 {
+	// Filter tags after pairing so base tasks with different or missing tags remain available.
+	tagMatch := bson.M{}
+	taskTags := utility.FilterSlice(opts.TaskTags, func(s string) bool { return s != "" })
+	if len(taskTags) > 0 {
+		tagMatch[TagsKey] = bson.M{"$in": taskTags}
+	}
+	variantTags := utility.FilterSlice(opts.VariantTags, func(s string) bool { return s != "" })
+	if len(variantTags) > 0 {
+		tagMatch[BuildVariantTagsKey] = bson.M{"$in": variantTags}
+	}
+	if len(tagMatch) > 0 {
+		pipeline = append(pipeline, bson.M{"$match": tagMatch})
+	}
+
+	if len(opts.Statuses) > 0 {
 		pipeline = append(pipeline, bson.M{
 			"$match": bson.M{
 				DisplayStatusKey: bson.M{"$in": opts.Statuses},
@@ -2621,6 +2700,7 @@ func activateTasks(ctx context.Context, taskIDs []string, caller string, activat
 		}
 
 		if len(writes) > 0 {
+			db.StampBulkUpdatedAt(Collection, writes)
 			_, err := coll.BulkWrite(ctx, writes)
 			if err != nil {
 				return errors.Wrap(err, "bulk updating tasks with new predictions")
@@ -2887,7 +2967,7 @@ func abortAndMarkResetTasks(ctx context.Context, filter bson.M, taskIDs []string
 	_, err := evergreen.GetEnvironment().DB().Collection(Collection).UpdateMany(
 		ctx,
 		filter,
-		[]bson.M{
+		db.StampUpdatedAt(Collection, []bson.M{
 			{
 				"$set": bson.M{
 					AbortedKey:           true,
@@ -2898,10 +2978,11 @@ func abortAndMarkResetTasks(ctx context.Context, filter bson.M, taskIDs []string
 			{
 				"$unset": []string{
 					ResetFailedWhenFinishedKey,
+					ExecutionTasksToRestartKey,
 				},
 			},
 			addDisplayStatusCache,
-		},
+		}),
 	)
 
 	return err

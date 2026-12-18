@@ -593,6 +593,58 @@ func TestHostModifyHandlers(t *testing.T) {
 			assert.Equal(t, http.StatusOK, resp.Status())
 			checkSpawnHostModifyQueueGroup(t, env, 1)
 		},
+		"ModifyHandlerAttachesOwnVolume": func(ctx context.Context, t *testing.T, env *mock.Environment, hosts []host.Host) {
+			v := host.Volume{
+				ID:        "own-volume",
+				CreatedBy: "user",
+			}
+			require.NoError(t, v.Insert(ctx))
+			rh := &hostModifyHandler{
+				env: env,
+				options: &host.HostModifyOptions{
+					AttachVolume: v.ID,
+				},
+				hostID: hosts[3].Id,
+			}
+
+			resp := rh.Run(ctx)
+			require.NotZero(t, resp)
+			assert.Equal(t, http.StatusOK, resp.Status())
+			checkSpawnHostModifyQueueGroup(t, env, 1)
+		},
+		"ModifyHandlerFailsToAttachOtherUsersVolume": func(ctx context.Context, t *testing.T, env *mock.Environment, hosts []host.Host) {
+			v := host.Volume{
+				ID:        "other-user-volume",
+				CreatedBy: "other-user",
+			}
+			require.NoError(t, v.Insert(ctx))
+			rh := &hostModifyHandler{
+				env: env,
+				options: &host.HostModifyOptions{
+					AttachVolume: v.ID,
+				},
+				hostID: hosts[3].Id,
+			}
+
+			resp := rh.Run(ctx)
+			require.NotZero(t, resp)
+			assert.Equal(t, http.StatusUnauthorized, resp.Status())
+			checkSpawnHostModifyQueueGroup(t, env, 0)
+		},
+		"ModifyHandlerFailsToAttachNonexistentVolume": func(ctx context.Context, t *testing.T, env *mock.Environment, hosts []host.Host) {
+			rh := &hostModifyHandler{
+				env: env,
+				options: &host.HostModifyOptions{
+					AttachVolume: "nonexistent-volume",
+				},
+				hostID: hosts[3].Id,
+			}
+
+			resp := rh.Run(ctx)
+			require.NotZero(t, resp)
+			assert.Equal(t, http.StatusNotFound, resp.Status())
+			checkSpawnHostModifyQueueGroup(t, env, 0)
+		},
 	} {
 		t.Run(tName, func(t *testing.T) {
 			require.NoError(t, db.ClearCollections(host.Collection, host.VolumesCollection, event.SubscriptionsCollection))

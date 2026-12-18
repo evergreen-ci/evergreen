@@ -106,7 +106,7 @@ func mergeAdminSettings(dst, src reflect.Value) {
 		}
 
 		switch srcField.Kind() {
-		case reflect.Ptr:
+		case reflect.Pointer:
 			if srcField.IsNil() {
 				continue
 			}

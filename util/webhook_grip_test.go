@@ -196,6 +196,7 @@ func TestValidateWebhookURL(t *testing.T) {
 		"PublicHTTPSURL":       {url: "https://example.com", wantErr: false},
 		"PublicHTTPSIP":        {url: "https://8.8.8.8", wantErr: false},
 		"PublicHTTPURL":        {url: "http://example.com", wantErr: false},
+		"InClusterServiceURL":  {url: "http://100.71.152.124/api/bfgs", wantErr: false},
 		"HostlessURL":          {url: "https:///webhook", wantErr: true},
 		"UserInfoURL":          {url: "https://user:password@example.com", wantErr: true},
 		"LoopbackURL":          {url: "https://127.0.0.1", wantErr: true},
@@ -376,4 +377,34 @@ type webhookResolverFunc func(context.Context, string, string) ([]netip.Addr, er
 
 func (f webhookResolverFunc) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
 	return f(ctx, network, host)
+}
+
+func TestEvergreenWebhookSenderSendWithError(t *testing.T) {
+	sender, err := NewEvergreenWebhookLogger()
+	require.NoError(t, err)
+	s, ok := sender.(*evergreenWebhookLogger)
+	require.True(t, ok)
+
+	makeMessage := func() message.Composer {
+		return NewWebhookMessage(EvergreenWebhook{
+			NotificationID: "evergreen",
+			URL:            "https://example.com",
+			Secret:         []byte("hi"),
+			Body:           []byte("something important"),
+		})
+	}
+
+	t.Run("ReturnsErrorOnFailedDelivery", func(t *testing.T) {
+		transport := mockWebhookTransport{responseStatus: http.StatusInternalServerError}
+		s.client = &http.Client{Transport: &transport}
+		err := s.SendWithError(t.Context(), makeMessage())
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "webhook response was 500")
+	})
+
+	t.Run("ReturnsNilOnSuccessfulDelivery", func(t *testing.T) {
+		transport := mockWebhookTransport{secret: []byte("hi")}
+		s.client = &http.Client{Transport: &transport}
+		assert.NoError(t, s.SendWithError(t.Context(), makeMessage()))
+	})
 }

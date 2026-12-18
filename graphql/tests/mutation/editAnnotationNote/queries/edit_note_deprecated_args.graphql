@@ -1,0 +1,8 @@
+mutation {
+  editAnnotationNote(
+    taskId: "task-1234"
+    execution: 1
+    originalMessage: "my new message"
+    newMessage: "my newer message"
+  )
+}

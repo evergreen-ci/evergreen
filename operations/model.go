@@ -160,6 +160,10 @@ type ClientSettings struct {
 
 	OAuth OAuth `json:"oauth,omitempty" yaml:"oauth,omitempty"`
 
+	// UseMeshIdentity indicates that the CLI relies on the Kanopy mesh to
+	// authenticate its requests, so it does not send any credentials itself.
+	UseMeshIdentity bool `json:"use_mesh_identity" yaml:"use_mesh_identity,omitempty"`
+
 	// StagingEnvironment configures which staging environment to point to.
 	StagingEnvironment string `json:"staging_environment,omitempty" yaml:"staging_environment,omitempty"`
 }
@@ -267,7 +271,9 @@ func (s *ClientSettings) setupRestCommunicator(ctx context.Context, printMessage
 	}
 
 	c.SetAPIUser(s.User)
-	c.SetAPIKey(s.APIKey)
+	if !s.UseMeshIdentity {
+		c.SetAPIKey(s.APIKey)
+	}
 
 	useOAuth, reason := s.shouldUseOAuth(ctx, c)
 	if useOAuth {
@@ -294,14 +300,14 @@ func (s *ClientSettings) setupRestCommunicator(ctx context.Context, printMessage
 		}
 	}
 	if printMessages {
-		printUserMessages(ctx, c, !s.AutoUpgradeCLI)
+		s.printUserMessages(ctx, c)
 	}
 
 	return c, nil
 }
 
 func (s *ClientSettings) shouldUseOAuth(ctx context.Context, c client.Communicator) (should bool, reason string) {
-	if s.DoNotUseOAuth {
+	if s.DoNotUseOAuth || s.UseMeshIdentity {
 		return false, ""
 	}
 
@@ -354,6 +360,22 @@ func (s *ClientSettings) getApiServerHost(useCorp bool) string {
 	return s.APIServerHost
 }
 
+// isCorpOrPublicEvergreenHost returns whether the URL points to one of
+// Evergreen's corp or public hosts.
+func isCorpOrPublicEvergreenHost(apiServerHost string) bool {
+	parsed, err := url.Parse(apiServerHost)
+	if err != nil {
+		return false
+	}
+	for _, corpOrPublicHost := range []string{stagingCorpHost, stagingNonCorpHost, prodCorpHost, prodNonCorpHost} {
+		parsedCorpOrPublicHost, err := url.Parse(corpOrPublicHost)
+		if err == nil && strings.EqualFold(parsed.Hostname(), parsedCorpOrPublicHost.Hostname()) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkCLIVersion checks if the CLI version is too old and errors if it is.
 // It also temporarily sets the OAuth fields in the client settings and saves it.
 // This is to support migrating to OAuth authentication for DEVPROD-4160.
@@ -379,7 +401,7 @@ func (s *ClientSettings) checkCLIVersion(ctx context.Context, c client.Communica
 }
 
 // printUserMessages prints any available info messages.
-func printUserMessages(ctx context.Context, c client.Communicator, checkForUpdate bool) {
+func (s *ClientSettings) printUserMessages(ctx context.Context, c client.Communicator) {
 	banner, err := c.GetBannerMessage(ctx)
 	if err != nil {
 		grip.Debug(ctx, errors.Wrap(err, "getting banner messages"))
@@ -387,7 +409,11 @@ func printUserMessages(ctx context.Context, c client.Communicator, checkForUpdat
 		grip.Noticef(ctx, "Banner: %s", banner)
 	}
 
-	if checkForUpdate {
+	if s.UseMeshIdentity && isCorpOrPublicEvergreenHost(s.APIServerHost) {
+		fmt.Fprintf(os.Stderr, "Warning: use_mesh_identity is enabled but api_server_host '%s' is a corp or public Evergreen URL. Mesh identity authentication requires api_server_host to be a mesh-internal Evergreen URL.\n", s.APIServerHost)
+	}
+
+	if !s.AutoUpgradeCLI {
 		update, err := checkUpdate(ctx, c, true, false)
 		if err != nil {
 			grip.Debug(ctx, err)
@@ -437,8 +463,15 @@ func (s *ClientSettings) getLegacyClients() (*legacyClient, *legacyClient, error
 	}
 	restComm.Close()
 
+	apiKey := s.APIKey
+	oauthToken := s.OAuth.AccessTokenIfNotExpired()
+	if s.UseMeshIdentity {
+		apiKey = ""
+		oauthToken = ""
+	}
+
 	// create client for the REST APIs
-	root := s.getApiServerHost(s.OAuth.AccessTokenIfNotExpired() != "")
+	root := s.getApiServerHost(oauthToken != "")
 	apiURL, err := url.Parse(root)
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "parsing API server URL from settings file")
@@ -448,8 +481,8 @@ func (s *ClientSettings) getLegacyClients() (*legacyClient, *legacyClient, error
 		APIRoot:            root,
 		APIRootV2:          root + "/rest/v2",
 		User:               s.User,
-		APIKey:             s.APIKey,
-		OAuthAccessToken:   s.OAuth.AccessTokenIfNotExpired(),
+		APIKey:             apiKey,
+		OAuthAccessToken:   oauthToken,
 		stagingEnvironment: s.StagingEnvironment,
 	}
 
@@ -457,8 +490,8 @@ func (s *ClientSettings) getLegacyClients() (*legacyClient, *legacyClient, error
 		APIRoot:            apiURL.Scheme + "://" + apiURL.Host + "/rest/v1",
 		APIRootV2:          apiURL.Scheme + "://" + apiURL.Host + "/rest/v2",
 		User:               s.User,
-		APIKey:             s.APIKey,
-		OAuthAccessToken:   s.OAuth.AccessTokenIfNotExpired(),
+		APIKey:             apiKey,
+		OAuthAccessToken:   oauthToken,
 		stagingEnvironment: s.StagingEnvironment,
 	}
 

@@ -305,6 +305,69 @@ func (s *cronsEventSuite) TestEndToEnd() {
 	s.Empty(out[0].Error)
 }
 
+func (s *cronsEventSuite) TestSubscriptionsSharingSubscriberEnqueueOneSendJob() {
+	p := &patch.Patch{
+		Id:      mgobson.NewObjectId(),
+		Project: "test",
+		Status:  evergreen.VersionFailed,
+		Author:  "somebody",
+	}
+	s.Require().NoError(p.Insert(s.ctx))
+	pRef := model.ProjectRef{
+		Id:         "test",
+		Identifier: "testing",
+	}
+	s.Require().NoError(pRef.Insert(s.ctx))
+
+	e := event.EventLogEntry{
+		ID:           mgobson.NewObjectId().Hex(),
+		ResourceType: event.ResourceTypePatch,
+		EventType:    event.PatchStateChange,
+		ResourceId:   p.Id.Hex(),
+		Data: &event.PatchEventData{
+			Status: evergreen.VersionFailed,
+		},
+	}
+	s.Require().NoError(e.Log(s.ctx))
+
+	// Both subscriptions match the event and share a webhook, so they produce the same notification.
+	for _, selector := range []event.Selector{
+		{Type: event.SelectorOwner, Data: "somebody"},
+		{Type: event.SelectorProject, Data: "test"},
+	} {
+		sub := event.Subscription{
+			ID:           mgobson.NewObjectId().Hex(),
+			ResourceType: e.ResourceType,
+			Trigger:      "outcome",
+			Selectors:    []event.Selector{selector},
+			Subscriber: event.Subscriber{
+				Type: event.EvergreenWebhookSubscriberType,
+				Target: &event.WebhookSubscriber{
+					URL:    "https://example.com",
+					Secret: []byte("darkmagic"),
+				},
+			},
+		}
+		s.Require().NoError(sub.Upsert(s.ctx))
+	}
+
+	defer evergreen.SetEnvironment(evergreen.GetEnvironment())
+	evergreen.SetEnvironment(s.env)
+
+	q := s.env.RemoteQueue()
+	j := NewEventNotifierJob(s.env, e.ID, "").(*eventNotifierJob)
+	j.q = q
+	j.flags = &evergreen.ServiceFlags{}
+	s.NoError(j.processEvent(s.ctx, &e))
+	s.Require().True(amboy.WaitInterval(s.ctx, q, 10*time.Millisecond))
+
+	notifications, err := notification.FindByEventID(s.ctx, e.ID)
+	s.Require().NoError(err)
+	s.Require().Len(notifications, 1)
+	s.NotZero(notifications[0].SentAt)
+	s.Equal(1, q.Stats(s.ctx).Total)
+}
+
 func (s *cronsEventSuite) TestSendNotificationJobs() {
 	s.NoError(notification.InsertMany(s.ctx, s.n...))
 

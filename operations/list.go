@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -314,7 +315,7 @@ func listPatchAliases(ctx context.Context, confPath, project string, includeProj
 	}
 
 	for _, alias := range aliases {
-		if !utility.StringSliceContains(evergreen.InternalAliases, alias.Alias) {
+		if !slices.Contains(evergreen.InternalAliases, alias.Alias) {
 			fmt.Printf("%s\t%s\t%s\t%s\t%s\t%s\n", alias.Alias, alias.Description, alias.Variant, strings.Join(alias.VariantTags, ","),
 				alias.Task, strings.Join(alias.TaskTags, ", "))
 		}

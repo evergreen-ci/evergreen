@@ -490,8 +490,8 @@ func TestDestroyContainerRetentionWaitsForDeadline(t *testing.T) {
 	// The point of retention is that the container survives for inspection.
 	// Without this assertion the test would pass even if retention were ignored.
 	select {
-	case <-fc.destroySignal:
-		t.Fatal("container was destroyed before its retention deadline elapsed")
+	case destroyCtxErr := <-fc.destroySignal:
+		t.Fatalf("container was destroyed before its retention deadline elapsed (cleanup context error: %v)", destroyCtxErr)
 	case <-time.After(50 * time.Millisecond):
 	}
 
@@ -518,8 +518,8 @@ func TestDestroyContainerRetentionEndsOnContextCancellation(t *testing.T) {
 	a.destroyContainer(ctx, conf)
 
 	select {
-	case <-fc.destroySignal:
-		t.Fatal("container was destroyed before shutdown was signalled")
+	case destroyCtxErr := <-fc.destroySignal:
+		t.Fatalf("container was destroyed before shutdown was signalled (cleanup context error: %v)", destroyCtxErr)
 	case <-time.After(50 * time.Millisecond):
 	}
 

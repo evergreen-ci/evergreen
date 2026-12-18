@@ -10,6 +10,7 @@ import (
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/utility"
 	. "github.com/smartystreets/goconvey/convey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -398,4 +399,81 @@ func TestGetPRNotificationDescription(t *testing.T) {
 		}
 		assert.Equal(t, "tasks are running", b.GetPRNotificationDescription(t.Context(), tasks))
 	})
+}
+
+func TestIsDormant(t *testing.T) {
+	t.Run("CreatedAndUnactivatedIsDormant", func(t *testing.T) {
+		b := &Build{Status: evergreen.BuildCreated, Activated: false}
+		assert.True(t, b.IsDormant())
+	})
+	t.Run("CreatedAndUnactivatedWithUnixZeroTimeIsDormant", func(t *testing.T) {
+		// Builds store utility.ZeroTime rather than the Go zero time when
+		// they were never activated.
+		b := &Build{Status: evergreen.BuildCreated, Activated: false, ActivatedTime: utility.ZeroTime}
+		assert.True(t, b.IsDormant())
+	})
+	t.Run("CreatedButActivatedIsNotDormant", func(t *testing.T) {
+		b := &Build{Status: evergreen.BuildCreated, Activated: true}
+		assert.False(t, b.IsDormant())
+	})
+	t.Run("StartedBuildIsNotDormant", func(t *testing.T) {
+		b := &Build{Status: evergreen.BuildStarted, Activated: true}
+		assert.False(t, b.IsDormant())
+	})
+	t.Run("DeactivatedAfterRunningIsNotDormant", func(t *testing.T) {
+		b := &Build{Status: evergreen.BuildCreated, Activated: false, ActivatedTime: time.Now()}
+		assert.False(t, b.IsDormant())
+	})
+	t.Run("FinishedBuildIsNotDormant", func(t *testing.T) {
+		b := &Build{Status: evergreen.BuildSucceeded, Activated: true}
+		assert.False(t, b.IsDormant())
+	})
+}
+
+func TestUpdateActivation(t *testing.T) {
+	activatedTime := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	for testName, testCase := range map[string]func(t *testing.T, b *Build){
+		"SameStateAndCallerShouldNotUpdate": func(t *testing.T, b *Build) {
+			require.NoError(t, UpdateActivation(t.Context(), []string{b.Id}, true, evergreen.StepbackTaskActivator))
+
+			dbBuild, err := FindOneId(t.Context(), b.Id)
+			require.NoError(t, err)
+			require.NotNil(t, dbBuild)
+			assert.True(t, dbBuild.Activated)
+			assert.Equal(t, evergreen.StepbackTaskActivator, dbBuild.ActivatedBy)
+			assert.True(t, activatedTime.Equal(dbBuild.ActivatedTime))
+		},
+		"SameStateAndDifferentCallerShouldUpdateActivator": func(t *testing.T, b *Build) {
+			require.NoError(t, UpdateActivation(t.Context(), []string{b.Id}, true, "user"))
+
+			dbBuild, err := FindOneId(t.Context(), b.Id)
+			require.NoError(t, err)
+			require.NotNil(t, dbBuild)
+			assert.True(t, dbBuild.Activated)
+			assert.Equal(t, "user", dbBuild.ActivatedBy)
+			assert.WithinDuration(t, time.Now(), dbBuild.ActivatedTime, time.Minute)
+		},
+		"DifferentStateShouldUpdate": func(t *testing.T, b *Build) {
+			require.NoError(t, UpdateActivation(t.Context(), []string{b.Id}, false, evergreen.StepbackTaskActivator))
+
+			dbBuild, err := FindOneId(t.Context(), b.Id)
+			require.NoError(t, err)
+			require.NotNil(t, dbBuild)
+			assert.False(t, dbBuild.Activated)
+			assert.WithinDuration(t, time.Now(), dbBuild.ActivatedTime, time.Minute)
+		},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(Collection))
+			b := &Build{
+				Id:            "b1",
+				Activated:     true,
+				ActivatedBy:   evergreen.StepbackTaskActivator,
+				ActivatedTime: activatedTime,
+			}
+			require.NoError(t, b.Insert(t.Context()))
+			testCase(t, b)
+		})
+	}
 }

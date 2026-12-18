@@ -25,8 +25,8 @@ import (
 )
 
 // Handler returns a gimlet http handler func used as the gql route handler
-func Handler(apiURL string, allowMutations bool, env evergreen.Environment) func(w http.ResponseWriter, r *http.Request) {
-	schema := NewExecutableSchema(New(apiURL))
+func Handler(allowMutations bool, env evergreen.Environment) func(w http.ResponseWriter, r *http.Request) {
+	schema := NewExecutableSchema(NewConfig())
 	srv := handler.New(schema)
 
 	srv.AddTransport(transport.Websocket{
@@ -98,6 +98,9 @@ func Handler(apiURL string, allowMutations bool, env evergreen.Environment) func
 	if !allowMutations {
 		srv.Use(DisableMutations{})
 	}
+
+	// Surface deprecated fields in "extensions".
+	srv.Use(&DetectDeprecatedFields{})
 
 	// Handler to log graphql panics to splunk
 	srv.SetRecoverFunc(func(ctx context.Context, err any) error {

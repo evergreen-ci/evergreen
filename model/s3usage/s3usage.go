@@ -6,8 +6,17 @@ import (
 	"sync"
 
 	"github.com/evergreen-ci/evergreen"
+	"github.com/mongodb/anser/bsonutil"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
+)
+
+var (
+	ArtifactsKey     = bsonutil.MustHaveTag(S3Usage{}, "Artifacts")
+	LogsKey          = bsonutil.MustHaveTag(S3Usage{}, "Logs")
+	PutRequestsKey   = bsonutil.MustHaveTag(S3UploadMetrics{}, "PutRequests")
+	UploadBytesKey   = bsonutil.MustHaveTag(S3UploadMetrics{}, "UploadBytes")
+	ArtifactCountKey = bsonutil.MustHaveTag(ArtifactMetrics{}, "Count")
 )
 
 // S3 log types for storage cost tracking.
@@ -77,7 +86,7 @@ type BucketFileMetrics struct {
 	AWSRoleARN string `bson:"aws_role_arn,omitempty" json:"aws_role_arn,omitempty"`
 	// AWSAccountID is the owning account, resolved by the agent when AWSRoleARN is empty.
 	AWSAccountID string      `bson:"aws_account_id,omitempty" json:"aws_account_id,omitempty"`
-	Files        []FileBytes `bson:"files" json:"files"`
+	Files        []FileBytes `bson:"files" json:"files" extensions:"x-nullable"`
 }
 
 // FileBytes tracks bytes uploaded for a single S3 file key.

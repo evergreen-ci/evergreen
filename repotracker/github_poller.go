@@ -6,6 +6,7 @@ import (
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/grip"
@@ -19,6 +20,11 @@ type GithubRepositoryPoller struct {
 	ProjectRef *model.ProjectRef
 	// Settings gates the project translation cache when loading remote configs; may be nil.
 	Settings *evergreen.Settings
+
+	// ghAppAuth is the project's GitHub app, tried before Evergreen's app for
+	// GitHub lookups.
+	ghAppAuth       *githubapp.GithubAppAuth
+	ghAppAuthLoaded bool
 }
 
 // NewGithubRepositoryPoller constructs and returns a pointer to a
@@ -28,6 +34,14 @@ func NewGithubRepositoryPoller(projectRef *model.ProjectRef, settings *evergreen
 		ProjectRef: projectRef,
 		Settings:   settings,
 	}
+}
+
+func (gRepoPoller *GithubRepositoryPoller) gitHubAppAuth(ctx context.Context) *githubapp.GithubAppAuth {
+	if !gRepoPoller.ghAppAuthLoaded {
+		gRepoPoller.ghAppAuth = gRepoPoller.ProjectRef.GetGitHubAppAuthForFallback(ctx)
+		gRepoPoller.ghAppAuthLoaded = true
+	}
+	return gRepoPoller.ghAppAuth
 }
 
 // isLastRevision compares a GitHub commit's SHA with a revision and returns
@@ -59,14 +73,15 @@ func githubCommitToRevision(repoCommit *github.RepositoryCommit) model.Revision 
 
 // GetRemoteConfig fetches the contents of a remote github repository's
 // configuration data as at a given revision
-func (gRepoPoller *GithubRepositoryPoller) GetRemoteConfig(ctx context.Context, projectFileRevision string) (model.ProjectInfo, error) {
+func (gRepoPoller *GithubRepositoryPoller) GetRemoteConfig(ctx context.Context, projectFileRevision string, resolver *model.ModuleResolver) (model.ProjectInfo, error) {
 	// find the project configuration file for the given repository revision
 	projectRef := gRepoPoller.ProjectRef
 	opts := model.GetProjectOpts{
-		Ref:          projectRef,
-		RemotePath:   projectRef.RemotePath,
-		Revision:     projectFileRevision,
-		ReadFileFrom: model.ReadFromGithub,
+		Ref:            projectRef,
+		RemotePath:     projectRef.RemotePath,
+		Revision:       projectFileRevision,
+		ReadFileFrom:   model.ReadFromGithub,
+		ModuleResolver: resolver,
 	}
 	return model.GetProjectFromFile(ctx, opts, gRepoPoller.Settings)
 }
@@ -83,6 +98,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetChangedFiles(ctx context.Context, 
 		projectRef.Owner,
 		projectRef.Repo,
 		commitRevision,
+		gRepoPoller.gitHubAppAuth(ctx),
 	)
 	if err != nil {
 		return nil, errors.Wrapf(err, "loading commit '%v'", commitRevision)
@@ -110,6 +126,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRevisionsSince(ctx context.Context
 	owner := gRepoPoller.ProjectRef.Owner
 	repo := gRepoPoller.ProjectRef.Repo
 	branch := gRepoPoller.ProjectRef.Branch
+	ghAppAuth := gRepoPoller.gitHubAppAuth(ctx)
 
 	var foundLatest bool
 	var commits []*github.RepositoryCommit
@@ -126,7 +143,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRevisionsSince(ctx context.Context
 		}
 
 		var err error
-		commits, commitPage, err = thirdparty.GetGithubCommits(ctx, owner, repo, listOpts)
+		commits, commitPage, err = thirdparty.GetGithubCommits(ctx, owner, repo, listOpts, ghAppAuth)
 		if err != nil {
 			return nil, err
 		}
@@ -186,6 +203,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRevisionsSince(ctx context.Context
 				repo,
 				revision,
 				*firstCommit.SHA,
+				ghAppAuth,
 			)
 		} else {
 			err = errors.New("no recent commit found")
@@ -210,7 +228,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRevisionsSince(ctx context.Context
 		}
 
 		// automatically set the newly found base revision as base revision and append revisions
-		commit, err := thirdparty.GetCommitEvent(ctx, owner, repo, baseRevision)
+		commit, err := thirdparty.GetCommitEvent(ctx, owner, repo, baseRevision, ghAppAuth)
 		if err != nil {
 			return nil, errors.Wrapf(err, "loading base commit '%s'", baseRevision)
 		}
@@ -255,6 +273,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRecentRevisions(ctx context.Contex
 	owner := gRepoPoller.ProjectRef.Owner
 	repo := gRepoPoller.ProjectRef.Repo
 	branch := gRepoPoller.ProjectRef.Branch
+	ghAppAuth := gRepoPoller.gitHubAppAuth(ctx)
 
 	var revisions []model.Revision
 	commitPage := 0
@@ -269,7 +288,7 @@ func (gRepoPoller *GithubRepositoryPoller) GetRecentRevisions(ctx context.Contex
 
 		var err error
 		var repoCommits []*github.RepositoryCommit
-		repoCommits, commitPage, err = thirdparty.GetGithubCommits(ctx, owner, repo, listOpts)
+		repoCommits, commitPage, err = thirdparty.GetGithubCommits(ctx, owner, repo, listOpts, ghAppAuth)
 		if err != nil {
 			return nil, err
 		}

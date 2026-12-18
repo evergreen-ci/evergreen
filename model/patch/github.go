@@ -12,6 +12,7 @@ import (
 	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/anser/bsonutil"
+	adb "github.com/mongodb/anser/db"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -107,11 +108,14 @@ type githubIntent struct {
 
 // BSON fields for the patches
 var (
-	documentIDKey  = bsonutil.MustHaveTag(githubIntent{}, "DocumentID")
-	headHashKey    = bsonutil.MustHaveTag(githubIntent{}, "HeadHash")
-	processedKey   = bsonutil.MustHaveTag(githubIntent{}, "Processed")
-	processedAtKey = bsonutil.MustHaveTag(githubIntent{}, "ProcessedAt")
-	intentTypeKey  = bsonutil.MustHaveTag(githubIntent{}, "IntentType")
+	documentIDKey   = bsonutil.MustHaveTag(githubIntent{}, "DocumentID")
+	baseRepoNameKey = bsonutil.MustHaveTag(githubIntent{}, "BaseRepoName")
+	prNumberKey     = bsonutil.MustHaveTag(githubIntent{}, "PRNumber")
+	headHashKey     = bsonutil.MustHaveTag(githubIntent{}, "HeadHash")
+	processedKey    = bsonutil.MustHaveTag(githubIntent{}, "Processed")
+	processedAtKey  = bsonutil.MustHaveTag(githubIntent{}, "ProcessedAt")
+	createdAtKey    = bsonutil.MustHaveTag(githubIntent{}, "CreatedAt")
+	intentTypeKey   = bsonutil.MustHaveTag(githubIntent{}, "IntentType")
 )
 
 // NewGithubIntent creates an Intent from a google/go-github PullRequestEvent,
@@ -263,6 +267,10 @@ func (g *githubIntent) ShouldFinalizePatch() bool {
 	return true
 }
 
+func (g *githubIntent) GetSubmittedBy() string {
+	return ""
+}
+
 func (g *githubIntent) RepeatPreviousPatchDefinition() (string, bool) {
 	return g.RepeatPatchId, g.RepeatPatchId != ""
 }
@@ -287,6 +295,20 @@ func FindUnprocessedGithubIntents(ctx context.Context) ([]*githubIntent, error) 
 		return []*githubIntent{}, err
 	}
 	return intents, nil
+}
+
+// FindGithubIntent returns the GitHub PR intent with the given ID, or nil if
+// it doesn't exist.
+func FindGithubIntent(ctx context.Context, id string) (*githubIntent, error) {
+	intent := &githubIntent{}
+	err := db.FindOneQ(ctx, IntentCollection, db.Query(bson.M{documentIDKey: id, intentTypeKey: GithubIntentType}), intent)
+	if adb.ResultsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return intent, nil
 }
 
 func (g *githubIntent) NewPatch() *Patch {
@@ -324,19 +346,60 @@ func (g *githubIntent) GetAlias() string {
 	return g.Alias
 }
 
-// FindUnprocessedGithubMergeIntentHeadSHAs returns the head SHAs of GitHub merge
-// queue intents that have not yet been processed into a patch. The merge queue
-// patch recovery job uses these to avoid creating a duplicate patch for a merge
-// group whose webhook intent is still in flight.
-func FindUnprocessedGithubMergeIntentHeadSHAs(ctx context.Context) ([]string, error) {
-	var intents []githubMergeIntent
-	err := db.FindAllQ(ctx, IntentCollection, db.Query(bson.M{processedKey: false, intentTypeKey: GithubMergeIntentType}), &intents)
+// HasNewerGithubIntent returns whether another GitHub PR patch intent for the
+// same PR with a different head hash was created after the given time. GitHub
+// sends a new webhook event for every push to a PR, so a newer intent with a
+// different head means the PR's head has moved.
+func HasNewerGithubIntent(ctx context.Context, baseRepoName string, prNumber int, headHash string, createdAfter time.Time) (bool, error) {
+	count, err := db.Count(ctx, IntentCollection, bson.M{
+		baseRepoNameKey: baseRepoName,
+		prNumberKey:     prNumber,
+		headHashKey:     bson.M{"$ne": headHash},
+		createdAtKey:    bson.M{"$gt": createdAfter},
+	})
+	if err != nil {
+		return false, errors.Wrapf(err, "counting newer patch intents for PR '%s#%d'", baseRepoName, prNumber)
+	}
+	return count > 0, nil
+}
+
+// HasGithubIntentForHead returns whether a GitHub PR patch intent for the given
+// PR and head hash was created after the given time.
+func HasGithubIntentForHead(ctx context.Context, baseRepoName string, prNumber int, headHash string, createdAfter time.Time) (bool, error) {
+	count, err := db.Count(ctx, IntentCollection, bson.M{
+		baseRepoNameKey: baseRepoName,
+		prNumberKey:     prNumber,
+		headHashKey:     headHash,
+		createdAtKey:    bson.M{"$gt": createdAfter},
+		intentTypeKey:   GithubIntentType,
+	})
+	if err != nil {
+		return false, errors.Wrapf(err, "counting patch intents for head '%s' of PR '%s#%d'", headHash, baseRepoName, prNumber)
+	}
+	return count > 0, nil
+}
+
+// UnprocessedMergeIntent is a GitHub merge queue intent that has not yet been
+// processed into a patch.
+type UnprocessedMergeIntent struct {
+	ID        string    `bson:"_id"`
+	HeadSHA   string    `bson:"head_hash"`
+	CreatedAt time.Time `bson:"created_at"`
+}
+
+// FindUnprocessedGithubMergeIntents returns GitHub merge queue intents created
+// after createdAfter that have not yet been processed into a patch. The merge
+// queue patch recovery job uses these to avoid creating a duplicate patch for a
+// merge group whose webhook intent is still in flight.
+func FindUnprocessedGithubMergeIntents(ctx context.Context, createdAfter time.Time) ([]UnprocessedMergeIntent, error) {
+	var intents []UnprocessedMergeIntent
+	err := db.FindAllQ(ctx, IntentCollection, db.Query(bson.M{
+		processedKey:  false,
+		intentTypeKey: GithubMergeIntentType,
+		createdAtKey:  bson.M{"$gt": createdAfter},
+	}).WithFields(documentIDKey, headHashKey, createdAtKey), &intents)
 	if err != nil {
 		return nil, err
 	}
-	headSHAs := make([]string, 0, len(intents))
-	for _, intent := range intents {
-		headSHAs = append(headSHAs, intent.HeadSHA)
-	}
-	return headSHAs, nil
+	return intents, nil
 }

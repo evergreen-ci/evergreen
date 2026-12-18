@@ -1,6 +1,21 @@
 {
   "tests": [
     {
+      "query_file": "deprecated_args_missing_execution.graphql",
+      "result": {
+        "data": null,
+        "errors": [
+          {
+            "message": "opts is required",
+            "path": ["bbCreateTicket"],
+            "extensions": {
+              "code": "INPUT_VALIDATION_ERROR"
+            }
+          }
+        ]
+      }
+    },
+    {
       "query_file": "no_permissions.graphql",
       "test_user_id": "regular_user",
       "result": {

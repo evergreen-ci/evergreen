@@ -2,11 +2,10 @@ package route
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/evergreen-ci/evergreen"
-	"github.com/evergreen-ci/evergreen/model/distro"
-	"github.com/evergreen-ci/evergreen/rest/data"
 	"github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
@@ -38,7 +37,7 @@ func (h *adminGetHandler) Run(ctx context.Context) gimlet.Responder {
 		settings, err = evergreen.GetConfig(ctx)
 	}
 	if err != nil {
-		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "getting admin settings"))
+		return gimlet.MakeJSONInternalErrorResponder(fmt.Errorf("getting admin settings: %w", err))
 	}
 	settingsModel := model.NewConfigModel()
 
@@ -67,64 +66,12 @@ func (h *uiV2URLGetHandler) Parse(ctx context.Context, r *http.Request) error {
 func (h *uiV2URLGetHandler) Run(ctx context.Context) gimlet.Responder {
 	settings, err := evergreen.GetConfig(ctx)
 	if err != nil {
-		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "getting admin settings"))
+		return gimlet.MakeJSONInternalErrorResponder(fmt.Errorf("getting admin settings: %w", err))
 	}
 
 	return gimlet.NewJSONResponse(&model.APIUiV2URL{
 		UIv2Url: utility.ToStringPtr(settings.Ui.UIv2Url),
 	})
-}
-
-// POST rest/v2/admin/settings
-
-func makeSetAdminSettings() gimlet.RouteHandler {
-	return &adminPostHandler{}
-}
-
-type adminPostHandler struct {
-	model *model.APIAdminSettings
-}
-
-func (h *adminPostHandler) Factory() gimlet.RouteHandler {
-	return &adminPostHandler{}
-}
-
-func (h *adminPostHandler) Parse(ctx context.Context, r *http.Request) error {
-	return errors.Wrap(gimlet.GetJSON(r.Body, &h.model), "parsing request body")
-}
-
-func (h *adminPostHandler) Run(ctx context.Context) gimlet.Responder {
-	u := MustHaveUser(ctx)
-	oldSettings, err := evergreen.GetConfigWithoutSecrets(ctx)
-	if err != nil {
-		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "getting existing admin settings"))
-	}
-
-	// validate the changes
-	newSettings, err := data.SetEvergreenSettings(ctx, h.model, oldSettings, u, false)
-	if err != nil {
-		return gimlet.MakeJSONErrorResponder(errors.Wrap(err, "dry run applying new settings"))
-	}
-	if err = newSettings.Validate(); err != nil {
-		return gimlet.MakeJSONErrorResponder(errors.Wrap(err, "new settings are invalid"))
-	}
-
-	err = distro.ValidateContainerPoolDistros(ctx, newSettings)
-	if err != nil {
-		return gimlet.MakeJSONErrorResponder(errors.Wrap(err, "container pool distros are invalid"))
-	}
-
-	_, err = data.SetEvergreenSettings(ctx, h.model, oldSettings, u, true)
-	if err != nil {
-		return gimlet.MakeJSONErrorResponder(errors.Wrap(err, "applying new settings"))
-	}
-
-	err = h.model.BuildFromService(newSettings)
-	if err != nil {
-		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "converting new admin settings to API model"))
-	}
-
-	return gimlet.NewJSONResponse(h.model)
 }
 
 func makeFetchTaskLimits() gimlet.RouteHandler {
@@ -152,7 +99,7 @@ func (h *taskLimitsGetHandler) Parse(ctx context.Context, r *http.Request) error
 func (h *taskLimitsGetHandler) Run(ctx context.Context) gimlet.Responder {
 	settings, err := evergreen.GetConfig(ctx)
 	if err != nil {
-		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "getting admin settings"))
+		return gimlet.MakeJSONInternalErrorResponder(fmt.Errorf("getting admin settings: %w", err))
 	}
 	taskLimits := &model.APITaskLimitsConfig{}
 	if err = taskLimits.BuildFromService(settings.TaskLimits); err != nil {

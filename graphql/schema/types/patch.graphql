@@ -107,6 +107,7 @@ type PatchTriggerAlias {
   parentAsModule: String
   status: String
   downstreamRevision: String
+  requiredLabels: [String!]
   taskSpecifiers: [TaskSpecifier!]
   variantsTasks: [VariantTask!]!
 }
@@ -180,4 +181,12 @@ It contains an array Patches for either an individual user or a project.
 type Patches {
   filteredPatchCount: Int!
   patches: [Patch!]!
+}
+
+type MergeQueueStats {
+  endTime: Time!
+  failed: Int!
+  invalidatedByUpstream: Int!
+  startTime: Time!
+  succeeded: Int!
 }

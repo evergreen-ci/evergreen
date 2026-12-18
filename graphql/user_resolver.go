@@ -8,6 +8,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/event"
 	"github.com/evergreen-ci/evergreen/model/user"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
+	"github.com/evergreen-ci/utility"
 )
 
 // HasTokenExchangePending is the resolver for the hasTokenExchangePending field.
@@ -17,8 +18,15 @@ func (r *userResolver) HasTokenExchangePending(ctx context.Context, obj *user.DB
 
 // Patches is the resolver for the patches field.
 func (r *userResolver) Patches(ctx context.Context, obj *user.DBUser, patchesInput PatchesInput) (*Patches, error) {
-	// Return empty Patches - field resolvers will access patchesInput via Parent.Args
-	return &Patches{}, nil
+	opts := patchQueryOptions(patchesInput)
+	opts.Author = utility.ToStringPtr(obj.Id)
+	// Nested fields like Patch.version require task view access even for the patch author.
+	viewableProjects, err := mustHaveUser(ctx).GetViewableProjects(ctx)
+	if err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting viewable projects: %s", err.Error()), err)
+	}
+	opts.PermittedProjects = viewableProjects
+	return &Patches{options: opts}, nil
 }
 
 // Permissions is the resolver for the permissions field.

@@ -89,7 +89,7 @@ type Query {
   taskHistory(options: TaskHistoryOpts!): TaskHistory!
 
   # version
-  hasVersion(patchId: String!): Boolean!
+  hasVersion(patchId: String!): Boolean! @deprecated(reason: "Use patch.version instead")
   version(versionId: String! @requireProjectAccess(permission: TASKS, access: VIEW)): Version!
 
   # image

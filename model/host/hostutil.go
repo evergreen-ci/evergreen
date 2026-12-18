@@ -874,7 +874,7 @@ func (h *Host) setupScriptCommands(settings *evergreen.Settings) (string, error)
 		return "", nil
 	}
 
-	expansions := util.NewExpansions(settings.Expansions)
+	expansions := util.NewExpansions(settings.HostFacingExpansions())
 	setupScript, err := expansions.ExpandString(h.Distro.Setup)
 	if err != nil {
 		return "", errors.Wrap(err, "expanding setup script variables")
@@ -1117,9 +1117,7 @@ func (h *Host) spawnHostSetupConfigDirCommands(conf []byte) string {
 		// owned by the privileged user. This is allowed to fail since some
 		// distros don't have the evergreen config file.
 		fmt.Sprintf("(%s || true)", h.changeOwnerCommand(h.spawnHostConfigFile())),
-		// Note: this will likely fail if the configuration file content
-		// contains quotes.
-		fmt.Sprintf("echo \"%s\" > %s", conf, h.spawnHostConfigFile()),
+		fmt.Sprintf("printf '%%s\\n' %s > %s", util.ShellQuote(string(conf)), h.spawnHostConfigFile()),
 		fmt.Sprintf("chmod +x %s", h.AgentMonitorBinary()),
 		fmt.Sprintf("cp %s %s", h.AgentMonitorBinary(), h.spawnHostConfigDir()),
 		fmt.Sprintf("(cp %s %s || true)", h.AgentBinary(), h.spawnHostConfigDir()),

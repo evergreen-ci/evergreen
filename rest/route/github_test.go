@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
@@ -19,15 +20,20 @@ import (
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/testutil"
 	"github.com/evergreen-ci/evergreen/thirdparty"
+	"github.com/evergreen-ci/evergreen/units"
 	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/amboy"
+	"github.com/mongodb/amboy/queue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 type GithubWebhookRouteSuite struct {
@@ -143,6 +149,43 @@ func (s *GithubWebhookRouteSuite) TestAddIntentAndFailsWithDuplicate() {
 
 	resp = s.h.Run(s.T().Context())
 	s.NotEqual(http.StatusOK, resp.Status())
+	count, err = db.CountQ(s.T().Context(), patch.IntentCollection, db.Query(bson.M{}))
+	s.NoError(err)
+	s.Equal(1, count)
+}
+
+func (s *GithubWebhookRouteSuite) TestMergeWhenReadyAddsIntentOnlyForUntestedHead() {
+	s.Require().NoError(db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection, patch.Collection))
+
+	doc := &model.ProjectRef{
+		Owner:            "evergreen-ci",
+		Repo:             "evergreen",
+		Branch:           "main",
+		Enabled:          true,
+		BatchTime:        10,
+		Id:               "ident0",
+		PRTestingEnabled: utility.TruePtr(),
+	}
+	s.Require().NoError(doc.Insert(s.T().Context()))
+	event, err := github.ParseWebHook("pull_request", s.prBody)
+	s.Require().NoError(err)
+	prEvent, ok := event.(*github.PullRequestEvent)
+	s.Require().True(ok)
+	prEvent.Action = utility.ToStringPtr(githubActionAutoMergeEnabled)
+
+	// The opened webhook for the PR was lost, so its head commit has no patch.
+	s.h.event = prEvent
+	s.h.msgID = "merge-when-ready-1"
+	resp := s.h.Run(s.T().Context())
+	s.Equal(http.StatusOK, resp.Status())
+	count, err := db.CountQ(s.T().Context(), patch.IntentCollection, db.Query(bson.M{}))
+	s.NoError(err)
+	s.Equal(1, count)
+
+	// A patch for the head commit is now on the way, so nothing more is added.
+	s.h.msgID = "merge-when-ready-2"
+	resp = s.h.Run(s.T().Context())
+	s.Equal(http.StatusOK, resp.Status())
 	count, err = db.CountQ(s.T().Context(), patch.IntentCollection, db.Query(bson.M{}))
 	s.NoError(err)
 	s.Equal(1, count)
@@ -544,9 +587,12 @@ func TestHandleMergeGroupDestroyedCancelsPatches(t *testing.T) {
 	}
 	assert.NoError(t, db.Insert(ctx, patch.Collection, patchDoc))
 
+	q := queue.NewLocalLimitedSize(1, 10)
+	require.NoError(t, q.Start(ctx))
 	gh := &githubHookApi{
 		msgID:     "test-msg-id",
 		eventType: "merge_group",
+		queue:     q,
 	}
 
 	event := &github.MergeGroupEvent{
@@ -567,6 +613,64 @@ func TestHandleMergeGroupDestroyedCancelsPatches(t *testing.T) {
 	assert.NoError(t, err)
 	require.NotNil(t, v)
 	assert.False(t, utility.FromBoolPtr(v.Activated))
+
+	_, ok := q.Get(ctx, units.NewMergeQueueRemovalDetailJob(projectID, org, repo, headRef, headSHA, reason, time.Time{}).ID())
+	assert.True(t, ok)
+}
+
+func TestHandleMergeGroupDestroyedMergedShouldNotEnqueueRemovalDetailJob(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(patch.Collection))
+	t.Cleanup(func() { require.NoError(t, db.ClearCollections(patch.Collection)) })
+
+	org := "mongodb"
+	repo := "mongo"
+	headSHA := "abc123"
+	headRef := "refs/heads/gh-readonly-queue/main/pr-515-9cd8a2532bcddf58369aa82eb66ba88e2323c056"
+	reason := thirdparty.MergeQueueReasonMerged
+
+	require.NoError(t, db.Insert(ctx, patch.Collection, patch.Patch{
+		Id:              mgobson.NewObjectId(),
+		GithubMergeData: thirdparty.GithubMergeGroup{Org: org, Repo: repo, HeadSHA: headSHA},
+	}))
+
+	q := queue.NewLocalLimitedSize(1, 10)
+	require.NoError(t, q.Start(ctx))
+	gh := &githubHookApi{msgID: "test-msg-id", eventType: "merge_group", queue: q}
+
+	resp := gh.handleMergeGroupDestroyed(ctx, &github.MergeGroupEvent{
+		Org:        &github.Organization{Login: &org},
+		Repo:       &github.Repository{Name: &repo},
+		MergeGroup: &github.MergeGroup{HeadSHA: &headSHA, HeadRef: &headRef},
+		Reason:     &reason,
+	})
+	require.NotNil(t, resp)
+	assert.Equal(t, 200, resp.Status())
+	assert.Zero(t, q.Stats(ctx).Total)
+}
+
+func TestRefreshPatchStatusReturnsJobError(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(patch.Collection))
+
+	owner := "evergreen-ci"
+	repo := "evergreen"
+	prNumber := 1234
+	patchDoc := patch.Patch{
+		Id:      mgobson.NewObjectId(),
+		Version: "version1",
+		GithubPatchData: thirdparty.GithubPatch{
+			BaseOwner: owner,
+			BaseRepo:  repo,
+			PRNumber:  prNumber,
+		},
+	}
+	require.NoError(t, patchDoc.Insert(ctx))
+
+	gh := &githubHookApi{}
+	err := gh.refreshPatchStatus(ctx, owner, repo, prNumber)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), patchDoc.Id.Hex())
 }
 
 func TestShouldSkipWebhookPersonalStaging(t *testing.T) {
@@ -630,7 +734,72 @@ func TestGetOtherPatchesWithHash(t *testing.T) {
 	})
 }
 
-func TestAddIntentForPRCommenterAuthorization(t *testing.T) {
+func TestPRHeadNeedsPatch(t *testing.T) {
+	const (
+		owner   = "evergreen-ci"
+		repo    = "evergreen"
+		prNum   = 10
+		headSHA = "abc123def456"
+	)
+	makePR := func() *github.PullRequest {
+		pr := testutil.NewGithubPR(prNum, owner+"/"+repo, "basehash", "fork/evergreen", headSHA, "octocat", "title")
+		pr.Base.Repo.Owner = &github.User{Login: utility.ToStringPtr(owner)}
+		pr.Base.Repo.Name = utility.ToStringPtr(repo)
+		return pr
+	}
+	makePatch := func(headHash string, createTime time.Time) patch.Patch {
+		return patch.Patch{
+			Id:              mgobson.NewObjectId(),
+			CreateTime:      createTime,
+			GithubPatchData: thirdparty.GithubPatch{BaseOwner: owner, BaseRepo: repo, HeadHash: headHash, PRNumber: prNum},
+		}
+	}
+
+	for tName, tCase := range map[string]func(ctx context.Context, t *testing.T){
+		"NoPatchOrIntentNeedsPatch": func(ctx context.Context, t *testing.T) {
+			needsPatch, err := prHeadNeedsPatch(ctx, makePR())
+			require.NoError(t, err)
+			assert.True(t, needsPatch)
+		},
+		"LatestPatchForHeadDoesNotNeedPatch": func(ctx context.Context, t *testing.T) {
+			require.NoError(t, db.InsertMany(ctx, patch.Collection,
+				makePatch("olderhash", time.Now().Add(-time.Hour)),
+				makePatch(headSHA, time.Now()),
+			))
+			needsPatch, err := prHeadNeedsPatch(ctx, makePR())
+			require.NoError(t, err)
+			assert.False(t, needsPatch)
+		},
+		"LatestPatchForOtherCommitNeedsPatch": func(ctx context.Context, t *testing.T) {
+			require.NoError(t, db.InsertMany(ctx, patch.Collection,
+				makePatch(headSHA, time.Now().Add(-time.Hour)),
+				makePatch("newerhash", time.Now()),
+			))
+			needsPatch, err := prHeadNeedsPatch(ctx, makePR())
+			require.NoError(t, err)
+			assert.True(t, needsPatch)
+		},
+		"RecentIntentForHeadDoesNotNeedPatch": func(ctx context.Context, t *testing.T) {
+			intent, err := patch.NewGithubIntent(ctx, "1", "", "", "", "", makePR())
+			require.NoError(t, err)
+			require.NoError(t, intent.Insert(ctx))
+			needsPatch, err := prHeadNeedsPatch(ctx, makePR())
+			require.NoError(t, err)
+			assert.False(t, needsPatch)
+		},
+		"IncompletePRErrors": func(ctx context.Context, t *testing.T) {
+			_, err := prHeadNeedsPatch(ctx, &github.PullRequest{})
+			assert.Error(t, err)
+		},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(patch.Collection, patch.IntentCollection))
+			tCase(t.Context(), t)
+		})
+	}
+}
+
+func TestAddIntentForPRSenderAuthorization(t *testing.T) {
 	owner := "evergreen-ci"
 	repoName := "evergreen"
 	fullName := owner + "/" + repoName
@@ -652,41 +821,425 @@ func TestAddIntentForPRCommenterAuthorization(t *testing.T) {
 		}).Insert(t.Context()))
 	}
 
-	t.Run("UnauthorizedCommenterIsRejected", func(t *testing.T) {
+	t.Run("UnauthorizedSenderIsRejected", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(model.ProjectRefCollection))
 		insertProjectRef(t)
 		gh := &githubHookApi{
 			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
 				return false, nil
 			},
 		}
-		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AllCallers, "", "attacker", true)
+		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AllCallers, "", &github.User{Login: utility.ToStringPtr("attacker")}, true)
 		assert.NoError(t, err)
 	})
-	t.Run("AuthorizedCommenterProceeds", func(t *testing.T) {
+	t.Run("AuthorizedSenderProceeds", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(model.ProjectRefCollection))
 		insertProjectRef(t)
 		gh := &githubHookApi{
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
 				return true, nil
 			},
 		}
-		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AllCallers, "", "member", true)
+		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AllCallers, "", &github.User{Login: utility.ToStringPtr("member")}, true)
 		assert.Error(t, err)
 	})
-	t.Run("EmptyCommenterSkipsCheck", func(t *testing.T) {
+	t.Run("NilSenderSkipsCheck", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(model.ProjectRefCollection))
 		gh := &githubHookApi{
 			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
-			isCommenterAuthorized: func(ctx context.Context, requiredOrg, owner, repo, commenter string) (bool, error) {
-				t.Error("should not be called for empty commenter")
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+				t.Error("should not be called for nil sender")
 				return false, nil
 			},
 		}
-		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AutomatedCaller, "", "", false)
+		err := gh.AddIntentForPR(t.Context(), makePR(), prUser, patch.AutomatedCaller, "", nil, false)
 		assert.NoError(t, err)
+	})
+}
+
+func TestDefaultIsGitHubUserAuthorized(t *testing.T) {
+	// These cases return before any GitHub call is made. The rest of the logic
+	// is covered by TestIsGitHubUserAuthorizedForCI in the units package.
+	t.Run("NilSenderIsRefused", func(t *testing.T) {
+		authorized, err := defaultIsGitHubUserAuthorized(t.Context(), "mongodb", "evergreen-ci", "evergreen", nil)
+		require.NoError(t, err)
+		assert.False(t, authorized)
+	})
+	t.Run("GitHubActionsBotIsAuthorized", func(t *testing.T) {
+		sender := &github.User{Login: utility.ToStringPtr("github-actions[bot]"), ID: utility.ToInt64Ptr(thirdparty.GitHubActionsUserID), Type: utility.ToStringPtr("Bot")}
+		authorized, err := defaultIsGitHubUserAuthorized(t.Context(), "mongodb", "evergreen-ci", "evergreen", sender)
+		require.NoError(t, err)
+		assert.True(t, authorized)
+	})
+}
+
+func TestPREventSenderAuthorization(t *testing.T) {
+	owner := "evergreen-ci"
+	repoName := "evergreen"
+	fullName := owner + "/" + repoName
+	branch := "main"
+	prNum := 42
+	headSHA := "abc123"
+	prUser := "pr-author"
+	sender := "triage-user"
+
+	for action, shouldCheckSender := range map[string]bool{
+		thirdparty.GithubPRActionOpened:      false,
+		thirdparty.GithubPRActionSynchronize: false,
+		thirdparty.GithubPRActionReopened:    true,
+	} {
+		t.Run(action, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection))
+			require.NoError(t, (&model.ProjectRef{
+				Id: "test-project", Owner: owner, Repo: repoName, Branch: branch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
+			}).Insert(t.Context()))
+			checkedSender := ""
+			gh := &githubHookApi{
+				sc:        &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
+				settings:  &evergreen.Settings{GithubPRCreatorOrg: "mongodb", Ui: evergreen.UIConfig{StagingEnvironment: "test"}},
+				eventType: "pull_request",
+				event: &github.PullRequestEvent{
+					Action: utility.ToStringPtr(action),
+					Repo:   &github.Repository{Name: &repoName, Owner: &github.User{Login: &owner}},
+					Sender: &github.User{Login: &sender},
+					PullRequest: &github.PullRequest{
+						Number: &prNum,
+						User:   &github.User{Login: &prUser},
+						Base:   &github.PullRequestBranch{Ref: &branch, Repo: &github.Repository{FullName: &fullName, Name: &repoName}, User: &github.User{Login: &owner}},
+						Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &branch},
+					},
+				},
+				isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+					checkedSender = sender.GetLogin()
+					return false, nil
+				},
+			}
+
+			resp := gh.Run(t.Context())
+			if shouldCheckSender {
+				assert.Equal(t, http.StatusOK, resp.Status())
+				assert.Equal(t, sender, checkedSender)
+			} else {
+				// Opened and synchronize go on to create an intent, which fails here
+				// because the test has no GitHub access.
+				assert.Empty(t, checkedSender)
+			}
+			count, err := db.CountQ(t.Context(), patch.IntentCollection, db.Query(bson.M{}))
+			require.NoError(t, err)
+			assert.Zero(t, count)
+		})
+	}
+}
+
+func TestHandlePRLabeledSenderAuthorization(t *testing.T) {
+	owner := "evergreen-ci"
+	repoName := "evergreen"
+	fullName := owner + "/" + repoName
+	branch := "main"
+	prNum := 42
+	headSHA := "abc123"
+	sender := "triage-user"
+	makeEvent := func() *github.PullRequestEvent {
+		return &github.PullRequestEvent{
+			Action: utility.ToStringPtr(thirdparty.GithubPRActionLabeled),
+			Sender: &github.User{Login: &sender},
+			PullRequest: &github.PullRequest{
+				Number: &prNum,
+				Base:   &github.PullRequestBranch{Ref: &branch, Repo: &github.Repository{FullName: &fullName, Name: &repoName, Owner: &github.User{Login: &owner}}},
+				Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &branch},
+			},
+		}
+	}
+	setup := func(t *testing.T, insertProjectRef bool) {
+		require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.Collection))
+		if insertProjectRef {
+			require.NoError(t, (&model.ProjectRef{
+				Id: "test-project", Owner: owner, Repo: repoName, Branch: branch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
+			}).Insert(t.Context()))
+		}
+	}
+	makeHook := func(t *testing.T, authorized bool, checkedSender *string) *githubHookApi {
+		q := queue.NewLocalLimitedSize(1, 10)
+		require.NoError(t, q.Start(t.Context()))
+		return &githubHookApi{
+			msgID:    "test-msg-id",
+			queue:    q,
+			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
+			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+				*checkedSender = sender.GetLogin()
+				return authorized, nil
+			},
+		}
+	}
+
+	t.Run("UnauthorizedSenderIsRejected", func(t *testing.T) {
+		setup(t, true)
+		checkedSender := ""
+		gh := makeHook(t, false, &checkedSender)
+		assert.NoError(t, gh.handlePRLabeled(t.Context(), makeEvent()))
+		assert.Equal(t, sender, checkedSender)
+		assert.Zero(t, gh.queue.Stats(t.Context()).Total)
+	})
+	t.Run("AuthorizedSenderEnqueuesJob", func(t *testing.T) {
+		setup(t, true)
+		checkedSender := ""
+		gh := makeHook(t, true, &checkedSender)
+		assert.NoError(t, gh.handlePRLabeled(t.Context(), makeEvent()))
+		assert.Equal(t, sender, checkedSender)
+		assert.Equal(t, 1, gh.queue.Stats(t.Context()).Total)
+	})
+	t.Run("NoPRTestingSkipsCheck", func(t *testing.T) {
+		setup(t, false)
+		checkedSender := ""
+		gh := makeHook(t, false, &checkedSender)
+		assert.NoError(t, gh.handlePRLabeled(t.Context(), makeEvent()))
+		assert.Empty(t, checkedSender)
+		assert.Zero(t, gh.queue.Stats(t.Context()).Total)
+	})
+}
+
+func TestAddIntentForPRRejectsCommentsOnTrunkMergeQueuePRs(t *testing.T) {
+	owner := "evergreen-ci"
+	repoName := "evergreen"
+	fullName := owner + "/" + repoName
+	baseBranch := "main"
+	headBranch := thirdparty.TrunkMergeQueueTestBranchPrefix + "pr-1/0d4f0f6a"
+	prNum := 42
+	headSHA := "abc123"
+	prUser := thirdparty.TrunkGitHubAppLogin
+	require.NoError(t, db.ClearCollections(model.ProjectRefCollection, patch.IntentCollection))
+	require.NoError(t, (&model.ProjectRef{
+		Id: "test-project", Owner: owner, Repo: repoName, Branch: baseBranch, Enabled: true, PRTestingEnabled: utility.TruePtr(),
+		CommitQueue: model.CommitQueueParams{TrunkEnabled: utility.TruePtr()},
+	}).Insert(t.Context()))
+	pr := &github.PullRequest{
+		Number: &prNum,
+		User:   &github.User{Login: &prUser},
+		Base:   &github.PullRequestBranch{Ref: &baseBranch, Repo: &github.Repository{FullName: &fullName, Name: &repoName}, User: &github.User{Login: &owner}},
+		Head:   &github.PullRequestBranch{SHA: &headSHA, Ref: &headBranch},
+	}
+	authChecked := false
+	gh := &githubHookApi{
+		sc:       &data.MockGitHubConnector{},
+		settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
+		isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+			authChecked = true
+			return true, nil
+		},
+	}
+
+	require.NoError(t, gh.AddIntentForPR(t.Context(), pr, prUser, patch.AllCallers, "", &github.User{Login: utility.ToStringPtr("member")}, true))
+	assert.False(t, authChecked)
+	count, err := db.Count(t.Context(), patch.IntentCollection, bson.M{})
+	require.NoError(t, err)
+	assert.Zero(t, count)
+}
+
+func TestGitHubWebhookLag(t *testing.T) {
+	receivedAt := time.Now()
+	sentAt := receivedAt.Add(-30 * time.Second)
+	ts := func(t time.Time) *github.Timestamp { return &github.Timestamp{Time: t} }
+	prEvent := func(action string, updatedAt time.Time) *github.PullRequestEvent {
+		return &github.PullRequestEvent{
+			Action:      utility.ToStringPtr(action),
+			PullRequest: &github.PullRequest{UpdatedAt: ts(updatedAt)},
+		}
+	}
+	commentEvent := func(action string) *github.IssueCommentEvent {
+		return &github.IssueCommentEvent{
+			Action:  utility.ToStringPtr(action),
+			Comment: &github.IssueComment{CreatedAt: ts(sentAt)},
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		event       any
+		expectOK    bool
+		expectedLag time.Duration
+	}{
+		"PullRequestOpenedUsesUpdatedAt": {
+			event:       prEvent(thirdparty.GithubPRActionOpened, sentAt),
+			expectOK:    true,
+			expectedLag: 30 * time.Second,
+		},
+		"PullRequestClosedUsesUpdatedAt": {
+			event:       prEvent(thirdparty.GithubPRActionClosed, sentAt),
+			expectOK:    true,
+			expectedLag: 30 * time.Second,
+		},
+		"PullRequestIgnoredActionHasNoLag": {
+			event: prEvent("edited", sentAt),
+		},
+		"PushUsesRepoPushedAt": {
+			event:       &github.PushEvent{Repo: &github.PushEventRepository{PushedAt: ts(sentAt)}},
+			expectOK:    true,
+			expectedLag: 30 * time.Second,
+		},
+		"DeletedBranchPushHasNoLag": {
+			event: &github.PushEvent{
+				Deleted: utility.TruePtr(),
+				Repo:    &github.PushEventRepository{PushedAt: ts(sentAt)},
+			},
+		},
+		"CreatedIssueCommentUsesCreatedAt": {
+			event:       commentEvent(githubActionCreated),
+			expectOK:    true,
+			expectedLag: 30 * time.Second,
+		},
+		"EditedIssueCommentHasNoLag": {
+			event: commentEvent("edited"),
+		},
+		"MergeGroupHasNoLag": {
+			event: &github.MergeGroupEvent{
+				Action:     utility.ToStringPtr(githubActionChecksRequested),
+				MergeGroup: &github.MergeGroup{HeadCommit: &github.Commit{Committer: &github.CommitAuthor{Date: ts(sentAt)}}},
+			},
+		},
+		"MissingTimestampHasNoLag": {
+			event: &github.PullRequestEvent{Action: utility.ToStringPtr(thirdparty.GithubPRActionOpened)},
+		},
+		"ZeroLagIsAccepted": {
+			event:       prEvent(thirdparty.GithubPRActionOpened, receivedAt),
+			expectOK:    true,
+			expectedLag: 0,
+		},
+		"LagAtMaxIsAccepted": {
+			event:       prEvent(thirdparty.GithubPRActionOpened, receivedAt.Add(-maxGitHubWebhookLag)),
+			expectOK:    true,
+			expectedLag: maxGitHubWebhookLag,
+		},
+		"FutureTimestampIsDiscarded": {
+			event: prEvent(thirdparty.GithubPRActionOpened, receivedAt.Add(time.Minute)),
+		},
+		"LagOverMaxIsDiscarded": {
+			event: prEvent(thirdparty.GithubPRActionOpened, receivedAt.Add(-maxGitHubWebhookLag-time.Second)),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lag, ok := githubWebhookLag(tc.event, receivedAt)
+			require.Equal(t, tc.expectOK, ok)
+			if tc.expectOK {
+				assert.Equal(t, tc.expectedLag, lag)
+			}
+		})
+	}
+}
+
+func TestRecordWebhookLag(t *testing.T) {
+	receivedAt := time.Now()
+	repo := &github.Repository{FullName: utility.ToStringPtr("evergreen-ci/evergreen")}
+
+	recordAttributes := func(t *testing.T, gh *githubHookApi) map[attribute.Key]attribute.Value {
+		spanRecorder := tracetest.NewSpanRecorder()
+		tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spanRecorder))
+		ctx, span := tp.Tracer("test").Start(t.Context(), "request")
+		gh.recordWebhookLag(ctx)
+		span.End()
+
+		ended := spanRecorder.Ended()
+		require.Len(t, ended, 1)
+		attrs := map[attribute.Key]attribute.Value{}
+		for _, kv := range ended[0].Attributes() {
+			attrs[kv.Key] = kv.Value
+		}
+		return attrs
+	}
+
+	t.Run("MeasurableLagSetsAllAttributes", func(t *testing.T) {
+		attrs := recordAttributes(t, &githubHookApi{
+			eventType: "pull_request",
+			event: &github.PullRequestEvent{
+				Action:      utility.ToStringPtr(thirdparty.GithubPRActionOpened),
+				Repo:        repo,
+				PullRequest: &github.PullRequest{UpdatedAt: &github.Timestamp{Time: receivedAt.Add(-2 * time.Second)}},
+			},
+			receivedAt: receivedAt,
+		})
+		assert.Equal(t, "pull_request", attrs[githubWebhookEventOtelAttribute].AsString())
+		assert.Equal(t, "evergreen-ci/evergreen", attrs[githubWebhookRepoOtelAttribute].AsString())
+		require.Contains(t, attrs, attribute.Key(githubWebhookLagMsOtelAttribute))
+		assert.EqualValues(t, 2000, attrs[githubWebhookLagMsOtelAttribute].AsInt64())
+	})
+	t.Run("UnmeasurableLagOmitsLagAttribute", func(t *testing.T) {
+		attrs := recordAttributes(t, &githubHookApi{
+			eventType: "merge_group",
+			event: &github.MergeGroupEvent{
+				Action: utility.ToStringPtr(githubActionChecksRequested),
+				Repo:   repo,
+			},
+			receivedAt: receivedAt,
+		})
+		assert.Equal(t, "merge_group", attrs[githubWebhookEventOtelAttribute].AsString())
+		assert.Equal(t, "evergreen-ci/evergreen", attrs[githubWebhookRepoOtelAttribute].AsString())
+		assert.NotContains(t, attrs, attribute.Key(githubWebhookLagMsOtelAttribute))
+	})
+}
+
+func TestHandleCommentDefinitionsSenderAuthorization(t *testing.T) {
+	owner := "evergreen-ci"
+	repoName := "evergreen"
+	prNum := 42
+	makeEvent := func(body string) *github.IssueCommentEvent {
+		return &github.IssueCommentEvent{
+			Action:  utility.ToStringPtr("created"),
+			Issue:   &github.Issue{Number: &prNum, PullRequestLinks: &github.PullRequestLinks{}},
+			Comment: &github.IssueComment{Body: &body},
+			Repo:    &github.Repository{Name: &repoName, Owner: &github.User{Login: &owner}},
+			Sender:  &github.User{Login: utility.ToStringPtr("sender")},
+		}
+	}
+	insertPatch := func(t *testing.T, repeatPatchID string) patch.Patch {
+		require.NoError(t, db.Clear(patch.Collection))
+		p := patch.Patch{
+			Id: mgobson.NewObjectId(),
+			GithubPatchData: thirdparty.GithubPatch{
+				BaseOwner:              owner,
+				BaseRepo:               repoName,
+				PRNumber:               prNum,
+				RepeatPatchIdNextPatch: repeatPatchID,
+			},
+		}
+		require.NoError(t, p.Insert(t.Context()))
+		return p
+	}
+	makeHookAPI := func(authorized bool) *githubHookApi {
+		return &githubHookApi{
+			sc:       &data.MockGitHubConnector{MockGitHubConnectorImpl: data.MockGitHubConnectorImpl{}},
+			settings: &evergreen.Settings{GithubPRCreatorOrg: "mongodb"},
+			isGitHubUserAuthorized: func(ctx context.Context, requiredOrg, owner, repo string, sender *github.User) (bool, error) {
+				return authorized, nil
+			},
+		}
+	}
+	getRepeatPatchID := func(t *testing.T, id mgobson.ObjectId) string {
+		p, err := patch.FindOneId(t.Context(), id.Hex())
+		require.NoError(t, err)
+		require.NotNil(t, p)
+		return p.GithubPatchData.RepeatPatchIdNextPatch
+	}
+
+	t.Run("UnauthorizedKeepDefinitionsDoesNotPinPatch", func(t *testing.T) {
+		p := insertPatch(t, "")
+		require.NoError(t, makeHookAPI(false).handleComment(t.Context(), makeEvent(keepDefinitionsComment)))
+		assert.Empty(t, getRepeatPatchID(t, p.Id))
+	})
+	t.Run("AuthorizedKeepDefinitionsPinsPatch", func(t *testing.T) {
+		p := insertPatch(t, "")
+		require.NoError(t, makeHookAPI(true).handleComment(t.Context(), makeEvent(keepDefinitionsComment)))
+		assert.Equal(t, p.Id.Hex(), getRepeatPatchID(t, p.Id))
+	})
+	t.Run("UnauthorizedResetDefinitionsDoesNotClearPin", func(t *testing.T) {
+		p := insertPatch(t, "pinned")
+		require.NoError(t, makeHookAPI(false).handleComment(t.Context(), makeEvent(resetDefinitionsComment)))
+		assert.Equal(t, "pinned", getRepeatPatchID(t, p.Id))
+	})
+	t.Run("AuthorizedResetDefinitionsClearsPin", func(t *testing.T) {
+		p := insertPatch(t, "pinned")
+		require.NoError(t, makeHookAPI(true).handleComment(t.Context(), makeEvent(resetDefinitionsComment)))
+		assert.Empty(t, getRepeatPatchID(t, p.Id))
 	})
 }

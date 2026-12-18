@@ -5,13 +5,18 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/thirdparty"
+	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/anser/bsonutil"
+	adb "github.com/mongodb/anser/db"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
@@ -125,9 +130,6 @@ type Patch struct {
 	MergedFrom string `bson:"merged_from,omitempty"`
 	// LocalModuleIncludes is only used for CLI patches to store local module changes.
 	LocalModuleIncludes []LocalModuleInclude `bson:"local_module_includes,omitempty"`
-	// CrossFileYAMLAnchorsEnabled, when set by the CLI, overrides the admin service flag
-	// to enable cross-file YAML anchor processing for this patch.
-	CrossFileYAMLAnchorsEnabled bool `bson:"cross_file_yaml_anchors_enabled,omitempty" json:"cross_file_yaml_anchors_enabled,omitempty"`
 	// ReferenceManifestID stores the ID of the manifest that this patch is based on.
 	// It is used to determine the module revisions for this patch during creation.
 	// This could potentially reference an invalid manifest, and should not error
@@ -148,6 +150,35 @@ type ModulePatch struct {
 	PatchSet   PatchSet `bson:"patch_set"`
 }
 
+// githashRegexp matches the safe charset for stored module githashes: no shell
+// metacharacters, whitespace, or control characters, since the agent interpolates
+// them into quoted git commands. Git revision syntax like `~` and `^` is allowed
+// so older patches that stored it stay cloneable.
+var githashRegexp = regexp.MustCompile(`^[^\s'"\x60\x00-\x1f\x7f$;&|()<>\\]+$`)
+
+// ValidateGithash checks that a module patch githash is safe to store: it must
+// be empty or a valid git ref (a commit SHA, branch, or tag name) with no
+// shell metacharacters. An empty githash is allowed and means the module diff
+// has no explicit base commit.
+func ValidateGithash(githash string) error {
+	if githash == "" {
+		return nil
+	}
+
+	if !githashRegexp.MatchString(githash) ||
+		strings.Contains(githash, "..") ||
+		strings.Contains(githash, "@{") ||
+		strings.HasPrefix(githash, "-") ||
+		strings.HasPrefix(githash, ".") ||
+		strings.HasPrefix(githash, "/") ||
+		strings.HasSuffix(githash, ".lock") ||
+		strings.HasSuffix(githash, ".") ||
+		strings.HasSuffix(githash, "/") {
+		return errors.New("githash must be a valid git ref (commit SHA, branch, or tag name)")
+	}
+	return nil
+}
+
 // PatchSet stores information about the actual patch
 type PatchSet struct {
 	Patch          string               `bson:"patch,omitempty"`
@@ -166,6 +197,23 @@ type GitHubParentPRCheckout struct {
 	HeadHash  string `bson:"head_hash,omitempty"`
 	ForModule string `bson:"for_module,omitempty"`
 	ForSource bool   `bson:"for_source,omitempty"`
+}
+
+// PRCheckoutCommit returns the commit a GitHub PR or merge queue checkout tests,
+// or "" if there's nothing to check out over the base revision. A parent PR
+// checked out for the source wins, then the merge group, then the PR. The agent
+// and the source cache both call this so a clone and a restored cache agree.
+func PRCheckoutCommit(parentCheckout *GitHubParentPRCheckout, prData thirdparty.GithubPatch, mergeData thirdparty.GithubMergeGroup) string {
+	if parentCheckout != nil && parentCheckout.ForSource {
+		return parentCheckout.HeadHash
+	}
+	if mergeData.IsMergeGroup() {
+		return mergeData.HeadSHA
+	}
+	if prData.IsPR() {
+		return prData.HeadHash
+	}
+	return ""
 }
 
 type TriggerInfo struct {
@@ -190,6 +238,9 @@ type PatchTriggerDefinition struct {
 	ParentAsModule string `bson:"parent_as_module,omitempty" json:"parent_as_module,omitempty"`
 	// The revision to base the downstream patch off of
 	DownstreamRevision string `bson:"downstream_revision,omitempty" json:"downstream_revision,omitempty"`
+	// RequiredLabels limits a GitHub PR trigger alias to PRs that have at
+	// least one of these labels.
+	RequiredLabels []string `bson:"required_labels,omitempty" json:"required_labels,omitempty"`
 }
 
 type TaskSpecifier struct {
@@ -209,11 +260,8 @@ func (p *Patch) IsFinished() bool {
 // it returns the earliest start time and latest finish time across all patches.
 // For non-parent patches or parents without children, it returns the patch's own times.
 func (p *Patch) GetCollectiveTimes(ctx context.Context) (startTime, finishTime time.Time, err error) {
-	startTime = p.StartTime
-	finishTime = p.FinishTime
-
 	if !p.IsParent() || len(p.Triggers.ChildPatches) == 0 {
-		return startTime, finishTime, nil
+		return p.StartTime, p.FinishTime, nil
 	}
 
 	childPatches, err := Find(ctx, ByStringIds(ctx, p.Triggers.ChildPatches))
@@ -221,6 +269,16 @@ func (p *Patch) GetCollectiveTimes(ctx context.Context) (startTime, finishTime t
 		return time.Time{}, time.Time{}, errors.Wrap(err, "getting child patches for collective time calculations")
 	}
 
+	startTime, finishTime = GetCollectiveTimesFromPatches(p, childPatches)
+	return startTime, finishTime, nil
+}
+
+// GetCollectiveTimesFromPatches returns the earliest start time and latest
+// finish time across the parent patch and the given child patches. Zero
+// child times are ignored.
+func GetCollectiveTimesFromPatches(parent *Patch, childPatches []Patch) (startTime, finishTime time.Time) {
+	startTime = parent.StartTime
+	finishTime = parent.FinishTime
 	for _, childPatch := range childPatches {
 		if !childPatch.StartTime.IsZero() && (startTime.IsZero() || childPatch.StartTime.Before(startTime)) {
 			startTime = childPatch.StartTime
@@ -229,8 +287,7 @@ func (p *Patch) GetCollectiveTimes(ctx context.Context) (startTime, finishTime t
 			finishTime = childPatch.FinishTime
 		}
 	}
-
-	return startTime, finishTime, nil
+	return startTime, finishTime
 }
 
 // SetDescription sets a patch's description in the database
@@ -526,8 +583,8 @@ type ModuleCodeChange struct {
 	BranchName     string
 	HTMLLink       string
 	RawLink        string
-	CommitMessages []string
-	FileDiffs      []FileDiff
+	CommitMessages []string   `extensions:"x-nullable"`
+	FileDiffs      []FileDiff `extensions:"x-nullable"`
 }
 
 // FileDiff represents a single file diff in a module code change.
@@ -612,6 +669,43 @@ func (p *Patch) SetTriggerAliases(ctx context.Context) error {
 	)
 }
 
+// AddTriggerAliasIfMissing atomically adds the trigger alias to the patch and
+// returns false if the patch already has it.
+func (p *Patch) AddTriggerAliasIfMissing(ctx context.Context, alias string) (bool, error) {
+	triggersKey := bsonutil.GetDottedKeyName(TriggersKey, TriggerInfoAliasesKey)
+	err := UpdateOne(
+		ctx,
+		bson.M{
+			IdKey:       p.Id,
+			triggersKey: bson.M{"$ne": alias},
+		},
+		bson.M{"$push": bson.M{triggersKey: alias}},
+	)
+	if adb.ResultsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	p.Triggers.Aliases = append(p.Triggers.Aliases, alias)
+	return true, nil
+}
+
+// RemoveTriggerAliasesAndChildPatches removes the given trigger aliases and
+// child patch IDs from the patch.
+func (p *Patch) RemoveTriggerAliasesAndChildPatches(ctx context.Context, aliases, childPatchIDs []string) error {
+	pull := bson.M{bsonutil.GetDottedKeyName(TriggersKey, TriggerInfoAliasesKey): bson.M{"$in": aliases}}
+	if len(childPatchIDs) > 0 {
+		pull[bsonutil.GetDottedKeyName(TriggersKey, TriggerInfoChildPatchesKey)] = bson.M{"$in": childPatchIDs}
+	}
+	if err := UpdateOne(ctx, bson.M{IdKey: p.Id}, bson.M{"$pull": pull}); err != nil {
+		return err
+	}
+	p.Triggers.Aliases = slices.DeleteFunc(p.Triggers.Aliases, func(a string) bool { return slices.Contains(aliases, a) })
+	p.Triggers.ChildPatches = slices.DeleteFunc(p.Triggers.ChildPatches, func(id string) bool { return slices.Contains(childPatchIDs, id) })
+	return nil
+}
+
 // SetChildPatches appends the IDs of downstream patches to the db
 func (p *Patch) SetChildPatches(ctx context.Context) error {
 	triggersKey := bsonutil.GetDottedKeyName(TriggersKey, TriggerInfoChildPatchesKey)
@@ -659,6 +753,10 @@ func (p *Patch) SetPatchVisibility(ctx context.Context, hidden bool) error {
 
 // UpdateModulePatch adds or updates a module within a patch.
 func (p *Patch) UpdateModulePatch(ctx context.Context, modulePatch ModulePatch) error {
+	if err := ValidateGithash(modulePatch.Githash); err != nil {
+		return errors.Wrapf(err, "validating githash for module '%s'", modulePatch.ModuleName)
+	}
+
 	// update the in-memory patch
 	patchFound := false
 	for i, patch := range p.Patches {
@@ -728,13 +826,24 @@ func (p *Patch) UpdateGithashProjectAndTasks(ctx context.Context) error {
 	return UpdateOne(ctx, query, update)
 }
 
+// IsGithubPRPatch returns true if the patch has GitHub PR data. This includes
+// Trunk merge queue PRs, since they're tested on a PR and report to it. Check
+// IsMergeQueuePatch to exclude them.
 func (p *Patch) IsGithubPRPatch() bool {
-	return p.GithubPatchData.HeadOwner != ""
+	return p.GithubPatchData.IsPR()
 }
 
-// IsMergeQueuePatch returns true if the the patch is part of GitHub's merge queue.
+// IsPendingGithubPRAuthorization returns true if this is a GitHub PR patch that has not been finalized into a
+// version yet, meaning it is still waiting for someone to authorize it.
+func (p *Patch) IsPendingGithubPRAuthorization() bool {
+	return p.IsGithubPRPatch() && p.Version == ""
+}
+
+// IsMergeQueuePatch returns true if the patch runs as a merge queue item,
+// either from a GitHub merge group or a Trunk merge queue PR. Use
+// GithubMergeData.IsMergeGroup to check for GitHub merge group data.
 func (p *Patch) IsMergeQueuePatch() bool {
-	return p.Alias == evergreen.CommitQueueAlias || p.GithubMergeData.HeadSHA != ""
+	return p.Alias == evergreen.CommitQueueAlias || p.GithubMergeData.IsMergeGroup() || p.GithubPatchData.TrunkMergeQueuePR
 }
 
 func (p *Patch) IsChild() bool {
@@ -776,7 +885,7 @@ func (p *Patch) CollectiveStatus(ctx context.Context) (string, error) {
 			return "", errors.Wrapf(err, "getting child patch '%s' ", childPatchId)
 		}
 		if cp == nil {
-			return "", errors.Wrapf(err, "child patch '%s' not found", childPatchId)
+			return "", errors.Errorf("child patch '%s' not found", childPatchId)
 		}
 		allStatuses = append(allStatuses, cp.Status)
 	}
@@ -811,17 +920,26 @@ func (p *Patch) GetPatchIndex(parentPatch *Patch) (int, error) {
 	return -1, nil
 }
 
-// GetGithubContextForChildPatch returns the github context for the given child patch, to be used in github statuses.
-func GetGithubContextForChildPatch(projectIdentifier string, parentPatch, childPatch *Patch) (string, error) {
+// GetGithubContextForChildPatch returns the GitHub status context for the
+// given child patch, which is evergreen/downstream/<projectIdentifier>. If the
+// parent has more than one child patch for the same project, the later ones
+// are numbered by their order in the parent's child patches, e.g.
+// evergreen/downstream/<projectIdentifier>/2.
+func GetGithubContextForChildPatch(projectIdentifier string, parentPatch, childPatch *Patch, childPatches []Patch) (string, error) {
 	patchIndex, err := childPatch.GetPatchIndex(parentPatch)
 	if err != nil {
 		return "", errors.Wrap(err, "getting child patch index")
 	}
-	githubContext := fmt.Sprintf("evergreen/%s", projectIdentifier)
-	// If there are multiple child patches, add the index to ensure these don't overlap,
-	// since there can be multiple for the same child project.
-	if patchIndex > 0 {
-		githubContext = fmt.Sprintf("evergreen/%s/%d", projectIdentifier, patchIndex)
+	githubContext := thirdparty.GithubStatusDownstreamContextPrefix + projectIdentifier
+	earlierChildren := parentPatch.Triggers.ChildPatches[:max(patchIndex, 0)]
+	position := 1
+	for _, sibling := range childPatches {
+		if sibling.Project == childPatch.Project && slices.Contains(earlierChildren, sibling.Id.Hex()) {
+			position++
+		}
+	}
+	if position > 1 {
+		githubContext = fmt.Sprintf("%s/%d", githubContext, position)
 	}
 	return githubContext, nil
 }
@@ -941,6 +1059,9 @@ func (p *Patch) SetIsReconfigured(ctx context.Context, isReconfigured bool) erro
 }
 
 func (p *Patch) GetRequester() string {
+	if p.GithubPatchData.TrunkMergeQueuePR {
+		return evergreen.GithubMergeRequester
+	}
 	if p.IsGithubPRPatch() {
 		return evergreen.GithubPRRequester
 	}
@@ -1000,7 +1121,9 @@ func GetCollectiveStatusFromPatchStatuses(ctx context.Context, statuses []string
 		})
 	}
 
-	if hasCreated && (hasFailure || hasSuccess) {
+	if hasCreated && hasFailure && !hasSuccess {
+		return evergreen.VersionFailed
+	} else if hasCreated && (hasFailure || hasSuccess) {
 		return evergreen.VersionStarted
 	} else if hasCreated {
 		return evergreen.VersionCreated
@@ -1012,4 +1135,57 @@ func GetCollectiveStatusFromPatchStatuses(ctx context.Context, statuses []string
 		return evergreen.VersionSucceeded
 	}
 	return evergreen.VersionCreated
+}
+
+// GetGitHubStateAndDescription returns the GitHub status state and description
+// to report for a patch with the given status, which may be a collective
+// status. A zero finish time is treated as the current time.
+func GetGitHubStateAndDescription(status string, startTime, finishTime time.Time) (message.GithubState, string) {
+	var state message.GithubState
+	if status == evergreen.VersionSucceeded {
+		state = message.GithubStateSuccess
+	} else if status == evergreen.VersionFailed {
+		state = message.GithubStateFailure
+	} else {
+		return message.GithubStatePending, evergreen.PRTasksRunningDescription
+	}
+	if utility.IsZeroTime(finishTime) {
+		finishTime = time.Now()
+	}
+	return state, fmt.Sprintf("patch finished in %s", finishTime.Sub(startTime).String())
+}
+
+// CollectiveGitHubStatus is the collective status of a parent patch and its
+// child patches, along with the GitHub state and description to report for it.
+type CollectiveGitHubStatus struct {
+	Status      string
+	State       message.GithubState
+	Description string
+}
+
+// GetCollectiveGitHubStatus returns the collective status of the parent patch
+// and the given child patches, which must include every child patch in the
+// parent's triggers.
+func GetCollectiveGitHubStatus(ctx context.Context, parent *Patch, childPatches []Patch) (*CollectiveGitHubStatus, error) {
+	statuses := []string{parent.Status}
+	loadedChildIDs := make(map[string]bool, len(childPatches))
+	for _, childPatch := range childPatches {
+		statuses = append(statuses, childPatch.Status)
+		loadedChildIDs[childPatch.Id.Hex()] = true
+	}
+	// A missing child could otherwise turn the collective status green.
+	for _, childPatchID := range parent.Triggers.ChildPatches {
+		if !loadedChildIDs[childPatchID] {
+			return nil, errors.Errorf("child patch '%s' not found", childPatchID)
+		}
+	}
+
+	collectiveStatus := GetCollectiveStatusFromPatchStatuses(ctx, statuses)
+	startTime, finishTime := GetCollectiveTimesFromPatches(parent, childPatches)
+	state, description := GetGitHubStateAndDescription(collectiveStatus, startTime, finishTime)
+	return &CollectiveGitHubStatus{
+		Status:      collectiveStatus,
+		State:       state,
+		Description: description,
+	}, nil
 }

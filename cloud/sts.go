@@ -8,6 +8,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	ststypes "github.com/aws/aws-sdk-go-v2/service/sts/types"
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/host"
@@ -54,6 +55,9 @@ type AssumeRoleOptions struct {
 	DurationSeconds *int32
 	// UseDebug indicates whether the debug prefix on the external ID will be used.
 	UseDebug bool
+	// TagWorkloadIdentity indicates whether the role session should be tagged
+	// with the task's workload identity.
+	TagWorkloadIdentity bool
 	// IsSourceCache indicates the assumption is for the source cache role, which
 	// uses the fixed external ID rather than the task-computed one.
 	IsSourceCache bool
@@ -104,9 +108,9 @@ func (s *stsManagerImpl) AssumeRole(ctx context.Context, taskID, hostID string, 
 	if opts.IsSourceCache {
 		externalID = evergreen.SourceCacheExternalID
 	} else {
-		externalID = createExternalID(t, p, opts.UseDebug || dbHost.IsDebug)
+		externalID = CreateExternalID(t, p, opts.UseDebug || dbHost.IsDebug)
 	}
-	creds, err := s.assumeRole(ctx, externalID, createRoleSessionName(t), opts)
+	creds, err := s.assumeRole(ctx, externalID, createRoleSessionName(t), createSessionTags(t, opts), opts)
 	if err != nil {
 		return AssumeRoleCredentials{}, errors.Wrapf(err, "assuming role: '%v'", err)
 	}
@@ -119,13 +123,14 @@ func (s *stsManagerImpl) AssumeRole(ctx context.Context, taskID, hostID string, 
 	}, nil
 }
 
-func (s *stsManagerImpl) assumeRole(ctx context.Context, externalID, sessionName string, opts AssumeRoleOptions) (*sts.AssumeRoleOutput, error) {
+func (s *stsManagerImpl) assumeRole(ctx context.Context, externalID, sessionName string, tags []ststypes.Tag, opts AssumeRoleOptions) (*sts.AssumeRoleOutput, error) {
 	output, err := s.client.AssumeRole(ctx, &sts.AssumeRoleInput{
 		RoleArn:         &opts.RoleARN,
 		Policy:          opts.Policy,
 		DurationSeconds: opts.DurationSeconds,
 		ExternalId:      aws.String(externalID),
 		RoleSessionName: aws.String(sessionName),
+		Tags:            tags,
 	})
 	if err != nil {
 		return nil, errors.Wrapf(err, "assuming role")
@@ -155,24 +160,47 @@ func (s *stsManagerImpl) GetCallerIdentityARN(ctx context.Context) (string, erro
 	return *output.Arn, nil
 }
 
-func createExternalID(task *task.Task, projectRef *model.ProjectRef, isDebug bool) string {
-	// The external ID is used as a trust boundary for the AssumeRole call.
-	// It is an unconfigurable computed value from the task's properties
-	// to avoid the confused deputy problem since Evergreen
-	// assumes many roles on behalf of tasks.
+// CreateExternalID returns the STS external ID used to assume roles on behalf
+// of the given task.
+// The external ID is used as a trust boundary for the AssumeRole call. It is an
+// unconfigurable computed value from the task's properties to avoid the
+// confused deputy problem since Evergreen assumes many roles on behalf of
+// tasks.
+func CreateExternalID(task *task.Task, projectRef *model.ProjectRef, isDebug bool) string {
 	externalID := createExternalIDHelper(task, projectRef)
 	if isDebug {
-		return fmt.Sprintf("debug-%s", externalID)
+		return model.DebugExternalIDPrefix + externalID
 	}
 	return externalID
 }
 
 func createExternalIDHelper(task *task.Task, projectRef *model.ProjectRef) string {
 	if projectRef.IsUntracked() {
-		return fmt.Sprintf("untracked-%s-%s", projectRef.RepoRefId, task.Requester)
+		return fmt.Sprintf("%s%s-%s", model.UntrackedExternalIDPrefix, projectRef.RepoRefId, task.Requester)
 	}
 	return fmt.Sprintf("%s-%s", task.Project, task.Requester)
 
+}
+
+// createSessionTags returns the session tags attached to the assumed role
+// session so that role policies can target the task's workload identity. Tags
+// are only set when requested, and never for the source cache role.
+func createSessionTags(t *task.Task, opts AssumeRoleOptions) []ststypes.Tag {
+	if !opts.TagWorkloadIdentity || opts.IsSourceCache {
+		return nil
+	}
+
+	const (
+		sessionTagVersionID = "version_id"
+		sessionTagTaskID    = "task_id"
+		sessionTagBuildID   = "build_id"
+	)
+
+	return []ststypes.Tag{
+		{Key: aws.String(sessionTagVersionID), Value: aws.String(t.Version)},
+		{Key: aws.String(sessionTagTaskID), Value: aws.String(t.Id)},
+		{Key: aws.String(sessionTagBuildID), Value: aws.String(t.BuildId)},
+	}
 }
 
 // createRoleSessionName returns a human-readable session name that follows

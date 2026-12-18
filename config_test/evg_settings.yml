@@ -124,6 +124,7 @@ ui:
   defaultproject: "mongodb-mongo-master"
   logfile: "/tmp/ui_test.log"
   url: "http://localhost"
+  log_url: "https://localhost:8443"
   httplistenaddr: ":9090"
   file_streaming_content_types: ["text/plain", "application/json", "text/csv"]
 
@@ -171,7 +172,6 @@ spawnhost:
 shutdown_wait_seconds: 10
 
 project_creation:
-  total_project_limit: 20
   repo_project_limit: 5
 
 github_check_run:

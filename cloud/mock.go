@@ -36,6 +36,13 @@ type MockInstance struct {
 	Tags               []host.Tag
 	Type               string
 	BlockDevices       []string
+	// InstanceID is the instance ID returned by GetRunningInstanceID. It
+	// defaults to the host ID.
+	InstanceID string
+	// StateReason is the state reason returned by GetInstanceState.
+	StateReason string
+	// TerminateErr is the error returned by TerminateInstance, if any.
+	TerminateErr error
 }
 
 type MockVolume struct {
@@ -245,6 +252,9 @@ func (m *mockManager) ModifyHost(ctx context.Context, host *host.Host, changes h
 func (m *mockManager) GetInstanceState(ctx context.Context, h *host.Host) (CloudInstanceState, error) {
 	info := CloudInstanceState{}
 	info.Status = m.getOrDefaultInstanceStatus(ctx, h.Id)
+	m.mutex.RLock()
+	info.StateReason = m.Instances[h.Id].StateReason
+	m.mutex.RUnlock()
 	return info, nil
 }
 
@@ -256,6 +266,21 @@ func (m *mockManager) getOrDefaultInstanceStatus(ctx context.Context, hostID str
 		return StatusNonExistent
 	}
 	return instance.Status
+}
+
+// GetRunningInstanceID returns the instance ID of the running mock instance for
+// the host.
+func (m *mockManager) GetRunningInstanceID(ctx context.Context, h *host.Host) (string, error) {
+	m.mutex.RLock()
+	instance, ok := m.Instances[h.Id]
+	m.mutex.RUnlock()
+	if !ok || instance.Status != StatusRunning {
+		return "", errors.Errorf("running instance for host '%s' not found", h.Id)
+	}
+	if instance.InstanceID == "" {
+		return h.Id, nil
+	}
+	return instance.InstanceID, nil
 }
 
 // get instance DNS
@@ -279,6 +304,9 @@ func (m *mockManager) TerminateInstance(ctx context.Context, host *host.Host, us
 	if !ok {
 		return errors.Errorf("unable to fetch host '%s'", host.Id)
 	}
+	if instance.TerminateErr != nil {
+		return instance.TerminateErr
+	}
 
 	instance.Status = StatusTerminated
 	m.Instances[host.Id] = instance
@@ -287,7 +315,7 @@ func (m *mockManager) TerminateInstance(ctx context.Context, host *host.Host, us
 }
 
 func (m *mockManager) StopInstance(ctx context.Context, host *host.Host, shouldKeepOff bool, user string) error {
-	if !utility.StringSliceContains(evergreen.StoppableHostStatuses, host.Status) {
+	if !slices.Contains(evergreen.StoppableHostStatuses, host.Status) {
 		return errors.Errorf("cannot stop host '%s' because the host status is '%s' which is not a stoppable state", host.Id, host.Status)
 	}
 
@@ -306,7 +334,7 @@ func (m *mockManager) StopInstance(ctx context.Context, host *host.Host, shouldK
 }
 
 func (m *mockManager) StartInstance(ctx context.Context, host *host.Host, user string) error {
-	if !utility.StringSliceContains(evergreen.StartableHostStatuses, host.Status) {
+	if !slices.Contains(evergreen.StartableHostStatuses, host.Status) {
 		return errors.Errorf("cannot start host '%s' because the host status is '%s' which is not a startable state", host.Id, host.Status)
 	}
 

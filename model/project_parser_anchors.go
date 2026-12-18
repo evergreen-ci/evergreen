@@ -1,6 +1,9 @@
 package model
 
 import (
+	"bytes"
+	"strings"
+
 	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
 )
@@ -17,6 +20,14 @@ const maxAnchorExpansionNodes = 100000
 // maxAnchorPreambleBytes caps the size of the serialized anchor preamble. The
 // preamble is re-parsed for every include file, so this bounds the cumulative added parsing.
 const maxAnchorPreambleBytes = 1024 * 1024
+
+// errAnchorExpansionLimit is returned when expanding a file's YAML anchors exceeds
+// maxAnchorExpansionNodes nodes.
+var errAnchorExpansionLimit = errors.Errorf("YAML anchor expansion exceeded the maximum of %d nodes per file; simplify chained anchor aliases in the project configuration", maxAnchorExpansionNodes)
+
+// errAnchorPreambleSize is returned when serializing the YAML anchors accumulated from the
+// main config and all included files produces a preamble larger than maxAnchorPreambleBytes.
+var errAnchorPreambleSize = errors.Errorf("YAML anchor definitions exceeded the maximum preamble size of %d bytes; reduce the number and size of anchor definitions in your configuration", maxAnchorPreambleBytes)
 
 // anchorEntry holds a single YAML anchor definition: its name (the &name tag)
 // and the Node that carries it.
@@ -117,7 +128,7 @@ func expandAliases(node *yaml.Node, nodeLimit *int) (*yaml.Node, error) {
 	}
 	*nodeLimit--
 	if *nodeLimit < 0 {
-		return nil, errors.Errorf("expansion exceeded the maximum of %d nodes per file", maxAnchorExpansionNodes)
+		return nil, errAnchorExpansionLimit
 	}
 	copied := *node
 	copied.Anchor = ""
@@ -163,9 +174,30 @@ func buildAnchorPreamble(registry *anchorRegistry) ([]byte, error) {
 		return nil, errors.Wrap(err, "building anchor preamble")
 	}
 	if len(out) > maxAnchorPreambleBytes {
-		return nil, errors.Errorf("anchor preamble size %d exceeds the maximum of %d bytes", len(out), maxAnchorPreambleBytes)
+		return nil, errors.Wrapf(errAnchorPreambleSize, "anchor definitions total %d bytes", len(out))
 	}
 	return out, nil
+}
+
+// normalizeForPreamble strips the leading UTF-8 byte-order mark (which some editors prefix to config files), `%`-directive lines,
+// comments, blank lines, and `---` document separator markers from the file's bytes, up to the first line of real content.
+// This keeps the preamble and the file in a single YAML document (a second document would get silently dropped).
+func normalizeForPreamble(data []byte) []byte {
+	const utf8BOM = "\xef\xbb\xbf"
+	data = bytes.TrimPrefix(data, []byte(utf8BOM))
+	// Strip everything that isn't content until the first real content line
+	for i := 0; i < len(data); {
+		line, _, _ := bytes.Cut(data[i:], []byte("\n"))
+		trimmed := strings.TrimSpace(string(line))
+		isDirective := strings.HasPrefix(trimmed, "%")
+		isSeparator := strings.Trim(trimmed, "-") == ""
+		isComment := strings.HasPrefix(trimmed, "#")
+		if !isDirective && !isSeparator && !isComment {
+			return data[i:]
+		}
+		i += len(line) + 1 // skip the line and its newline
+	}
+	return nil
 }
 
 // stripEvgAnchorsKey removes the _evg_anchors key and its value from the

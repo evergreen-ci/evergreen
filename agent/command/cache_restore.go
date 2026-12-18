@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/aws/smithy-go"
 	"github.com/evergreen-ci/evergreen"
@@ -90,7 +91,7 @@ func (c *cacheRestore) Execute(ctx context.Context, comm client.Communicator, lo
 		}
 		switch classifyCacheDownloadErr(downloadErr) {
 		case cacheDownloadMaybeMiss:
-			logger.Task().Warningf(ctx, "cache.restore: got access-denied downloading '%s/%s', treating as a cache miss; if a cache was expected here, verify the credentials grant s3:GetObject on this path.", c.Bucket, remoteKey)
+			logger.Task().Infof(ctx, "cache.restore: no cached contents are available for this key yet, so the contents are being rebuilt from the original source.")
 			miss = true
 			return false, nil
 		case cacheDownloadMiss:
@@ -176,5 +177,13 @@ func (c *cacheRestore) extract(ctx context.Context, archivePath, dest string) er
 	}
 	defer f.Close()
 
-	return errors.Wrap(extractTarball(ctx, f, dest, []string{}, c.PreserveSymlinks), "extracting tarball")
+	// Skipped symlinks fail the restore rather than reporting a cache hit on a tree missing entries (e.g. a cached venv's interpreter), so the install step the hit would skip still runs.
+	skipped, err := extractTarball(ctx, f, dest, []string{}, c.PreserveSymlinks)
+	if err != nil {
+		return errors.Wrap(err, "extracting tarball")
+	}
+	if len(skipped) > 0 {
+		return errors.Errorf("cache archive contains symlink(s) whose targets cannot be restored: %s", strings.Join(skipped, ", "))
+	}
+	return nil
 }

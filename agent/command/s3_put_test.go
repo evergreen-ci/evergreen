@@ -1236,6 +1236,13 @@ func TestAttachFilesRecordsCredentialVarNames(t *testing.T) {
 		file := attach(t, cmd)
 		assert.Equal(t, 2*time.Hour, file.PresignDuration)
 	})
+
+	t.Run("RegionIsAttached", func(t *testing.T) {
+		cmd := newCmd()
+		cmd.Region = "us-east-2"
+		file := attach(t, cmd)
+		assert.Equal(t, "us-east-2", file.Region)
+	})
 }
 
 func TestS3PutSetsWorkdirBoundaryViolationAttribute(t *testing.T) {

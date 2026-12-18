@@ -4,7 +4,7 @@ mutation {
       projectId: "sandbox_project_id"
       projectRef: {
         id: "sandbox_project_id"
-        commitQueue: { enabled: true }
+        commitQueue: { enabled: true, trunkEnabled: true }
       }
       aliases: [
         {
@@ -24,6 +24,7 @@ mutation {
     projectRef {
       commitQueue {
         enabled ## changed
+        trunkEnabled ## changed
       }
     }
     vars {

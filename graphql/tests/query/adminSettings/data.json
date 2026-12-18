@@ -271,6 +271,7 @@
       "_id": "ui",
       "default_project": "evergreen",
       "url": "http://localhost:9090",
+      "log_url": "http://localhost:9090",
       "http_listen_addr": ":9090",
       "secret": "this is a secret",
       "cors_origins": [
@@ -461,7 +462,6 @@
     },
     {
       "_id": "project_creation",
-      "total_project_limit": 10,
       "repo_project_limit": 2,
       "repo_exceptions": [
         { "owner": "evergreen-ci", "repo": "evergreen" },
@@ -471,6 +471,11 @@
     {
       "_id": "github_check_run",
       "check_run_limit": 0
+    },
+    {
+      "_id": "github_recovery_app",
+      "app_id": 1234,
+      "private_key": "recovery_private_key"
     },
     {
       "_id": "release_mode",

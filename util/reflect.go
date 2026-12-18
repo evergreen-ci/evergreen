@@ -25,7 +25,7 @@ func IsFieldUndefined(ctx context.Context, v reflect.Value) bool {
 		return math.Float64bits(real(c)) == 0 && math.Float64bits(imag(c)) == 0
 	case reflect.Array:
 		return v.Len() == 0
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
 		return v.IsNil()
 	case reflect.String:
 		return v.Len() == 0
@@ -50,16 +50,16 @@ func IsFieldUndefined(ctx context.Context, v reflect.Value) bool {
 
 // IsFieldPtr returns a boolean indicating whether the reflected value is a pointer.
 func IsFieldPtr(v reflect.Value) bool {
-	return v.Kind() == reflect.Ptr
+	return v.Kind() == reflect.Pointer
 }
 
 // RecursivelySetUndefinedFields sets all fields that are not set in structToSet to the value of the corresponding field in structToDefaultFrom.
 func RecursivelySetUndefinedFields(ctx context.Context, structToSet, structToDefaultFrom reflect.Value) {
 	// If either struct is a pointer we need to dereference it to get the actual struct.
-	if structToSet.Kind() == reflect.Ptr {
+	if structToSet.Kind() == reflect.Pointer {
 		structToSet = structToSet.Elem()
 	}
-	if structToDefaultFrom.Kind() == reflect.Ptr {
+	if structToDefaultFrom.Kind() == reflect.Pointer {
 		structToDefaultFrom = structToDefaultFrom.Elem()
 	}
 

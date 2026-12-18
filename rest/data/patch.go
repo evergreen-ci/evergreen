@@ -8,11 +8,13 @@ import (
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
+	"github.com/evergreen-ci/evergreen/db"
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
-	"github.com/evergreen-ci/evergreen/model/task"
+	"github.com/evergreen-ci/evergreen/model/user"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
+	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/evergreen/units"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/google/go-github/v70/github"
@@ -91,26 +93,6 @@ func FindPatchById(ctx context.Context, patchId string) (*restModel.APIPatch, er
 	return &apiPatch, nil
 }
 
-// AbortPatch uses the service level CancelPatch method to abort a single patch
-// with matching Id.
-func AbortPatch(ctx context.Context, patchId string, user string) error {
-	if err := ValidatePatchID(patchId); err != nil {
-		return errors.WithStack(err)
-	}
-
-	p, err := patch.FindOne(ctx, patch.ById(mgobson.ObjectIdHex(patchId)))
-	if err != nil {
-		return err
-	}
-	if p == nil {
-		return gimlet.ErrorResponse{
-			StatusCode: http.StatusNotFound,
-			Message:    fmt.Sprintf("patch '%s' not found", patchId),
-		}
-	}
-	return model.CancelPatch(ctx, p, task.AbortInfo{User: user})
-}
-
 // SetPatchActivated attempts to activate the patch and create a new version (if activated is set to true)
 func SetPatchActivated(ctx context.Context, patchId string, user string, activated bool) error {
 	p, err := patch.FindOne(ctx, patch.ById(mgobson.ObjectIdHex(patchId)))
@@ -153,6 +135,41 @@ func SetPatchActivated(ctx context.Context, patchId string, user string, activat
 	return model.SetVersionActivation(ctx, patchId, activated, user)
 }
 
+// UpdatePatchModule stores a module diff in GridFS and attaches it to the
+// patch, replacing any existing diff for the module.
+func UpdatePatchModule(ctx context.Context, patchId, moduleName, githash, patchContent string) error {
+	p, err := patch.FindOneId(ctx, patchId)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusNotFound,
+			Message:    fmt.Sprintf("patch '%s' not found", patchId),
+		}
+	}
+
+	summaries, err := thirdparty.GetPatchSummaries(ctx, patchContent)
+	if err != nil {
+		return err
+	}
+
+	// write the patch content into a GridFS file under a new ObjectId.
+	patchFileId := mgobson.NewObjectId().Hex()
+	if err = db.WriteGridFile(ctx, patch.GridFSPrefix, patchFileId, strings.NewReader(patchContent)); err != nil {
+		return errors.Wrap(err, "writing patch file to db")
+	}
+
+	return p.UpdateModulePatch(ctx, patch.ModulePatch{
+		ModuleName: moduleName,
+		Githash:    githash,
+		PatchSet: patch.PatchSet{
+			PatchFileId: patchFileId,
+			Summary:     summaries,
+		},
+	})
+}
+
 // SetMergeQueueGitRefNotFound marks a merge queue patch's GitRefNotFound field.
 func SetMergeQueueGitRefNotFound(ctx context.Context, versionId string) error {
 	p, err := patch.FindOne(ctx, patch.ByVersion(versionId))
@@ -182,10 +199,35 @@ func SetMergeQueueGitRefNotFound(ctx context.Context, versionId string) error {
 	return patch.UpdateOne(ctx, mgobson.M{patch.IdKey: p.Id}, update)
 }
 
+// PermittedProjectsForUserPatches returns the project IDs the caller may see
+// when listing patches authored by authorID. Callers may always list their own
+// patches, and superusers may list anyone's; both return nil, meaning no
+// project filter is applied. Otherwise the result is the caller's viewable
+// project IDs, which is empty when the caller has no project access so that
+// the listing fails closed.
+func PermittedProjectsForUserPatches(ctx context.Context, usr *user.DBUser, authorID string) ([]string, error) {
+	if usr.Username() == authorID {
+		return nil, nil
+	}
+	if usr.HasSuperuserProjectPermission(ctx) {
+		return nil, nil
+	}
+
+	projectIDs, err := usr.GetViewableProjects(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "getting viewable projects")
+	}
+	if projectIDs == nil {
+		projectIDs = []string{}
+	}
+	return projectIDs, nil
+}
+
 // FindPatchesByUser finds patches for the input user as ordered by creation time.
-// If projectIDs is non-empty, only patches belonging to those projects are returned.
-func FindPatchesByUser(ctx context.Context, user string, ts time.Time, limit int, projectIDs ...string) ([]restModel.APIPatch, error) {
-	patches, err := patch.Find(ctx, patch.ByUserPaginated(user, ts, limit, projectIDs...))
+// If projectIDs is non-nil, only patches belonging to those projects are returned;
+// an empty non-nil slice matches nothing.
+func FindPatchesByUser(ctx context.Context, user string, ts time.Time, limit int, projectIDs []string) ([]restModel.APIPatch, error) {
+	patches, err := patch.Find(ctx, patch.ByUserPaginated(user, ts, limit, projectIDs))
 	if err != nil {
 		return nil, errors.Wrapf(err, "fetching patches for user '%s'", user)
 	}

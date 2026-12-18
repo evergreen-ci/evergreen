@@ -14,20 +14,16 @@ type OwnerRepo struct {
 }
 
 type ProjectCreationConfig struct {
-	// TotalProjectLimit is the total number of projects that Evergreen is willing to support
-	TotalProjectLimit int `bson:"total_project_limit" json:"total_project_limit" yaml:"total_project_limit"`
-
 	// RepoProjectLimit is the number of projects that Evergreen will allow each repo to have
 	RepoProjectLimit int `bson:"repo_project_limit" json:"repo_project_limit" yaml:"repo_project_limit"`
 
-	// RepoExceptions is a list of repos that can override the default repo-project limit but not the total project limit
+	// RepoExceptions is a list of repos that can override the default repo-project limit
 	RepoExceptions []OwnerRepo `bson:"repo_exceptions,omitempty" json:"repo_exceptions" yaml:"repo_exceptions"`
 }
 
 var (
-	ProjectCreationConfigTotalProjectLimitKey = bsonutil.MustHaveTag(ProjectCreationConfig{}, "TotalProjectLimit")
-	ProjectCreationConfigRepoProjectLimitKey  = bsonutil.MustHaveTag(ProjectCreationConfig{}, "RepoProjectLimit")
-	ProjectCreationConfigRepoExceptionsKey    = bsonutil.MustHaveTag(ProjectCreationConfig{}, "RepoExceptions")
+	ProjectCreationConfigRepoProjectLimitKey = bsonutil.MustHaveTag(ProjectCreationConfig{}, "RepoProjectLimit")
+	ProjectCreationConfigRepoExceptionsKey   = bsonutil.MustHaveTag(ProjectCreationConfig{}, "RepoExceptions")
 )
 
 func (*ProjectCreationConfig) SectionId() string { return "project_creation" }

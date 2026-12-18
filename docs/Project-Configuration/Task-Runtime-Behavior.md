@@ -14,10 +14,10 @@ than running on a host, see [Virtual Tasks](Virtual-Tasks).
 
 Before a task actually runs, it has to run some initial steps to prepare to run
 the task, such as gathering task data, setting up logging for the task, and
-creating a working directory. This setup is called `setup.initial`. If
-`setup.initial` encounters an issue, your task may system fail. Since this setup
-is not directly configurable by users, any failures caused by `setup.initial`
-are issues on Evergreen's end.
+creating a working directory. A task that fails here shows "initial task
+setup" as its failing command and may system fail. Since this setup is not
+directly configurable by users, any failures during initial task setup are
+issues on Evergreen's end.
 
 ## Command Block Execution
 
@@ -329,3 +329,64 @@ Example in a command:
     script: |
       curl -d '{"add_failure_metadata_tags": ["failure_tag"]}' -H "Content-Type: application/json" -X POST localhost:2285/failure_metadata_tag
 ```
+
+### Uploading Virtual Task Test Results
+
+The following endpoint lets a task upload test results and task logs on behalf of
+[virtual tasks](Virtual-Tasks). This is intended for
+callers that want to upload test results for virtual tasks programmatically instead of using [the
+`virtual_tasks.complete` command](Project-Commands#virtual_taskscomplete)
+
+    POST localhost:2285/virtual_tasks/test_results
+
+The request body is a JSON object with a `tasks` array, one entry per virtual
+task:
+
+| Name          | Type   | Description                                                                                                                                                                                                                      |
+| ------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| task_id       | string | Required. The Evergreen task ID of the virtual task.                                                                                                                                                                             |
+| execution     | int    | Required. The execution number the test results apply to.                                                                                                                                                                        |
+| test_results  | object | The test result files to parse and upload. This has the same schema as [the `test_results` field of a `virtual_tasks.complete`](Project-Commands#virtual_taskscomplete) completion file. Required unless `task_log_file` is set. |
+| task_log_file | string | A file to upload as the task's task log. This has the same meaning as [the `task_log_file` field of a `virtual_tasks.complete`](Project-Commands#virtual_taskscomplete) completion file. Required unless `test_results` is set.  |
+
+The response contains one result per virtual task:
+
+| Name         | Type   | Description                                                                                                                         |
+| ------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| task_id      | string | The Evergreen task ID of the virtual task.                                                                                          |
+| test_results | object | Set on success. The uploaded test results' metadata: `stats` (`total_count` and `failed_count`), `failed_sample`, and `created_at`. |
+| error        | string | Set if the task's test results or task log could not be uploaded.                                                                   |
+
+Example in a command:
+
+```yaml
+- command: shell.exec
+  params:
+    shell: bash
+    script: |
+      curl -d '{"tasks": [
+      {
+        "task_id": "my_virtual_task_id",
+        "execution": 0,
+        "test_results": {
+            "files": [{"type": "xunit", "files": ["results/*.xml"]}]
+        }
+      }]}' -H "Content-Type: application/json" -X POST localhost:2285/virtual_tasks/test_results
+```
+
+Some notes to keep in mind:
+
+- All of a virtual task's test results must be provided in a single request; they cannot be appended to any previously
+  uploaded results. Likewise, upload a virtual task's task log only once, since another upload appends to it.
+- If only the task log fails to upload, the response has both `test_results` and `error`; callers can still pass
+  `test_results` when push-completing the task.
+- Because tasks can have a mix of successes/errors within a single request, callers should refer to the `error` field
+  to determine if there's any errors uploading test results for individual tasks instead of relying solely on a 200
+  status code.
+- Callers are expected to [push-complete](Virtual-Tasks#push-completing-a-virtual-task-through-the-rest-api) each
+  virtual task itself after uploading the test results to set the final status. During push-completion, callers should
+  pass the returned `test_results` response as the push-completion's `test_results`.
+- Test results must be uploaded _before_ push-completing the virtual task.
+- To manage load, this route may be throttled if too many test result upload requests are made concurrently while the
+  task is running. The route should ultimately still run and return a result, but it may take longer for the request to
+  process if there's a burst of many simultaneous uploads.

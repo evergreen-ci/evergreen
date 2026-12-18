@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -82,6 +83,10 @@ type Build struct {
 	// one unfinished essential task. The build cannot be in a finished state
 	// until all of its essential tasks have finished.
 	HasUnfinishedEssentialTask bool `bson:"has_unfinished_essential_task"`
+	// HasInProgressTask tracks whether this build has at least one dispatched
+	// or started task. It's set when a task starts and recomputed on build
+	// status updates.
+	HasInProgressTask bool `bson:"has_in_progress_task"`
 }
 
 func (b *Build) MarshalBSON() ([]byte, error)  { return mgobson.Marshal(b) }
@@ -92,6 +97,14 @@ func (b *Build) UnmarshalBSON(in []byte) error { return mgobson.Unmarshal(in, b)
 // progress; use AllCachedTasksFinished
 func (b *Build) IsFinished() bool {
 	return evergreen.IsFinishedBuildStatus(b.Status)
+}
+
+// IsDormant returns whether the build was created but never activated, meaning
+// it will never run unless it is activated later. A build that was activated
+// and later deactivated is not dormant, since it may have already reported a
+// status that should be updated rather than skipped.
+func (b *Build) IsDormant() bool {
+	return b.Status == evergreen.BuildCreated && !b.Activated && utility.IsZeroTime(b.ActivatedTime)
 }
 
 // FindBuildOnBaseCommit returns the build that a patch build is based on.
@@ -123,6 +136,14 @@ func UpdateActivation(ctx context.Context, buildIds []string, active bool, calle
 	query := bson.M{IdKey: bson.M{"$in": buildIds}}
 	if !active && evergreen.IsSystemActivator(caller) {
 		query[ActivatedByKey] = bson.M{"$in": evergreen.SystemActivators}
+	}
+	// Skip builds that are already in the requested state and were activated
+	// by the same caller so that repeated calls do not rewrite them. Builds
+	// with a different activator are still updated so that the caller takes
+	// ownership of the activation.
+	query["$or"] = []bson.M{
+		{ActivatedKey: bson.M{"$ne": active}},
+		{ActivatedByKey: bson.M{"$ne": caller}},
 	}
 
 	err := UpdateAllBuilds(
@@ -230,6 +251,25 @@ func (b *Build) SetHasUnfinishedEssentialTask(ctx context.Context, hasUnfinished
 	return nil
 }
 
+// SetHasInProgressTask sets whether or not the build has at least one
+// dispatched or started task.
+func (b *Build) SetHasInProgressTask(ctx context.Context, hasInProgressTask bool) error {
+	if b.HasInProgressTask == hasInProgressTask {
+		return nil
+	}
+	if err := UpdateOne(
+		ctx,
+		bson.M{IdKey: b.Id},
+		bson.M{"$set": bson.M{HasInProgressTaskKey: hasInProgressTask}},
+	); err != nil {
+		return err
+	}
+
+	b.HasInProgressTask = hasInProgressTask
+
+	return nil
+}
+
 // UpdateMakespans sets the builds predicted and actual makespans to given durations
 func (b *Build) UpdateMakespans(ctx context.Context, predictedMakespan, actualMakespan time.Duration) error {
 	b.PredictedMakespan = predictedMakespan
@@ -242,9 +282,16 @@ func (b *Build) UpdateMakespans(ctx context.Context, predictedMakespan, actualMa
 	)
 }
 
-// TryMarkStarted attempts to mark a build as started if it
-// isn't already marked as such
+// TryMarkStarted marks a build as having an in-progress task, and marks it as
+// started if it isn't already marked as such.
 func TryMarkStarted(ctx context.Context, buildId string, startTime time.Time) error {
+	if err := UpdateOne(ctx,
+		bson.M{IdKey: buildId, HasInProgressTaskKey: bson.M{"$ne": true}},
+		bson.M{"$set": bson.M{HasInProgressTaskKey: true}},
+	); err != nil && !adb.ResultsNotFound(err) {
+		return errors.Wrap(err, "marking build as having an in-progress task")
+	}
+
 	selector := bson.M{
 		IdKey:     buildId,
 		StatusKey: bson.M{"$ne": evergreen.BuildStarted},
@@ -336,8 +383,8 @@ func (b *Build) GetPRNotificationDescription(ctx context.Context, tasks []task.T
 		case t.Status == evergreen.TaskFailed:
 			failed++
 
-		case utility.StringSliceContains(evergreen.TaskUncompletedStatuses, t.Status):
-			if utility.StringSliceContains(evergreen.TaskInProgressStatuses, t.Status) || (t.Activated && !t.Blocked() && !t.IsFinished()) {
+		case slices.Contains(evergreen.TaskUncompletedStatuses, t.Status):
+			if slices.Contains(evergreen.TaskInProgressStatuses, t.Status) || (t.Activated && !t.Blocked() && !t.IsFinished()) {
 				runningOrWillRun++
 			}
 			if t.IsUnscheduled() && t.IsEssentialToSucceed {

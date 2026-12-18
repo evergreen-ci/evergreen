@@ -1,0 +1,103 @@
+{
+  "tests": [
+    {
+      "query_file": "success.graphql",
+      "result": {
+        "data": {
+          "project": {
+            "mergeQueueStats": [
+              {
+                "succeeded": 0,
+                "failed": 0,
+                "invalidatedByUpstream": 0
+              },
+              {
+                "succeeded": 0,
+                "failed": 0,
+                "invalidatedByUpstream": 0
+              },
+              {
+                "succeeded": 0,
+                "failed": 0,
+                "invalidatedByUpstream": 0
+              },
+              {
+                "succeeded": 0,
+                "failed": 0,
+                "invalidatedByUpstream": 0
+              },
+              {
+                "succeeded": 0,
+                "failed": 0,
+                "invalidatedByUpstream": 0
+              },
+              {
+                "succeeded": 0,
+                "failed": 0,
+                "invalidatedByUpstream": 0
+              },
+              {
+                "succeeded": 0,
+                "failed": 0,
+                "invalidatedByUpstream": 0
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "query_file": "two_days.graphql",
+      "result": {
+        "data": {
+          "project": {
+            "mergeQueueStats": [
+              {
+                "succeeded": 0
+              },
+              {
+                "succeeded": 0
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "query_file": "too_many_days.graphql",
+      "result": {
+        "data": null,
+        "errors": [
+          {
+            "message": "days must be between 1 and 7",
+            "path": [
+              "project",
+              "mergeQueueStats"
+            ],
+            "extensions": {
+              "code": "INPUT_VALIDATION_ERROR"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "query_file": "zero_days.graphql",
+      "result": {
+        "data": null,
+        "errors": [
+          {
+            "message": "days must be between 1 and 7",
+            "path": [
+              "project",
+              "mergeQueueStats"
+            ],
+            "extensions": {
+              "code": "INPUT_VALIDATION_ERROR"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

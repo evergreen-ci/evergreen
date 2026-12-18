@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/evergreen-ci/evergreen/agent/globals"
 	"github.com/evergreen-ci/evergreen/agent/internal/client"
 	"github.com/evergreen-ci/evergreen/agent/internal/redactor"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/pail"
+	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/level"
 	"github.com/mongodb/grip/send"
@@ -57,7 +59,11 @@ func (a *Agent) GetSender(ctx context.Context, output globals.LogOutputType, pre
 		// generally critical problems (e.g. panics) in the agent runtime.
 		grip.Info(ctx, "Configuring Splunk sender.")
 		alertThreshold := send.LevelInfo{Default: level.Alert, Threshold: level.Alert}
-		sender, err := send.NewSplunkLogger("evergreen.agent", splunkInfo, alertThreshold)
+		// Splunk sends are synchronous, so keep the timeout short to avoid
+		// stalling the agent when Splunk is slow.
+		splunkClient := utility.DefaultHttpClient(utility.DefaultTransport())
+		splunkClient.Timeout = 5 * time.Second
+		sender, err := send.NewSplunkLoggerWithClient("evergreen.agent", splunkInfo, alertThreshold, splunkClient)
 		if err != nil {
 			return nil, errors.Wrap(err, "creating Splunk logger")
 		}

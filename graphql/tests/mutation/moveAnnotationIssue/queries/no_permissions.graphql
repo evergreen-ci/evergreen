@@ -1,8 +1,10 @@
 mutation {
   moveAnnotationIssue(
-    taskId: "no_permissions"
-    execution: 1
-    apiIssue: { url: "https://link.com", issueKey: "EVG-2121" }
-    isIssue: false
+    opts: {
+      taskId: "no_permissions"
+      execution: 1
+      issueKey: "EVG-2121"
+      isIssue: false
+    }
   )
 }

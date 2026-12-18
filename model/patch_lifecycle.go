@@ -399,12 +399,9 @@ func getPatchedProjectYAML(ctx context.Context, projectRef *ProjectRef, opts *Ge
 
 	// try to get the remote project file data at the requested revision
 	var projectFileBytes []byte
-	hash := p.Githash
-	if p.IsGithubPRPatch() {
-		hash = p.GithubPatchData.HeadHash
-	}
-	if p.IsMergeQueuePatch() {
-		hash = p.GithubMergeData.HeadSHA
+	hash := patch.PRCheckoutCommit(nil, p.GithubPatchData, p.GithubMergeData)
+	if hash == "" {
+		hash = p.Githash
 	}
 	opts.Revision = hash
 
@@ -436,6 +433,12 @@ func getPatchedProjectYAML(ctx context.Context, projectRef *ProjectRef, opts *Ge
 // configuration. Also returns the condensed yaml string for storage. The error
 // returned can be a validation error.
 func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *patch.Patch) (*Project, *PatchConfig, error) {
+	ctx, span := tracer.Start(ctx, "GetPatchedProject", trace.WithAttributes(
+		attribute.String(evergreen.PatchIDOtelAttribute, p.Id.Hex()),
+		attribute.String(evergreen.ProjectIDOtelAttribute, p.Project),
+	))
+	defer span.End()
+
 	if p.Version != "" {
 		return nil, nil, errors.Errorf("patch '%s' already finalized", p.Version)
 	}
@@ -467,11 +470,6 @@ func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *pat
 		return nil, nil, errors.Wrap(err, "fetching project options for patch")
 	}
 	opts.cacheEnabled = projectTranslationCacheEnabled(settings)
-	svcFlags, err := evergreen.GetServiceFlags(ctx)
-	if err != nil {
-		return nil, nil, errors.Wrap(err, "getting service flags")
-	}
-	opts.CrossFileYAMLAnchorsEnabled = svcFlags.CrossFileYAMLAnchorsEnabled || p.CrossFileYAMLAnchorsEnabled
 
 	projectFileBytes, err := getPatchedProjectYAML(ctx, projectRef, opts, p)
 	if err != nil {
@@ -515,6 +513,12 @@ func GetPatchedProject(ctx context.Context, settings *evergreen.Settings, p *pat
 // latest commit information from GitHub and applying the patch to the latest
 // remote configuration. The error returned can be a validation error.
 func GetPatchedProjectConfig(ctx context.Context, p *patch.Patch) (string, error) {
+	ctx, span := tracer.Start(ctx, "GetPatchedProjectConfig", trace.WithAttributes(
+		attribute.String(evergreen.PatchIDOtelAttribute, p.Id.Hex()),
+		attribute.String(evergreen.ProjectIDOtelAttribute, p.Project),
+	))
+	defer span.End()
+
 	if p.Version != "" {
 		return "", errors.Errorf("patch '%s' already finalized", p.Version)
 	}
@@ -548,13 +552,13 @@ func GetPatchedProjectConfig(ctx context.Context, p *patch.Patch) (string, error
 
 	// Parse the config directly instead of going through LoadProjectInto to
 	// avoid paying for project translation, which isn't needed for the config.
-	intermediateProject, decodeErr, err := createIntermediateProject(projectFileBytes, opts.UnmarshalStrict, nil)
+	registry := &anchorRegistry{}
+	intermediateProject, err := createIntermediateProject(projectFileBytes, opts.UnmarshalStrict, registry)
 	if err != nil {
 		return "", errors.Wrapf(err, LoadProjectError)
 	}
-	logDecodeErrorWithOpts(ctx, projectRef.Id, "", "GetPatchedProjectConfig", decodeErr, opts)
 	if len(intermediateProject.Include) > 0 {
-		if err := mergeIncludes(ctx, p.Project, intermediateProject, nil, opts); err != nil {
+		if err := mergeIncludes(ctx, p.Project, intermediateProject, registry, opts); err != nil {
 			return "", errors.Wrap(err, "merging included files")
 		}
 	}
@@ -876,6 +880,13 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 		AuthorEmail:          authorEmail,
 	}
 
+	if err := ValidatePatchModuleRepos(ctx, p, projectRef, project.Modules); err != nil {
+		if IsUntrustedModuleReposError(err) {
+			return nil, gimlet.ErrorResponse{StatusCode: http.StatusBadRequest, Message: err.Error()}
+		}
+		return nil, err
+	}
+
 	manifestCtx, manifestSpan := tracer.Start(ctx, "construct-manifest")
 	mfst, err := constructManifest(manifestCtx, patchVersion, projectRef, project.Modules)
 	manifestSpan.End()
@@ -961,8 +972,9 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 			TaskCreateTime:   createTime,
 			// When a GitHub PR patch is finalized with the PR alias, all of the
 			// tasks selected by the alias must finish in order for the
-			// build/version to be finished.
-			ActivatedTasksAreEssentialToSucceed: requester == evergreen.GithubPRRequester,
+			// build/version to be finished. This includes Trunk merge queue test
+			// PRs, which are finalized with the merge queue requester.
+			ActivatedTasksAreEssentialToSucceed: requester == evergreen.GithubPRRequester || p.GithubPatchData.TrunkMergeQueuePR,
 			TestSelectionParams:                 tsParams,
 		}
 		var build *build.Build
@@ -990,6 +1002,7 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 				BuildVariant:     vt.Variant,
 				BuildId:          build.Id,
 				DisplayName:      build.DisplayName,
+				Tags:             build.Tags,
 				ActivationStatus: ActivationStatus{Activated: true},
 			},
 		)
@@ -1102,7 +1115,7 @@ func FinalizePatch(ctx context.Context, p *patch.Patch, requester string, transl
 	if p.IsParent() {
 		// finalize child patches or subscribe on parent outcome based on parentStatus
 		for _, childPatchId := range p.Triggers.ChildPatches {
-			err = finalizeOrSubscribeChildPatch(ctx, childPatchId, p, requester)
+			err = FinalizeOrSubscribeChildPatch(ctx, childPatchId, p, requester)
 			if err != nil {
 				return nil, errors.Wrap(err, "finalizing child patch")
 			}
@@ -1184,12 +1197,9 @@ func getLoadProjectOptsForPatch(ctx context.Context, p *patch.Patch) (*ProjectRe
 	if projectRef == nil {
 		return nil, nil, errors.Errorf("project '%s' doesn't exist", p.Project)
 	}
-	hash := p.Githash
-	if p.IsGithubPRPatch() {
-		hash = p.GithubPatchData.HeadHash
-	}
-	if p.IsMergeQueuePatch() {
-		hash = p.GithubMergeData.HeadSHA
+	hash := patch.PRCheckoutCommit(nil, p.GithubPatchData, p.GithubMergeData)
+	if hash == "" {
+		hash = p.Githash
 	}
 
 	var manifestID string
@@ -1215,49 +1225,35 @@ func getLoadProjectOptsForPatch(ctx context.Context, p *patch.Patch) (*ProjectRe
 		PatchOpts: &PatchOpts{
 			patch: p,
 		},
-	}
-
-	autoUpdateRevisions, err := prefetchAutoUpdateModuleRevisions(ctx, p, projectRef, &opts)
-	if err != nil {
-		grip.Warning(ctx, message.WrapError(err, message.Fields{
-			"message":  "failed to pre-fetch auto-update module revisions",
-			"patch_id": p.Id.Hex(),
-			"project":  p.Project,
-		}))
-	} else if len(autoUpdateRevisions) > 0 {
-		opts.AutoUpdateModuleRevisions = autoUpdateRevisions
+		moduleRepoChecker: newPatchModuleRepoChecker(projectRef, p),
 	}
 
 	return projectRef, &opts, nil
 }
 
-// prefetchAutoUpdateModuleRevisions fetches the latest revisions for modules with auto_update set
-func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, projectRef *ProjectRef, opts *GetProjectOpts) (map[string]string, error) {
-	projectFileBytes, err := getPatchedProjectYAML(ctx, projectRef, opts, p)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting patched project file as YAML")
-	}
-	type modules struct {
-		Modules []Module `yaml:"modules"`
-	}
-	var projectModulesOnly modules
-	if err := yaml.Unmarshal(projectFileBytes, &projectModulesOnly); err != nil {
-		return nil, errors.Wrap(err, "parsing modules from project YAML")
-	}
-
-	if len(projectModulesOnly.Modules) == 0 {
-		return nil, nil
-	}
+// setAutoUpdateModuleRevisions sets the latest revisions for the patch's
+// modules that have auto_update set.
+func setAutoUpdateModuleRevisions(ctx context.Context, opts *GetProjectOpts, modules []Module) {
+	p := opts.PatchOpts.patch
 
 	autoUpdateRevisions := make(map[string]string)
-	for _, module := range projectModulesOnly.Modules {
+	for _, module := range modules {
 		if module.AutoUpdate {
-			mfstModule, err := getManifestModule(ctx, projectRef, module, evergreen.PatchVersionRequester, p.IngestTime)
+			owner, repo, err := module.GetOwnerAndRepo()
+			if err != nil {
+				continue
+			}
+			// Patch creation reports modules that use untrusted repos.
+			if err := opts.moduleRepoChecker.check(ctx, module.Name, owner, repo); err != nil {
+				continue
+			}
+			mfstModule, err := getManifestModule(ctx, opts.Ref, module, evergreen.PatchVersionRequester, p.IngestTime)
 			if err != nil {
 				grip.Warning(ctx, message.WrapError(err, message.Fields{
 					"message":     "failed to get revision for module",
 					"module_name": module.Name,
 					"patch_id":    p.Id.Hex(),
+					"project_id":  p.Project,
 				}))
 				continue
 			}
@@ -1267,10 +1263,14 @@ func prefetchAutoUpdateModuleRevisions(ctx context.Context, p *patch.Patch, proj
 		}
 	}
 
-	return autoUpdateRevisions, nil
+	if len(autoUpdateRevisions) > 0 {
+		opts.AutoUpdateModuleRevisions = autoUpdateRevisions
+	}
 }
 
-func finalizeOrSubscribeChildPatch(ctx context.Context, childPatchId string, parentPatch *patch.Patch, requester string) error {
+// FinalizeOrSubscribeChildPatch finalizes the child patch, or subscribes it to
+// the parent's outcome if it waits on a parent status.
+func FinalizeOrSubscribeChildPatch(ctx context.Context, childPatchId string, parentPatch *patch.Patch, requester string) error {
 	intent, err := patch.FindIntent(ctx, childPatchId, patch.TriggerIntentType)
 	if err != nil {
 		return errors.Wrap(err, "fetching child patch intent")
@@ -1311,6 +1311,12 @@ func finalizeOrSubscribeChildPatch(ctx context.Context, childPatchId string, par
 		}
 	}
 	return nil
+}
+
+// ParentPatchStatusMatches returns whether a finished parent patch's status
+// matches the status that a child patch waits on.
+func ParentPatchStatusMatches(waitOnStatus, parentStatus string) bool {
+	return evergreen.IsFinishedVersionStatus(parentStatus) && (waitOnStatus == AllStatuses || waitOnStatus == parentStatus)
 }
 
 func SubscribeOnParentOutcome(ctx context.Context, parentStatus string, childPatchId string, parentPatch *patch.Patch, requester string) error {

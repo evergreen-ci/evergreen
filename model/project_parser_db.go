@@ -86,13 +86,6 @@ func (s ParserProjectDBStorage) FindOneByID(ctx context.Context, id string) (*Pa
 	return parserProjectFindOneById(ctx, id)
 }
 
-// FindOneByIDWithFields returns the parser project from the DB with only the
-// requested fields populated. This may be more efficient than fetching the
-// entire parser project.
-func (s ParserProjectDBStorage) FindOneByIDWithFields(ctx context.Context, id string, fields ...string) (*ParserProject, error) {
-	return parserProjectFindOne(ctx, parserProjectById(id).WithFields(fields...))
-}
-
 // FindOneByIDRaw is the same as FindOneByID but it returns the raw parser
 // project bytes without decoding it.
 func (s ParserProjectDBStorage) FindOneByIDRaw(ctx context.Context, id string) ([]byte, error) {

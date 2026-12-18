@@ -2,11 +2,11 @@ package event
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	mgobson "github.com/evergreen-ci/evergreen/db/mgo/bson"
 	"github.com/evergreen-ci/evergreen/util"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/pkg/errors"
 )
@@ -125,7 +125,7 @@ func (s *Subscriber) String() string {
 
 func (s *Subscriber) Validate() error {
 	catcher := grip.NewBasicCatcher()
-	catcher.ErrorfWhen(!utility.StringSliceContains(SubscriberTypes, s.Type), "'%s' is not a valid subscriber type", s.Type)
+	catcher.ErrorfWhen(!slices.Contains(SubscriberTypes, s.Type), "'%s' is not a valid subscriber type", s.Type)
 	catcher.NewWhen(s.Target == nil, "target is required for subscriber")
 
 	switch v := s.Target.(type) {

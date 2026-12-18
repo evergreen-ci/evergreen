@@ -2,11 +2,11 @@ package task
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip/message"
 )
 
@@ -120,7 +120,7 @@ func FilterTasksOnStatus(tasks []Task, statuses ...string) []Task {
 	out := make([]Task, 0)
 	for _, task := range tasks {
 		status := task.ResultStatus()
-		if utility.StringSliceContains(statuses, status) {
+		if slices.Contains(statuses, status) {
 			out = append(out, task)
 		}
 	}

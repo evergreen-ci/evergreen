@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/evergreen-ci/evergreen/trigger"
 	"github.com/evergreen-ci/evergreen/units"
 	"github.com/evergreen-ci/gimlet"
-	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
 	"github.com/mongodb/amboy"
 	"github.com/mongodb/grip"
@@ -58,7 +58,7 @@ func TriggerRepotracker(ctx context.Context, q amboy.Queue, msgID string, event 
 		})
 		return errors.New("repotracker is disabled")
 	}
-	if len(settings.GithubOrgs) > 0 && !utility.StringSliceContains(settings.GithubOrgs, *event.Repo.Owner.Name) {
+	if len(settings.GithubOrgs) > 0 && !slices.Contains(settings.GithubOrgs, *event.Repo.Owner.Name) {
 		grip.Info(ctx, message.Fields{
 			"source":  "GitHub hook",
 			"msg_id":  msgID,

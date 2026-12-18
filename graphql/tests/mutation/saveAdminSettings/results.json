@@ -71,6 +71,7 @@
               "expectedRuntimeFactor": 1,
               "futureHostFraction": 0.1,
               "generateTaskFactor": 1,
+              "gitTagFactor": 1,
               "groupVersions": false,
               "hostAllocator": "UTILIZATION",
               "hostAllocatorFeedbackRule": "WAITS_OVER_THRESH",
@@ -365,6 +366,7 @@
                 "roleARN": "test arn"
               },
               "longRetentionProjects": ["project1", "project2"],
+              "sourceCacheOptOutProjects": ["project3"],
               "logBucketLongRetention": {
                 "name": "mutation-long-retention-bucket",
                 "testResultsPrefix": "mutation-long-results",
@@ -416,7 +418,6 @@
               "traceUrlTemplate": "https://tracing.example.com/trace?trace_id=%s"
             },
             "projectCreation": {
-              "totalProjectLimit": 100,
               "repoProjectLimit": 50,
               "repoExceptions": [
                 {
@@ -427,6 +428,9 @@
             },
             "githubCheckRun": {
               "checkRunLimit": 10
+            },
+            "githubRecoveryApp": {
+              "appId": 1234
             },
             "releaseMode": {
               "distroMaxHostsFactor": 1.5,

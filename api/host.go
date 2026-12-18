@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model/distro"
@@ -13,7 +14,6 @@ import (
 	"github.com/evergreen-ci/evergreen/units"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/gimlet/rolemanager"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
@@ -89,7 +89,7 @@ func ModifyHostsWithPermissions(hosts []host.Host, perm map[string]gimlet.Permis
 func ModifyHostStatus(ctx context.Context, env evergreen.Environment, h *host.Host, newStatus string, notes string, u *user.DBUser) (string, int, error) {
 	currentStatus := h.Status
 
-	if !utility.StringSliceContains(validUpdateToStatuses, newStatus) {
+	if !slices.Contains(validUpdateToStatuses, newStatus) {
 		return "", http.StatusBadRequest, errors.Errorf(InvalidStatusError, newStatus)
 	}
 
@@ -126,9 +126,9 @@ func ModifyHostStatus(ctx context.Context, env evergreen.Environment, h *host.Ho
 		return "", http.StatusInternalServerError, errors.Wrap(err, HostUpdateError)
 	}
 
-	unquarantinedAndNeedsReprovision := utility.StringSliceContains([]string{distro.BootstrapMethodSSH, distro.BootstrapMethodUserData}, h.Distro.BootstrapSettings.Method) &&
+	unquarantinedAndNeedsReprovision := slices.Contains([]string{distro.BootstrapMethodSSH, distro.BootstrapMethodUserData}, h.Distro.BootstrapSettings.Method) &&
 		currentStatus == evergreen.HostQuarantined &&
-		utility.StringSliceContains([]string{evergreen.HostRunning, evergreen.HostProvisioning}, newStatus)
+		slices.Contains([]string{evergreen.HostRunning, evergreen.HostProvisioning}, newStatus)
 	if unquarantinedAndNeedsReprovision {
 		if _, err = GetReprovisionToNewCallback(ctx, env, u.Username())(h); err != nil {
 			return "", http.StatusInternalServerError, errors.Wrap(err, HostUpdateError)

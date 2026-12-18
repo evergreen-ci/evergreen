@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -271,7 +272,7 @@ func (s *VersionSuite) TestAbortVersion() {
 	for _, t := range tasks {
 		foundTask, err := task.FindOneId(s.ctx, t)
 		s.NoError(err)
-		if utility.StringSliceContains(evergreen.TaskInProgressStatuses, foundTask.Status) {
+		if slices.Contains(evergreen.TaskInProgressStatuses, foundTask.Status) {
 			s.True(foundTask.Aborted)
 		}
 	}
