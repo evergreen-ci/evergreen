@@ -54,7 +54,7 @@ func TestCheckDistro(t *testing.T) {
 					MaximumHosts: 20,
 				},
 			}
-			verrs, err := CheckDistro(ctx, d, conf, true)
+			verrs, err := CheckDistro(ctx, d, conf, true, true)
 			So(err, ShouldBeNil)
 			So(verrs, ShouldResemble, ValidationErrors{})
 		})
@@ -76,7 +76,7 @@ func TestCheckDistro(t *testing.T) {
 			// simulate duplicate id
 			dupe := distro.Distro{Id: "a"}
 			So(dupe.Insert(ctx), ShouldBeNil)
-			verrs, err := CheckDistro(ctx, d, conf, true)
+			verrs, err := CheckDistro(ctx, d, conf, true, true)
 			So(err, ShouldBeNil)
 			So(verrs, ShouldNotResemble, ValidationErrors{})
 		})
@@ -109,7 +109,7 @@ func TestCheckDistro(t *testing.T) {
 					MaximumHosts: 20,
 				},
 			}
-			verrs, err := CheckDistro(ctx, d, conf, false)
+			verrs, err := CheckDistro(ctx, d, conf, false, true)
 			So(err, ShouldBeNil)
 			So(verrs, ShouldResemble, ValidationErrors{})
 		})
@@ -124,7 +124,7 @@ func TestCheckDistro(t *testing.T) {
 					birch.EC.SliceString("security_group_ids", []string{"a"}),
 				)},
 			}
-			verrs, err := CheckDistro(ctx, d, conf, false)
+			verrs, err := CheckDistro(ctx, d, conf, false, true)
 			So(err, ShouldBeNil)
 			So(verrs, ShouldNotResemble, ValidationErrors{})
 			// empty ami for provider
@@ -739,21 +739,21 @@ func TestValidateImageID(t *testing.T) {
 	testutil.ConfigureIntegrationTest(t, testConfig)
 	require.NoError(t, testConfig.RuntimeEnvironments.Set(t.Context()))
 
-	validationErrs, err := ValidateImageID(t.Context(), &distro.Distro{
+	validationErrs, err := validateImageID(t.Context(), &distro.Distro{
 		Id:      "distro",
 		ImageID: "a-totally-made-up-image-name",
 	})
 	assert.NotNil(t, validationErrs)
 	assert.Nil(t, err)
 
-	validationErrs, err = ValidateImageID(t.Context(), &distro.Distro{
+	validationErrs, err = validateImageID(t.Context(), &distro.Distro{
 		Id:      "distro",
 		ImageID: "ubuntu2404",
 	})
 	assert.Nil(t, validationErrs)
 	assert.Nil(t, err)
 
-	validationErrs, err = ValidateImageID(t.Context(), &distro.Distro{
+	validationErrs, err = validateImageID(t.Context(), &distro.Distro{
 		Id:      "distro",
 		ImageID: "",
 	})
@@ -766,7 +766,7 @@ func TestCheckDistroImageID(t *testing.T) {
 	testutil.ConfigureIntegrationTest(t, testConfig)
 	require.NoError(t, testConfig.RuntimeEnvironments.Set(t.Context()))
 
-	makeDistro := func(isIaCManaged bool) *distro.Distro {
+	makeDistro := func() *distro.Distro {
 		return &distro.Distro{Id: "a", Arch: "linux_amd64", User: "a", WorkDir: "a",
 			Provider: evergreen.ProviderNameEc2Fleet,
 			ProviderSettingsList: []*birch.Document{birch.NewDocument(
@@ -781,18 +781,17 @@ func TestCheckDistroImageID(t *testing.T) {
 			DispatcherSettings:    distro.DispatcherSettings{Version: evergreen.DispatcherVersionRevisedWithDependencies},
 			HostAllocatorSettings: distro.HostAllocatorSettings{Version: evergreen.HostAllocatorUtilization},
 			ImageID:               "a-totally-made-up-image-name",
-			IsIaCManaged:          isIaCManaged,
 		}
 	}
 
-	t.Run("UnknownImageForManualDistroShouldError", func(t *testing.T) {
-		verrs, err := CheckDistro(t.Context(), makeDistro(false), testConfig, false)
+	t.Run("UnknownImageWithImageValidationShouldError", func(t *testing.T) {
+		verrs, err := CheckDistro(t.Context(), makeDistro(), testConfig, false, true)
 		require.NoError(t, err)
 		require.Len(t, verrs, 1)
 		assert.Contains(t, verrs[0].Message, "is not an available image")
 	})
-	t.Run("UnknownImageForIaCManagedDistroShouldSucceed", func(t *testing.T) {
-		verrs, err := CheckDistro(t.Context(), makeDistro(true), testConfig, false)
+	t.Run("UnknownImageWithoutImageValidationShouldSucceed", func(t *testing.T) {
+		verrs, err := CheckDistro(t.Context(), makeDistro(), testConfig, false, false)
 		require.NoError(t, err)
 		assert.Empty(t, verrs)
 	})

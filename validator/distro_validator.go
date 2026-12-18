@@ -42,8 +42,9 @@ var distroSyntaxValidators = []distroValidator{
 }
 
 // CheckDistro checks if the distro configuration syntax is valid. Returns
-// a slice of any validation errors found.
-func CheckDistro(ctx context.Context, d *distro.Distro, s *evergreen.Settings, newDistro bool) (ValidationErrors, error) {
+// a slice of any validation errors found. If shouldValidateImageID is true,
+// the distro's image ID must be an available image.
+func CheckDistro(ctx context.Context, d *distro.Distro, s *evergreen.Settings, newDistro, shouldValidateImageID bool) (ValidationErrors, error) {
 	validationErrs := ValidationErrors{}
 	var allDistroIDs, allDistroAliases []string
 	var err error
@@ -64,9 +65,8 @@ func CheckDistro(ctx context.Context, d *distro.Distro, s *evergreen.Settings, n
 		validationErrs = append(validationErrs, v(ctx, d, s)...)
 	}
 
-	// IaC-managed distros may reference an image that hasn't been built yet.
-	if !d.IsIaCManaged {
-		imageValidationErrs, err := ValidateImageID(ctx, d)
+	if shouldValidateImageID {
+		imageValidationErrs, err := validateImageID(ctx, d)
 		if err != nil {
 			return nil, err
 		}
@@ -561,8 +561,7 @@ func validateAliases(d *distro.Distro, allDistroAliases, allDistroIDs []string) 
 	return validationErrs
 }
 
-// ValidateImageID checks that the distro's image ID, if set, is an available image.
-func ValidateImageID(ctx context.Context, d *distro.Distro) (ValidationErrors, error) {
+func validateImageID(ctx context.Context, d *distro.Distro) (ValidationErrors, error) {
 	var validationErrs ValidationErrors
 
 	// Only validate if image ID exists, as it may be blank.
