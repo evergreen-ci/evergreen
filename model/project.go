@@ -2317,25 +2317,55 @@ func (p *Project) DependencyGraph() task.DependencyGraph {
 
 // dependenciesForTaskUnit returns a slice of dependencies between tasks in the project.
 func dependenciesForTaskUnit(taskUnits []BuildVariantTaskUnit, p *Project) []task.DependencyEdge {
+	// Index the task units so that each dependency only visits the units it
+	// can match, rather than scanning every unit. A project with tens of
+	// thousands of variant tasks otherwise costs billions of comparisons.
+	// Each index holds positions in taskUnits in ascending order, so edges come
+	// out in the same order as a full scan would produce them.
+	all := make([]int, len(taskUnits))
+	byPair := make(map[TVPair][]int, len(taskUnits))
+	byVariant := map[string][]int{}
+	byName := map[string][]int{}
+	for i := range taskUnits {
+		all[i] = i
+		pair := taskUnits[i].ToTVPair()
+		byPair[pair] = append(byPair[pair], i)
+		byVariant[pair.Variant] = append(byVariant[pair.Variant], i)
+		byName[pair.TaskName] = append(byName[pair.TaskName], i)
+	}
+
 	var dependencies []task.DependencyEdge
 	for _, dependentTask := range taskUnits {
 		p.addImplicitTaskGroupDependency(&dependentTask)
+		dependentPair := dependentTask.ToTVPair()
 		for _, dep := range dependentTask.DependsOn {
 			// Use the current variant if none is specified.
 			if dep.Variant == "" {
 				dep.Variant = dependentTask.Variant
 			}
 
-			for _, dependedOnTask := range taskUnits {
-				if dependedOnTask.ToTVPair() != dependentTask.ToTVPair() &&
-					(dep.Variant == AllVariants || dependedOnTask.Variant == dep.Variant) &&
-					(dep.Name == AllDependencies || dependedOnTask.Name == dep.Name) {
-					dependencies = append(dependencies, task.DependencyEdge{
-						Status: dep.Status,
-						From:   dependentTask.toTaskNode(),
-						To:     dependedOnTask.toTaskNode(),
-					})
+			var candidates []int
+			switch {
+			case dep.Variant == AllVariants && dep.Name == AllDependencies:
+				candidates = all
+			case dep.Variant == AllVariants:
+				candidates = byName[dep.Name]
+			case dep.Name == AllDependencies:
+				candidates = byVariant[dep.Variant]
+			default:
+				candidates = byPair[TVPair{TaskName: dep.Name, Variant: dep.Variant}]
+			}
+
+			for _, i := range candidates {
+				dependedOnTask := &taskUnits[i]
+				if dependedOnTask.ToTVPair() == dependentPair {
+					continue
 				}
+				dependencies = append(dependencies, task.DependencyEdge{
+					Status: dep.Status,
+					From:   dependentTask.toTaskNode(),
+					To:     dependedOnTask.toTaskNode(),
+				})
 			}
 		}
 	}
