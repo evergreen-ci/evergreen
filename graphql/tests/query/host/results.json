@@ -17,6 +17,52 @@
           }
         }
       }
+    },
+    {
+      "query_file": "host_distro_without_settings_access.graphql",
+      "test_user_id": "regular_user",
+      "data": {
+        "hosts": [
+          {
+            "_id": "host-with-restricted-distro",
+            "started_by": "regular_user",
+            "status": "running",
+            "distro": {
+              "_id": "restricted-host-distro",
+              "arch": "windows_amd64",
+              "is_virtual_workstation": true,
+              "user": "evergreen",
+              "work_dir": "C:/evergreen"
+            }
+          }
+        ],
+        "distro": [{ "_id": "restricted-host-distro" }]
+      },
+      "result": {
+        "data": {
+          "host": {
+            "distro": {
+              "__typename": "DistroInfo",
+              "id": "restricted-host-distro",
+              "bootstrapMethod": "legacy-ssh",
+              "isVirtualWorkStation": true,
+              "isWindows": true,
+              "user": "evergreen",
+              "workDir": "C:/evergreen"
+            }
+          },
+          "distro": null
+        },
+        "errors": [
+          {
+            "message": "user 'regular_user' does not have permission to access settings for the distro 'restricted-host-distro'",
+            "path": ["distro", "distroId"],
+            "extensions": {
+              "code": "FORBIDDEN"
+            }
+          }
+        ]
+      }
     }
   ]
 }

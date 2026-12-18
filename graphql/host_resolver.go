@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/evergreen-ci/evergreen/graphql/loaders"
+	"github.com/evergreen-ci/evergreen/model/distro"
 	"github.com/evergreen-ci/evergreen/model/event"
 	"github.com/evergreen-ci/evergreen/model/host"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
@@ -19,6 +20,24 @@ import (
 // Ami is the resolver for the ami field.
 func (r *hostResolver) Ami(ctx context.Context, obj *host.Host) (*string, error) {
 	return utility.ToStringPtr(obj.GetAMI()), nil
+}
+
+// Distro is the resolver for the distro field.
+func (r *hostResolver) Distro(ctx context.Context, obj *host.Host) (*DistroInfo, error) {
+	hostDistro := &obj.Distro
+	bootstrapMethod := hostDistro.BootstrapSettings.Method
+	if hostDistro.LegacyBootstrap() {
+		bootstrapMethod = distro.BootstrapMethodLegacySSH
+	}
+
+	return &DistroInfo{
+		ID:                   hostDistro.Id,
+		BootstrapMethod:      bootstrapMethod,
+		IsVirtualWorkStation: hostDistro.IsVirtualWorkstation,
+		IsWindows:            hostDistro.IsWindows(),
+		User:                 hostDistro.User,
+		WorkDir:              hostDistro.WorkDir,
+	}, nil
 }
 
 // DistroID is the resolver for the distroId field.
