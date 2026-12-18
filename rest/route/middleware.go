@@ -686,6 +686,9 @@ func urlVarsToProjectScopes(r *http.Request) ([]string, int, error) {
 	paramsMap := data.BuildProjectParameterMapForLegacy(query, vars)
 	projectId, statusCode, err := data.GetProjectIdFromParams(r.Context(), paramsMap)
 	if err != nil {
+		if response, ok := err.(gimlet.ErrorResponse); ok {
+			return nil, response.StatusCode, errors.New(response.Message)
+		}
 		return nil, statusCode, err
 	}
 
@@ -942,9 +945,13 @@ func (m *userOrTaskAuthMiddleware) ServeHTTP(rw http.ResponseWriter, r *http.Req
 
 	projectID, err := task.FindProjectForTask(ctx, taskID)
 	if err != nil {
+		gimlet.WriteResponse(ctx, rw, gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding project for task '%s'", taskID)))
+		return
+	}
+	if projectID == "" {
 		gimlet.WriteResponse(ctx, rw, gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
 			StatusCode: http.StatusNotFound,
-			Message:    fmt.Sprintf("could not find project for task '%s': %s", taskID, err.Error()),
+			Message:    fmt.Sprintf("could not find project for task '%s': task not found", taskID),
 		}))
 		return
 	}

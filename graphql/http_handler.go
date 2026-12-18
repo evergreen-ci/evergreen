@@ -126,7 +126,7 @@ func Handler(allowMutations bool, env evergreen.Environment) func(w http.Respons
 			args = fieldCtx.Args
 		}
 		args = RedactFieldsInMap(ctx, args, redactedFields)
-		if err != nil && !strings.HasSuffix(err.Error(), context.Canceled.Error()) && !loaders.IsBatchError(err) {
+		if shouldLogGraphQLError(err) {
 			grip.Error(ctx, message.WrapError(err, message.Fields{
 				"path":    "/graphql/query",
 				"query":   queryPath,
@@ -139,4 +139,15 @@ func Handler(allowMutations bool, env evergreen.Environment) func(w http.Respons
 
 	// Wrap with dataloader middleware to batch database queries
 	return loaders.Middleware(srv).ServeHTTP
+}
+
+func shouldLogGraphQLError(err error) bool {
+	if err == nil || strings.HasSuffix(err.Error(), context.Canceled.Error()) || loaders.IsBatchError(err) {
+		return false
+	}
+
+	// Completed requests are already logged at Info. Only treat an explicit HTTP client error as expected.
+	var response gimlet.ErrorResponse
+	return !errors.As(err, &response) ||
+		response.StatusCode < http.StatusBadRequest || response.StatusCode >= http.StatusInternalServerError
 }

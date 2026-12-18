@@ -54,20 +54,27 @@ func TestGetProjectIdFromParams(t *testing.T) {
 	require.Equal(t, projectId, projectWithMissingRepo.Id)
 
 	// Parameters include taskId.
-	task := &task.Task{
+	taskDoc := &task.Task{
 		Id:      "task_id",
 		Project: project.Identifier,
 	}
-	require.NoError(t, task.Insert(t.Context()))
-	projectId, statusCode, err = GetProjectIdFromParams(ctx, map[string]string{"taskId": task.Id})
+	require.NoError(t, taskDoc.Insert(t.Context()))
+	projectId, statusCode, err = GetProjectIdFromParams(ctx, map[string]string{"taskId": taskDoc.Id})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, statusCode)
 	require.Equal(t, projectId, project.Id)
 
 	projectId, statusCode, err = GetProjectIdFromParams(ctx, map[string]string{"taskId": "does-not-exist"})
-	require.Error(t, err)
+	require.ErrorContains(t, err, "task not found")
 	require.Equal(t, http.StatusNotFound, statusCode)
-	require.Equal(t, "", projectId)
+	require.Empty(t, projectId)
+
+	taskWithoutProject := &task.Task{Id: "task-without-project"}
+	require.NoError(t, taskWithoutProject.Insert(ctx))
+	projectId, statusCode, err = GetProjectIdFromParams(ctx, map[string]string{"taskId": taskWithoutProject.Id})
+	require.ErrorContains(t, err, "task not found")
+	require.Equal(t, http.StatusNotFound, statusCode)
+	require.Empty(t, projectId)
 
 	// Parameters include versionId.
 	version := &model.Version{
@@ -126,7 +133,7 @@ func TestGetProjectIdFromParams(t *testing.T) {
 	// Parameters include logId.
 	testLog := &testlog.TestLog{
 		Id:   "test_log_id",
-		Task: task.Id,
+		Task: taskDoc.Id,
 		Name: "this is a test",
 	}
 	require.NoError(t, testLog.Insert(t.Context()))
@@ -139,6 +146,13 @@ func TestGetProjectIdFromParams(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, http.StatusNotFound, statusCode)
 	require.Equal(t, "", projectId)
+
+	orphanedTestLog := &testlog.TestLog{Id: "orphaned_test_log", Task: "does-not-exist", Name: "orphaned test log"}
+	require.NoError(t, orphanedTestLog.Insert(ctx))
+	projectId, statusCode, err = GetProjectIdFromParams(ctx, map[string]string{"logId": orphanedTestLog.Id})
+	require.ErrorContains(t, err, "task not found")
+	require.Equal(t, http.StatusNotFound, statusCode)
+	require.Empty(t, projectId)
 
 	// Parameters include repoId.
 	repo := &model.RepoRef{

@@ -96,6 +96,9 @@ func (hph *hostPostHandler) Run(ctx context.Context) gimlet.Responder {
 	if hph.options.TaskID != "" {
 		projectID, err := task.FindProjectForTask(ctx, hph.options.TaskID)
 		if err != nil {
+			return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "finding project for task '%s'", hph.options.TaskID))
+		}
+		if projectID == "" {
 			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
 				StatusCode: http.StatusNotFound,
 				Message:    fmt.Sprintf("task '%s' not found", hph.options.TaskID),
