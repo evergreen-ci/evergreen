@@ -2,6 +2,8 @@ package model
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -380,6 +382,75 @@ func TestFindTasksForHistory(t *testing.T) {
 			assert.NoError(t, t5.Insert(t.Context()))
 
 			tCase(t, t.Context())
+		})
+	}
+}
+
+func TestFindTasksForHistoryActiveBoundaries(t *testing.T) {
+	for name, tc := range map[string]struct {
+		activeOrders []int
+		bound        int
+		lowerBound   bool
+		limit        int
+		orders       []int
+	}{
+		"NoActiveTasksShouldReturnInactiveHistory": {
+			bound: 1, lowerBound: true, orders: []int{7, 6, 5, 4, 3, 2, 1},
+		},
+		"OnlyOlderInactiveTasksShouldReturnInactiveHistory": {
+			activeOrders: []int{3, 5}, bound: 2, orders: []int{2, 1},
+		},
+		"OnlyNewerInactiveTasksShouldReturnInactiveHistory": {
+			activeOrders: []int{3, 5}, bound: 6, lowerBound: true, orders: []int{7, 6},
+		},
+		"NoOlderActiveTaskShouldExcludeTrailingInactiveTasks": {
+			activeOrders: []int{3, 5}, bound: 5, orders: []int{5, 4, 3},
+		},
+		"NoNewerActiveTaskShouldIncludeLeadingInactiveTasks": {
+			activeOrders: []int{3, 5}, bound: 3, lowerBound: true, orders: []int{7, 6, 5, 4, 3},
+		},
+		"OlderActiveNeighborShouldKeepInactiveGap": {
+			activeOrders: []int{1, 3, 7}, bound: 6, limit: 1, orders: []int{6, 5, 4, 3, 2},
+		},
+		"NewerActiveNeighborShouldKeepInactiveGap": {
+			activeOrders: []int{1, 3, 7}, bound: 2, lowerBound: true, limit: 1, orders: []int{6, 5, 4, 3, 2},
+		},
+		"SingleActiveTaskShouldRemainInHistory": {
+			activeOrders: []int{4}, bound: 4, orders: []int{4},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, db.ClearCollections(task.Collection))
+			t.Cleanup(func() { assert.NoError(t, db.ClearCollections(task.Collection)) })
+			for order := 1; order <= 7; order++ {
+				task := task.Task{
+					Id:                  fmt.Sprintf("task_%d", order),
+					Project:             "project",
+					BuildVariant:        "variant",
+					DisplayName:         "task",
+					Requester:           evergreen.RepotrackerVersionRequester,
+					RevisionOrderNumber: order,
+					Activated:           slices.Contains(tc.activeOrders, order),
+				}
+				require.NoError(t, task.Insert(t.Context()))
+			}
+			opts := FindTaskHistoryOptions{
+				ProjectId:    "project",
+				BuildVariant: "variant",
+				TaskName:     "task",
+				Limit:        utility.ToIntPtr(tc.limit),
+			}
+			if tc.lowerBound {
+				opts.LowerBound = utility.ToIntPtr(tc.bound)
+			} else {
+				opts.UpperBound = utility.ToIntPtr(tc.bound)
+			}
+			tasks, err := FindTasksForHistory(t.Context(), opts)
+			require.NoError(t, err)
+			require.Len(t, tasks, len(tc.orders))
+			for i, order := range tc.orders {
+				assert.Equal(t, order, tasks[i].RevisionOrderNumber)
+			}
 		})
 	}
 }

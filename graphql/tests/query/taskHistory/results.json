@@ -157,12 +157,7 @@
         "data": {
           "taskHistory": {
             "tasks": [
-              { "id": "task_2", "activated": true, "order": 2 },
-              {
-                "id": "task_1_trailing_inactive_version",
-                "activated": false,
-                "order": 1
-              }
+              { "id": "task_2", "activated": true, "order": 2 }
             ]
           }
         }
