@@ -15,7 +15,7 @@ type TaskQueueItemDispatcher interface {
 }
 
 type CachedDispatcher interface {
-	Refresh(context.Context) error
+	Refresh(ctx context.Context, waitForFresh bool) error
 	FindNextTask(context.Context, TaskSpec, time.Time) *TaskQueueItem
 	Type() string
 }
@@ -72,7 +72,7 @@ func (s *taskDispatchService) RefreshFindNextTask(ctx context.Context, distroID 
 		return nil, errors.WithStack(err)
 	}
 
-	if err := distroDispatchService.Refresh(ctx); err != nil {
+	if err := distroDispatchService.Refresh(ctx, spec.Group != ""); err != nil {
 		return nil, errors.WithStack(err)
 	}
 	return distroDispatchService.FindNextTask(ctx, spec, amiUpdatedTime), nil
