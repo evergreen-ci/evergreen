@@ -1734,7 +1734,7 @@ func addNewBuilds(ctx context.Context, creationInfo TaskCreationInfo, existingBu
 		)
 	}
 	SetNumDependents(allTasks)
-	if err = allTasks.InsertUnordered(ctx); err != nil {
+	if err = allTasks.InsertUnorderedConcurrently(ctx); err != nil {
 		return nil, nil, errors.Wrap(err, "inserting tasks")
 	}
 	grip.Info(ctx, message.Fields{
@@ -2007,7 +2007,7 @@ func addNewTasksToExistingBuilds(ctx context.Context, creationInfo TaskCreationI
 	}
 
 	SetNumDependents(allTasks)
-	if err = allTasks.InsertUnordered(ctx); err != nil {
+	if err = allTasks.InsertUnorderedConcurrently(ctx); err != nil {
 		return nil, nil, errors.Wrap(err, "inserting tasks")
 	}
 	grip.Info(ctx, message.Fields{
