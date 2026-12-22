@@ -389,6 +389,7 @@ func TestFindTasksForHistory(t *testing.T) {
 func TestFindTasksForHistoryActiveBoundaries(t *testing.T) {
 	for name, tc := range map[string]struct {
 		activeOrders []int
+		orderOffset  int
 		bound        int
 		lowerBound   bool
 		limit        int
@@ -403,8 +404,18 @@ func TestFindTasksForHistoryActiveBoundaries(t *testing.T) {
 		"OnlyNewerInactiveTasksShouldReturnInactiveHistory": {
 			activeOrders: []int{3, 5}, bound: 6, lowerBound: true, orders: []int{7, 6},
 		},
-		"NoOlderActiveTaskShouldExcludeTrailingInactiveTasks": {
-			activeOrders: []int{3, 5}, bound: 5, orders: []int{5, 4, 3},
+		"NoOlderActiveTaskShouldIncludeTrailingInactiveTasksForShortHistory": {
+			activeOrders: []int{3, 5}, bound: 5, orders: []int{5, 4, 3, 2, 1},
+		},
+		"LongHistoryShouldExcludeTrailingInactiveTasks": {
+			activeOrders: []int{maxUnboundedInactiveHistoryOrder + 3, maxUnboundedInactiveHistoryOrder + 5},
+			orderOffset:  maxUnboundedInactiveHistoryOrder,
+			bound:        maxUnboundedInactiveHistoryOrder + 5,
+			orders: []int{
+				maxUnboundedInactiveHistoryOrder + 5,
+				maxUnboundedInactiveHistoryOrder + 4,
+				maxUnboundedInactiveHistoryOrder + 3,
+			},
 		},
 		"NoNewerActiveTaskShouldIncludeLeadingInactiveTasks": {
 			activeOrders: []int{3, 5}, bound: 3, lowerBound: true, orders: []int{7, 6, 5, 4, 3},
@@ -415,22 +426,23 @@ func TestFindTasksForHistoryActiveBoundaries(t *testing.T) {
 		"NewerActiveNeighborShouldKeepInactiveGap": {
 			activeOrders: []int{1, 3, 7}, bound: 2, lowerBound: true, limit: 1, orders: []int{6, 5, 4, 3, 2},
 		},
-		"SingleActiveTaskShouldRemainInHistory": {
-			activeOrders: []int{4}, bound: 4, orders: []int{4},
+		"SingleActiveTaskShouldIncludeTrailingInactiveTasksForShortHistory": {
+			activeOrders: []int{4}, bound: 4, orders: []int{4, 3, 2, 1},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, db.ClearCollections(task.Collection))
 			t.Cleanup(func() { assert.NoError(t, db.ClearCollections(task.Collection)) })
 			for order := 1; order <= 7; order++ {
+				revisionOrder := tc.orderOffset + order
 				task := task.Task{
-					Id:                  fmt.Sprintf("task_%d", order),
+					Id:                  fmt.Sprintf("task_%d", revisionOrder),
 					Project:             "project",
 					BuildVariant:        "variant",
 					DisplayName:         "task",
 					Requester:           evergreen.RepotrackerVersionRequester,
-					RevisionOrderNumber: order,
-					Activated:           slices.Contains(tc.activeOrders, order),
+					RevisionOrderNumber: revisionOrder,
+					Activated:           slices.Contains(tc.activeOrders, revisionOrder),
 				}
 				require.NoError(t, task.Insert(t.Context()))
 			}

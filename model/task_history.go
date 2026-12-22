@@ -21,6 +21,9 @@ const (
 	// maxTaskHistoryLimit caps the number of active tasks fetched per request.
 	// The history can also include all inactive tasks in the resulting revision range.
 	maxTaskHistoryLimit = 200
+	// maxUnboundedInactiveHistoryOrder is the exclusive cutoff below which trailing inactive history is returned
+	// without a lower bound.
+	maxUnboundedInactiveHistoryOrder = 200
 )
 
 // FindTaskHistoryOptions defines options that can be passed to queries for task history.
@@ -144,7 +147,9 @@ func FindTasksForHistory(ctx context.Context, opts FindTaskHistoryOptions) ([]ta
 		}
 		if olderActiveTask != nil {
 			opts.LowerBound = utility.ToIntPtr(olderActiveTask.RevisionOrderNumber + 1)
-		} else {
+		} else if oldestActiveTask.RevisionOrderNumber >= maxUnboundedInactiveHistoryOrder {
+			// Keep trailing inactive history when the oldest active order is small. Bound the scan for larger orders
+			// to avoid fetching potentially many older inactive tasks.
 			opts.LowerBound = utility.ToIntPtr(oldestActiveTask.RevisionOrderNumber)
 		}
 	}
