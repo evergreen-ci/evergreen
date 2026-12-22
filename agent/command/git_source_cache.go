@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -61,6 +63,7 @@ var (
 	sourceCacheCloneDepthAttribute        = sourceCacheAttribute("clone_depth")
 	sourceCacheRecurseSubmodulesAttribute = sourceCacheAttribute("recurse_submodules")
 	sourceCacheArtifactBytesAttribute     = sourceCacheAttribute("artifact_bytes")
+	sourceCacheSkippedSymlinksAttribute   = sourceCacheAttribute("skipped_symlinks")
 
 	sourceCacheCloneDurationAttribute    = sourceCacheAttribute("clone_duration_ms")
 	sourceCacheDownloadDurationAttribute = sourceCacheAttribute("download_duration_ms")
@@ -343,20 +346,54 @@ func (sc *sourceCache) restore(ctx context.Context, comm client.Communicator, lo
 	}
 
 	start = time.Now()
-	if err := sc.extractArchive(ctx, f, remoteKey); err != nil {
+	skipped, err := sc.extractArchive(ctx, f, remoteKey)
+	if err != nil {
 		return false, err
 	}
 	setSourceCacheSpanDuration(ctx, sourceCacheExtractDurationAttribute, time.Since(start))
+	if err := checkSkippedSymlinks(ctx, logger, sc.projectDir(), skipped); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
-// extractArchive unpacks a downloaded artifact into the project directory.
-func (sc *sourceCache) extractArchive(ctx context.Context, r io.Reader, remoteKey string) error {
-	if err := extractTarball(ctx, r, sc.projectDir(), []string{}, true); err != nil {
-		sc.corruptRemoteKey = remoteKey
-		return errors.Wrap(err, "extracting source cache archive")
+// checkSkippedSymlinks fails when a skipped symlink is tracked, since only a
+// fresh clone materializes it.
+func checkSkippedSymlinks(ctx context.Context, logger client.LoggerProducer, dir string, skipped []string) error {
+	if len(skipped) == 0 {
+		return nil
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.Int(sourceCacheSkippedSymlinksAttribute, len(skipped)))
+	logger.Task().Warningf(ctx, "The restored source skips symlink(s) whose targets cannot resolve in this tree: %s.", strings.Join(skipped, ", "))
+	tracked, err := firstTrackedFile(ctx, dir, skipped)
+	if err != nil {
+		return errors.Wrap(err, "checking whether skipped symlinks are tracked")
+	}
+	if tracked != "" {
+		return errors.Errorf("the cache archive skips tracked symlink '%s' because its target cannot be restored", tracked)
 	}
 	return nil
+}
+
+// extractArchive unpacks a downloaded artifact into the project directory,
+// returning the archive-relative paths of symlinks skipped during extraction.
+func (sc *sourceCache) extractArchive(ctx context.Context, r io.Reader, remoteKey string) ([]string, error) {
+	skipped, err := extractTarball(ctx, r, sc.projectDir(), []string{}, true)
+	if err != nil {
+		sc.corruptRemoteKey = remoteKey
+		return nil, errors.Wrap(err, "extracting source cache archive")
+	}
+	return skipped, nil
+}
+
+// firstTrackedFile returns the first of paths (relative to dir) that the git
+// repository at dir tracks, or "" when none are tracked.
+func firstTrackedFile(ctx context.Context, dir string, paths []string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "ls-files", "--"}, paths...)...).Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0], nil
 }
 
 // healsCorruptArtifact reports whether save should overwrite a corrupt artifact.

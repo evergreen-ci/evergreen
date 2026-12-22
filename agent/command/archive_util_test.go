@@ -137,7 +137,7 @@ func TestArchiveExtract(t *testing.T) {
 		defer f.Close()
 		defer gz.Close()
 
-		err = extractTarballArchive(ctx, tarReader, outputDir, []string{}, false)
+		_, err = extractTarballArchive(ctx, tarReader, outputDir, []string{}, false)
 		So(err, ShouldBeNil)
 
 		Convey("extracted data should match the archive contents", func() {
@@ -441,7 +441,8 @@ func TestExtractTarballPreserveSymlinks(t *testing.T) {
 		t.Cleanup(func() { assert.NoError(t, f.Close()) })
 
 		destDir := t.TempDir()
-		require.NoError(t, extractTarball(ctx, f, destDir, nil, true))
+		_, err = extractTarball(ctx, f, destDir, nil, true)
+		require.NoError(t, err)
 
 		link := filepath.Join(destDir, ".bin", "tsc")
 		target, err := os.Readlink(link)
@@ -464,13 +465,15 @@ func TestExtractTarballPreserveSymlinks(t *testing.T) {
 		t.Cleanup(func() { assert.NoError(t, f.Close()) })
 
 		destDir := t.TempDir()
-		require.NoError(t, extractTarball(ctx, f, destDir, nil, true))
+		_, err = extractTarball(ctx, f, destDir, nil, true)
+		require.NoError(t, err)
 
 		// A second extraction into the already-populated tree must overwrite
 		// the existing symlink rather than fail with EEXIST.
 		_, err = f.Seek(0, io.SeekStart)
 		require.NoError(t, err)
-		require.NoError(t, extractTarball(ctx, f, destDir, nil, true))
+		_, err = extractTarball(ctx, f, destDir, nil, true)
+		require.NoError(t, err)
 
 		target, err := os.Readlink(filepath.Join(destDir, "link.txt"))
 		require.NoError(t, err)
@@ -489,11 +492,47 @@ func TestExtractTarballPreserveSymlinks(t *testing.T) {
 
 		destDir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(destDir, "link.txt"), []byte("stale"), 0644))
-		require.NoError(t, extractTarball(ctx, f, destDir, nil, true))
+		_, err = extractTarball(ctx, f, destDir, nil, true)
+		require.NoError(t, err)
 
 		target, err := os.Readlink(filepath.Join(destDir, "link.txt"))
 		require.NoError(t, err)
 		assert.Equal(t, "real.txt", target)
+	})
+
+	t.Run("UnusableSymlinkTargetsAreSkipped", func(t *testing.T) {
+		// Absolute or escaping targets (e.g. bazel's convenience symlinks) can
+		// never resolve in the restored tree, so extraction skips the entry.
+		outsideDir := t.TempDir()
+		outsideFile := filepath.Join(outsideDir, "outside.txt")
+		require.NoError(t, os.WriteFile(outsideFile, []byte("outside"), 0644))
+
+		srcDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(srcDir, "real.txt"), []byte("payload"), 0644))
+		require.NoError(t, os.Symlink(outsideFile, filepath.Join(srcDir, "absolute-link")))
+		require.NoError(t, os.Symlink(filepath.Join("..", "outside.txt"), filepath.Join(srcDir, "escaping-link")))
+		require.NoError(t, os.Symlink("real.txt", filepath.Join(srcDir, "valid-link")))
+
+		archive := buildArchiveTo(t, srcDir)
+		f, err := os.Open(archive)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, f.Close()) })
+
+		destDir := t.TempDir()
+		skipped, err := extractTarball(ctx, f, destDir, nil, true)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"absolute-link", "escaping-link"}, skipped)
+
+		contents, err := os.ReadFile(filepath.Join(destDir, "real.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "payload", string(contents))
+		target, err := os.Readlink(filepath.Join(destDir, "valid-link"))
+		require.NoError(t, err)
+		assert.Equal(t, "real.txt", target)
+		for _, skipped := range []string{"absolute-link", "escaping-link"} {
+			_, err := os.Lstat(filepath.Join(destDir, skipped))
+			assert.True(t, os.IsNotExist(err), "expected '%s' to not be created", skipped)
+		}
 	})
 
 	t.Run("ExistingNonEmptyDirectoryFailsExtraction", func(t *testing.T) {
@@ -512,37 +551,12 @@ func TestExtractTarballPreserveSymlinks(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(destDir, "link.txt"), 0755))
 		require.NoError(t, os.WriteFile(filepath.Join(destDir, "link.txt", "keep.txt"), []byte("keep"), 0644))
 
-		require.Error(t, extractTarball(ctx, f, destDir, nil, true))
+		_, err = extractTarball(ctx, f, destDir, nil, true)
+		require.Error(t, err)
 
 		kept, err := os.ReadFile(filepath.Join(destDir, "link.txt", "keep.txt"))
 		require.NoError(t, err)
 		assert.Equal(t, "keep", string(kept))
-	})
-
-	t.Run("EscapingSymlinkRejected", func(t *testing.T) {
-		srcDir := t.TempDir()
-		require.NoError(t, os.Symlink(filepath.Join("..", "..", "escape"), filepath.Join(srcDir, "evil")))
-		archive := buildArchiveTo(t, srcDir)
-		f, err := os.Open(archive)
-		require.NoError(t, err)
-		t.Cleanup(func() { assert.NoError(t, f.Close()) })
-
-		err = extractTarball(ctx, f, t.TempDir(), nil, true)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "outside the root path")
-	})
-
-	t.Run("AbsoluteSymlinkRejected", func(t *testing.T) {
-		srcDir := t.TempDir()
-		require.NoError(t, os.Symlink("/etc/passwd", filepath.Join(srcDir, "abs")))
-		archive := buildArchiveTo(t, srcDir)
-		f, err := os.Open(archive)
-		require.NoError(t, err)
-		t.Cleanup(func() { assert.NoError(t, f.Close()) })
-
-		err = extractTarball(ctx, f, t.TempDir(), nil, true)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "absolute")
 	})
 }
 
@@ -593,7 +607,7 @@ func TestBuildArchiveRoundTrip(t *testing.T) {
 				outputDir := t.TempDir()
 				f2, gz2, tarReader, err := tarGzReader(outputFile.Name())
 				require.NoError(t, err)
-				err = extractTarballArchive(context.Background(), tarReader, outputDir, []string{}, false)
+				_, err = extractTarballArchive(context.Background(), tarReader, outputDir, []string{}, false)
 				defer f2.Close()
 				defer gz2.Close()
 				So(err, ShouldBeNil)

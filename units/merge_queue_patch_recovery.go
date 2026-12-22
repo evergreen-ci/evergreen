@@ -124,7 +124,7 @@ func (j *mergeQueuePatchRecoveryJob) Run(ctx context.Context) {
 
 	for i := range projectRefs {
 		projectRef := &projectRefs[i]
-		if isRecoveryAppKnownNotInstalled(ctx, recoveryAppAuth, projectRef.Owner, projectRef.Repo) {
+		if recoveryAppAuth.IsKnownNotInstalled(ctx, projectRef.Owner, projectRef.Repo) {
 			continue
 		}
 		if err := j.syncProject(ctx, recoveryAppAuth, projectRef, pending); err != nil {
@@ -206,7 +206,7 @@ func (j *mergeQueuePatchRecoveryJob) recoverProject(ctx context.Context, recover
 // recoverMergeGroup creates a patch for a staged merge group that has no
 // Evergreen patch.
 func (j *mergeQueuePatchRecoveryJob) recoverMergeGroup(ctx context.Context, recoveryAppAuth *githubapp.GithubAppAuth, projectRef *model.ProjectRef, headRef, headSHA string) error {
-	headCommit, err := thirdparty.GetCommitEvent(ctx, projectRef.Owner, projectRef.Repo, headSHA, recoveryAppAuth)
+	headCommit, err := thirdparty.GetCommitEventWithApp(ctx, projectRef.Owner, projectRef.Repo, headSHA, recoveryAppAuth)
 	if err != nil {
 		return errors.Wrap(err, "getting merge group head commit")
 	}

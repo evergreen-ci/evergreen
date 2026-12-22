@@ -97,6 +97,7 @@ func NewUIServer(env evergreen.Environment, queue amboy.Queue, home string) (*UI
 			HeaderName:        settings.AuthConfig.Kanopy.HeaderName,
 			DisplayNameFromID: auth.KanopyDisplayName,
 			UsernameFromEmail: auth.NewKanopyUsernameFromEmail(expectedEmailDomains),
+			UserFromSPIFFEID:  auth.UserFromSPIFFEID,
 		})
 	}
 

@@ -557,9 +557,53 @@ func TestGetRequester(t *testing.T) {
 	}
 	require.NoError(t, p3.Insert(t.Context()))
 
+	trunkPatch := Patch{
+		Id: bson.NewObjectId(),
+		GithubPatchData: thirdparty.GithubPatch{
+			HeadOwner:         "me",
+			HeadBranch:        "trunk-merge/pr-1/0d4f0f6a",
+			Author:            thirdparty.TrunkGitHubAppLogin,
+			TrunkMergeQueuePR: true,
+		},
+	}
+
 	require.Equal(t, evergreen.GithubPRRequester, p1.GetRequester())
 	require.Equal(t, evergreen.GithubMergeRequester, p2.GetRequester())
 	require.Equal(t, evergreen.PatchVersionRequester, p3.GetRequester())
+	require.Equal(t, evergreen.GithubMergeRequester, trunkPatch.GetRequester())
+	assert.True(t, trunkPatch.IsMergeQueuePatch())
+}
+
+func TestPRCheckoutCommit(t *testing.T) {
+	const (
+		parentHead = "7a45fe6ea28f5969d885bc913e551b8b3c4f09d1"
+		prHead     = "55ca6286e3e4f4fba5d0448333fa99fc5a404a73"
+		mergeHead  = "d2a90288ad96adca4a7d0122d8d4fd1deb24db11"
+	)
+	prData := thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat", HeadHash: prHead}
+	mergeData := thirdparty.GithubMergeGroup{HeadSHA: mergeHead}
+	for name, tc := range map[string]struct {
+		parentCheckout *GitHubParentPRCheckout
+		prData         thirdparty.GithubPatch
+		mergeData      thirdparty.GithubMergeGroup
+		expected       string
+	}{
+		"ParentPRCheckoutForSourceReturnsParentHead": {
+			parentCheckout: &GitHubParentPRCheckout{PRNumber: 2, HeadHash: parentHead, ForSource: true},
+			prData:         prData,
+			expected:       parentHead,
+		},
+		"ParentPRCheckoutForModuleReturnsNothing": {
+			parentCheckout: &GitHubParentPRCheckout{PRNumber: 2, HeadHash: parentHead, ForModule: "module"},
+		},
+		"MergeGroupDataReturnsMergeGroupHead": {mergeData: mergeData, expected: mergeHead},
+		"PRDataReturnsPRHead":                 {prData: prData, expected: prHead},
+		"NoPROrMergeGroupDataReturnsNothing":  {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, PRCheckoutCommit(tc.parentCheckout, tc.prData, tc.mergeData))
+		})
+	}
 }
 
 func TestIsPendingGithubPRAuthorization(t *testing.T) {

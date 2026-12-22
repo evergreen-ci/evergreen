@@ -678,7 +678,8 @@ func validateDistro(ctx context.Context, apiDistro *model.APIDistro, resourceID 
 			Message:    fmt.Sprintf("distro name '%s' is immutable so it cannot be renamed to '%s'", id, resourceID),
 		})
 	}
-	vErrors, err := validator.CheckDistro(ctx, d, settings, isNewDistro)
+	// IaC-managed distros may reference an image that hasn't been built yet.
+	vErrors, err := validator.CheckDistro(ctx, d, settings, isNewDistro, !d.IsIaCManaged)
 	if err != nil {
 		return nil, gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,

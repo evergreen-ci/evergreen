@@ -1972,9 +1972,8 @@ func (h *checkRunHandler) Run(ctx context.Context) gimlet.Responder {
 	env := evergreen.GetEnvironment()
 	t := MustHaveTask(ctx)
 
-	if !evergreen.IsGitHubPatchRequester(t.Requester) {
-		return gimlet.NewJSONResponse(fmt.Sprintf("checkRun not upserted for '%s', task requester is not a github patch", t.Id))
-
+	if !evergreen.IsPatchRequester(t.Requester) {
+		return gimlet.NewJSONResponse(fmt.Sprintf("checkRun not upserted for '%s', task is not from a GitHub PR", t.Id))
 	}
 
 	p, err := patch.FindOneId(ctx, t.Version)
@@ -1986,6 +1985,9 @@ func (h *checkRunHandler) Run(ctx context.Context) gimlet.Responder {
 			StatusCode: http.StatusNotFound,
 			Message:    "empty patch for task",
 		})
+	}
+	if !p.GithubPatchData.IsPR() {
+		return gimlet.NewJSONResponse(fmt.Sprintf("checkRun not upserted for '%s', task is not from a GitHub PR", t.Id))
 	}
 
 	// Get the project's GitHub app auth for check run operations.
@@ -2333,10 +2335,11 @@ func (h *awsAssumeRole) Run(ctx context.Context) gimlet.Responder {
 	isUserRequest := usr != nil
 
 	creds, err := h.stsManager.AssumeRole(ctx, h.taskID, h.hostID, cloud.AssumeRoleOptions{
-		RoleARN:         h.body.RoleARN,
-		Policy:          h.body.Policy,
-		DurationSeconds: h.body.DurationSeconds,
-		UseDebug:        isUserRequest,
+		RoleARN:             h.body.RoleARN,
+		Policy:              h.body.Policy,
+		DurationSeconds:     h.body.DurationSeconds,
+		TagWorkloadIdentity: h.body.TagWorkloadIdentity,
+		UseDebug:            isUserRequest,
 	})
 	if err != nil {
 		return gimlet.MakeJSONErrorResponder(errors.Wrapf(err, "assuming role for task '%s'", h.taskID))

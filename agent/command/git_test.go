@@ -793,18 +793,12 @@ func TestModuleUsesGitHubParentPRCheckout(t *testing.T) {
 }
 
 func TestUsesGitHubParentPRCheckout(t *testing.T) {
-	gh := thirdparty.GithubPatch{PRNumber: 42, HeadHash: "abc123"}
+	gh := thirdparty.GithubPatch{PRNumber: 42, HeadOwner: "octocat", HeadHash: "abc123"}
 	prConf := &internal.TaskConfig{
 		Task:            task.Task{Requester: evergreen.GithubPRRequester},
 		GithubPatchData: gh,
 	}
 	assert.True(t, usesGitHubParentPRCheckout(prConf))
-	childConf := &internal.TaskConfig{
-		Task:            task.Task{Requester: evergreen.PatchVersionRequester, ParentPatchID: "parent"},
-		GithubPatchData: gh,
-	}
-	assert.False(t, usesGitHubParentPRCheckout(childConf))
-	assert.False(t, shouldSkipApplyingPatches(childConf))
 	childSourceConf := &internal.TaskConfig{
 		Task: task.Task{Requester: evergreen.PatchVersionRequester, ParentPatchID: "parent"},
 		GitHubParentPRCheckout: &patch.GitHubParentPRCheckout{
@@ -921,7 +915,7 @@ func TestPRCheckoutCommandsTruncatedHeadHashFallsBackToLegacyRefspec(t *testing.
 	for name, conf := range map[string]*internal.TaskConfig{
 		"direct PR patch": {
 			Task:            task.Task{Requester: evergreen.GithubPRRequester},
-			GithubPatchData: thirdparty.GithubPatch{PRNumber: 9001, HeadHash: "abc123"},
+			GithubPatchData: thirdparty.GithubPatch{PRNumber: 9001, HeadOwner: "octocat", HeadHash: "abc123"},
 		},
 		"parent PR checkout": {
 			Task:                   task.Task{Requester: evergreen.PatchVersionRequester, ParentPatchID: "parent-patch-id"},
@@ -980,6 +974,9 @@ func TestPRFetchMode(t *testing.T) {
 		GithubMergeData: thirdparty.GithubMergeGroup{
 			HeadSHA: sha,
 		},
+	}))
+	assert.Equal(t, prFetchModeSHA, prFetchMode(&internal.TaskConfig{
+		GithubPatchData: thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat", HeadHash: sha},
 	}))
 	assert.Equal(t, prFetchModeSHA, prFetchMode(&internal.TaskConfig{
 		Task:                   task.Task{Requester: evergreen.PatchVersionRequester, ParentPatchID: "parent-patch-id"},

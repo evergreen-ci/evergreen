@@ -135,6 +135,11 @@ func (t *patchTriggers) isNotificationSuppressableForAbort(ctx context.Context, 
 		// the GitHub merge queue.
 		return false, nil
 	}
+	if sub.Subscriber.Type == event.GithubPullRequestSubscriberType && t.patch.GithubPatchData.TrunkMergeQueuePR {
+		// Trunk merge queue PRs get their status on the PR, and failing fast
+		// aborts the rest of the run.
+		return false, nil
+	}
 	versionID := t.patch.Id.Hex()
 	v, err := model.VersionFindOneId(ctx, versionID)
 	if err != nil {
@@ -361,7 +366,11 @@ func (t *patchTriggers) getGithubContext(ctx context.Context, projectIdentifier 
 	if parentPatch == nil {
 		return "", errors.Errorf("parent patch '%s' not found", t.patch.Triggers.ParentPatch)
 	}
-	return patch.GetGithubContextForChildPatch(projectIdentifier, parentPatch, t.patch)
+	childPatches, err := patch.Find(ctx, patch.ByStringIds(ctx, parentPatch.Triggers.ChildPatches).WithFields(patch.ProjectKey))
+	if err != nil {
+		return "", errors.Wrapf(err, "finding child patches of parent patch '%s'", parentPatch.Id.Hex())
+	}
+	return patch.GetGithubContextForChildPatch(projectIdentifier, parentPatch, t.patch, childPatches)
 }
 
 func (t *patchTriggers) patchFamilyOutcome(ctx context.Context, sub *event.Subscription) (*notification.Notification, error) {

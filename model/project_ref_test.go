@@ -20,6 +20,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/google/go-github/v70/github"
@@ -27,6 +28,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 func TestFindOneProjectRef(t *testing.T) {
@@ -110,7 +112,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 		PatchTriggerAliases: []patch.PatchTriggerDefinition{
 			{Alias: "global patch trigger"},
 		},
-		CommitQueue:       CommitQueueParams{Enabled: utility.TruePtr()},
+		CommitQueue:       CommitQueueParams{Enabled: utility.TruePtr(), TrunkEnabled: utility.TruePtr()},
 		WorkstationConfig: WorkstationConfig{SetupCommands: []WorkstationSetupCommand{{Command: "my-command"}}},
 		TestSelection: TestSelectionSettings{
 			MainlineDefaultEnabled: utility.TruePtr(),
@@ -149,6 +151,7 @@ func TestFindMergedProjectRef(t *testing.T) {
 
 	assert.True(t, mergedProject.CommitQueue.IsEnabled())
 	assert.Equal(t, "using repo commit queue", mergedProject.CommitQueue.Message)
+	assert.True(t, utility.FromBoolPtr(mergedProject.CommitQueue.TrunkEnabled))
 
 	assert.True(t, mergedProject.WorkstationConfig.ShouldGitClone())
 	assert.Len(t, mergedProject.WorkstationConfig.SetupCommands, 1)
@@ -3041,6 +3044,47 @@ func TestValidateEnabledRepotracker(t *testing.T) {
 	assert.NoError(p4.ValidateEnabledRepotracker())
 }
 
+func TestIsTrunkMergeQueuePR(t *testing.T) {
+	trunkEnabled := &ProjectRef{CommitQueue: CommitQueueParams{TrunkEnabled: utility.TruePtr()}}
+	for name, test := range map[string]struct {
+		pRef       *ProjectRef
+		author     string
+		headBranch string
+		expected   bool
+	}{
+		"TrunkBranchFromTrunkAppIsTrunkMergeQueuePR": {
+			pRef:       trunkEnabled,
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+			expected:   true,
+		},
+		"TrunkAuthorOnOtherBranchIsNotTrunkMergeQueuePR": {
+			pRef:       trunkEnabled,
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-upgrade",
+		},
+		"OtherAuthorOnTrunkBranchIsNotTrunkMergeQueuePR": {
+			pRef:       trunkEnabled,
+			author:     "octocat",
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+		"TrunkDisabledIsNotTrunkMergeQueuePR": {
+			pRef:       &ProjectRef{},
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+		"HiddenProjectIsNotTrunkMergeQueuePR": {
+			pRef:       &ProjectRef{Hidden: utility.TruePtr(), CommitQueue: CommitQueueParams{TrunkEnabled: utility.TruePtr()}},
+			author:     thirdparty.TrunkGitHubAppLogin,
+			headBranch: "trunk-merge/pr-515/0d4f0f6a",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, test.expected, test.pRef.IsTrunkMergeQueuePR(test.author, test.headBranch))
+		})
+	}
+}
+
 func TestCanEnableCommitQueue(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -4520,17 +4564,19 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 	t.Cleanup(func() {
 		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
 	})
+	require.NoError(t, db.EnsureIndex(VersionCollection, mongo.IndexModel{Keys: versionProjectRequesterOrderIndex}))
 
 	base := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
 	oldActivateAt := base
 	newActivateAt := base.Add(time.Hour)
 
-	insertOldVersion := func() {
+	insertLegacyVersion := func(t *testing.T, order int) {
+		t.Helper()
 		require.NoError(t, db.Insert(t.Context(), VersionCollection, Version{
 			Id:                  "old",
 			Identifier:          "proj",
 			Requester:           evergreen.RepotrackerVersionRequester,
-			RevisionOrderNumber: 1,
+			RevisionOrderNumber: order,
 			BuildVariants: []VersionBuildStatus{
 				{
 					BuildVariant: "ubuntu",
@@ -4544,12 +4590,13 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 			},
 		}))
 	}
-	insertNewVersion := func() {
+	insertBatchTimes := func(t *testing.T, order int) {
+		t.Helper()
 		bt := &VersionTaskBatchTimes{
 			Id:         "new",
 			Identifier: "proj",
 			Requester:  evergreen.RepotrackerVersionRequester,
-			Order:      2,
+			Order:      order,
 			BuildVariants: []BuildVariantTaskBatchTime{
 				{
 					BuildVariant: "ubuntu",
@@ -4565,10 +4612,25 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 		require.NoError(t, bt.Upsert(t.Context()))
 	}
 
+	t.Run("FindsNewerLegacyActivation", func(t *testing.T) {
+		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
+		insertLegacyVersion(t, 3)
+		insertBatchTimes(t, 2)
+
+		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "task0")
+		require.NoError(t, err)
+		require.NotNil(t, status)
+		assert.True(t, status.ActivateAt.Equal(oldActivateAt))
+	})
+
 	t.Run("MoreRecentVersionInCollectionWins", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
-		insertOldVersion()
-		insertNewVersion()
+		insertLegacyVersion(t, 1)
+		insertBatchTimes(t, 2)
+
+		legacy, err := findVersionByLastTaskActivation(t.Context(), "proj", "ubuntu", "task0", 2)
+		require.NoError(t, err)
+		assert.Nil(t, legacy)
 
 		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "task0")
 		require.NoError(t, err)
@@ -4576,9 +4638,22 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 		assert.True(t, status.ActivateAt.Equal(newActivateAt))
 	})
 
+	t.Run("LegacyActivationWinsOnEqualOrder", func(t *testing.T) {
+		for _, order := range []int{2, 0} {
+			require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
+			insertLegacyVersion(t, order)
+			insertBatchTimes(t, order)
+
+			status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "task0")
+			require.NoError(t, err)
+			require.NotNil(t, status)
+			assert.True(t, status.ActivateAt.Equal(oldActivateAt), "order %d", order)
+		}
+	})
+
 	t.Run("FallsBackToVersionDocument", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
-		insertOldVersion()
+		insertLegacyVersion(t, 1)
 
 		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "task0")
 		require.NoError(t, err)
@@ -4588,7 +4663,7 @@ func TestFindLastActivatedBatchTimeTask(t *testing.T) {
 
 	t.Run("NoMatch", func(t *testing.T) {
 		require.NoError(t, db.ClearCollections(VersionCollection, VersionTaskBatchTimeCollection))
-		insertOldVersion()
+		insertLegacyVersion(t, 1)
 
 		status, err := findLastActivatedTaskBatchTime(t.Context(), "proj", "ubuntu", "nonexistent")
 		require.NoError(t, err)

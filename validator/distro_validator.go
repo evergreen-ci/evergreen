@@ -42,8 +42,9 @@ var distroSyntaxValidators = []distroValidator{
 }
 
 // CheckDistro checks if the distro configuration syntax is valid. Returns
-// a slice of any validation errors found.
-func CheckDistro(ctx context.Context, d *distro.Distro, s *evergreen.Settings, newDistro bool) (ValidationErrors, error) {
+// a slice of any validation errors found. If shouldValidateImageID is true,
+// the distro's image ID must be an available image.
+func CheckDistro(ctx context.Context, d *distro.Distro, s *evergreen.Settings, newDistro, shouldValidateImageID bool) (ValidationErrors, error) {
 	validationErrs := ValidationErrors{}
 	var allDistroIDs, allDistroAliases []string
 	var err error
@@ -64,11 +65,13 @@ func CheckDistro(ctx context.Context, d *distro.Distro, s *evergreen.Settings, n
 		validationErrs = append(validationErrs, v(ctx, d, s)...)
 	}
 
-	imageValidationErrs, err := validateImageID(ctx, d)
-	if err != nil {
-		return nil, err
+	if shouldValidateImageID {
+		imageValidationErrs, err := validateImageID(ctx, d)
+		if err != nil {
+			return nil, err
+		}
+		validationErrs = append(validationErrs, imageValidationErrs...)
 	}
-	validationErrs = append(validationErrs, imageValidationErrs...)
 
 	return validationErrs, nil
 }

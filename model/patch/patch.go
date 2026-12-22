@@ -199,6 +199,23 @@ type GitHubParentPRCheckout struct {
 	ForSource bool   `bson:"for_source,omitempty"`
 }
 
+// PRCheckoutCommit returns the commit a GitHub PR or merge queue checkout tests,
+// or "" if there's nothing to check out over the base revision. A parent PR
+// checked out for the source wins, then the merge group, then the PR. The agent
+// and the source cache both call this so a clone and a restored cache agree.
+func PRCheckoutCommit(parentCheckout *GitHubParentPRCheckout, prData thirdparty.GithubPatch, mergeData thirdparty.GithubMergeGroup) string {
+	if parentCheckout != nil && parentCheckout.ForSource {
+		return parentCheckout.HeadHash
+	}
+	if mergeData.IsMergeGroup() {
+		return mergeData.HeadSHA
+	}
+	if prData.IsPR() {
+		return prData.HeadHash
+	}
+	return ""
+}
+
 type TriggerInfo struct {
 	Aliases              []string    `bson:"aliases,omitempty"`
 	ParentPatch          string      `bson:"parent_patch,omitempty"`
@@ -809,8 +826,11 @@ func (p *Patch) UpdateGithashProjectAndTasks(ctx context.Context) error {
 	return UpdateOne(ctx, query, update)
 }
 
+// IsGithubPRPatch returns true if the patch has GitHub PR data. This includes
+// Trunk merge queue PRs, since they're tested on a PR and report to it. Check
+// IsMergeQueuePatch to exclude them.
 func (p *Patch) IsGithubPRPatch() bool {
-	return p.GithubPatchData.HeadOwner != ""
+	return p.GithubPatchData.IsPR()
 }
 
 // IsPendingGithubPRAuthorization returns true if this is a GitHub PR patch that has not been finalized into a
@@ -819,9 +839,11 @@ func (p *Patch) IsPendingGithubPRAuthorization() bool {
 	return p.IsGithubPRPatch() && p.Version == ""
 }
 
-// IsMergeQueuePatch returns true if the the patch is part of GitHub's merge queue.
+// IsMergeQueuePatch returns true if the patch runs as a merge queue item,
+// either from a GitHub merge group or a Trunk merge queue PR. Use
+// GithubMergeData.IsMergeGroup to check for GitHub merge group data.
 func (p *Patch) IsMergeQueuePatch() bool {
-	return p.Alias == evergreen.CommitQueueAlias || p.GithubMergeData.HeadSHA != ""
+	return p.Alias == evergreen.CommitQueueAlias || p.GithubMergeData.IsMergeGroup() || p.GithubPatchData.TrunkMergeQueuePR
 }
 
 func (p *Patch) IsChild() bool {
@@ -898,17 +920,26 @@ func (p *Patch) GetPatchIndex(parentPatch *Patch) (int, error) {
 	return -1, nil
 }
 
-// GetGithubContextForChildPatch returns the github context for the given child patch, to be used in github statuses.
-func GetGithubContextForChildPatch(projectIdentifier string, parentPatch, childPatch *Patch) (string, error) {
+// GetGithubContextForChildPatch returns the GitHub status context for the
+// given child patch, which is evergreen/downstream/<projectIdentifier>. If the
+// parent has more than one child patch for the same project, the later ones
+// are numbered by their order in the parent's child patches, e.g.
+// evergreen/downstream/<projectIdentifier>/2.
+func GetGithubContextForChildPatch(projectIdentifier string, parentPatch, childPatch *Patch, childPatches []Patch) (string, error) {
 	patchIndex, err := childPatch.GetPatchIndex(parentPatch)
 	if err != nil {
 		return "", errors.Wrap(err, "getting child patch index")
 	}
-	githubContext := fmt.Sprintf("evergreen/%s", projectIdentifier)
-	// If there are multiple child patches, add the index to ensure these don't overlap,
-	// since there can be multiple for the same child project.
-	if patchIndex > 0 {
-		githubContext = fmt.Sprintf("evergreen/%s/%d", projectIdentifier, patchIndex)
+	githubContext := thirdparty.GithubStatusDownstreamContextPrefix + projectIdentifier
+	earlierChildren := parentPatch.Triggers.ChildPatches[:max(patchIndex, 0)]
+	position := 1
+	for _, sibling := range childPatches {
+		if sibling.Project == childPatch.Project && slices.Contains(earlierChildren, sibling.Id.Hex()) {
+			position++
+		}
+	}
+	if position > 1 {
+		githubContext = fmt.Sprintf("%s/%d", githubContext, position)
 	}
 	return githubContext, nil
 }
@@ -1028,6 +1059,9 @@ func (p *Patch) SetIsReconfigured(ctx context.Context, isReconfigured bool) erro
 }
 
 func (p *Patch) GetRequester() string {
+	if p.GithubPatchData.TrunkMergeQueuePR {
+		return evergreen.GithubMergeRequester
+	}
 	if p.IsGithubPRPatch() {
 		return evergreen.GithubPRRequester
 	}

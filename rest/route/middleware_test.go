@@ -1122,3 +1122,14 @@ func TestURLVarsToDistroScopes(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthenticateSpecialUser(t *testing.T) {
+	require.NoError(t, db.Clear(user.Collection))
+	require.NoError(t, (&user.DBUser{Id: "keyed", APIKey: "secret", OnlyAPI: true}).Insert(t.Context()))
+	require.NoError(t, (&user.DBUser{Id: "keyless", OnlyAPI: true}).Insert(t.Context()))
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+
+	assert.Nil(t, authenticateSpecialUser(r, "keyed", "keyed", "secret"))
+	assert.NotNil(t, authenticateSpecialUser(r, "keyed", "keyed", "wrong"))
+	assert.NotNil(t, authenticateSpecialUser(r, "keyless", "keyless", ""), "a user without an API key should not authenticate with an empty key")
+}

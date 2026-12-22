@@ -332,7 +332,7 @@ Example in a command:
 
 ### Uploading Virtual Task Test Results
 
-The following endpoint lets a task upload test results on behalf of
+The following endpoint lets a task upload test results and task logs on behalf of
 [virtual tasks](Virtual-Tasks). This is intended for
 callers that want to upload test results for virtual tasks programmatically instead of using [the
 `virtual_tasks.complete` command](Project-Commands#virtual_taskscomplete)
@@ -342,11 +342,12 @@ callers that want to upload test results for virtual tasks programmatically inst
 The request body is a JSON object with a `tasks` array, one entry per virtual
 task:
 
-| Name         | Type   | Description                                                                                                                                                                                        |
-| ------------ | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| task_id      | string | Required. The Evergreen task ID of the virtual task.                                                                                                                                               |
-| execution    | int    | Required. The execution number the test results apply to.                                                                                                                                          |
-| test_results | object | Required. The test result files to parse and upload. This has the same schema as [the `test_results` field of a `virtual_tasks.complete`](Project-Commands#virtual_taskscomplete) completion file. |
+| Name          | Type   | Description                                                                                                                                                                                                                      |
+| ------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| task_id       | string | Required. The Evergreen task ID of the virtual task.                                                                                                                                                                             |
+| execution     | int    | Required. The execution number the test results apply to.                                                                                                                                                                        |
+| test_results  | object | The test result files to parse and upload. This has the same schema as [the `test_results` field of a `virtual_tasks.complete`](Project-Commands#virtual_taskscomplete) completion file. Required unless `task_log_file` is set. |
+| task_log_file | string | A file to upload as the task's task log. This has the same meaning as [the `task_log_file` field of a `virtual_tasks.complete`](Project-Commands#virtual_taskscomplete) completion file. Required unless `test_results` is set.  |
 
 The response contains one result per virtual task:
 
@@ -354,7 +355,7 @@ The response contains one result per virtual task:
 | ------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------- |
 | task_id      | string | The Evergreen task ID of the virtual task.                                                                                          |
 | test_results | object | Set on success. The uploaded test results' metadata: `stats` (`total_count` and `failed_count`), `failed_sample`, and `created_at`. |
-| error        | string | Set if the task's test results could not be uploaded.                                                                               |
+| error        | string | Set if the task's test results or task log could not be uploaded.                                                                   |
 
 Example in a command:
 
@@ -376,7 +377,9 @@ Example in a command:
 Some notes to keep in mind:
 
 - All of a virtual task's test results must be provided in a single request; they cannot be appended to any previously
-  uploaded results.
+  uploaded results. Likewise, upload a virtual task's task log only once, since another upload appends to it.
+- If only the task log fails to upload, the response has both `test_results` and `error`; callers can still pass
+  `test_results` when push-completing the task.
 - Because tasks can have a mix of successes/errors within a single request, callers should refer to the `error` field
   to determine if there's any errors uploading test results for individual tasks instead of relying solely on a 200
   status code.
