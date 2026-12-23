@@ -94,6 +94,23 @@ func (e Entry) Upsert(ctx context.Context) error {
 	return err
 }
 
+// Replace sets the files of the entry, dropping any files that an existing entry
+// already has. If no entry exists, one is created.
+func (e Entry) Replace(ctx context.Context) error {
+	_, err := db.Upsert(
+		ctx,
+		Collection,
+		bson.M{
+			TaskIdKey:    e.TaskId,
+			TaskNameKey:  e.TaskDisplayName,
+			BuildIdKey:   e.BuildId,
+			ExecutionKey: e.Execution,
+		},
+		bson.M{"$set": bson.M{FilesKey: e.Files}},
+	)
+	return err
+}
+
 // FindOne gets one Entry for the given query
 func FindOne(ctx context.Context, query db.Q) (*Entry, error) {
 	entry := &Entry{}

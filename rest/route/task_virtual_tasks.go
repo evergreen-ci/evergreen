@@ -94,6 +94,9 @@ func validateVirtualTaskTarget(ctx context.Context, runner *task.Task, taskID st
 	if vt.Execution != execution {
 		return nil, fmt.Sprintf("completion is for execution %d but the task is on execution %d", execution, vt.Execution), nil
 	}
+	if awaitsFinalResults(runner, vt) {
+		return vt, "", nil
+	}
 	if vt.IsFinished() {
 		return nil, "task is already finished", nil
 	}
@@ -101,6 +104,12 @@ func validateVirtualTaskTarget(ctx context.Context, runner *task.Task, taskID st
 		return nil, "task is already running", nil
 	}
 	return vt, "", nil
+}
+
+// awaitsFinalResults reports whether the runner already push-completed the
+// virtual task with partial results, which it can still replace.
+func awaitsFinalResults(runner *task.Task, vt *task.Task) bool {
+	return vt.IsFinished() && vt.PartialResults && vt.CompletedBy == runner.Id
 }
 
 // claimVirtualTask locks the virtual task for the runner so it is not
@@ -152,7 +161,7 @@ func makeCompleteVirtualTasks(env evergreen.Environment) gimlet.RouteHandler {
 // Factory creates an instance of the handler.
 //
 //	@Summary		Push-complete virtual tasks
-//	@Description	Push-completes a batch of virtual tasks with results. The task_id in the URL identifies the runner task. The route accepts task auth or service user auth (must have task admin permissions). Tasks that are already finished, already running, or whose execution number does not match will no-op.
+//	@Description	Push-completes a batch of virtual tasks with results. The task_id in the URL identifies the runner task. The route accepts task auth or service user auth (must have task admin permissions). Tasks that are already finished, already running, or whose execution number does not match will no-op. A failed task can be pushed with partial results, which the same runner can replace by pushing to the same execution again.
 //	@Tags			tasks
 //	@Router			/task/{task_id}/virtual_tasks/complete [post]
 //	@Security		Api-User || Api-Key
@@ -238,6 +247,9 @@ func (h *completeVirtualTasksHandler) completeTask(ctx context.Context, runner *
 	if !evergreen.IsValidTaskEndStatus(completion.Status) {
 		return failed(fmt.Sprintf("invalid status '%s', must be '%s' or '%s'", completion.Status, evergreen.TaskSucceeded, evergreen.TaskFailed))
 	}
+	if completion.Partial && completion.Status != evergreen.TaskFailed {
+		return failed(fmt.Sprintf("only a task with status '%s' can have partial results", evergreen.TaskFailed))
+	}
 	if tr := completion.TestResults; tr != nil && (tr.Stats.FailedCount < 0 || tr.Stats.TotalCount < 0) {
 		return failed("test results stats counts cannot be negative")
 	}
@@ -276,6 +288,11 @@ func (h *completeVirtualTasksHandler) completeTask(ctx context.Context, runner *
 		return successNoop(reason)
 	}
 
+	replacing := awaitsFinalResults(runner, vt)
+	if replacing && completion.Status != vt.Status {
+		return failed(fmt.Sprintf("task was already push-completed with status '%s' and partial results, so it cannot change to '%s'", vt.Status, completion.Status))
+	}
+
 	if reason, err = claimVirtualTask(ctx, runner, vt); err != nil {
 		return failed(err.Error())
 	} else if reason != "" {
@@ -299,7 +316,7 @@ func (h *completeVirtualTasksHandler) completeTask(ctx context.Context, runner *
 		}
 	}
 
-	if len(files) > 0 {
+	if len(files) > 0 || replacing {
 		entry := &artifact.Entry{
 			TaskId:          vt.Id,
 			TaskDisplayName: vt.DisplayName,
@@ -308,19 +325,38 @@ func (h *completeVirtualTasksHandler) completeTask(ctx context.Context, runner *
 			CreateTime:      time.Now(),
 			Files:           artifact.EscapeFiles(files),
 		}
-		if err = entry.Upsert(ctx); err != nil {
+		attach := entry.Upsert
+		if replacing {
+			attach = entry.Replace
+		}
+		if err = attach(ctx); err != nil {
 			return failed(errors.Wrap(err, "attaching artifact files").Error())
+		}
+	}
+
+	detail := &apimodels.TaskEndDetail{
+		Status:                    completion.Status,
+		ExecutionPlatform:         string(vt.ExecutionPlatform),
+		ExternalExecutionMetadata: completion.ExternalMetadata,
+	}
+	if replacing {
+		// The task already finished when its partial results were pushed, so
+		// its dependencies, build, and notifications have been dealt with.
+		if err = vt.ReplacePartialResults(ctx, detail, completion.Partial); adb.ResultsNotFound(err) {
+			return successNoop("task restarted or already has its final results")
+		} else if err != nil {
+			return failed(errors.Wrap(err, "replacing partial results").Error())
+		}
+		return apimodels.VirtualTaskCompletionResult{
+			TaskID:  completion.TaskID,
+			Outcome: apimodels.VirtualTaskCompletionOutcomeSuccess,
 		}
 	}
 
 	finishTime := time.Now()
 	// A push-completed task has no runtime of its own.
 	vt.StartTime = finishTime
-	detail := &apimodels.TaskEndDetail{
-		Status:                    completion.Status,
-		ExecutionPlatform:         string(vt.ExecutionPlatform),
-		ExternalExecutionMetadata: completion.ExternalMetadata,
-	}
+	vt.PartialResults = completion.Partial
 	if err = model.MarkEnd(ctx, h.env.Settings(), vt, evergreen.APIServerTaskActivator, finishTime, detail); err != nil {
 		return failed(errors.Wrap(err, "marking task finished").Error())
 	}

@@ -316,6 +316,145 @@ func TestCompleteVirtualTasks(t *testing.T) {
 			assert.Equal(t, evergreen.TaskFailed, vt.GetDisplayStatus())
 			assert.Equal(t, runnerTaskID, vt.CompletedBy)
 		},
+		"FinalResultsReplacePartialResultsInTheSameExecution": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
+			// The final results can be pushed on a later day, which changes where
+			// they are stored.
+			partialCreatedAt := time.Now().UTC().Round(time.Millisecond).Add(-24 * time.Hour)
+			finalCreatedAt := partialCreatedAt.Add(24 * time.Hour)
+			h.body = apimodels.CompleteVirtualTasksRequest{Tasks: []apimodels.VirtualTaskCompletion{{
+				TaskID:  virtualTaskID,
+				Status:  evergreen.TaskFailed,
+				Partial: true,
+				TestResults: &apimodels.VirtualTaskTestResults{
+					Stats:        testresult.TaskTestResultsStats{TotalCount: 2, FailedCount: 1},
+					FailedSample: []string{"first_failed_test"},
+					CreatedAt:    partialCreatedAt,
+				},
+				Artifacts:        []apimodels.VirtualTaskArtifact{{Name: "still running", URL: "https://example.com/runner"}},
+				ExternalMetadata: &apimodels.ExternalExecutionMetadata{EngFlowInvocationID: "inv-xyz"},
+			}}}
+
+			results := requireResults(t, h.Run(ctx), 1)
+			require.Equal(t, apimodels.VirtualTaskCompletionOutcomeSuccess, results[0].Outcome, results[0].Reason)
+			require.Empty(t, results[0].Reason)
+			partial, err := task.FindOneId(ctx, virtualTaskID)
+			require.NoError(t, err)
+			require.NotNil(t, partial)
+			assert.Equal(t, evergreen.TaskFailed, partial.Status)
+			assert.True(t, partial.PartialResults)
+
+			h.body = apimodels.CompleteVirtualTasksRequest{Tasks: []apimodels.VirtualTaskCompletion{{
+				TaskID: virtualTaskID,
+				Status: evergreen.TaskFailed,
+				TestResults: &apimodels.VirtualTaskTestResults{
+					Stats:        testresult.TaskTestResultsStats{TotalCount: 10, FailedCount: 2},
+					FailedSample: []string{"first_failed_test", "second_failed_test"},
+					CreatedAt:    finalCreatedAt,
+				},
+				Artifacts:        []apimodels.VirtualTaskArtifact{{Name: "test.log", URL: "https://example.com/test.log"}},
+				ExternalMetadata: &apimodels.ExternalExecutionMetadata{EngFlowInvocationID: "inv-xyz", EstimatedCostUSD: 0.38},
+			}}}
+
+			results = requireResults(t, h.Run(ctx), 1)
+			require.Equal(t, apimodels.VirtualTaskCompletionOutcomeSuccess, results[0].Outcome, results[0].Reason)
+			assert.Empty(t, results[0].Reason)
+
+			vt, err := task.FindOneId(ctx, virtualTaskID)
+			require.NoError(t, err)
+			require.NotNil(t, vt)
+			assert.Equal(t, evergreen.TaskFailed, vt.Status)
+			assert.Equal(t, evergreen.TaskFailed, vt.GetDisplayStatus())
+			assert.Zero(t, vt.Execution)
+			assert.False(t, vt.PartialResults)
+			assert.True(t, vt.FinishTime.Equal(partial.FinishTime), "the task should stay finished at the time it failed")
+			assert.Equal(t, 0.38, vt.TaskCost.AdjustedEngFlowCost)
+			require.NotNil(t, vt.Details.ExternalExecutionMetadata)
+			assert.Equal(t, 0.38, vt.Details.ExternalExecutionMetadata.EstimatedCostUSD)
+
+			var record testresult.DbTaskTestResults
+			require.NoError(t, env.CedarDB().Collection(testresult.Collection).FindOne(ctx, task.ByTaskIDAndExecution(virtualTaskID, 0)).Decode(&record))
+			assert.Equal(t, 10, record.Stats.TotalCount)
+			assert.Equal(t, 2, record.Stats.FailedCount)
+			assert.Equal(t, []string{"first_failed_test", "second_failed_test"}, record.FailedTestsSample)
+			assert.True(t, finalCreatedAt.Equal(record.CreatedAt), "the record should point to where the final results are stored")
+
+			entry, err := artifact.FindOne(ctx, artifact.ByTaskIdAndExecution(virtualTaskID, 0))
+			require.NoError(t, err)
+			require.NotNil(t, entry)
+			require.Len(t, entry.Files, 1)
+			assert.Equal(t, "test.log", entry.Files[0].Name)
+
+			finishedEvents, err := event.Find(ctx, db.Query(bson.M{event.ResourceIdKey: virtualTaskID, event.TypeKey: event.TaskFinished}))
+			require.NoError(t, err)
+			assert.Len(t, finishedEvents, 1, "the task should only finish once")
+
+			results = requireResults(t, h.Run(ctx), 1)
+			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeSuccess, results[0].Outcome)
+			assert.Contains(t, results[0].Reason, "already finished", "the final results should not be replaceable")
+		},
+		"PartialResultsCanBePushedRepeatedly": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
+			h.body = apimodels.CompleteVirtualTasksRequest{Tasks: []apimodels.VirtualTaskCompletion{
+				{TaskID: virtualTaskID, Status: evergreen.TaskFailed, Partial: true},
+			}}
+			for range 2 {
+				results := requireResults(t, h.Run(ctx), 1)
+				assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeSuccess, results[0].Outcome)
+				assert.Empty(t, results[0].Reason)
+
+				vt, err := task.FindOneId(ctx, virtualTaskID)
+				require.NoError(t, err)
+				require.NotNil(t, vt)
+				assert.True(t, vt.PartialResults)
+			}
+		},
+		"PartialSuccessFails": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
+			completion := successfulCompletion()
+			completion.Partial = true
+			h.body = apimodels.CompleteVirtualTasksRequest{Tasks: []apimodels.VirtualTaskCompletion{completion}}
+
+			results := requireResults(t, h.Run(ctx), 1)
+			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeFailed, results[0].Outcome)
+			assert.Contains(t, results[0].Reason, "partial results")
+
+			vt, err := task.FindOneId(ctx, virtualTaskID)
+			require.NoError(t, err)
+			require.NotNil(t, vt)
+			assert.Equal(t, evergreen.TaskUndispatched, vt.Status)
+			assert.Empty(t, vt.CompletedBy)
+		},
+		"TaskWithPartialResultsCannotSucceed": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
+			require.NoError(t, task.UpdateOne(ctx, task.ById(virtualTaskID), bson.M{
+				"$set": bson.M{task.StatusKey: evergreen.TaskFailed, task.CompletedByKey: runnerTaskID, task.PartialResultsKey: true},
+			}))
+			h.body = apimodels.CompleteVirtualTasksRequest{Tasks: []apimodels.VirtualTaskCompletion{successfulCompletion()}}
+
+			results := requireResults(t, h.Run(ctx), 1)
+			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeFailed, results[0].Outcome)
+			assert.Contains(t, results[0].Reason, "partial results")
+
+			vt, err := task.FindOneId(ctx, virtualTaskID)
+			require.NoError(t, err)
+			require.NotNil(t, vt)
+			assert.Equal(t, evergreen.TaskFailed, vt.Status)
+			assert.True(t, vt.PartialResults)
+		},
+		"OtherRunnerCannotReplacePartialResults": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
+			require.NoError(t, task.UpdateOne(ctx, task.ById(virtualTaskID), bson.M{
+				"$set": bson.M{task.StatusKey: evergreen.TaskFailed, task.CompletedByKey: "other_runner", task.PartialResultsKey: true},
+			}))
+			h.body = apimodels.CompleteVirtualTasksRequest{Tasks: []apimodels.VirtualTaskCompletion{
+				{TaskID: virtualTaskID, Status: evergreen.TaskFailed},
+			}}
+
+			results := requireResults(t, h.Run(ctx), 1)
+			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeSuccess, results[0].Outcome)
+			assert.Contains(t, results[0].Reason, "already finished")
+
+			vt, err := task.FindOneId(ctx, virtualTaskID)
+			require.NoError(t, err)
+			require.NotNil(t, vt)
+			assert.True(t, vt.PartialResults)
+		},
 		"RunningTaskNoOps": func(ctx context.Context, t *testing.T, h *completeVirtualTasksHandler, env evergreen.Environment) {
 			require.NoError(t, task.UpdateOne(ctx, task.ById(virtualTaskID), bson.M{
 				"$set": bson.M{task.StatusKey: evergreen.TaskStarted, task.ActivatedKey: true},
@@ -518,6 +657,17 @@ func TestPrepareVirtualTasks(t *testing.T) {
 			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeSuccess, results[0].Outcome)
 			assert.Contains(t, results[0].Reason, "already running")
 			assert.Nil(t, results[0].TestResultsInfo)
+		},
+		"TaskWithPartialResultsCanBePreparedForItsFinalResults": func(ctx context.Context, t *testing.T, h *prepareVirtualTasksHandler, env evergreen.Environment) {
+			require.NoError(t, task.UpdateOne(ctx, task.ById(virtualTaskID), bson.M{
+				"$set": bson.M{task.StatusKey: evergreen.TaskFailed, task.CompletedByKey: runnerTaskID, task.PartialResultsKey: true},
+			}))
+			h.body = apimodels.PrepareVirtualTasksRequest{Tasks: []apimodels.VirtualTaskPreparation{{TaskID: virtualTaskID}}}
+
+			results := requireResults(t, h.Run(ctx), 1)
+			assert.Equal(t, apimodels.VirtualTaskCompletionOutcomeSuccess, results[0].Outcome)
+			assert.Empty(t, results[0].Reason)
+			assert.NotNil(t, results[0].TestResultsInfo)
 		},
 		"FinishedTaskNoOps": func(ctx context.Context, t *testing.T, h *prepareVirtualTasksHandler, env evergreen.Environment) {
 			require.NoError(t, task.UpdateOne(ctx, task.ById(virtualTaskID), bson.M{
