@@ -120,6 +120,8 @@ expectations.
   describe implementation details; those should be left to inline comments.
 
 ### Errors
+* Reserve `Error` for unexpected failures or HTTP 5xx responses. Use `Info` or `Warning` for routine rejections,
+  retries, and handled failures.
 * When adding context to an error with `errors.Wrap`/`errors.Wrapf`, describe the operation that was being performed.
   Do not prefix the wrapped message with noise phrases like "problem", "error", "unable to", or "failed to" — they add
   no information.
