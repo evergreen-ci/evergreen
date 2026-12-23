@@ -133,35 +133,36 @@ func CreateProject(ctx context.Context, env evergreen.Environment, projectRef *m
 	return true, warningCatcher.Resolve()
 }
 
-// ValidateProjectName checks that a project ID / identifier is not already in use
-// and has only valid characters.
+// ValidateProjectName checks that a project ID or identifier has valid characters
+// and isn't already used by a branch project or repo ref.
 func ValidateProjectName(ctx context.Context, name string) error {
-	_, err := FindProjectById(ctx, name, false, false)
-	if err == nil {
-		return gimlet.ErrorResponse{
-			StatusCode: http.StatusBadRequest,
-			Message:    fmt.Sprintf("cannot use existing project name '%s'", name),
-		}
-	}
-	apiErr, ok := err.(gimlet.ErrorResponse)
-	if !ok {
-		return errors.Errorf("Type assertion failed: type %T does not hold an error", err)
-	}
-	if apiErr.StatusCode != http.StatusNotFound {
-		return errors.Wrapf(err, "Database error verifying project '%s' doesn't already exist", name)
-	}
-
 	if !model.ValidProjectIdentifier(name) {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
 			Message:    fmt.Sprintf("project name '%s' contains invalid characters", name),
 		}
 	}
-
 	if err := model.ValidateReservedProjectIDPrefix(name); err != nil {
 		return gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,
 			Message:    err.Error(),
+		}
+	}
+
+	pRef, err := model.FindBranchProjectRef(ctx, name)
+	if err != nil {
+		return errors.Wrapf(err, "finding project '%s'", name)
+	}
+	// Repo refs share the project permission namespace, so a project with a repo
+	// ref's ID would grant admin over the repo.
+	repoRef, err := model.FindOneRepoRef(ctx, name)
+	if err != nil {
+		return errors.Wrapf(err, "finding repo ref '%s'", name)
+	}
+	if pRef != nil || repoRef != nil {
+		return gimlet.ErrorResponse{
+			StatusCode: http.StatusBadRequest,
+			Message:    fmt.Sprintf("cannot use existing project name '%s'", name),
 		}
 	}
 

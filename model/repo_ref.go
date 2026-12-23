@@ -88,8 +88,7 @@ func FindRepoRefsForDiscovery(ctx context.Context) ([]RepoRef, error) {
 	return repos, err
 }
 
-// FindRepoRefsByRepoAndBranch finds RepoRefs with matching repo/branch
-// that are enabled and setup for PR testing
+// FindRepoRefByOwnerAndRepo finds the repo ref with the given owner and repo.
 func FindRepoRefByOwnerAndRepo(ctx context.Context, owner, repoName string) (*RepoRef, error) {
 	return findOneRepoRefQ(ctx, db.Query(bson.M{
 		RepoRefOwnerKey: owner,
