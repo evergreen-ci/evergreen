@@ -257,13 +257,20 @@ func (j *hostTerminationJob) Run(ctx context.Context) {
 	prevStatus := j.host.Status
 	if prevStatus != evergreen.HostTerminated {
 		if err = j.host.SetDecommissioned(ctx, evergreen.User, j.TerminateIfBusy, "host will be terminated shortly, preventing task dispatch"); err != nil {
-			grip.Error(ctx, message.WrapError(err, message.Fields{
+			fields := message.Fields{
 				"host_id":  j.host.Id,
 				"provider": j.host.Distro.Provider,
 				"job_type": j.Type().Name,
 				"job":      j.ID(),
-				"message":  "problem decommissioning host",
-			}))
+			}
+			var conflict *host.StatusConflictError
+			if errors.As(err, &conflict) && (conflict.CurrentStatus == evergreen.HostDecommissioned || conflict.CurrentStatus == evergreen.HostTerminated) {
+				fields["message"] = "host was already decommissioned or terminated"
+				grip.Info(ctx, message.WrapError(err, fields))
+			} else {
+				fields["message"] = "problem decommissioning host"
+				grip.Error(ctx, message.WrapError(err, fields))
+			}
 		}
 	}
 

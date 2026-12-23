@@ -128,14 +128,20 @@ func (j *moveLogsToFailedBucketJob) Run(ctx context.Context) {
 	// the task config because that has already been updated to the failed bucket so that future
 	// logs are written there directly.
 	if err := t.MoveTestAndTaskLogsToFailedBucket(fetchContext, j.env.Settings(), j.SourceBucketCfg, j.RunInOldTaskCollection); err != nil {
-		grip.Error(ctx, message.WrapError(err, message.Fields{
+		j.AddRetryableError(errors.Wrap(err, "moving logs to failed bucket"))
+		fields := message.Fields{
 			"message":   "moving logs to failed bucket",
 			"task_id":   t.Id,
 			"execution": t.Execution,
 			"timeout":   timeout.String(),
 			"trigger":   j.Trigger,
-		}))
-		j.AddRetryableError(errors.Wrap(err, "moving logs to failed bucket"))
+		}
+		if j.IsLastAttempt() {
+			fields["message"] = "no attempts remaining to move logs to failed bucket"
+			grip.Error(ctx, message.WrapError(err, fields))
+		} else {
+			grip.Warning(ctx, message.WrapError(err, fields))
+		}
 		j.recoverIfStuck(ctx, t)
 		return
 	}

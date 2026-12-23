@@ -846,6 +846,17 @@ func (h *Host) SetStatus(ctx context.Context, newStatus, user, logs string) erro
 // is about to expire.
 const eventLoggingTimeout = 5 * time.Second
 
+// StatusConflictError reports that a host status update used stale state.
+type StatusConflictError struct {
+	CachedStatus    string
+	CurrentStatus   string
+	RequestedStatus string
+}
+
+func (e *StatusConflictError) Error() string {
+	return fmt.Sprintf("cached host status '%s' does not match database status '%s' (attempted to set to '%s')", e.CachedStatus, e.CurrentStatus, e.RequestedStatus)
+}
+
 // setStatusAndFields sets the status as well as any of the other given fields.
 // Accepts fields to query in addition to host status.
 func (h *Host) setStatusAndFields(ctx context.Context, newStatus string, query, setFields, unsetFields bson.M, user, logs string) error {
@@ -902,8 +913,11 @@ func (h *Host) setStatusAndFields(ctx context.Context, newStatus string, query, 
 
 			// Host exists. Check if the failure was due to status mismatch (concurrent modification).
 			if dbHost.Status != h.Status {
-				// The cached state is stale and attempting this status change is no longer valid.
-				return errors.Errorf("cached host status '%s' does not match database status '%s' (attempted to set to '%s')", h.Status, dbHost.Status, newStatus)
+				return errors.WithStack(&StatusConflictError{
+					CachedStatus:    h.Status,
+					CurrentStatus:   dbHost.Status,
+					RequestedStatus: newStatus,
+				})
 			}
 		}
 		return err

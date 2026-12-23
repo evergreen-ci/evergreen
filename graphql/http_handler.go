@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/99designs/gqlgen/graphql"
+	"github.com/99designs/gqlgen/graphql/errcode"
 	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/99designs/gqlgen/graphql/handler/extension"
 	"github.com/99designs/gqlgen/graphql/handler/lru"
@@ -114,26 +115,53 @@ func Handler(apiURL string, allowMutations bool, env evergreen.Environment) func
 		return errors.New("internal server error")
 	})
 
-	srv.SetErrorPresenter(func(ctx context.Context, err error) *gqlerror.Error {
-		fieldCtx := graphql.GetFieldContext(ctx)
-		queryPath := ""
-		args := map[string]any{}
-		if fieldCtx != nil {
-			queryPath = fieldCtx.Path().String()
-			args = fieldCtx.Args
-		}
-		args = RedactFieldsInMap(ctx, args, redactedFields)
-		if err != nil && !strings.HasSuffix(err.Error(), context.Canceled.Error()) && !loaders.IsBatchError(err) {
-			grip.Error(ctx, message.WrapError(err, message.Fields{
-				"path":    "/graphql/query",
-				"query":   queryPath,
-				"args":    args,
-				"request": gimlet.GetRequestID(ctx),
-			}))
-		}
-		return graphql.DefaultErrorPresenter(ctx, err)
-	})
+	srv.SetErrorPresenter(presentError)
 
 	// Wrap with dataloader middleware to batch database queries
 	return loaders.Middleware(srv).ServeHTTP
+}
+
+func presentError(ctx context.Context, err error) *gqlerror.Error {
+	responseErr := graphql.DefaultErrorPresenter(ctx, err)
+	if responseErr == nil || loaders.IsBatchError(err) {
+		return responseErr
+	}
+	code, _ := responseErr.Extensions["code"].(string)
+	if code == errComplexityRateLimit {
+		// The limiter already logs the rejection with the user's remaining budget.
+		return responseErr
+	}
+	if ctx.Err() == context.Canceled && isCancellation(err) {
+		return responseErr
+	}
+
+	fields := message.Fields{
+		"path":    "/graphql/query",
+		"query":   "",
+		"args":    map[string]any{},
+		"request": gimlet.GetRequestID(ctx),
+	}
+	if fieldCtx := graphql.GetFieldContext(ctx); fieldCtx != nil {
+		fields["query"] = fieldCtx.Path().String()
+		fields["args"] = RedactFieldsInMap(ctx, fieldCtx.Args, redactedFields)
+	}
+	log := message.WrapError(err, fields)
+	switch code {
+	case errcode.ParseFailed, errcode.ValidationFailed:
+		grip.Info(ctx, log)
+	default:
+		grip.Error(ctx, log)
+	}
+	return responseErr
+}
+
+func isCancellation(err error) bool {
+	for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(err) {
+		err = cause
+	}
+	if _, joined := err.(interface{ Unwrap() []error }); joined {
+		return false
+	}
+	errText := err.Error()
+	return errors.Is(err, context.Canceled) || (!strings.Contains(errText, "\n") && strings.HasSuffix(errText, ": "+context.Canceled.Error()))
 }

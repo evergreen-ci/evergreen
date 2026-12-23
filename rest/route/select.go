@@ -67,7 +67,7 @@ func (t *selectTestsHandler) Run(ctx context.Context) gimlet.Responder {
 	// The quarantined-tests snapshot is best effort and shouldn't fail test selection
 	startAt := time.Now()
 	if err := data.RecordQuarantinedTestsSkipped(ctx, t.env, t.selectTests, selectedTests); err != nil {
-		grip.Error(ctx, message.WrapError(err, message.Fields{
+		grip.Warning(ctx, message.WrapError(err, message.Fields{
 			"message":       "error recording quarantined tests skipped by test selection",
 			"project_id":    t.selectTests.Project,
 			"requester":     t.selectTests.Requester,

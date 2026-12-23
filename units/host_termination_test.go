@@ -2,6 +2,7 @@ package units
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,9 @@ import (
 	"github.com/evergreen-ci/evergreen/model/host"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/testutil"
+	"github.com/mongodb/grip"
+	"github.com/mongodb/grip/level"
+	"github.com/mongodb/grip/send"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -693,8 +697,21 @@ func TestConcurrentTerminationJobsDoNotRollbackStatus(t *testing.T) {
 		TerminationReason:        "second termination with stale cache",
 		SkipCloudHostTermination: true,
 	})
+	originalSender := grip.GetSender()
+	sender := send.MakeInternalLogger()
+	require.NoError(t, grip.SetSender(sender))
+	t.Cleanup(func() { assert.NoError(t, grip.SetSender(originalSender)) })
 	job2.Run(t.Context())
 	require.NoError(t, job2.Error())
+	var conflictLog *send.InternalMessage
+	for logged, ok := sender.GetMessageSafe(); ok; logged, ok = sender.GetMessageSafe() {
+		if strings.Contains(logged.Rendered, "cached host status") {
+			conflictLog = logged
+			break
+		}
+	}
+	require.NotNil(t, conflictLog)
+	assert.Equal(t, level.Info, conflictLog.Priority)
 
 	dbHost, err = host.FindOneId(t.Context(), h.Id)
 	require.NoError(t, err)

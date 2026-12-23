@@ -965,7 +965,7 @@ func handleReprovisioning(ctx context.Context, env evergreen.Environment, h *hos
 	if err := h.StopAgentMonitor(stopCtx, env); err != nil {
 		// Stopping the agent monitor should not stop reprovisioning as long as
 		// the host is not currently running a task.
-		grip.Error(ctx, message.WrapError(err, message.Fields{
+		grip.Warning(ctx, message.WrapError(err, message.Fields{
 			"message":       "problem stopping agent monitor for reprovisioning",
 			"host_id":       h.Id,
 			"host_status":   h.Status,
