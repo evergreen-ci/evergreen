@@ -191,7 +191,9 @@ func AppendVirtualTestResultMetadata(ctx context.Context, t *Task, env evergreen
 		if err = env.CedarDB().Collection(testresult.Collection).FindOne(ctx, ByTaskIDAndExecution(t.Id, t.Execution)).Decode(&record); err != nil {
 			return errors.Wrap(err, "finding existing test result record")
 		}
-		if record.CreatedAt.IsZero() {
+		if record.CreatedAt.IsZero() || t.PartialResults {
+			// The created timestamp determines where the uploaded test results
+			// are stored, so results that replace partial ones need their own.
 			record.CreatedAt = createdAt
 		}
 	}

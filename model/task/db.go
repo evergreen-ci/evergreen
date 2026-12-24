@@ -97,6 +97,7 @@ var (
 	AbortedKey                    = bsonutil.MustHaveTag(Task{}, "Aborted")
 	AbortInfoKey                  = bsonutil.MustHaveTag(Task{}, "AbortInfo")
 	CompletedByKey                = bsonutil.MustHaveTag(Task{}, "CompletedBy")
+	PartialResultsKey             = bsonutil.MustHaveTag(Task{}, "PartialResults")
 	TimeTakenKey                  = bsonutil.MustHaveTag(Task{}, "TimeTaken")
 	TaskCostKey                   = bsonutil.MustHaveTag(Task{}, "TaskCost")
 	PredictedTaskCostKey          = bsonutil.MustHaveTag(Task{}, "PredictedTaskCost")

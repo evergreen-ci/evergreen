@@ -68,8 +68,12 @@ type VirtualTaskCompletion struct {
 	TaskID string `json:"task_id"`
 	// Execution must match the task's current execution or the completion
 	// no-ops.
-	Execution        int                        `json:"execution"`
-	Status           string                     `json:"status"`
+	Execution int    `json:"execution"`
+	Status    string `json:"status"`
+	// Partial means that the task has already failed, but the runner still has to
+	// push the rest of its results. The task finishes as failed, and the same
+	// runner can push to the same execution again, which replaces the results.
+	Partial          bool                       `json:"partial,omitempty"`
 	TestResults      *VirtualTaskTestResults    `json:"test_results,omitempty"`
 	Artifacts        []VirtualTaskArtifact      `json:"artifacts,omitempty"`
 	ExternalMetadata *ExternalExecutionMetadata `json:"external_metadata,omitempty"`

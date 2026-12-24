@@ -140,6 +140,9 @@ type APITask struct {
 	TestSelectionEnabled bool            `json:"test_selection_enabled"`
 	IsVirtual            bool            `json:"is_virtual"`
 	CompletedBy          *string         `json:"completed_by,omitempty"`
+	// PartialResults is true if this virtual task already failed, but the task
+	// that completed it still has to push the rest of its results.
+	PartialResults bool `json:"partial_results,omitempty"`
 	// These fields are used by graphql gen, but do not need to be exposed
 	// via Evergreen's user-facing API.
 	OverrideDependencies         bool `json:"-"`
@@ -412,6 +415,7 @@ func (at *APITask) buildTask(t *task.Task) error {
 		TestSelectionEnabled:         t.TestSelectionEnabled,
 		QuarantinedTestsSkippedCount: t.NumQuarantinedTestsSkipped,
 		IsVirtual:                    t.IsVirtual,
+		PartialResults:               t.PartialResults,
 	}
 
 	if t.CompletedBy != "" {
@@ -629,6 +633,7 @@ func (at *APITask) ToService() (*task.Task, error) {
 		TestSelectionEnabled:       at.TestSelectionEnabled,
 		NumQuarantinedTestsSkipped: at.QuarantinedTestsSkippedCount,
 		IsVirtual:                  at.IsVirtual,
+		PartialResults:             at.PartialResults,
 		CompletedBy:                utility.FromStringPtr(at.CompletedBy),
 	}
 

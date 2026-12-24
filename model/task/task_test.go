@@ -5191,6 +5191,7 @@ func TestReset(t *testing.T) {
 			AgentVersion:               "a1",
 			HostId:                     "h",
 			CompletedBy:                "runner_task",
+			PartialResults:             true,
 			HostCreateDetails:          []HostCreateDetail{{HostId: "h"}},
 			NumNextTaskDispatches:      3,
 			NumQuarantinedTestsSkipped: 2,
@@ -5219,6 +5220,8 @@ func TestReset(t *testing.T) {
 		assert.Zero(t, t0.ExecutionPlatform)
 		assert.Empty(t, dbTask.CompletedBy)
 		assert.Empty(t, t0.CompletedBy)
+		assert.False(t, dbTask.PartialResults)
+		assert.False(t, t0.PartialResults)
 		assert.True(t, dbTask.IsHostDispatchable())
 		assert.Zero(t, dbTask.NumNextTaskDispatches)
 		assert.Zero(t, dbTask.NumQuarantinedTestsSkipped)

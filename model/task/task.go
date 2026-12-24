@@ -253,6 +253,10 @@ type Task struct {
 	// CompletedBy is the ID of the runner task that push-completed this
 	// virtual task.
 	CompletedBy string `bson:"completed_by,omitempty" json:"completed_by,omitempty"`
+	// PartialResults indicates that this virtual task was push-completed as
+	// failed before all of its results were available. The runner task that
+	// push-completed it is expected to replace them with the final results.
+	PartialResults bool `bson:"partial_results,omitempty" json:"partial_results,omitempty"`
 
 	// HostCreateDetails stores information about why host.create failed for this task
 	HostCreateDetails []HostCreateDetail `bson:"host_create_details,omitempty" json:"host_create_details,omitempty"`
@@ -2234,6 +2238,39 @@ func (t *Task) SetCompletedBy(ctx context.Context, completedBy string) error {
 	return nil
 }
 
+// ReplacePartialResults updates the end details of a virtual task that was
+// push-completed with partial results after its runner pushed more results. The
+// task stays finished with the status and finish time it already has. It returns
+// a not found error if the task restarted or its final results were already
+// pushed.
+func (t *Task) ReplacePartialResults(ctx context.Context, detail *apimodels.TaskEndDetail, partial bool) error {
+	set := bson.M{DetailsKey: detail}
+	if md := detail.ExternalExecutionMetadata; md != nil {
+		set[bsonutil.GetDottedKeyName(TaskCostKey, cost.AdjustedEngFlowCostKey)] = md.EstimatedCostUSD
+	}
+	update := bson.M{"$set": set}
+	if !partial {
+		update["$unset"] = bson.M{PartialResultsKey: 1}
+	}
+	if err := UpdateOne(ctx,
+		bson.M{
+			IdKey:             t.Id,
+			ExecutionKey:      t.Execution,
+			CompletedByKey:    t.CompletedBy,
+			PartialResultsKey: true,
+		},
+		update,
+	); err != nil {
+		return err
+	}
+	t.Details = *detail
+	if md := detail.ExternalExecutionMetadata; md != nil {
+		t.TaskCost.AdjustedEngFlowCost = md.EstimatedCostUSD
+	}
+	t.PartialResults = partial
+	return nil
+}
+
 // MarkEnd handles the Task updates associated with ending a task. If the task
 // never reported that it started, its start time is estimated.
 func (t *Task) MarkEnd(ctx context.Context, finishTime time.Time, detail *apimodels.TaskEndDetail) error {
@@ -2334,6 +2371,9 @@ func (t *Task) markEnd(ctx context.Context, finishTime time.Time, detail *apimod
 		}
 		setFields[ActivatedKey] = true
 		setFields[ActivatedTimeKey] = t.ActivatedTime
+	}
+	if t.PartialResults {
+		setFields[PartialResultsKey] = true
 	}
 	taskCostSetFields(TaskCostKey, t.TaskCost, setFields)
 	if setEngFlowCost {
@@ -2536,6 +2576,7 @@ func resetTaskUpdate(t *Task, caller string, prediction *CostPredictionResult) [
 		t.HostId = ""
 		t.ExecutionPlatform = ""
 		t.CompletedBy = ""
+		t.PartialResults = false
 		t.Status = evergreen.TaskUndispatched
 		t.DispatchTime = utility.ZeroTime
 		t.StartTime = utility.ZeroTime
@@ -2614,6 +2655,7 @@ func resetTaskUpdate(t *Task, caller string, prediction *CostPredictionResult) [
 				// claim, so a restarted push-completed virtual task must drop
 				// its claim to run on a host.
 				CompletedByKey,
+				PartialResultsKey,
 			},
 		},
 		addDisplayStatusCache,

@@ -80,6 +80,40 @@ POST /rest/v2/task/{runner_task_id}/virtual_tasks/complete
 See the [REST route](../API/REST-V2-Usage#tag/tasks/paths/~1task~1{task_id}~1virtual_tasks~1complete/post) for the full
 route specification, including the request and response schema.
 
+### Reporting a Failure Before All Results Are Available
+
+A runner may know that a virtual task failed long before it has all of the
+task's results, e.g. when one of many test shards fails. It can push-complete the
+task early by setting `"partial": true` in the request to the REST route, along
+with the status `failed` and whichever test results and artifacts it has so far:
+
+```json
+{
+  "tasks": [
+    {
+      "task_id": "my_virtual_task_id",
+      "execution": 0,
+      "status": "failed",
+      "partial": true
+    }
+  ]
+}
+```
+
+The task finishes as failed right away, and sends its notifications. Until the
+runner pushes to the same execution again without `partial`, the task's
+`partial_results` field in the REST API is true. Each push replaces the test
+results, artifacts and external metadata of the one before. Task logs are not
+replaced, so push the task log only once.
+
+- Only the runner that pushed the partial results can replace them.
+- A task with partial results can't change to another status, so only push a
+  failure that the rest of the results can't undo.
+- If the task is restarted before its final results are pushed, they are ignored,
+  and the earlier execution keeps its partial results.
+- Anything that acts on a failed task as soon as it finishes only sees its
+  partial results.
+
 ## Activation and Execution Lifecycle
 
 While virtual tasks are default inactive, they can be activated manually (e.g.
