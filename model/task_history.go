@@ -18,9 +18,9 @@ import (
 
 const (
 	defaultTaskHistoryLimit = 50
-	// maxTaskHistoryLimit caps the number of active tasks fetched per request.
+	// MaxTaskHistoryLimit caps the number of active tasks fetched per request.
 	// The history can also include all inactive tasks in the resulting revision range.
-	maxTaskHistoryLimit = 200
+	MaxTaskHistoryLimit = 200
 )
 
 // FindTaskHistoryOptions defines options that can be passed to queries for task history.
@@ -85,7 +85,7 @@ func getTaskHistoryQueryLimit(limit *int) int {
 	if limit == nil || *limit <= 0 {
 		return defaultTaskHistoryLimit
 	}
-	return min(*limit, maxTaskHistoryLimit)
+	return min(*limit, MaxTaskHistoryLimit)
 }
 
 // findInactiveTasksForHistory finds all inactive tasks with the given task name, build variant, and project ID between the specified bounds.
@@ -264,4 +264,91 @@ func GetTaskOrderByDate(ctx context.Context, date time.Time, opts FindTaskHistor
 		return 0, errors.New(fmt.Sprintf("task on or before date '%s' not found", date.Format(time.DateOnly)))
 	}
 	return found.RevisionOrderNumber, nil
+}
+
+// TaskHistoryCursorOpts describes a request for task history oriented around a cursor task.
+type TaskHistoryCursorOpts struct {
+	TaskName      string
+	BuildVariant  string
+	ProjectID     string
+	CursorTaskID  string
+	Direction     TaskHistoryDirection
+	IncludeCursor bool
+	Limit         int
+}
+
+// TaskHistoryDirection is the direction to fetch history relative to the cursor task.
+type TaskHistoryDirection string
+
+const (
+	TaskHistoryBefore TaskHistoryDirection = "before"
+	TaskHistoryAfter  TaskHistoryDirection = "after"
+)
+
+// TaskHistoryPage is a page of task history along with the information needed to continue paginating.
+type TaskHistoryPage struct {
+	// Tasks are sorted by revision order, descending.
+	Tasks []task.Task
+	// HasMore is true if there are tasks beyond this page in the requested direction.
+	HasMore bool
+}
+
+// FindTaskHistoryPage finds task history relative to a cursor task, which must belong to the given project.
+// It returns a nil page if the cursor task does not exist or belongs to a different project.
+func FindTaskHistoryPage(ctx context.Context, opts TaskHistoryCursorOpts) (*TaskHistoryPage, error) {
+	cursor, err := task.FindOneId(ctx, opts.CursorTaskID)
+	if err != nil {
+		return nil, errors.Wrapf(err, "finding cursor task '%s'", opts.CursorTaskID)
+	}
+	if cursor == nil || cursor.Project != opts.ProjectID {
+		return nil, nil
+	}
+
+	order := cursor.RevisionOrderNumber
+	findOpts := FindTaskHistoryOptions{
+		TaskName:     opts.TaskName,
+		BuildVariant: opts.BuildVariant,
+		ProjectId:    opts.ProjectID,
+		Limit:        utility.ToIntPtr(opts.Limit),
+	}
+	switch opts.Direction {
+	case TaskHistoryBefore:
+		if !opts.IncludeCursor {
+			order--
+		}
+		findOpts.UpperBound = utility.ToIntPtr(order)
+	case TaskHistoryAfter:
+		if !opts.IncludeCursor {
+			order++
+		}
+		findOpts.LowerBound = utility.ToIntPtr(order)
+	default:
+		return nil, errors.Errorf("unrecognized direction '%s'", opts.Direction)
+	}
+
+	tasks, err := FindTasksForHistory(ctx, findOpts)
+	if err != nil {
+		return nil, err
+	}
+	page := &TaskHistoryPage{Tasks: tasks}
+	if len(tasks) == 0 {
+		return page, nil
+	}
+
+	// The end-of-history check is based on the first and last tasks of the page, which are always active
+	// or bracket the active ones, so a single boundary lookup is enough.
+	if opts.Direction == TaskHistoryBefore {
+		oldest, err := GetOldestMainlineTask(ctx, findOpts)
+		if err != nil {
+			return nil, errors.Wrap(err, "finding oldest task")
+		}
+		page.HasMore = tasks[len(tasks)-1].RevisionOrderNumber > oldest.RevisionOrderNumber
+	} else {
+		latest, err := GetLatestMainlineTask(ctx, findOpts)
+		if err != nil {
+			return nil, errors.Wrap(err, "finding latest task")
+		}
+		page.HasMore = tasks[0].RevisionOrderNumber < latest.RevisionOrderNumber
+	}
+	return page, nil
 }

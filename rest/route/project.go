@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -1101,6 +1102,10 @@ type getProjectTasksHandler struct {
 	taskName    string
 
 	opts model.GetProjectTasksOpts
+
+	// cursor is set when the request is in cursor mode (task_id or next_task_id provided).
+	cursor *dbModel.TaskHistoryCursorOpts
+	url    string
 }
 
 func makeGetProjectTasksHandler() gimlet.RouteHandler {
@@ -1109,19 +1114,26 @@ func makeGetProjectTasksHandler() gimlet.RouteHandler {
 
 // Factory creates an instance of the handler.
 //
-//	@Summary		Get tasks for a project
-//	@Description	Returns the last set number of completed tasks that exist for a given project. Parameters can be passed as query parameters or in the JSON body. Query parameters override body parameters. Ensure that a task name rather than a task ID is passed into the URL.
-//	@Tags			tasks
-//	@Router			/projects/{project_id}/tasks/{task_name} [get]
-//	@Security		Api-User || Api-Key
-//	@Param			project_id		path	string						true	"the project ID"
-//	@Param			task_name		path	string						true	"the task name"
-//	@Param			num_versions	query	int							false	"The number of versions to search. Defaults to 5."
-//	@Param			build_variant	query	string						false	"Only return tasks for this build variant."
-//	@Param			start_at		query	int							false	"The revision order number to start at."
-//	@Param			requesters		query	[]string					false	"Only return tasks for these requester types. Can be comma-separated or specified multiple times."	collectionFormat(multi)
-//	@Param			{object}		body	model.GetProjectTasksOpts	false	"parameters"
-//	@Success		200				{array}	model.APITask
+//	@Summary			Get tasks for a project
+//	@Description		Returns tasks for a given project and task name. By default (version window mode), returns the last set number of completed tasks, with parameters passed as query parameters or in the JSON body (query parameters override body parameters). If task_id (or next_task_id) is provided, the route instead returns paginated task history relative to that task, matching the GraphQL taskHistory query: tasks include unfinished and unscheduled tasks, build_variant and direction are required, and window mode parameters (num_versions, start_at, requesters) are ignored. Cursor mode only reads query parameters. Ensure that a task name rather than a task ID is passed into the URL.
+//	@Tags				tasks
+//	@Router				/projects/{project_id}/tasks/{task_name} [get]
+//	@Security			Api-User || Api-Key
+//	@Param				project_id		path		string						true	"the project ID"
+//	@Param				task_name		path		string						true	"the task name"
+//	@Param				num_versions	query		int							false	"The number of versions to search. Defaults to 5."
+//	@Param				build_variant	query		string						false	"Only return tasks for this build variant."
+//	@Param				start_at		query		int							false	"The revision order number to start at."
+//	@Param				requesters		query		[]string					false	"Only return tasks for these requester types. Can be comma-separated or specified multiple times."	collectionFormat(multi)
+//	@Param				task_id			query		string						false	"Cursor mode: the ID of the task, in this project, to fetch history relative to."
+//	@Param				next_task_id	query		string						false	"Cursor mode: continuation cursor emitted in the Link header. Takes precedence over task_id and is always exclusive."
+//	@Param				direction		query		string						false	"Cursor mode: 'before' for older tasks or 'after' for newer tasks than the cursor. Required in cursor mode."	Enums(before, after)
+//	@Param				include_cursor	query		bool						false	"Cursor mode: whether to include the cursor task itself. Defaults to false."
+//	@Param				limit			query		int							false	"Cursor mode: the number of active tasks to return. Defaults to 50 and cannot exceed 200. Inactive tasks between the returned active tasks are returned in addition."
+//	@Param				{object}		body		model.GetProjectTasksOpts	false	"parameters"
+//	@Success			200				{array}		model.APITask
+//	@Header				200				{string}	Link	"Cursor mode: pagination link (rel=next) returned only when more history exists in the requested direction. Follow it verbatim rather than constructing URLs."
+//	@x-pagination-type	"task-history-cursor"
 func (h *getProjectTasksHandler) Factory() gimlet.RouteHandler {
 	return &getProjectTasksHandler{}
 }
@@ -1129,7 +1141,11 @@ func (h *getProjectTasksHandler) Factory() gimlet.RouteHandler {
 func (h *getProjectTasksHandler) Parse(ctx context.Context, r *http.Request) error {
 	h.projectName = gimlet.GetVars(r)["project_id"]
 	h.taskName = gimlet.GetVars(r)["task_name"]
+	h.url = util.HttpsUrl(r.Host)
 	params := r.URL.Query()
+	if params.Get("task_id") != "" || params.Get("next_task_id") != "" {
+		return h.parseCursorMode(params)
+	}
 	// body is optional
 	b, _ := io.ReadAll(r.Body)
 	if len(b) > 0 {
@@ -1178,7 +1194,81 @@ func (h *getProjectTasksHandler) Parse(ctx context.Context, r *http.Request) err
 	return nil
 }
 
+func (h *getProjectTasksHandler) parseCursorMode(params url.Values) error {
+	cursor := &dbModel.TaskHistoryCursorOpts{
+		TaskName:     h.taskName,
+		BuildVariant: params.Get("build_variant"),
+		CursorTaskID: params.Get("task_id"),
+	}
+	if next := params.Get("next_task_id"); next != "" {
+		cursor.CursorTaskID = next
+	} else if includeStr := params.Get("include_cursor"); includeStr != "" {
+		include, err := strconv.ParseBool(includeStr)
+		if err != nil {
+			return errors.Wrap(err, "invalid include_cursor query parameter")
+		}
+		cursor.IncludeCursor = include
+	}
+	if cursor.BuildVariant == "" {
+		return errors.New("build_variant is required when task_id is specified")
+	}
+	cursor.Direction = dbModel.TaskHistoryDirection(params.Get("direction"))
+	if cursor.Direction != dbModel.TaskHistoryBefore && cursor.Direction != dbModel.TaskHistoryAfter {
+		return errors.New("direction must be 'before' or 'after' when task_id is specified")
+	}
+	if limitStr := params.Get("limit"); limitStr != "" {
+		limit, err := strconv.Atoi(limitStr)
+		if err != nil {
+			return errors.Wrap(err, "invalid limit query parameter")
+		}
+		if limit < 1 || limit > dbModel.MaxTaskHistoryLimit {
+			return errors.Errorf("limit must be between 1 and %d", dbModel.MaxTaskHistoryLimit)
+		}
+		cursor.Limit = limit
+	}
+	h.cursor = cursor
+	return nil
+}
+
+func (h *getProjectTasksHandler) runCursorMode(ctx context.Context) gimlet.Responder {
+	tasks, hasMore, err := data.GetProjectTaskHistory(ctx, h.projectName, *h.cursor)
+	if err != nil {
+		if errResp, ok := errors.Cause(err).(gimlet.ErrorResponse); ok {
+			return gimlet.MakeJSONErrorResponder(errResp)
+		}
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting task history for project '%s' and task '%s'", h.projectName, h.taskName))
+	}
+	resp, err := gimlet.NewBasicResponder(http.StatusOK, gimlet.JSON, tasks)
+	if err != nil {
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "constructing response"))
+	}
+	if !hasMore || len(tasks) == 0 {
+		return resp
+	}
+	// Tasks are sorted newest first, so continue from the oldest task when going back and the newest when going forward.
+	continuation := tasks[len(tasks)-1].Id
+	if h.cursor.Direction == dbModel.TaskHistoryAfter {
+		continuation = tasks[0].Id
+	}
+	if err = resp.SetPages(&gimlet.ResponsePages{
+		Next: &gimlet.Page{
+			Relation:        "next",
+			LimitQueryParam: "limit",
+			KeyQueryParam:   "next_task_id",
+			BaseURL:         h.url,
+			Key:             utility.FromStringPtr(continuation),
+			Limit:           h.cursor.Limit,
+		},
+	}); err != nil {
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "paginating response"))
+	}
+	return resp
+}
+
 func (h *getProjectTasksHandler) Run(ctx context.Context) gimlet.Responder {
+	if h.cursor != nil {
+		return h.runCursorMode(ctx)
+	}
 	tasks, err := data.GetProjectTasksWithOptions(ctx, h.projectName, h.taskName, dbModel.GetProjectTasksOpts{
 		Limit:        h.opts.Limit,
 		BuildVariant: h.opts.BuildVariant,

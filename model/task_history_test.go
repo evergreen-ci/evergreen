@@ -753,8 +753,8 @@ func TestGetTaskHistoryQueryLimit(t *testing.T) {
 		"ZeroLimitShouldUseDefault":        {limit: utility.ToIntPtr(0), expected: defaultTaskHistoryLimit},
 		"NegativeLimitShouldUseDefault":    {limit: utility.ToIntPtr(-5), expected: defaultTaskHistoryLimit},
 		"LimitWithinMaxShouldBeUnchanged":  {limit: utility.ToIntPtr(100), expected: 100},
-		"LimitAtMaxShouldBeUnchanged":      {limit: utility.ToIntPtr(maxTaskHistoryLimit), expected: maxTaskHistoryLimit},
-		"LimitAboveMaxShouldBeCappedAtMax": {limit: utility.ToIntPtr(maxTaskHistoryLimit + 1), expected: maxTaskHistoryLimit},
+		"LimitAtMaxShouldBeUnchanged":      {limit: utility.ToIntPtr(MaxTaskHistoryLimit), expected: MaxTaskHistoryLimit},
+		"LimitAboveMaxShouldBeCappedAtMax": {limit: utility.ToIntPtr(MaxTaskHistoryLimit + 1), expected: MaxTaskHistoryLimit},
 	} {
 		t.Run(tName, func(t *testing.T) {
 			assert.Equal(t, tCase.expected, getTaskHistoryQueryLimit(tCase.limit))

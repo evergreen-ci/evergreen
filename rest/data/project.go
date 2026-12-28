@@ -188,6 +188,38 @@ func GetProjectTasksWithOptions(ctx context.Context, projectName string, taskNam
 	return res, nil
 }
 
+// GetProjectTaskHistory finds task history for a project relative to a cursor task. It returns a not found
+// error if the cursor task does not exist in the project.
+func GetProjectTaskHistory(ctx context.Context, projectName string, opts model.TaskHistoryCursorOpts) ([]restModel.APITask, bool, error) {
+	projectID, err := model.GetIdForProject(ctx, projectName)
+	if err != nil {
+		return nil, false, errors.Wrapf(err, "getting ID for project '%s'", projectName)
+	}
+	opts.ProjectID = projectID
+	page, err := model.FindTaskHistoryPage(ctx, opts)
+	if err != nil {
+		return nil, false, err
+	}
+	if page == nil {
+		return nil, false, gimlet.ErrorResponse{
+			StatusCode: http.StatusNotFound,
+			Message:    fmt.Sprintf("task '%s' not found in project '%s'", opts.CursorTaskID, projectName),
+		}
+	}
+	res := make([]restModel.APITask, 0, len(page.Tasks))
+	for _, t := range page.Tasks {
+		apiTask := restModel.APITask{}
+		if err = apiTask.BuildFromService(ctx, &t, &restModel.APITaskArgs{
+			IncludeProjectIdentifier: true,
+			IncludeAMI:               true,
+		}); err != nil {
+			return nil, false, errors.Wrap(err, "building API tasks")
+		}
+		res = append(res, apiTask)
+	}
+	return res, page.HasMore, nil
+}
+
 // FindProjectVarsById returns the variables associated with the project and repo (if given).
 func FindProjectVarsById(ctx context.Context, id string, repoId string, redact bool) (*restModel.APIProjectVars, error) {
 	var repoVars *model.ProjectVars

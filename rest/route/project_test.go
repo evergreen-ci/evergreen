@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 ////////////////////////////////////////////////////////////////////////
@@ -1113,6 +1114,106 @@ func TestGetProjectTasks(t *testing.T) {
 	resp := h.Run(ctx)
 	assert.Equal(http.StatusOK, resp.Status())
 	assert.Len(resp.Data(), 21)
+}
+
+func TestGetProjectTasksCursorMode(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(task.Collection, serviceModel.ProjectRefCollection))
+	require.NoError(t, db.EnsureIndex(task.Collection, mongo.IndexModel{Keys: serviceModel.TaskHistoryIndex}))
+	require.NoError(t, (&serviceModel.ProjectRef{Id: "proj", Identifier: "p1"}).Insert(ctx))
+	require.NoError(t, (&serviceModel.ProjectRef{Id: "other", Identifier: "p2"}).Insert(ctx))
+	for i := 1; i <= 6; i++ {
+		require.NoError(t, (&task.Task{
+			Id:                  fmt.Sprintf("t%d", i),
+			RevisionOrderNumber: i,
+			DisplayName:         "t1",
+			BuildVariant:        "bv",
+			Project:             "proj",
+			Status:              evergreen.TaskUndispatched,
+			Activated:           i%2 == 0,
+			Requester:           evergreen.RepotrackerVersionRequester,
+		}).Insert(ctx))
+	}
+	require.NoError(t, (&task.Task{
+		Id: "foreign", RevisionOrderNumber: 3, DisplayName: "t1", BuildVariant: "bv", Project: "other",
+		Requester: evergreen.RepotrackerVersionRequester,
+	}).Insert(ctx))
+
+	makeHandler := func(t *testing.T, query string) *getProjectTasksHandler {
+		h := &getProjectTasksHandler{}
+		req, err := http.NewRequest(http.MethodGet, "https://example.com/rest/v2/projects/p1/tasks/t1?"+query, http.NoBody)
+		require.NoError(t, err)
+		req = gimlet.SetURLVars(req, map[string]string{"project_id": "p1", "task_name": "t1"})
+		require.NoError(t, h.Parse(ctx, req))
+		return h
+	}
+
+	t.Run("BeforeCursorReturnsOlderTasksIncludingUnfinishedAndLinksToNextPage", func(t *testing.T) {
+		resp := makeHandler(t, "task_id=t6&direction=before&build_variant=bv&limit=1").Run(ctx)
+		require.Equal(t, http.StatusOK, resp.Status())
+		tasks, ok := resp.Data().([]model.APITask)
+		require.True(t, ok)
+		// The one active task (t4) comes with the inactive tasks around it, matching GraphQL taskHistory.
+		require.Len(t, tasks, 3)
+		assert.Equal(t, "t5", utility.FromStringPtr(tasks[0].Id))
+		assert.Equal(t, "t4", utility.FromStringPtr(tasks[1].Id))
+		assert.Equal(t, "t3", utility.FromStringPtr(tasks[2].Id))
+		require.NotNil(t, resp.Pages())
+		require.NotNil(t, resp.Pages().Next)
+		assert.Equal(t, "next_task_id", resp.Pages().Next.KeyQueryParam)
+		assert.Equal(t, "t3", resp.Pages().Next.Key)
+	})
+	t.Run("NoLinkWhenHistoryIsExhausted", func(t *testing.T) {
+		resp := makeHandler(t, "task_id=t3&direction=before&build_variant=bv").Run(ctx)
+		require.Equal(t, http.StatusOK, resp.Status())
+		assert.Len(t, resp.Data(), 2)
+		assert.Nil(t, resp.Pages())
+	})
+	t.Run("AfterCursorWithIncludeCursorReturnsNewerTasks", func(t *testing.T) {
+		resp := makeHandler(t, "task_id=t4&direction=after&include_cursor=true&build_variant=bv").Run(ctx)
+		require.Equal(t, http.StatusOK, resp.Status())
+		tasks, ok := resp.Data().([]model.APITask)
+		require.True(t, ok)
+		require.Len(t, tasks, 3)
+		assert.Equal(t, "t6", utility.FromStringPtr(tasks[0].Id))
+		assert.Equal(t, "t4", utility.FromStringPtr(tasks[2].Id))
+	})
+	t.Run("NextTaskIDIsAlwaysExclusive", func(t *testing.T) {
+		resp := makeHandler(t, "task_id=t6&next_task_id=t4&include_cursor=true&direction=before&build_variant=bv").Run(ctx)
+		tasks, ok := resp.Data().([]model.APITask)
+		require.True(t, ok)
+		require.NotEmpty(t, tasks)
+		assert.Equal(t, "t3", utility.FromStringPtr(tasks[0].Id))
+	})
+	t.Run("CursorTaskInAnotherProjectShouldReturnNotFound", func(t *testing.T) {
+		resp := makeHandler(t, "task_id=foreign&direction=before&build_variant=bv").Run(ctx)
+		assert.Equal(t, http.StatusNotFound, resp.Status())
+	})
+	t.Run("MissingCursorTaskShouldReturnNotFound", func(t *testing.T) {
+		resp := makeHandler(t, "task_id=nonexistent&direction=before&build_variant=bv").Run(ctx)
+		assert.Equal(t, http.StatusNotFound, resp.Status())
+	})
+}
+
+func TestGetProjectTasksCursorModeParseErrors(t *testing.T) {
+	for name, tc := range map[string]struct{ query, errContains string }{
+		"MissingBuildVariantShouldError":  {"task_id=t&direction=before", "build_variant is required"},
+		"MissingDirectionShouldError":     {"task_id=t&build_variant=bv", "direction must be"},
+		"InvalidDirectionShouldError":     {"task_id=t&build_variant=bv&direction=sideways", "direction must be"},
+		"InvalidIncludeCursorShouldError": {"task_id=t&build_variant=bv&direction=before&include_cursor=x", "include_cursor"},
+		"LimitAboveMaxShouldError":        {"task_id=t&build_variant=bv&direction=before&limit=201", "limit must be between"},
+		"ZeroLimitShouldError":            {"task_id=t&build_variant=bv&direction=before&limit=0", "limit must be between"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &getProjectTasksHandler{}
+			req, err := http.NewRequest(http.MethodGet, "https://example.com/rest/v2/projects/p/tasks/t?"+tc.query, http.NoBody)
+			require.NoError(t, err)
+			req = gimlet.SetURLVars(req, map[string]string{"project_id": "p", "task_name": "t"})
+			err = h.Parse(t.Context(), req)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.errContains)
+		})
+	}
 }
 
 func TestGetProjectTasksParse(t *testing.T) {
