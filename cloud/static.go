@@ -147,7 +147,7 @@ func (m *staticManager) GetVolumeAttachment(context.Context, string) (*VolumeAtt
 }
 
 func (staticMgr *staticManager) CheckInstanceType(context.Context, string) error {
-	return errors.New("can't specify instance type with static provider")
+	return ValidationError("can't specify instance type with static provider")
 }
 
 func (staticMgr *staticManager) AssociateIP(context.Context, *host.Host) error {

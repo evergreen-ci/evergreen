@@ -14,6 +14,11 @@ import (
 	"github.com/99designs/gqlgen/graphql/handler/extension"
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/evergreen-ci/evergreen/cloud"
+	"github.com/evergreen-ci/evergreen/model"
+	"github.com/evergreen-ci/evergreen/model/host"
+	"github.com/evergreen-ci/evergreen/model/user"
+	"github.com/evergreen-ci/gimlet"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/level"
 	"github.com/mongodb/grip/send"
@@ -22,6 +27,43 @@ import (
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
+
+func TestLookupFailurePreservesResponseCodeAndLogsError(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	t.Cleanup(cancel)
+	versionErr := modifyVersionHandler(ctx, "lookup-timeout", model.VersionModification{})
+	_, projectErr := RequireProjectAccess(ctx, map[string]any{"taskId": "lookup-timeout"}, nil, ProjectPermissionTasks, AccessLevelView)
+
+	originalSender := grip.GetSender()
+	sender := send.MakeInternalLogger()
+	require.NoError(t, grip.SetSender(sender))
+	t.Cleanup(func() { assert.NoError(t, grip.SetSender(originalSender)) })
+	for name, err := range map[string]error{"Version": versionErr, "ProjectForTask": projectErr} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			response := presentError(ctx, err)
+			require.NotNil(t, response)
+			assert.Equal(t, ResourceNotFound, response.Extensions["code"])
+			require.True(t, sender.HasMessage())
+			assert.Equal(t, level.Error, sender.GetMessage().Priority)
+		})
+	}
+}
+
+func TestEditSpawnHostMissingVolumeReturnsNotFound(t *testing.T) {
+	usr := &user.DBUser{Id: "volume-owner"}
+	ctx := gimlet.AttachUser(t.Context(), usr)
+	h := host.Host{Id: "host-missing-volume", StartedBy: usr.Id}
+	require.NoError(t, h.Insert(ctx))
+	t.Cleanup(func() { assert.NoError(t, h.Remove(context.WithoutCancel(ctx))) })
+
+	volumeID := "missing-volume"
+	_, err := (&mutationResolver{}).EditSpawnHost(ctx, &EditSpawnHostInput{HostID: h.Id, VolumeID: &volumeID})
+	var gqlErr *gqlerror.Error
+	require.ErrorAs(t, err, &gqlErr)
+	assert.Equal(t, ResourceNotFound, gqlErr.Extensions["code"])
+	assert.Equal(t, "volume 'missing-volume' not found", gqlErr.Message)
+}
 
 func TestPresentErrorLogSeverity(t *testing.T) {
 	awsCancellation := &aws.RequestCanceledError{Err: context.Canceled}
@@ -35,6 +77,11 @@ func TestPresentErrorLogSeverity(t *testing.T) {
 	}{
 		{name: "ValidationFailureShouldLogInfo", code: errcode.ValidationFailed, priority: level.Info},
 		{name: "ResolverValidationFailureShouldLogInfo", gqlErr: InputValidationError.Send(t.Context(), "must specify cursor params"), priority: level.Info},
+		{name: "PermissionDeniedShouldLogInfo", gqlErr: Forbidden.Send(t.Context(), "permission denied"), priority: level.Info},
+		{name: "MissingResourceShouldLogInfo", gqlErr: ResourceNotFound.Send(t.Context(), "volume not found"), priority: level.Info},
+		{name: "FailedValidationLookupShouldLogError", gqlErr: InputValidationError.Send(t.Context(), "checking quota", assert.AnError), priority: level.Error},
+		{name: "QuotaExceededShouldLogInfo", gqlErr: InputValidationError.Send(t.Context(), "quota exceeded", cloud.ValidationError("quota exceeded")), priority: level.Info},
+		{name: "WrappedInstanceRejectionShouldLogInfo", gqlErr: InternalServerError.Send(t.Context(), "spawning host", fmt.Errorf("checking instance type: %w", cloud.ValidationError("unavailable"))), priority: level.Info},
 		{name: "RateLimitRejectionShouldSkipDuplicateLog", code: errComplexityRateLimit},
 		{name: "ServiceFailureShouldLogError", priority: level.Error},
 		{name: "CanceledRequestShouldSkipLog", cause: fmt.Errorf("querying database: %w", context.Canceled), cancel: true},

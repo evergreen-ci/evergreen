@@ -15,6 +15,7 @@ import (
 	"github.com/99designs/gqlgen/graphql/handler/lru"
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/evergreen-ci/evergreen"
+	"github.com/evergreen-ci/evergreen/cloud"
 	"github.com/evergreen-ci/evergreen/graphql/loaders"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/mongodb/grip"
@@ -158,19 +159,39 @@ func presentError(ctx context.Context, err error) *gqlerror.Error {
 		return responseErr
 	}
 	log := message.WrapError(err, fields)
-	switch code {
-	case errcode.ParseFailed, errcode.ValidationFailed, InputValidationError, errComplexityLimit:
+	if isRequestRejection(code, responseErr.Err) {
 		grip.Info(ctx, log)
-	default:
+	} else {
 		grip.Error(ctx, log)
 	}
 	return responseErr
 }
 
-func isCancellation(err error) bool {
+func isRequestRejection(code any, cause error) bool {
+	switch code {
+	case errcode.ParseFailed, errcode.ValidationFailed, errComplexityLimit:
+		return true
+	case InputValidationError, Forbidden, ResourceNotFound:
+		if cause == nil {
+			return true
+		}
+	}
+	// Some resolvers use the same client-facing code for a rejection and a
+	// failed lookup. Only downgrade a backend error if it confirms invalid input.
+	_, rejected := rootCause(cause).(cloud.ValidationError)
+	return rejected
+}
+
+// Stop at joined errors so a single expected cause cannot hide another failure.
+func rootCause(err error) error {
 	for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(err) {
 		err = cause
 	}
+	return err
+}
+
+func isCancellation(err error) bool {
+	err = rootCause(err)
 	if _, joined := err.(interface{ Unwrap() []error }); joined {
 		return false
 	}

@@ -13,6 +13,12 @@ import (
 	"github.com/pkg/errors"
 )
 
+// ValidationError reports a rejected cloud request, such as an unsupported
+// instance type or a volume quota violation.
+type ValidationError string
+
+func (e ValidationError) Error() string { return string(e) }
+
 // ProviderSettings exposes provider-specific configuration settings for a Manager.
 type ProviderSettings interface {
 	Validate() error

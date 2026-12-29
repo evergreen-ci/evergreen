@@ -362,7 +362,7 @@ func (m *ec2Manager) CheckInstanceType(ctx context.Context, instanceType string)
 			return nil
 		}
 	}
-	return errors.Errorf("instance type '%s' is unavailable in region '%s'", instanceType, m.region)
+	return ValidationError(fmt.Sprintf("instance type '%s' is unavailable in region '%s'", instanceType, m.region))
 }
 
 // setNoExpiration changes whether a host should expire

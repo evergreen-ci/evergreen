@@ -817,7 +817,7 @@ func (r *mutationResolver) EditSpawnHost(ctx context.Context, spawnHost *EditSpa
 
 		err = cloud.CheckInstanceTypeValid(ctx, h.Distro, utility.FromStringPtr(spawnHost.InstanceType), allowedTypes)
 		if err != nil {
-			return nil, InputValidationError.Send(ctx, fmt.Sprintf("invalid instance type '%s': %s", utility.FromStringPtr(spawnHost.InstanceType), err.Error()))
+			return nil, InputValidationError.Send(ctx, fmt.Sprintf("invalid instance type '%s': %s", utility.FromStringPtr(spawnHost.InstanceType), err.Error()), err)
 		}
 		opts.InstanceType = *spawnHost.InstanceType
 	}
@@ -838,7 +838,10 @@ func (r *mutationResolver) EditSpawnHost(ctx context.Context, spawnHost *EditSpa
 		volume := utility.FromStringPtr(spawnHost.VolumeID)
 		v, err = host.FindVolumeByID(ctx, volume)
 		if err != nil {
-			return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("fetching volume '%s': %s", volume, err.Error()))
+			return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("fetching volume '%s': %s", volume, err.Error()), err)
+		}
+		if v == nil {
+			return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("volume '%s' not found", volume))
 		}
 		if v.AvailabilityZone != h.Zone {
 			return nil, InputValidationError.Send(ctx, "mounted volume and spawn host must be in the same availability zone")
@@ -932,7 +935,7 @@ func (r *mutationResolver) SpawnHost(ctx context.Context, spawnHostInput *SpawnH
 
 	spawnHost, err := data.NewIntentHost(ctx, options, usr, evergreen.GetEnvironment())
 	if err != nil {
-		return nil, InternalServerError.Send(ctx, fmt.Sprintf("spawning host: %s", err.Error()))
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("spawning host: %s", err.Error()), err)
 	}
 	if spawnHost == nil {
 		return nil, InternalServerError.Send(ctx, "creating intent for spawn host")
@@ -954,7 +957,7 @@ func (r *mutationResolver) SpawnVolume(ctx context.Context, spawnVolumeInput Spa
 	}
 	maxVolumeFromSettings := settings.Providers.AWS.MaxVolumeSizePerUser
 	if err := cloud.CheckVolumeLimitExceeded(ctx, usr.Username(), spawnVolumeInput.Size, maxVolumeFromSettings); err != nil {
-		return false, InputValidationError.Send(ctx, err.Error())
+		return false, InputValidationError.Send(ctx, err.Error(), err)
 	}
 
 	volumeRequest := host.Volume{
@@ -1109,7 +1112,7 @@ func (r *mutationResolver) UpdateVolume(ctx context.Context, updateVolumeInput U
 			}
 			maxVolumeFromSettings := settings.Providers.AWS.MaxVolumeSizePerUser
 			if err := cloud.CheckVolumeLimitExceeded(ctx, usr.Username(), sizeIncrease, maxVolumeFromSettings); err != nil {
-				return false, InputValidationError.Send(ctx, err.Error())
+				return false, InputValidationError.Send(ctx, err.Error(), err)
 			}
 		}
 

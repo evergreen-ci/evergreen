@@ -384,7 +384,7 @@ func CheckInstanceTypeValid(ctx context.Context, d distro.Distro, requestedType 
 		// if it's not in the settings list, check the distro
 		originalInstanceType, ok := d.ProviderSettingsList[0].Lookup("instance_type").StringValueOK()
 		if !ok || originalInstanceType != requestedType {
-			return errors.New("this instance type has not been allowed by admins")
+			return ValidationError("this instance type has not been allowed by admins")
 		}
 	}
 	env := evergreen.GetEnvironment()
