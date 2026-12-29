@@ -19,6 +19,7 @@
     },
     {
       "_id": "sandbox_project_id",
+      "enabled": true,
       "identifier": "sandbox",
       "display_name": "Sandbox"
     }

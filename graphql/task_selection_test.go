@@ -164,7 +164,7 @@ func TestResolveTaskIDsForSchedule(t *testing.T) {
 		},
 	} {
 		t.Run(testName, func(t *testing.T) {
-			assert.ElementsMatch(t, testCase.expectedIDs, scheduleOperation("").resolveTaskIDs(testCase.tasks))
+			assert.ElementsMatch(t, testCase.expectedIDs, scheduleOperation(t.Context(), "").resolveTaskIDs(testCase.tasks))
 		})
 	}
 }
@@ -213,7 +213,7 @@ func TestScheduleRejectReason(t *testing.T) {
 			ids := []string{}
 			errorIDs := []string{}
 			for _, tsk := range testCase.tasks {
-				if scheduleOperation("").rejectReason(tsk) == "" {
+				if scheduleOperation(t.Context(), "").rejectReason(tsk) == "" {
 					ids = append(ids, tsk.Id)
 				} else {
 					errorIDs = append(errorIDs, tsk.Id)

@@ -225,6 +225,7 @@
   "project_ref": [
     {
       "_id": "spruce",
+      "enabled": true,
       "identifier": "spruce",
       "commit_queue": {
         "patch_type": "PR"
@@ -232,6 +233,7 @@
     },
     {
       "_id": "evergreen",
+      "enabled": true,
       "identifier": "evergreen"
     }
   ],

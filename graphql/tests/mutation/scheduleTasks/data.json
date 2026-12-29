@@ -173,16 +173,19 @@
   "project_ref": [
     {
       "_id": "sandbox_project_id",
+      "enabled": true,
       "identifier": "sandbox",
       "display_name": "Sandbox"
     },
     {
       "_id": "evergreen",
+      "enabled": true,
       "identifier": "evergreen",
       "display_name": "Evergreen"
     },
     {
       "_id": "spruce",
+      "enabled": true,
       "identifier": "spruce",
       "display_name": "Spruce"
     }

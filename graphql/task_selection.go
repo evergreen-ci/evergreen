@@ -115,7 +115,7 @@ func (op bulkTaskOperation) run(ctx context.Context, selectedTasks []task.Task) 
 	return result, nil
 }
 
-func scheduleOperation(logURL string) bulkTaskOperation {
+func scheduleOperation(ctx context.Context, logURL string) bulkTaskOperation {
 	return bulkTaskOperation{
 		name: "schedule",
 		resolveTaskID: func(t task.Task) string {
@@ -131,7 +131,11 @@ func scheduleOperation(logURL string) bulkTaskOperation {
 			if !t.IsUnscheduled() {
 				return "task is already scheduled or has already run"
 			}
-			return ""
+			reason, err := dispatchBlockedReason(ctx, t.Project, t.Requester)
+			if err != nil {
+				return err.Error()
+			}
+			return reason
 		},
 		apply: func(ctx context.Context, tasks []task.Task) ([]*restModel.APITask, error) {
 			return setTasksScheduled(ctx, logURL, true, tasks)
@@ -142,7 +146,7 @@ func scheduleOperation(logURL string) bulkTaskOperation {
 // scheduleSelectedTasks schedules the schedulable tasks among the selected tasks and reports the rest as task errors.
 func scheduleSelectedTasks(ctx context.Context, selectedTasks []task.Task) (*BulkTaskOperationResult, error) {
 	logURL := evergreen.GetEnvironment().Settings().Ui.LogUrl
-	return scheduleOperation(logURL).run(ctx, selectedTasks)
+	return scheduleOperation(ctx, logURL).run(ctx, selectedTasks)
 }
 
 // unscheduleOperation unschedules scheduled tasks. If abort is true, it also aborts tasks that are in progress.

@@ -447,6 +447,22 @@ func (r *mutationResolver) SchedulePatch(ctx context.Context, patchID string, co
 	if err != nil && !adb.ResultsNotFound(err) {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching patch '%s': %s", patchID, err.Error()))
 	}
+	p, err := patch.FindOneId(ctx, patchID)
+	if err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching patch '%s': %s", patchID, err.Error()))
+	}
+	// Changing only the description is always allowed.
+	if p != nil && (p.Version == "" || len(configure.VariantsTasks) > 0) {
+		if err := checkProjectCanDispatch(ctx, p.Project, p.GetRequester()); err != nil {
+			return nil, err
+		}
+	}
+	// A patch with no version hasn't been scheduled yet, so there are no children to check.
+	if p != nil && p.Version == "" {
+		if err := checkTriggerAliasesCanDispatch(ctx, p, patchUpdateReq.PatchTriggerAliases); err != nil {
+			return nil, err
+		}
+	}
 	statusCode, err := units.SchedulePatch(ctx, evergreen.GetEnvironment(), patchID, version, patchUpdateReq, nil)
 	if err != nil {
 		return nil, mapHTTPStatusToGqlError(ctx, statusCode, werrors.Errorf("scheduling patch '%s': %s", patchID, err.Error()))
@@ -1182,6 +1198,9 @@ func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, faile
 	if evergreen.IsGithubMergeQueueRequester(t.Requester) {
 		return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually restarted.")
 	}
+	if err := checkProjectCanDispatch(ctx, t.Project, t.Requester); err != nil {
+		return nil, err
+	}
 	if err := model.ValidateExecutionTasksToRestart(t, executionTaskIds); err != nil {
 		return nil, InputValidationError.Send(ctx, err.Error())
 	}
@@ -1224,7 +1243,7 @@ func (r *mutationResolver) ScheduleTasks(ctx context.Context, versionID string, 
 	scheduledTasks := []*restModel.APITask{}
 	scheduled, err := setManyTasksScheduled(ctx, logURL, true, taskIds...)
 	if err != nil {
-		return scheduledTasks, InternalServerError.Send(ctx, fmt.Sprintf("scheduling tasks: %s", err.Error()))
+		return scheduledTasks, err
 	}
 	scheduledTasks = append(scheduledTasks, scheduled...)
 	return scheduledTasks, nil
@@ -1534,6 +1553,15 @@ func (r *mutationResolver) RestartVersions(ctx context.Context, versionID string
 	if len(versionsToRestart) == 0 {
 		return nil, InputValidationError.Send(ctx, "No versions provided. You must provide at least one version to restart.")
 	}
+	for _, vtr := range versionsToRestart {
+		v, err := findVersion(ctx, utility.FromStringPtr(vtr.VersionId))
+		if err != nil {
+			return nil, err
+		}
+		if err := checkProjectCanDispatch(ctx, v.Identifier, v.Requester); err != nil {
+			return nil, err
+		}
+	}
 	modifications := model.VersionModification{
 		Action:            evergreen.RestartAction,
 		Abort:             abort,
@@ -1565,6 +1593,15 @@ func (r *mutationResolver) RestartVersions(ctx context.Context, versionID string
 
 // ScheduleUndispatchedBaseTasks is the resolver for the scheduleUndispatchedBaseTasks field.
 func (r *mutationResolver) ScheduleUndispatchedBaseTasks(ctx context.Context, versionID string) ([]*restModel.APITask, error) {
+	v, err := findVersion(ctx, versionID)
+	if err != nil {
+		return nil, err
+	}
+	// Check before the loop below, which updates generator tasks.
+	if err := checkProjectCanDispatch(ctx, v.Identifier, evergreen.RepotrackerVersionRequester); err != nil {
+		return nil, err
+	}
+
 	opts := task.GetTasksByVersionOptions{
 		Statuses:              evergreen.TaskFailureStatuses,
 		IncludeExecutionTasks: true,
