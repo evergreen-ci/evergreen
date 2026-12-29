@@ -9,9 +9,10 @@ import (
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/mock"
 	"github.com/evergreen-ci/evergreen/model/task"
-	"github.com/mongodb/amboy"
+	"github.com/mongodb/amboy/queue"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/level"
+	"github.com/mongodb/grip/message"
 	"github.com/mongodb/grip/send"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,9 +80,17 @@ func TestNewMoveLogsToFailedBucketJob(t *testing.T) {
 	})
 }
 
+// InternalSender tries to render even the nil errors Amboy sends on success.
+type loggableOnlySender struct{ *send.InternalSender }
+
+func (s loggableOnlySender) Send(ctx context.Context, msg message.Composer) {
+	if msg.Loggable() {
+		s.InternalSender.Send(ctx, msg)
+	}
+}
+
 func TestMoveLogsToFailedBucketFailureSeverity(t *testing.T) {
-	env := &mock.Environment{}
-	require.NoError(t, env.Configure(t.Context()))
+	ctx := t.Context()
 	testTask := task.Task{
 		Id: "log-move-failure-severity",
 		TaskOutputInfo: &task.TaskOutput{
@@ -89,37 +98,45 @@ func TestMoveLogsToFailedBucketFailureSeverity(t *testing.T) {
 			TestLogs: task.TestLogOutput{BucketConfig: evergreen.BucketConfig{Name: "test-logs"}},
 		},
 	}
-	require.NoError(t, testTask.Insert(t.Context()))
-	t.Cleanup(func() { assert.NoError(t, task.Remove(context.WithoutCancel(t.Context()), testTask.Id)) })
+	require.NoError(t, testTask.Insert(ctx))
+	t.Cleanup(func() { assert.NoError(t, task.Remove(context.WithoutCancel(ctx), testTask.Id)) })
 
-	for _, test := range []struct {
-		name     string
-		attempt  int
-		priority level.Priority
-	}{
-		{"FailureWithRetriesRemainingShouldLogWarning", 0, level.Warning},
-		{"FinalFailureShouldLogError", moveLogsToFailedBucketMaxAttempts - 1, level.Error},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			originalSender := grip.GetSender()
-			sender := send.MakeInternalLogger()
-			require.NoError(t, grip.SetSender(sender))
-			t.Cleanup(func() { assert.NoError(t, grip.SetSender(originalSender)) })
+	originalSender := grip.GetSender()
+	sender := loggableOnlySender{send.MakeInternalLogger()}
+	require.NoError(t, grip.SetSender(sender))
+	t.Cleanup(func() { assert.NoError(t, grip.SetSender(originalSender)) })
 
-			job := NewMoveLogsToFailedBucketJob(env, testTask.Id, "test", testTask.TaskOutputInfo.TaskLogs.BucketConfig, MoveLogsTriggerTaskEnd, false)
-			job.UpdateRetryInfo(amboy.JobRetryOptions{CurrentAttempt: &test.attempt})
-			job.Run(t.Context())
-			require.ErrorContains(t, job.Error(), "test log and task log buckets do not match")
+	jobs, err := queue.NewLocalLimitedSizeSerializable(1, 16)
+	require.NoError(t, err)
+	require.NoError(t, jobs.Start(ctx))
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		jobs.Close(closeCtx)
+	})
+	job := NewMoveLogsToFailedBucketJob(evergreen.GetEnvironment(), testTask.Id, "test", testTask.TaskOutputInfo.TaskLogs.BucketConfig, MoveLogsTriggerTaskEnd, false)
+	require.NoError(t, jobs.Put(ctx, job))
 
-			var moveLog *send.InternalMessage
-			for logged, ok := sender.GetMessageSafe(); ok; logged, ok = sender.GetMessageSafe() {
-				if strings.Contains(logged.Rendered, "test log and task log buckets do not match") {
-					moveLog = logged
-					break
-				}
+	const moveError = "test log and task log buckets do not match"
+	var loggedPriorities []level.Priority
+	require.Eventually(t, func() bool {
+		for logged, ok := sender.GetMessageSafe(); ok; logged, ok = sender.GetMessageSafe() {
+			if strings.Contains(logged.Rendered, moveError) {
+				loggedPriorities = append(loggedPriorities, logged.Priority)
 			}
-			require.NotNil(t, moveLog)
-			assert.Equal(t, test.priority, moveLog.Priority)
-		})
+		}
+		finalAttempt, err := jobs.GetAttempt(ctx, job.ID(), moveLogsToFailedBucketMaxAttempts-1)
+		return err == nil && finalAttempt.Status().Completed && len(loggedPriorities) >= moveLogsToFailedBucketMaxAttempts+1
+	}, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []level.Priority{level.Warning, level.Warning, level.Error, level.Error}, loggedPriorities)
+
+	attempts, err := jobs.GetAllAttempts(ctx, job.ID())
+	require.NoError(t, err)
+	require.Len(t, attempts, moveLogsToFailedBucketMaxAttempts)
+	for _, attempt := range attempts[:len(attempts)-1] {
+		assert.NoError(t, attempt.Error())
 	}
+	finalAttempt := attempts[len(attempts)-1]
+	assert.ErrorContains(t, finalAttempt.Error(), moveError)
+	assert.False(t, finalAttempt.RetryInfo().ShouldRetry())
 }

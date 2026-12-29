@@ -25,6 +25,9 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 )
 
+// errComplexityLimit mirrors the rejection code from gqlgen's fixed complexity limiter.
+const errComplexityLimit = "COMPLEXITY_LIMIT_EXCEEDED"
+
 // Handler returns a gimlet http handler func used as the gql route handler
 func Handler(allowMutations bool, env evergreen.Environment) func(w http.ResponseWriter, r *http.Request) {
 	schema := NewExecutableSchema(NewConfig())
@@ -129,7 +132,7 @@ func presentError(ctx context.Context, err error) *gqlerror.Error {
 	if responseErr == nil || loaders.IsBatchError(err) {
 		return responseErr
 	}
-	code, _ := responseErr.Extensions["code"].(string)
+	code := responseErr.Extensions["code"]
 	if code == errComplexityRateLimit {
 		// The limiter already logs the rejection with the user's remaining budget.
 		return responseErr
@@ -148,9 +151,15 @@ func presentError(ctx context.Context, err error) *gqlerror.Error {
 		fields["query"] = fieldCtx.Path().String()
 		fields["args"] = RedactFieldsInMap(ctx, fieldCtx.Args, redactedFields)
 	}
+	// gqlgen includes the raw request body in unclassified JSON decoding errors.
+	if code == nil && !graphql.HasOperationContext(ctx) && strings.HasPrefix(responseErr.Message, "json request body could not be decoded:") {
+		fields["message"] = "malformed GraphQL JSON request"
+		grip.Info(ctx, fields)
+		return responseErr
+	}
 	log := message.WrapError(err, fields)
 	switch code {
-	case errcode.ParseFailed, errcode.ValidationFailed:
+	case errcode.ParseFailed, errcode.ValidationFailed, InputValidationError, errComplexityLimit:
 		grip.Info(ctx, log)
 	default:
 		grip.Error(ctx, log)
@@ -166,5 +175,8 @@ func isCancellation(err error) bool {
 		return false
 	}
 	errText := err.Error()
-	return errors.Is(err, context.Canceled) || (!strings.Contains(errText, "\n") && strings.HasSuffix(errText, ": "+context.Canceled.Error()))
+	if gqlErr, ok := err.(*gqlerror.Error); ok {
+		errText = gqlErr.Message
+	}
+	return errors.Is(err, context.Canceled) || (!strings.Contains(errText, "\n") && strings.HasSuffix(errText, context.Canceled.Error()))
 }

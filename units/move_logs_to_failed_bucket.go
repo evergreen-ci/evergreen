@@ -128,7 +128,9 @@ func (j *moveLogsToFailedBucketJob) Run(ctx context.Context) {
 	// the task config because that has already been updated to the failed bucket so that future
 	// logs are written there directly.
 	if err := t.MoveTestAndTaskLogsToFailedBucket(fetchContext, j.env.Settings(), j.SourceBucketCfg, j.RunInOldTaskCollection); err != nil {
-		j.AddRetryableError(errors.Wrap(err, "moving logs to failed bucket"))
+		retryInfo := j.RetryInfo()
+		needsRetry := retryInfo.Retryable && retryInfo.GetRemainingAttempts() > 0
+		j.UpdateRetryInfo(amboy.JobRetryOptions{NeedsRetry: &needsRetry})
 		fields := message.Fields{
 			"message":   "moving logs to failed bucket",
 			"task_id":   t.Id,
@@ -136,11 +138,13 @@ func (j *moveLogsToFailedBucketJob) Run(ctx context.Context) {
 			"timeout":   timeout.String(),
 			"trigger":   j.Trigger,
 		}
-		if j.IsLastAttempt() {
+		// Amboy logs job errors at Error even while the job can still retry.
+		if needsRetry {
+			grip.Warning(ctx, message.WrapError(err, fields))
+		} else {
+			j.AddError(errors.Wrap(err, "moving logs to failed bucket"))
 			fields["message"] = "no attempts remaining to move logs to failed bucket"
 			grip.Error(ctx, message.WrapError(err, fields))
-		} else {
-			grip.Warning(ctx, message.WrapError(err, fields))
 		}
 		j.recoverIfStuck(ctx, t)
 		return
