@@ -9,13 +9,11 @@ import (
 	"time"
 
 	"github.com/99designs/gqlgen/graphql"
-	"github.com/99designs/gqlgen/graphql/errcode"
 	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/99designs/gqlgen/graphql/handler/extension"
 	"github.com/99designs/gqlgen/graphql/handler/lru"
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/evergreen-ci/evergreen"
-	"github.com/evergreen-ci/evergreen/cloud"
 	"github.com/evergreen-ci/evergreen/graphql/loaders"
 	"github.com/evergreen-ci/gimlet"
 	"github.com/mongodb/grip"
@@ -25,9 +23,6 @@ import (
 	"github.com/vektah/gqlparser/v2/gqlerror"
 	"go.opentelemetry.io/otel/attribute"
 )
-
-// errComplexityLimit mirrors the rejection code from gqlgen's fixed complexity limiter.
-const errComplexityLimit = "COMPLEXITY_LIMIT_EXCEEDED"
 
 // Handler returns a gimlet http handler func used as the gql route handler
 func Handler(allowMutations bool, env evergreen.Environment) func(w http.ResponseWriter, r *http.Request) {
@@ -122,82 +117,26 @@ func Handler(allowMutations bool, env evergreen.Environment) func(w http.Respons
 		return errors.New("internal server error")
 	})
 
-	srv.SetErrorPresenter(presentError)
+	srv.SetErrorPresenter(func(ctx context.Context, err error) *gqlerror.Error {
+		fieldCtx := graphql.GetFieldContext(ctx)
+		queryPath := ""
+		args := map[string]any{}
+		if fieldCtx != nil {
+			queryPath = fieldCtx.Path().String()
+			args = fieldCtx.Args
+		}
+		args = RedactFieldsInMap(ctx, args, redactedFields)
+		if err != nil && !strings.HasSuffix(err.Error(), context.Canceled.Error()) && !loaders.IsBatchError(err) {
+			grip.Error(ctx, message.WrapError(err, message.Fields{
+				"path":    "/graphql/query",
+				"query":   queryPath,
+				"args":    args,
+				"request": gimlet.GetRequestID(ctx),
+			}))
+		}
+		return graphql.DefaultErrorPresenter(ctx, err)
+	})
 
 	// Wrap with dataloader middleware to batch database queries
 	return loaders.Middleware(srv).ServeHTTP
-}
-
-func presentError(ctx context.Context, err error) *gqlerror.Error {
-	responseErr := graphql.DefaultErrorPresenter(ctx, err)
-	if responseErr == nil || loaders.IsBatchError(err) {
-		return responseErr
-	}
-	code := responseErr.Extensions["code"]
-	if code == errComplexityRateLimit {
-		// The limiter already logs the rejection with the user's remaining budget.
-		return responseErr
-	}
-	if ctx.Err() == context.Canceled && isCancellation(err) {
-		return responseErr
-	}
-
-	fields := message.Fields{
-		"path":    "/graphql/query",
-		"query":   "",
-		"args":    map[string]any{},
-		"request": gimlet.GetRequestID(ctx),
-	}
-	if fieldCtx := graphql.GetFieldContext(ctx); fieldCtx != nil {
-		fields["query"] = fieldCtx.Path().String()
-		fields["args"] = RedactFieldsInMap(ctx, fieldCtx.Args, redactedFields)
-	}
-	// gqlgen includes the raw request body in unclassified JSON decoding errors.
-	if code == nil && !graphql.HasOperationContext(ctx) && strings.HasPrefix(responseErr.Message, "json request body could not be decoded:") {
-		fields["message"] = "malformed GraphQL JSON request"
-		grip.Info(ctx, fields)
-		return responseErr
-	}
-	log := message.WrapError(err, fields)
-	if isRequestRejection(code, responseErr.Err) {
-		grip.Info(ctx, log)
-	} else {
-		grip.Error(ctx, log)
-	}
-	return responseErr
-}
-
-func isRequestRejection(code any, cause error) bool {
-	switch code {
-	case errcode.ParseFailed, errcode.ValidationFailed, errComplexityLimit:
-		return true
-	case InputValidationError, Forbidden, ResourceNotFound:
-		if cause == nil {
-			return true
-		}
-	}
-	// Some resolvers use the same client-facing code for a rejection and a
-	// failed lookup. Only downgrade a backend error if it confirms invalid input.
-	_, rejected := rootCause(cause).(cloud.ValidationError)
-	return rejected
-}
-
-// Stop at joined errors so a single expected cause cannot hide another failure.
-func rootCause(err error) error {
-	for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(err) {
-		err = cause
-	}
-	return err
-}
-
-func isCancellation(err error) bool {
-	err = rootCause(err)
-	if _, joined := err.(interface{ Unwrap() []error }); joined {
-		return false
-	}
-	errText := err.Error()
-	if gqlErr, ok := err.(*gqlerror.Error); ok {
-		errText = gqlErr.Message
-	}
-	return errors.Is(err, context.Canceled) || (!strings.Contains(errText, "\n") && strings.HasSuffix(errText, context.Canceled.Error()))
 }

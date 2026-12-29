@@ -27,11 +27,8 @@ const (
 
 // Send sends a gql error to the client. If one or more causes are provided
 // they are attached as the returned *gqlerror.Error's Unwrap target so
-// errors.As / errors.Is inspection can reach the original error. Pass the
-// cause when a backend lookup fails so the presenter can distinguish it
-// from a routine rejection with the same response code.
-//
-// The GraphQL error presenter also uses loaders.IsBatchError (an
+// errors.As / errors.Is inspection can reach the original error. In
+// particular, the GraphQL error presenter uses loaders.IsBatchError (an
 // errors.As check) to detect dataloader batch errors and skip re-logging them
 // for every field that shares the failed batch; without a cause populated, a
 // single batch failure is reported once per field that tries to read from the

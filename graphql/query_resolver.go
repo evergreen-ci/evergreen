@@ -438,7 +438,7 @@ func (r *queryResolver) Projects(ctx context.Context) ([]*GroupedProjects, error
 	}
 	allProjects, err := model.FindMergedEnabledProjectRefsByIds(ctx, viewableProjectIds...)
 	if err != nil {
-		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("getting merged enabled project refs for user '%s': %s", usr.Username(), err.Error()), err)
+		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("getting merged enabled project refs for user '%s': %s", usr.Username(), err.Error()))
 	}
 	groupedProjects, err := groupProjects(ctx, allProjects, false)
 	if err != nil {

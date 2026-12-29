@@ -229,7 +229,7 @@ func (m *dockerManager) GetVolumeAttachment(context.Context, string) (*VolumeAtt
 }
 
 func (m *dockerManager) CheckInstanceType(context.Context, string) error {
-	return ValidationError("can't specify instance type with Docker provider")
+	return errors.New("can't specify instance type with Docker provider")
 }
 
 // TimeTilNextPayment returns the amount of time until the next payment is due

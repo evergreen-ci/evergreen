@@ -86,7 +86,7 @@ func (r *Resolver) filterViewableDistros(ctx context.Context, usr *user.DBUser, 
 func getGroupedFiles(ctx context.Context, name string, taskID string, execution int) (*GroupedFiles, error) {
 	taskFiles, err := artifact.GetAllArtifacts(ctx, []artifact.TaskIDAndExecution{{TaskID: taskID, Execution: execution}})
 	if err != nil {
-		return nil, ResourceNotFound.Send(ctx, err.Error(), err)
+		return nil, ResourceNotFound.Send(ctx, err.Error())
 	}
 	hasUser := gimlet.GetUser(ctx) != nil
 	env := evergreen.GetEnvironment()
@@ -363,7 +363,7 @@ func generateBuildVariants(ctx context.Context, v *model.Version, buildVariantOp
 func modifyVersionHandler(ctx context.Context, versionID string, modification model.VersionModification) error {
 	v, err := model.VersionFindOneId(ctx, versionID)
 	if err != nil {
-		return ResourceNotFound.Send(ctx, fmt.Sprintf("finding version '%s': %s", versionID, err.Error()), err)
+		return ResourceNotFound.Send(ctx, fmt.Sprintf("finding version '%s': %s", versionID, err.Error()))
 	}
 	if v == nil {
 		return ResourceNotFound.Send(ctx, fmt.Sprintf("version '%s' not found", versionID))
@@ -381,9 +381,7 @@ func mapHTTPStatusToGqlError(ctx context.Context, httpStatus int, err error) *gq
 	case http.StatusInternalServerError:
 		return InternalServerError.Send(ctx, err.Error())
 	case http.StatusNotFound:
-		// Project resolution also returns 404 when a lookup fails. Preserve the
-		// wrapped failure for logging without changing the response code.
-		return ResourceNotFound.Send(ctx, err.Error(), errors.Unwrap(err))
+		return ResourceNotFound.Send(ctx, err.Error())
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return Forbidden.Send(ctx, err.Error())
 	case http.StatusBadRequest:
@@ -1229,7 +1227,7 @@ func collapseCommit(ctx context.Context, mainlineCommits MainlineCommits, mainli
 func checkProjectAccess(ctx context.Context, projectID string, permission ProjectPermission, access AccessLevel) error {
 	requiredPermission, permissionInfo, err := getProjectPermissionLevel(permission, access)
 	if err != nil {
-		return InputValidationError.Send(ctx, fmt.Sprintf("invalid permission and access level configuration: %s", err.Error()), err)
+		return InputValidationError.Send(ctx, fmt.Sprintf("invalid permission and access level configuration: %s", err.Error()))
 	}
 	return checkProjectPermission(ctx, projectID, requiredPermission, permissionInfo)
 }

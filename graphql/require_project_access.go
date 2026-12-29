@@ -15,7 +15,7 @@ import (
 func RequireProjectAccess(ctx context.Context, obj any, next graphql.Resolver, permission ProjectPermission, access AccessLevel) (any, error) {
 	requiredPermission, permissionInfo, err := getProjectPermissionLevel(permission, access)
 	if err != nil {
-		return nil, InputValidationError.Send(ctx, fmt.Sprintf("invalid permission and access level configuration: %s", err.Error()), err)
+		return nil, InputValidationError.Send(ctx, fmt.Sprintf("invalid permission and access level configuration: %s", err.Error()))
 	}
 
 	var projectID string

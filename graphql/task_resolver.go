@@ -495,7 +495,7 @@ func (r *taskResolver) Files(ctx context.Context, obj *restModel.APITask) (*Task
 
 		execTasks, err := task.Find(ctx, task.ByIds(utility.FromStringPtrSlice(obj.ExecutionTasks)))
 		if err != nil {
-			return &emptyTaskFiles, ResourceNotFound.Send(ctx, err.Error(), err)
+			return &emptyTaskFiles, ResourceNotFound.Send(ctx, err.Error())
 		}
 		for _, execTask := range execTasks {
 			groupedFiles, err := getGroupedFiles(ctx, execTask.DisplayName, execTask.Id, obj.Execution)
