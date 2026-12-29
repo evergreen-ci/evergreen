@@ -196,15 +196,19 @@ func GetProjectTaskHistory(ctx context.Context, projectName string, opts model.T
 		return nil, false, errors.Wrapf(err, "getting ID for project '%s'", projectName)
 	}
 	opts.ProjectID = projectID
-	page, err := model.FindTaskHistoryPage(ctx, opts)
-	if err != nil {
-		return nil, false, err
-	}
-	if page == nil {
+	findOpts, err := model.TaskHistoryOptionsFromCursor(ctx, opts)
+	if errors.Is(err, model.ErrTaskHistoryCursorNotFound) {
 		return nil, false, gimlet.ErrorResponse{
 			StatusCode: http.StatusNotFound,
 			Message:    fmt.Sprintf("task '%s' not found in project '%s'", opts.CursorTaskID, projectName),
 		}
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	page, err := model.FindTaskHistoryPage(ctx, findOpts)
+	if err != nil {
+		return nil, false, err
 	}
 	res := make([]restModel.APITask, 0, len(page.Tasks))
 	for _, t := range page.Tasks {
@@ -217,7 +221,7 @@ func GetProjectTaskHistory(ctx context.Context, projectName string, opts model.T
 		}
 		res = append(res, apiTask)
 	}
-	return res, page.HasMore, nil
+	return res, page.HasMore(opts.Direction), nil
 }
 
 // FindProjectVarsById returns the variables associated with the project and repo (if given).

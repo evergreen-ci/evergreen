@@ -761,3 +761,61 @@ func TestGetTaskHistoryQueryLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskHistoryPageHasMore(t *testing.T) {
+	page := &TaskHistoryPage{
+		Tasks:               []task.Task{{RevisionOrderNumber: 8}, {RevisionOrderNumber: 5}},
+		MostRecentTaskOrder: 10,
+		OldestTaskOrder:     1,
+	}
+	assert.True(t, page.HasMore(TaskHistoryBefore))
+	assert.True(t, page.HasMore(TaskHistoryAfter))
+
+	page.MostRecentTaskOrder = 8
+	page.OldestTaskOrder = 5
+	assert.False(t, page.HasMore(TaskHistoryBefore))
+	assert.False(t, page.HasMore(TaskHistoryAfter))
+
+	assert.False(t, (&TaskHistoryPage{}).HasMore(TaskHistoryBefore))
+}
+
+func TestTaskHistoryOptionsFromCursor(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, db.ClearCollections(task.Collection))
+	require.NoError(t, (&task.Task{Id: "cursor", Project: "proj", RevisionOrderNumber: 10}).Insert(ctx))
+
+	base := TaskHistoryCursorOpts{TaskName: "t", BuildVariant: "bv", ProjectID: "proj", CursorTaskID: "cursor", Limit: 5}
+	for name, tc := range map[string]struct {
+		direction TaskHistoryDirection
+		include   bool
+		upper     *int
+		lower     *int
+	}{
+		"BeforeExcludingCursorShouldSetUpperBoundBelowCursor": {TaskHistoryBefore, false, utility.ToIntPtr(9), nil},
+		"BeforeIncludingCursorShouldSetUpperBoundToCursor":    {TaskHistoryBefore, true, utility.ToIntPtr(10), nil},
+		"AfterExcludingCursorShouldSetLowerBoundAboveCursor":  {TaskHistoryAfter, false, nil, utility.ToIntPtr(11)},
+		"AfterIncludingCursorShouldSetLowerBoundToCursor":     {TaskHistoryAfter, true, nil, utility.ToIntPtr(10)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := base
+			opts.Direction, opts.IncludeCursor = tc.direction, tc.include
+			got, err := TaskHistoryOptionsFromCursor(ctx, opts)
+			require.NoError(t, err)
+			assert.Equal(t, tc.upper, got.UpperBound)
+			assert.Equal(t, tc.lower, got.LowerBound)
+		})
+	}
+
+	t.Run("CursorInAnotherProjectShouldReturnNotFound", func(t *testing.T) {
+		opts := base
+		opts.Direction, opts.ProjectID = TaskHistoryBefore, "other"
+		_, err := TaskHistoryOptionsFromCursor(ctx, opts)
+		assert.ErrorIs(t, err, ErrTaskHistoryCursorNotFound)
+	})
+	t.Run("InvalidDirectionShouldError", func(t *testing.T) {
+		opts := base
+		opts.Direction = "sideways"
+		_, err := TaskHistoryOptionsFromCursor(ctx, opts)
+		assert.Error(t, err)
+	})
+}
