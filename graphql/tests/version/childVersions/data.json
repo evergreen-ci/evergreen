@@ -1,0 +1,17 @@
+{
+  "versions": [
+    {"_id": "5e4ff3abe3c3317e352062a1", "gitspec": "abc123", "author": "parent.author", "message": "parent patch", "status": "created", "branch_name": "main", "identifier": "spruce", "r": "patch_request", "activated": true, "errors": []},
+    {"_id": "5e4ff3abe3c3317e352062a2", "gitspec": "restricted-revision", "author": "restricted.author", "author_email": "restricted.author@example.com", "message": "restricted commit message", "status": "failed", "branch_name": "restricted-branch", "identifier": "evergreen", "r": "patch_request", "activated": true, "errors": ["restricted error"]}
+  ],
+  "patches": [
+    {"_id": {"$oid": "5e4ff3abe3c3317e352062a1"}, "branch": "spruce", "version": "5e4ff3abe3c3317e352062a1", "activated": true, "triggers": {"child_patches": ["5e4ff3abe3c3317e352062a2"]}},
+    {"_id": {"$oid": "5e4ff3abe3c3317e352062a2"}, "branch": "evergreen", "version": "5e4ff3abe3c3317e352062a2", "activated": true, "desc": "restricted patch description", "triggers": {"parent_patch": "5e4ff3abe3c3317e352062a1"}}
+  ],
+  "tasks": [
+    {"_id": "restricted_task", "version": "5e4ff3abe3c3317e352062a2", "branch": "evergreen", "build_variant": "restricted-variant", "build_variant_display_name": "Restricted Variant", "display_name": "restricted-task-name", "r": "patch_request", "status": "failed", "display_status_cache": "failed", "activated": true, "display_task_id": ""}
+  ],
+  "project_ref": [
+    {"_id": "spruce", "identifier": "spruce"},
+    {"_id": "evergreen", "identifier": "evergreen", "restricted": true}
+  ]
+}
