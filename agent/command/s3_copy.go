@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -221,7 +222,7 @@ func (c *s3copy) copyWithRetry(ctx context.Context,
 
 		timer.Reset(0)
 
-		if len(s3CopyFile.BuildVariants) > 0 && !utility.StringSliceContains(
+		if len(s3CopyFile.BuildVariants) > 0 && !slices.Contains(
 			s3CopyFile.BuildVariants, conf.BuildVariant.Name) {
 			continue
 		}

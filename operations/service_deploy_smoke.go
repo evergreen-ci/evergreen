@@ -38,7 +38,7 @@ func startLocalEvergreen() cli.Command {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			exit := make(chan error, 1)
+			exit := make(chan struct{}, 1)
 			wd, err := os.Getwd()
 			if err != nil {
 				return errors.Wrap(err, "getting working directory")
@@ -132,7 +132,7 @@ func smokeStartEvergreen() cli.Command {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			exit := make(chan error, 3)
+			exit := make(chan struct{}, 3)
 
 			if startWeb {
 				if err := smokeRunBinary(ctx, exit, "web.service", wd, nil, binary, "service", "web", "--testing-env", "--conf", confPath); err != nil {
@@ -228,7 +228,7 @@ func makeHostAuthEnvVars(hostID, setupSecret string) []string {
 	}
 }
 
-func smokeRunBinary(ctx context.Context, exit chan error, name string, wd string, envVars []string, bin string, cmdParts ...string) error {
+func smokeRunBinary(ctx context.Context, exit chan<- struct{}, name string, wd string, envVars []string, bin string, cmdParts ...string) error {
 	cmd := exec.Command(bin, cmdParts...)
 	cmd.Env = append(os.Environ(), fmt.Sprintf("EVGHOME=%s", wd))
 	cmd.Env = append(cmd.Env, envVars...)
@@ -240,7 +240,8 @@ func smokeRunBinary(ctx context.Context, exit chan error, name string, wd string
 		return errors.Wrap(err, "starting Evergreen binary command")
 	}
 	go func() {
-		exit <- cmd.Wait()
+		_ = cmd.Wait()
+		exit <- struct{}{}
 		grip.Errorf(ctx, "%s exited", name)
 	}()
 	return nil

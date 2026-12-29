@@ -19,6 +19,8 @@ import (
 )
 
 func TestAssumeRole(t *testing.T) {
+	versionID := "bersion_id_1"
+	buildID := "build_id_1"
 	taskID := "task_id"
 	hostID := "host_id"
 	projectID := "project_id"
@@ -59,7 +61,7 @@ func TestAssumeRole(t *testing.T) {
 			require.ErrorContains(t, err, fmt.Sprintf("host '%s' not found", hostID))
 		},
 		"Success": func(t *testing.T, manager STSManager, awsClientMock *awsClientMock) {
-			task := task.Task{Id: taskID, Project: projectID, Requester: requester, DisplayName: taskDisplayName, BuildVariant: buildVariant}
+			task := task.Task{Id: taskID, Project: projectID, Requester: requester, DisplayName: taskDisplayName, BuildVariant: buildVariant, Version: versionID, BuildId: buildID}
 			require.NoError(t, task.Insert(t.Context()))
 			project := model.ProjectRef{Id: projectID, RepoRefId: repoRefID}
 			require.NoError(t, project.Insert(t.Context()))
@@ -71,9 +73,10 @@ func TestAssumeRole(t *testing.T) {
 			require.NoError(t, h.Insert(t.Context()))
 
 			creds, err := manager.AssumeRole(t.Context(), taskID, hostID, AssumeRoleOptions{
-				RoleARN:         roleARN,
-				Policy:          &policy,
-				DurationSeconds: aws.Int32(int32(time.Hour.Seconds())),
+				RoleARN:             roleARN,
+				Policy:              &policy,
+				DurationSeconds:     aws.Int32(int32(time.Hour.Seconds())),
+				TagWorkloadIdentity: true,
 			})
 			require.NoError(t, err)
 			// Return credentials
@@ -87,6 +90,32 @@ func TestAssumeRole(t *testing.T) {
 			assert.Equal(t, policy, utility.FromStringPtr(awsClientMock.AssumeRoleInput.Policy))
 			assert.Equal(t, externalID, utility.FromStringPtr(awsClientMock.AssumeRoleInput.ExternalId))
 			assert.Equal(t, sessionName, utility.FromStringPtr(awsClientMock.AssumeRoleInput.RoleSessionName))
+
+			tags := make(map[string]string)
+
+			for _, tag := range awsClientMock.AssumeRoleInput.Tags {
+				tags[utility.FromStringPtr(tag.Key)] = utility.FromStringPtr(tag.Value)
+			}
+
+			assert.Equal(t, map[string]string{
+				"version_id": versionID,
+				"task_id":    taskID,
+				"build_id":   buildID,
+			}, tags)
+		},
+		"NoTagsUnlessRequested": func(t *testing.T, manager STSManager, awsClientMock *awsClientMock) {
+			task := task.Task{Id: taskID, Project: projectID, Requester: requester, Version: versionID, BuildId: buildID}
+			require.NoError(t, task.Insert(t.Context()))
+			project := model.ProjectRef{Id: projectID, RepoRefId: repoRefID}
+			require.NoError(t, project.Insert(t.Context()))
+			repoRef := model.RepoRef{ProjectRef: model.ProjectRef{Id: repoRefID}}
+			require.NoError(t, repoRef.Replace(t.Context()))
+			h := host.Host{Id: hostID}
+			require.NoError(t, h.Insert(t.Context()))
+
+			_, err := manager.AssumeRole(t.Context(), taskID, hostID, AssumeRoleOptions{RoleARN: roleARN})
+			require.NoError(t, err)
+			assert.Empty(t, awsClientMock.AssumeRoleInput.Tags)
 		},
 		"SourceCacheUsesTheFixedExternalID": func(t *testing.T, manager STSManager, awsClientMock *awsClientMock) {
 			task := task.Task{Id: taskID, Project: projectID, Requester: requester}

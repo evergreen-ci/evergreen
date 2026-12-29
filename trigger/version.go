@@ -3,6 +3,7 @@ package trigger
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -354,7 +355,7 @@ func (t *versionTriggers) versionRuntimeChange(ctx context.Context, sub *event.S
 }
 
 func (t *versionTriggers) versionRegression(ctx context.Context, sub *event.Subscription) (*notification.Notification, error) {
-	if t.data.Status != evergreen.VersionFailed || !utility.StringSliceContains(evergreen.SystemVersionRequesterTypes, t.version.Requester) {
+	if t.data.Status != evergreen.VersionFailed || !slices.Contains(evergreen.SystemVersionRequesterTypes, t.version.Requester) {
 		return nil, nil
 	}
 

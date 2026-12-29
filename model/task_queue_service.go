@@ -111,10 +111,12 @@ func (s *taskDispatchService) ensureQueue(ctx context.Context, distroID string) 
 
 	switch d.DispatcherSettings.Version {
 	case evergreen.DispatcherVersionRevisedWithDependencies:
-		distroDispatchService, err = newDistroTaskDAGDispatchService(ctx, taskQueue, s.ttl)
+		queue, err := newDistroTaskDAGDispatchService(ctx, taskQueue, s.ttl)
 		if err != nil {
 			return nil, err
 		}
+		queue.useAliases = s.useAliases
+		distroDispatchService = queue
 	default:
 		return nil, errors.Errorf("invalid dispatcher version '%s'", d.DispatcherSettings.Version)
 	}

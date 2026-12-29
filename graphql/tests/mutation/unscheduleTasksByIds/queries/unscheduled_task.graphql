@@ -1,0 +1,13 @@
+mutation {
+    unscheduleTasksByIds(taskIds: ["unscheduled_task"], abort: false) {
+      modifiedTasks {
+        id
+        activated
+        displayStatus
+      }
+      taskErrors {
+        taskId
+        reason
+      }
+    }
+}

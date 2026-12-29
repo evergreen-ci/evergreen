@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -18,7 +19,6 @@ import (
 	"github.com/evergreen-ci/evergreen/rest/client"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
 	"github.com/evergreen-ci/evergreen/thirdparty"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
@@ -99,7 +99,6 @@ type patchParams struct {
 	IncludeModules                     bool
 	IncludeModuleOverrides             map[string]string
 	LocalModuleIncludes                []patch.LocalModuleInclude
-	CrossFileYAMLAnchors               bool
 }
 
 type patchSubmission struct {
@@ -128,7 +127,6 @@ type patchSubmission struct {
 	githubAuthor                       string
 	patchAuthor                        string
 	localModuleIncludes                []patch.LocalModuleInclude
-	crossFileYAMLAnchors               bool
 }
 
 func (p *patchParams) createPatch(ctx context.Context, ac *legacyClient, diffData *localDiff) (*patch.Patch, error) {
@@ -158,7 +156,6 @@ func (p *patchParams) createPatch(ctx context.Context, ac *legacyClient, diffDat
 		githubAuthor:                       p.GithubAuthor,
 		patchAuthor:                        p.PatchAuthor,
 		localModuleIncludes:                p.LocalModuleIncludes,
-		crossFileYAMLAnchors:               p.CrossFileYAMLAnchors,
 	}
 
 	newPatch, err := ac.PutPatch(ctx, patchSub)
@@ -292,7 +289,7 @@ func (p *patchParams) validatePatchCommand(ctx context.Context, conf *ClientSett
 			return nil, errors.Wrap(err, "fetching trigger aliases")
 		}
 		for _, alias := range p.TriggerAliases {
-			if !utility.StringSliceContains(validTriggerAliases, alias) {
+			if !slices.Contains(validTriggerAliases, alias) {
 				return nil, errors.Errorf("Trigger alias '%s' is not defined for project '%s'. Valid aliases are %v", alias, p.Project, validTriggerAliases)
 			}
 		}
@@ -800,7 +797,7 @@ func loadGitData(dir, remote, branch, ref, commits string, format bool, extraArg
 			return nil, errors.Wrap(err, "getting git formatted patch")
 		}
 	} else {
-		if !utility.StringSliceContains(extraArgs, "--binary") {
+		if !slices.Contains(extraArgs, "--binary") {
 			extraArgs = append(extraArgs, "--binary")
 		}
 		fullPatch, err = gitDiff(dir, mergeBase, ref, commits, extraArgs...)

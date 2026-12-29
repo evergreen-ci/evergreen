@@ -79,7 +79,10 @@ type Mock struct {
 	SourceCacheCredentialsCount          int
 	SourceCacheCredentialsErr            error
 	SourceCacheCredentialsRequest        apimodels.SourceCacheCredentialsRequest
-	S3Response                           *apimodels.AWSCredentials
+	SourceCacheClaimResponse             *apimodels.SourceCacheClaimResponse
+	SourceCacheClaimCount                int
+	SourceCacheClaimErr                  error
+	SourceCacheClaimRequest              apimodels.SourceCacheCredentialsRequest
 	SendTaskDetailsShouldFail            bool
 
 	ReportS3UsageShouldFail bool
@@ -116,6 +119,12 @@ type Mock struct {
 	CompleteVirtualTasksResponse    *apimodels.CompleteVirtualTasksResponse
 	CompleteVirtualTasksCompletions []apimodels.VirtualTaskCompletion
 	CompleteVirtualTasksCallCount   int
+
+	// PrepareVirtualTasks mock fields
+	PrepareVirtualTasksShouldFail   bool
+	PrepareVirtualTasksResponse     *apimodels.PrepareVirtualTasksResponse
+	PrepareVirtualTasksPreparations []apimodels.VirtualTaskPreparation
+	PrepareVirtualTasksCallCount    int
 
 	mu sync.RWMutex
 }
@@ -266,13 +275,6 @@ func (c *Mock) GetProject(ctx context.Context, td TaskData) (*serviceModel.Proje
 	proj := &serviceModel.Project{}
 	_, err = serviceModel.LoadProjectInto(ctx, data, nil, "", proj)
 	return proj, err
-}
-
-func (c *Mock) GetExpansions(ctx context.Context, taskData TaskData) (util.Expansions, error) {
-	e := util.Expansions{
-		"foo": "bar",
-	}
-	return e, nil
 }
 
 // GetExpansionsAndVars returns a mock ExpansionsAndVars.
@@ -583,6 +585,35 @@ func (c *Mock) CompleteVirtualTasks(ctx context.Context, td TaskData, completion
 	return resp, nil
 }
 
+func (c *Mock) PrepareVirtualTasks(ctx context.Context, td TaskData, preparations []apimodels.VirtualTaskPreparation) (*apimodels.PrepareVirtualTasksResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.PrepareVirtualTasksCallCount++
+	c.PrepareVirtualTasksPreparations = append(c.PrepareVirtualTasksPreparations, preparations...)
+
+	if c.PrepareVirtualTasksShouldFail {
+		return nil, errors.New("preparing virtual tasks")
+	}
+
+	if c.PrepareVirtualTasksResponse != nil {
+		return c.PrepareVirtualTasksResponse, nil
+	}
+
+	resp := &apimodels.PrepareVirtualTasksResponse{}
+	for _, prep := range preparations {
+		resp.Results = append(resp.Results, apimodels.VirtualTaskPreparationResult{
+			TaskID:  prep.TaskID,
+			Outcome: apimodels.VirtualTaskCompletionOutcomeSuccess,
+			TestResultsInfo: &testresult.TestResultsInfo{
+				TaskID:    prep.TaskID,
+				Execution: prep.Execution,
+			},
+		})
+	}
+	return resp, nil
+}
+
 func (c *Mock) CreateHost(ctx context.Context, td TaskData, options apimodels.CreateHost) ([]string, error) {
 	if td.ID == "" {
 		return []string{}, errors.New("no task ID sent to CreateHost")
@@ -596,14 +627,6 @@ func (c *Mock) CreateHost(ctx context.Context, td TaskData, options apimodels.Cr
 
 func (c *Mock) ListHosts(_ context.Context, _ TaskData) (model.HostListResults, error) {
 	return model.HostListResults{}, nil
-}
-
-func (c *Mock) ConcludeMerge(ctx context.Context, patchId, status string, td TaskData) error {
-	return nil
-}
-
-func (c *Mock) GetAdditionalPatches(ctx context.Context, patchId string, td TaskData) ([]string, error) {
-	return []string{"555555555555555555555555"}, nil
 }
 
 func (c *Mock) CreateInstallationTokenForClone(ctx context.Context, td TaskData, owner, repo string, refresh bool) (string, error) {
@@ -625,7 +648,7 @@ func (c *Mock) GetCreateInstallationTokenRefresh() []bool {
 	return slices.Clone(c.CreateInstallationTokenRefresh)
 }
 
-func (c *Mock) CreateGitHubDynamicAccessToken(ctx context.Context, td TaskData, owner, repo string, permissions *github.InstallationPermissions) (string, *github.InstallationPermissions, error) {
+func (c *Mock) CreateGitHubDynamicAccessToken(ctx context.Context, td TaskData, owner string, permissions *github.InstallationPermissions) (string, *github.InstallationPermissions, error) {
 	if c.CreateGitHubDynamicAccessTokenFail {
 		return "", nil, errors.New("failed to create token")
 	}
@@ -708,6 +731,15 @@ func (c *Mock) SourceCacheCredentials(ctx context.Context, td TaskData, request 
 	return c.SourceCacheCredentialsResponse, nil
 }
 
-func (c *Mock) S3Credentials(ctx context.Context, td TaskData, bucket string) (*apimodels.AWSCredentials, error) {
-	return c.S3Response, nil
+func (c *Mock) ClaimSourceCacheSave(ctx context.Context, td TaskData, request apimodels.SourceCacheCredentialsRequest) (*apimodels.SourceCacheClaimResponse, error) {
+	c.SourceCacheClaimCount++
+	c.SourceCacheClaimRequest = request
+	if c.SourceCacheClaimErr != nil {
+		return nil, c.SourceCacheClaimErr
+	}
+	// An unset response claims successfully, which is the common case under test.
+	if c.SourceCacheClaimResponse == nil {
+		return &apimodels.SourceCacheClaimResponse{Claimed: true}, nil
+	}
+	return c.SourceCacheClaimResponse, nil
 }

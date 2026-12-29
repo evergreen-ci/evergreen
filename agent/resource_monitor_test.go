@@ -1,8 +1,11 @@
 package agent
 
 import (
+	"runtime"
 	"testing"
 
+	"github.com/evergreen-ci/evergreen/agent/internal/client"
+	"github.com/mongodb/grip/send"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -118,6 +121,31 @@ func TestResourceMonitorRecordMemory(t *testing.T) {
 		rm.mu.Unlock()
 		assert.InDelta(t, 88.0, peak, 0.01)
 	})
+}
+
+func TestResourceMonitorSampleLogsCPUErrorOnce(t *testing.T) {
+	sender := send.MakeInternalLogger()
+	rm := newResourceMonitor(client.NewSingleChannelLogHarness("test", sender).Execution())
+
+	for range 3 {
+		rm.sample(t.Context())
+	}
+
+	var messages []string
+	for {
+		msg, ok := sender.GetMessageSafe()
+		if !ok {
+			break
+		}
+		messages = append(messages, msg.Message.String())
+	}
+	if runtime.GOOS == "darwin" {
+		require.Len(t, messages, 1)
+		assert.Contains(t, messages[0], "sampling CPU usage")
+	} else {
+		assert.Empty(t, messages)
+	}
+	assert.Greater(t, rm.peakMemoryPercent, 0.0)
 }
 
 func TestResourceMonitorBothConstrained(t *testing.T) {

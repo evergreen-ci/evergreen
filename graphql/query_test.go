@@ -93,7 +93,7 @@ func populateMainlineCommits(t *testing.T) {
 func TestMainlineCommits(t *testing.T) {
 	setupPermissions(t)
 	populateMainlineCommits(t)
-	config := New("/graphql")
+	config := NewConfig()
 	assert.NotNil(t, config)
 	ctx := getContext(t)
 
@@ -185,7 +185,7 @@ func TestMainlineCommits(t *testing.T) {
 }
 
 func TestImages(t *testing.T) {
-	config := New("/graphql")
+	config := NewConfig()
 	ctx := getContext(t)
 	testConfig := testutil.TestConfig()
 	testutil.ConfigureIntegrationTest(t, testConfig)
@@ -196,7 +196,7 @@ func TestImages(t *testing.T) {
 }
 
 func TestImage(t *testing.T) {
-	config := New("/graphql")
+	config := NewConfig()
 	ctx := getContext(t)
 	testConfig := testutil.TestConfig()
 	testutil.ConfigureIntegrationTest(t, testConfig)
@@ -209,7 +209,7 @@ func TestImage(t *testing.T) {
 func TestDistrosReturnsOnlyDistrosWithViewPermission(t *testing.T) {
 	setupPermissions(t)
 	require.NoError(t, db.ClearCollections(distro.Collection, user.Collection))
-	config := New("/graphql")
+	config := NewConfig()
 	ctx := getContext(t)
 	usr := mustHaveUser(ctx)
 
@@ -231,13 +231,13 @@ func TestDistrosReturnsOnlyDistrosWithViewPermission(t *testing.T) {
 	result, err = config.Resolvers.Query().Distros(ctx, false)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
-	assert.Equal(t, "distro-id", utility.FromStringPtr(result[0].Name))
-	assert.Equal(t, "viewable secret", utility.FromStringPtr(result[0].Setup))
+	assert.Equal(t, "distro-id", result[0].Id)
+	assert.Equal(t, "viewable secret", result[0].Setup)
 
 	result, err = config.Resolvers.Query().Distros(ctx, true)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
-	assert.Equal(t, "distro-id", utility.FromStringPtr(result[0].Name))
+	assert.Equal(t, "distro-id", result[0].Id)
 
 	viewableDistro.AdminOnly = true
 	require.NoError(t, viewableDistro.ReplaceOne(ctx))
@@ -249,5 +249,5 @@ func TestDistrosReturnsOnlyDistrosWithViewPermission(t *testing.T) {
 	result, err = config.Resolvers.Query().Distros(ctx, false)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
-	assert.Equal(t, "distro-id", utility.FromStringPtr(result[0].Name))
+	assert.Equal(t, "distro-id", result[0].Id)
 }

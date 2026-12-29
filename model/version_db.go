@@ -7,11 +7,13 @@ import (
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/db"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/anser/bsonutil"
 	adb "github.com/mongodb/anser/db"
+	"github.com/mongodb/grip"
+	"github.com/mongodb/grip/message"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 const (
@@ -50,6 +52,7 @@ var (
 	VersionRemoteURLKey                         = bsonutil.MustHaveTag(Version{}, "RemotePath")
 	VersionTriggerIDKey                         = bsonutil.MustHaveTag(Version{}, "TriggerID")
 	VersionTriggerTypeKey                       = bsonutil.MustHaveTag(Version{}, "TriggerType")
+	VersionTriggerSHAKey                        = bsonutil.MustHaveTag(Version{}, "TriggerSHA")
 	VersionSatisfiedTriggersKey                 = bsonutil.MustHaveTag(Version{}, "SatisfiedTriggers")
 	VersionPeriodicBuildIDKey                   = bsonutil.MustHaveTag(Version{}, "PeriodicBuildID")
 	VersionActivatedKey                         = bsonutil.MustHaveTag(Version{}, "Activated")
@@ -136,14 +139,21 @@ func BaseVersionByProjectIdAndRevision(projectId, revision string) db.Q {
 		})
 }
 
+// VersionByProjectIdAndRevisionPrefix finds a system-requested version for the given project whose
+// git hash starts with revisionPrefix. A version matches on its revision or, for trigger versions, on its
+// trigger SHA.
 func VersionByProjectIdAndRevisionPrefix(projectId, revisionPrefix string) db.Q {
 	lengthHash := 40 - len(revisionPrefix)
+	hashRegex := bson.M{"$regex": fmt.Sprintf("^%s[0-9a-f]{%d}$", revisionPrefix, lengthHash)}
 	return db.Query(
 		bson.M{
 			VersionIdentifierKey: projectId,
-			VersionRevisionKey:   bson.M{"$regex": fmt.Sprintf("^%s[0-9a-f]{%d}$", revisionPrefix, lengthHash)},
 			VersionRequesterKey: bson.M{
 				"$in": evergreen.SystemVersionRequesterTypes,
+			},
+			"$or": []bson.M{
+				{VersionRevisionKey: hashRegex},
+				{VersionTriggerSHAKey: hashRegex},
 			},
 		})
 }
@@ -195,29 +205,56 @@ func VersionByLastVariantActivation(projectId, variant string) db.Q {
 	).Sort([]string{"-" + VersionRevisionOrderNumberKey})
 }
 
-// VersionByLastTaskActivation finds the most recent non-patch, non-ignored
-// versions in a project that have a particular task activated.
-func VersionByLastTaskActivation(projectId, variant, taskName string) db.Q {
-	return db.Query(
-		bson.M{
-			VersionIdentifierKey: projectId,
-			VersionIgnoredKey:    bson.M{"$ne": true},
-			VersionRequesterKey: bson.M{
-				"$in": evergreen.SystemVersionRequesterTypes,
-			},
-			VersionBuildVariantsKey: bson.M{
-				"$elemMatch": bson.M{
-					VersionBuildStatusVariantKey: variant,
-					VersionBuildStatusBatchTimeTasksKey: bson.M{
-						"$elemMatch": bson.M{
-							BatchTimeTaskStatusActivatedKey: true,
-							BatchTimeTaskStatusTaskNameKey:  taskName,
-						},
+var versionProjectRequesterOrderIndex = bson.D{
+	{Key: VersionIdentifierKey, Value: 1},
+	{Key: VersionRequesterKey, Value: 1},
+	{Key: VersionRevisionOrderNumberKey, Value: 1},
+}
+
+// findVersionByLastTaskActivation finds the latest legacy version where the task
+// was activated, at or above minOrder when it is positive.
+func findVersionByLastTaskActivation(ctx context.Context, projectID, variant, taskName string, minOrder int) (*Version, error) {
+	filter := bson.M{
+		VersionIdentifierKey: projectID,
+		VersionIgnoredKey:    bson.M{"$ne": true},
+		VersionRequesterKey:  bson.M{"$in": evergreen.SystemVersionRequesterTypes},
+		VersionBuildVariantsKey: bson.M{
+			"$elemMatch": bson.M{
+				VersionBuildStatusVariantKey: variant,
+				VersionBuildStatusBatchTimeTasksKey: bson.M{
+					"$elemMatch": bson.M{
+						BatchTimeTaskStatusActivatedKey: true,
+						BatchTimeTaskStatusTaskNameKey:  taskName,
 					},
 				},
 			},
 		},
-	).Sort([]string{"-" + VersionRevisionOrderNumberKey})
+	}
+	query := db.Query(filter).
+		Sort([]string{"-" + VersionRevisionOrderNumberKey}).
+		WithFields(VersionBuildVariantsKey, VersionRevisionOrderNumberKey)
+
+	// Revision order zero is omitted in legacy documents.
+	if minOrder <= 0 {
+		return VersionFindOne(ctx, query)
+	}
+	filter[VersionRevisionOrderNumberKey] = bson.M{"$gte": minOrder}
+
+	// The build variant index can scan all matching versions before sorting.
+	// Use the order index to keep the scan within the revision bound.
+	version, err := VersionFindOne(ctx, query.Hint(versionProjectRequesterOrderIndex))
+	var commandErr mongo.CommandError
+	if errors.As(err, &commandErr) && commandErr.Name == "BadValue" &&
+		commandErr.HasErrorMessage("hint provided does not correspond to an existing index") {
+		grip.Error(ctx, message.Fields{
+			"message":    "missing index for legacy batchtime lookup",
+			"collection": VersionCollection,
+			"index":      versionProjectRequesterOrderIndex,
+			"project":    projectID,
+			"error_code": commandErr.Code,
+		})
+	}
+	return version, err
 }
 
 func VersionByProjectAndTrigger(projectID string, includeTriggered bool) db.Q {
@@ -405,7 +442,8 @@ func ActivateVersions(ctx context.Context, versionIds []string) error {
 		ctx,
 		VersionCollection,
 		bson.M{
-			VersionIdKey: bson.M{"$in": versionIds},
+			VersionIdKey:        bson.M{"$in": versionIds},
+			VersionActivatedKey: bson.M{"$ne": true},
 		},
 		bson.M{
 			"$set": bson.M{
@@ -519,29 +557,4 @@ func FindProjectForVersion(ctx context.Context, versionID string) (string, error
 		return "", errors.New("version not found")
 	}
 	return v.Identifier, nil
-}
-
-// FindBaseVersionForVersion finds the base version  for a given version ID. If the version is a patch, it will
-// return the base version. If the version is a mainline commit, it will return the previously run mainline commit.
-func FindBaseVersionForVersion(ctx context.Context, versionID string) (*Version, error) {
-	v, err := VersionFindOne(ctx, VersionById(versionID))
-	if err != nil {
-		return nil, err
-	}
-	if v == nil {
-		return nil, errors.New("version not found")
-	}
-	if evergreen.IsPatchRequester(v.Requester) {
-		baseVersion, err := VersionFindOne(ctx, BaseVersionByProjectIdAndRevision(v.Identifier, v.Revision))
-		if err != nil {
-			return nil, errors.Wrapf(err, "finding base version with id: '%s'", v.Id)
-		}
-		return baseVersion, nil
-	} else {
-		previousVersion, err := VersionFindOne(ctx, VersionByProjectIdAndOrder(utility.FromStringPtr(&v.Identifier), v.RevisionOrderNumber-1))
-		if err != nil {
-			return nil, errors.Wrapf(err, "finding base version with id: '%s'", v.Id)
-		}
-		return previousVersion, nil
-	}
 }

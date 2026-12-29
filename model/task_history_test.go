@@ -743,3 +743,21 @@ func TestGetTaskOrderByDate(t *testing.T) {
 		})
 	}
 }
+
+func TestGetTaskHistoryQueryLimit(t *testing.T) {
+	for tName, tCase := range map[string]struct {
+		limit    *int
+		expected int
+	}{
+		"NilLimitShouldUseDefault":         {limit: nil, expected: defaultTaskHistoryLimit},
+		"ZeroLimitShouldUseDefault":        {limit: utility.ToIntPtr(0), expected: defaultTaskHistoryLimit},
+		"NegativeLimitShouldUseDefault":    {limit: utility.ToIntPtr(-5), expected: defaultTaskHistoryLimit},
+		"LimitWithinMaxShouldBeUnchanged":  {limit: utility.ToIntPtr(100), expected: 100},
+		"LimitAtMaxShouldBeUnchanged":      {limit: utility.ToIntPtr(maxTaskHistoryLimit), expected: maxTaskHistoryLimit},
+		"LimitAboveMaxShouldBeCappedAtMax": {limit: utility.ToIntPtr(maxTaskHistoryLimit + 1), expected: maxTaskHistoryLimit},
+	} {
+		t.Run(tName, func(t *testing.T) {
+			assert.Equal(t, tCase.expected, getTaskHistoryQueryLimit(tCase.limit))
+		})
+	}
+}

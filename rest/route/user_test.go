@@ -733,7 +733,7 @@ func TestServiceUserOperations(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, db.Clear(user.Collection))
 
-	body := `{ "user_id": "foo", "display_name": "service", "roles": ["one", "two"], "email_address":"myemail@mailplace.com" }`
+	body := `{ "user_id": "foo", "display_name": "service", "roles": ["one", "two"], "email_address":"myemail@mailplace.com", "mesh_ids": ["spiffe://cluster.local/ns/foo/sa/foo-sa"] }`
 	request, err := http.NewRequest(http.MethodPost, "", bytes.NewBuffer([]byte(body)))
 	require.NoError(t, err)
 	handler := makeUpdateServiceUser()
@@ -750,6 +750,7 @@ func TestServiceUserOperations(t *testing.T) {
 	assert.Equal(t, "foo", *users[0].UserID)
 	assert.Equal(t, "service", *users[0].DisplayName)
 	assert.Equal(t, []string{"one", "two"}, users[0].Roles)
+	assert.Equal(t, []string{"spiffe://cluster.local/ns/foo/sa/foo-sa"}, users[0].MeshIDs)
 	assert.Equal(t, "myemail@mailplace.com", *users[0].EmailAddress)
 	assert.True(t, users[0].OnlyApi)
 
@@ -1291,7 +1292,7 @@ func TestOffboardUserHandlerHosts(t *testing.T) {
 }
 
 func TestOffboardUserHandlerAdmins(t *testing.T) {
-	assert.NoError(t, db.ClearCollections(host.Collection, host.VolumesCollection, model.ProjectRefCollection))
+	assert.NoError(t, db.ClearCollections(host.Collection, host.VolumesCollection, model.ProjectRefCollection, user.Collection))
 	projectRef0 := &model.ProjectRef{
 		Owner:     "mongodb",
 		Repo:      "test_repo0",
@@ -1314,7 +1315,8 @@ func TestOffboardUserHandlerAdmins(t *testing.T) {
 	assert.NoError(t, projectRef0.Insert(t.Context()))
 	assert.NoError(t, projectRef1.Insert(t.Context()))
 
-	offboardedUser := "user0"
+	offboardedUser := user.DBUser{Id: "user0"}
+	require.NoError(t, offboardedUser.Insert(t.Context()))
 	ctx := t.Context()
 	env := &mock.Environment{}
 	require.NoError(t, env.Configure(ctx))
@@ -1323,11 +1325,11 @@ func TestOffboardUserHandlerAdmins(t *testing.T) {
 	handler := offboardUserHandler{
 		dryRun: true,
 		env:    env,
-		user:   offboardedUser,
+		user:   offboardedUser.Id,
 	}
 	resp := handler.Run(gimlet.AttachUser(ctx, &user.DBUser{Id: "root"}))
 	require.Equal(t, http.StatusOK, resp.Status())
-	assert.Contains(t, projectRef0.Admins, offboardedUser)
+	assert.Contains(t, projectRef0.Admins, offboardedUser.Id)
 
 	handler.dryRun = false
 	handler.env.SetUserManager(serviceutil.MockUserManager{})
@@ -1339,7 +1341,7 @@ func TestOffboardUserHandlerAdmins(t *testing.T) {
 	assert.NoError(t, err)
 	require.Len(t, projectRefs, 2)
 	for _, projRef := range projectRefs {
-		assert.NotContains(t, projRef.Admins, offboardedUser)
+		assert.NotContains(t, projRef.Admins, offboardedUser.Id)
 	}
 }
 

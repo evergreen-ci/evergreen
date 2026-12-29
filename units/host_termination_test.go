@@ -19,6 +19,7 @@ import (
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/level"
 	"github.com/mongodb/grip/send"
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -76,6 +77,8 @@ func TestHostTerminationJob(t *testing.T) {
 			require.NoError(t, err)
 			require.NotZero(t, dbHost)
 			assert.Equal(t, evergreen.HostTerminated, dbHost.Status)
+			assert.Equal(t, reason, dbHost.DecommissionReason)
+			assert.Equal(t, reason, dbHost.TerminationReason)
 
 			checkTerminationEvent(t, h.Id, reason)
 
@@ -107,6 +110,27 @@ func TestHostTerminationJob(t *testing.T) {
 			cloudHost := mcp.Get(h.Id)
 			require.NotZero(t, cloudHost)
 			assert.Equal(t, cloud.StatusRunning, cloudHost.Status, "cloud host should be unchanged because cloud host termination should be skipped")
+		},
+		"RecordsTerminationReasonAsDecommissionReasonWhenCloudTerminationFails": func(ctx context.Context, t *testing.T, env evergreen.Environment, mcp cloud.MockProvider, h *host.Host) {
+			require.NoError(t, h.Insert(ctx))
+			mcp.Set(h.Id, cloud.MockInstance{
+				Status:       cloud.StatusRunning,
+				TerminateErr: errors.New("cloud termination failed"),
+			})
+
+			j := NewHostTerminationJob(env, h, HostTerminationOptions{
+				TerminateIfBusy:   true,
+				TerminationReason: reason,
+			})
+			j.Run(ctx)
+			assert.Error(t, j.Error())
+
+			dbHost, err := host.FindOne(ctx, host.ById(h.Id))
+			require.NoError(t, err)
+			require.NotZero(t, dbHost)
+			assert.Equal(t, evergreen.HostDecommissioned, dbHost.Status)
+			assert.Equal(t, reason, dbHost.DecommissionReason)
+			assert.Empty(t, dbHost.TerminationReason)
 		},
 		"TerminatesStaticHosts": func(ctx context.Context, t *testing.T, env evergreen.Environment, mcp cloud.MockProvider, h *host.Host) {
 			h.Distro.Provider = evergreen.ProviderNameStatic

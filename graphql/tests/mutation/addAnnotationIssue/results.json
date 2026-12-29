@@ -17,6 +17,14 @@
       }
     },
     {
+      "query_file": "add_issue_deprecated_args.graphql",
+      "result": {
+        "data": {
+          "addAnnotationIssue": true
+        }
+      }
+    },
+    {
       "query_file": "no_permissions.graphql",
       "test_user_id": "regular_user",
       "result": {

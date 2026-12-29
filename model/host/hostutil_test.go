@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -151,6 +154,25 @@ func TestGetSSHOptions(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSetupScriptCommands(t *testing.T) {
+	h := &Host{
+		Distro: distro.Distro{
+			Setup: "#!/bin/bash\necho ${github_app_key} ${other_expansion}",
+		},
+	}
+	settings := &evergreen.Settings{
+		Expansions: map[string]string{
+			evergreen.GithubAppPrivateKey: "private-key",
+			"other_expansion":             "other-value",
+		},
+	}
+
+	script, err := h.setupScriptCommands(settings)
+	require.NoError(t, err)
+	assert.NotContains(t, script, "private-key")
+	assert.Contains(t, script, "other-value")
 }
 
 func TestJasperCommands(t *testing.T) {
@@ -1064,6 +1086,33 @@ func TestSpawnHostSetupConfigDirCommands(t *testing.T) {
 	t.Run("AddsConfigDirToPath", func(t *testing.T) {
 		assert.Contains(t, cmd, "export PATH")
 		assert.Contains(t, cmd, "/home/user/cli_bin")
+	})
+
+	t.Run("WritesConfigWithShellMetacharactersVerbatim", func(t *testing.T) {
+		conf := "task_id: a\"; touch pwned; \"$(id)`id`'b\\n\nkey: \"c\\\"d\""
+		cmd := h.spawnHostSetupConfigDirCommands([]byte(conf))
+
+		target := " > " + h.spawnHostConfigFile()
+		var writeCmd string
+		for part := range strings.SplitSeq(cmd, " && ") {
+			if strings.HasSuffix(part, target) {
+				writeCmd = part
+			}
+		}
+		require.NotEmpty(t, writeCmd)
+
+		// Redirect the write to a temp file so the command can run locally.
+		out := filepath.Join(t.TempDir(), "config.yml")
+		writeCmd = strings.TrimSuffix(writeCmd, target) + " > " + out
+		cwd := t.TempDir()
+		shell := exec.CommandContext(t.Context(), "sh", "-c", writeCmd)
+		shell.Dir = cwd
+		require.NoError(t, shell.Run())
+
+		written, err := os.ReadFile(out)
+		require.NoError(t, err)
+		assert.Equal(t, conf+"\n", string(written))
+		assert.NoFileExists(t, filepath.Join(cwd, "pwned"))
 	})
 }
 

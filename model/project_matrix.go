@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/utility"
@@ -177,7 +178,7 @@ func (mdef matrixDefinition) contains(mv matrixValue) bool {
 		if !ok {
 			return false
 		}
-		if !utility.StringSliceContains(axis, v) {
+		if !slices.Contains(axis, v) {
 			return false
 		}
 	}

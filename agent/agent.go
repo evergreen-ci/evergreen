@@ -51,7 +51,8 @@ const (
 var (
 	shouldExitAttribute = fmt.Sprintf("%s.should_exit", hostAttribute)
 	// globalFilesToCleanup are used for cleaning up at the end of the task; these files are appended to the home directory.
-	globalFilesToCleanup = []string{".gitconfig", ".git-credentials", ".netrc"}
+	// Must stay in sync with the redaction scan list, which adds the system-wide git config.
+	globalFilesToCleanup = globalHomeConfigFiles
 )
 
 // Agent manages the data necessary to run tasks in a runtime environment.
@@ -60,6 +61,9 @@ type Agent struct {
 	jasper        jasper.Manager
 	opts          Options
 	defaultLogger send.Sender
+
+	// Agent status server fields
+
 	// setEndTaskResp sets the explicit task status, which can be set by the
 	// user to override the final task status that would otherwise be used.
 	setEndTaskResp      func(*triggerEndTaskResp)
@@ -69,9 +73,22 @@ type Agent struct {
 	// completion.
 	addMetadataTagResp  func(*triggerAddMetadataTagResp)
 	addMetadataTagMutex sync.RWMutex
-	tracer              trace.Tracer
-	otelGrpcConn        *grpc.ClientConn
-	closers             []closerOp
+	// uploadVirtualTaskTestResults uploads test results for a virtual task on
+	// behalf of the currently running task.
+	uploadVirtualTaskTestResults      func(context.Context, virtualTaskTestResultsRequest) (*virtualTaskTestResultsResponse, error)
+	uploadVirtualTaskTestResultsMutex sync.RWMutex
+	// virtualTaskTestResultsRequestSem bounds the number of virtual task test result
+	// uploads that can run concurrently.
+	virtualTaskTestResultsRequestSem chan struct{}
+
+	// OTel-related fields
+
+	tracer       trace.Tracer
+	otelGrpcConn *grpc.ClientConn
+	closers      []closerOp
+
+	// Container fields
+
 	// currentContainer holds the active task-group isolation container, if any.
 	// Set/cleared by ensureContainer/destroyContainer.
 	currentContainer ContainerHandle
@@ -177,12 +194,14 @@ func newWithCommunicator(ctx context.Context, opts Options, comm client.Communic
 		opts.TraceCollectorEndpoint = setupData.TraceCollectorEndpoint
 	}
 
+	maxConcurrentVirtualTaskTestResultRequests := runtime.GOMAXPROCS(0)
 	a := &Agent{
-		opts:               opts,
-		comm:               comm,
-		jasper:             jpm,
-		setEndTaskResp:     func(*triggerEndTaskResp) {},
-		addMetadataTagResp: func(*triggerAddMetadataTagResp) {},
+		opts:                             opts,
+		comm:                             comm,
+		jasper:                           jpm,
+		setEndTaskResp:                   func(*triggerEndTaskResp) {},
+		addMetadataTagResp:               func(*triggerAddMetadataTagResp) {},
+		virtualTaskTestResultsRequestSem: make(chan struct{}, maxConcurrentVirtualTaskTestResultRequests),
 	}
 
 	a.closers = append(a.closers, closerOp{
@@ -298,6 +317,9 @@ func (a *Agent) loop(ctx context.Context) error {
 			if ntr.tc != nil {
 				tc = ntr.tc
 			}
+			a.uploadVirtualTaskTestResultsMutex.Lock()
+			a.uploadVirtualTaskTestResults = nil
+			a.uploadVirtualTaskTestResultsMutex.Unlock()
 			// Single task distros should exit after running a single task.
 			// However, if the task group needs tearing down, we should continue
 			// the loop so the teardown group can run in the next iteration.
@@ -467,6 +489,13 @@ func (a *Agent) finishPrevTask(ctx context.Context, nextTask *apimodels.NextTask
 	if tc.logger != nil {
 		grip.Error(ctx, errors.Wrap(tc.logger.Close(), "closing the previous logger producer"))
 	}
+	if !shouldSetupGroup {
+		// The previous task is continuing on to another task in the same task
+		// group, so teardown group won't run to report its S3 usage. Its task
+		// context is about to be discarded, so report it now that the logger
+		// is closed and its log uploads are counted.
+		a.reportS3Usage(ctx, tc)
+	}
 	a.jasper.Clear(ctx)
 	return shouldSetupGroup, taskDirectory
 }
@@ -493,13 +522,8 @@ func (a *Agent) setupTask(agentCtx, setupCtx context.Context, initialTC *taskCon
 
 	// If the heartbeat aborts the task immediately, we should report that
 	// the task failed during initial task setup.
-	factory, ok := command.GetCommandFactory("setup.initial")
-	if !ok {
-		grip.Alert(setupCtx, errors.New("setup.initial command is not registered"))
-	}
-	if factory != nil {
-		tc.setCurrentCommand(setupCtx, factory())
-	}
+	initialSetup := command.NewInitialSetup()
+	tc.setCurrentCommand(setupCtx, initialSetup)
 
 	a.comm.UpdateLastMessageTime()
 
@@ -522,6 +546,12 @@ func (a *Agent) setupTask(agentCtx, setupCtx context.Context, initialTC *taskCon
 	// Buffered to bound accumulation between drain cycles after each foreground command.
 	tc.backgroundFailures = make(chan internal.BackgroundFailure, 10)
 	tc.taskConfig.BackgroundFailures = tc.backgroundFailures
+
+	a.uploadVirtualTaskTestResultsMutex.Lock()
+	a.uploadVirtualTaskTestResults = func(ctx context.Context, req virtualTaskTestResultsRequest) (*virtualTaskTestResultsResponse, error) {
+		return tc.uploadVirtualTaskTestResults(ctx, a.comm, req)
+	}
+	a.uploadVirtualTaskTestResultsMutex.Unlock()
 
 	if err := a.startLogging(agentCtx, tc); err != nil {
 		tc.logger = client.NewSingleChannelLogHarness("agent.error", a.defaultLogger)
@@ -572,9 +602,7 @@ func (a *Agent) setupTask(agentCtx, setupCtx context.Context, initialTC *taskCon
 	}
 
 	// We are only calling this again to get the log for the current command after logging has been set up.
-	if factory != nil {
-		tc.setCurrentCommand(setupCtx, factory())
-	}
+	tc.setCurrentCommand(setupCtx, initialSetup)
 
 	tc.logger.Task().Infof(setupCtx, "Task logger initialized (agent version '%s' from Evergreen build revision '%s').", evergreen.AgentVersion, evergreen.BuildRevision)
 	tc.logger.Execution().Info(setupCtx, "Execution logger initialized.")
@@ -1146,8 +1174,7 @@ func (a *Agent) runTeardownGroupCommands(ctx context.Context, tc *taskContext) {
 			cancel()
 			grip.Error(ctx, tc.logger.Close())
 		}
-		// Snapshot avoids racing with senders still shutting down.
-		grip.Error(ctx, errors.Wrap(a.comm.ReportS3Usage(ctx, tc.task, tc.s3Usage.Snapshot(ctx), true), "reporting S3 usage"))
+		a.reportS3Usage(ctx, tc)
 	}()
 	defer a.clearGlobalFiles(ctx, tc)
 
@@ -1173,6 +1200,12 @@ func (a *Agent) runTeardownGroupCommands(ctx context.Context, tc *taskContext) {
 		tc.runTaskCommandCleanups(ctx, tc.logger, a.tracer)
 		tc.runSetupGroupCommandCleanups(ctx, tc.logger, a.tracer)
 	}
+}
+
+// reportS3Usage reports the task's final accumulated S3 usage.
+func (a *Agent) reportS3Usage(ctx context.Context, tc *taskContext) {
+	// Snapshot avoids racing with senders still shutting down.
+	grip.Error(ctx, errors.Wrap(a.comm.ReportS3Usage(ctx, tc.task, tc.s3Usage.Snapshot(ctx), true), "reporting S3 usage"))
 }
 
 func (a *Agent) handleTaskResponse(ctx context.Context, tc *taskContext, detail *apimodels.TaskEndDetail) (bool, error) {
@@ -1345,7 +1378,7 @@ func (a *Agent) finishTask(ctx context.Context, tc *taskContext, detail *apimode
 	if tc.taskConfig != nil {
 		taskData = &tc.taskConfig.Task
 	}
-	span.SetAttributes(buildTaskEndSpanAttributes(taskData, detail)...)
+	span.SetAttributes(buildTaskEndSpanAttributes(taskData, detail, tc.aborted.Load())...)
 	if detail.Status != evergreen.TaskSucceeded {
 		span.SetStatus(codes.Error, fmt.Sprintf("failing status '%s'", detail.Status))
 	}
@@ -1353,7 +1386,7 @@ func (a *Agent) finishTask(ctx context.Context, tc *taskContext, detail *apimode
 	return resp, nil
 }
 
-func buildTaskEndSpanAttributes(t *task.Task, detail *apimodels.TaskEndDetail) []attribute.KeyValue {
+func buildTaskEndSpanAttributes(t *task.Task, detail *apimodels.TaskEndDetail, aborted bool) []attribute.KeyValue {
 	if detail == nil {
 		return nil
 	}
@@ -1366,6 +1399,7 @@ func buildTaskEndSpanAttributes(t *task.Task, detail *apimodels.TaskEndDetail) [
 		taskCopy := *t
 		taskCopy.Status = detail.Status
 		taskCopy.Details = *detail
+		taskCopy.Aborted = aborted
 		attrs = append(attrs, attribute.String(evergreen.TaskDisplayStatusOtelAttribute, taskCopy.DetermineDisplayStatus()))
 	}
 	if detail.Type != "" {
@@ -1453,8 +1487,8 @@ func (a *Agent) upsertCheckRun(ctx context.Context, tc *taskContext) error {
 
 func buildCheckRun(ctx context.Context, tc *taskContext) (*apimodels.CheckRunOutput, error) {
 	fileNamePointer := tc.taskConfig.Task.CheckRunPath
-	// no checkRun specified
-	if fileNamePointer == nil || !evergreen.IsGithubPRRequester(tc.taskConfig.Task.Requester) {
+	// Check runs can only be posted to a PR.
+	if fileNamePointer == nil || !tc.taskConfig.GithubPatchData.IsPR() {
 		return nil, nil
 	}
 
@@ -1513,7 +1547,7 @@ func (a *Agent) endTaskResponse(ctx context.Context, tc *taskContext, status str
 				highestPriorityDescription = userEndTaskResp.Description
 			}
 
-			if userEndTaskResp.Type != "" && !utility.StringSliceContains(evergreen.ValidCommandTypes, userEndTaskResp.Type) {
+			if userEndTaskResp.Type != "" && !slices.Contains(evergreen.ValidCommandTypes, userEndTaskResp.Type) {
 				tc.logger.Task().Warningf(ctx, "'%s' is not a valid failure type, defaulting to command failure type.", userEndTaskResp.Type)
 			} else {
 				userDefinedFailureType = userEndTaskResp.Type

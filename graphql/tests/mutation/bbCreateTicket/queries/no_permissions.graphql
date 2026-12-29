@@ -1,3 +1,3 @@
 mutation {
-  bbCreateTicket(taskId: "no_permissions", execution: 0)
+  bbCreateTicket(opts: { taskId: "no_permissions", execution: 0 })
 }

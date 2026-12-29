@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -143,12 +144,13 @@ func TestResetGitRemoteToSSH(t *testing.T) {
 
 	require.NoError(t, clone(t.Context(), opts))
 
-	// check that the remote is reset to SSH
-	cmd := exec.Command("git", "-C", opts.rootDir, "remote", "-v")
+	// Check the remote's raw configured value rather than `git remote -v`,
+	// whose output applies url.insteadOf rewrites. Some hosts configure
+	// global rewrites, which would make the assertion host-dependent.
+	cmd := exec.Command("git", "-C", opts.rootDir, "config", "--get", "remote.origin.url")
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err)
-	assert.Contains(t, string(output), "git@github.com:")
-	assert.NotContains(t, string(output), "https:")
+	assert.Equal(t, "git@github.com:evergreen-ci/sample.git\n", string(output))
 }
 
 func TestGetArtifactFolderName(t *testing.T) {
@@ -192,6 +194,15 @@ func TestGetArtifactFolderName(t *testing.T) {
 			},
 			expected: "artifacts-abcde1-variant_display",
 		},
+		"PathTraversalInNamesShouldBeSanitized": {
+			task: restModel.APITask{
+				BuildVariant: utility.ToStringPtr("../variant"),
+				Requester:    utility.ToStringPtr(evergreen.PatchVersionRequester),
+				Order:        123,
+				DisplayName:  utility.ToStringPtr("../../display"),
+			},
+			expected: "artifacts-patch-123_.._variant_.._.._display",
+		},
 	}
 
 	for name, tc := range testCases {
@@ -229,4 +240,53 @@ func TestDownloadUrls(t *testing.T) {
 		require.Len(t, entries, 1)
 		assert.Equal(t, "my-artifact.tar.gz", entries[0].Name())
 	})
+}
+
+func TestResolveModuleDir(t *testing.T) {
+	cloneDir := filepath.Join(os.TempDir(), "source-project")
+	absolutePrefix := "/etc"
+	if runtime.GOOS == "windows" {
+		absolutePrefix = `C:\etc`
+	}
+
+	for testName, testCase := range map[string]struct {
+		modulePrefix string
+		expected     string
+		expectError  bool
+	}{
+		"EmptyPrefixClonesIntoRoot": {
+			modulePrefix: "",
+			expected:     filepath.Join(cloneDir, "module"),
+		},
+		"NestedPrefixStaysInsideRoot": {
+			modulePrefix: filepath.Join("modules", "subdir"),
+			expected:     filepath.Join(cloneDir, "modules", "subdir", "module"),
+		},
+		"InternalDotDotThatStaysInsideRoot": {
+			modulePrefix: filepath.Join("modules", "..", "subdir"),
+			expected:     filepath.Join(cloneDir, "subdir", "module"),
+		},
+		"ParentTraversalPrefixIsRejected": {
+			modulePrefix: "..",
+			expectError:  true,
+		},
+		"DeepTraversalPrefixIsRejected": {
+			modulePrefix: filepath.Join("..", "..", "..", "escape"),
+			expectError:  true,
+		},
+		"AbsolutePrefixIsRejected": {
+			modulePrefix: absolutePrefix,
+			expectError:  true,
+		},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			dir, err := resolveModuleDir(cloneDir, testCase.modulePrefix, "module")
+			if testCase.expectError {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, testCase.expected, dir)
+		})
+	}
 }

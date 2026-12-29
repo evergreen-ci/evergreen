@@ -1,0 +1,18 @@
+mutation {
+    unscheduleTasksByIds(taskIds: ["partially_running_display_task"], abort: true) {
+      modifiedTasks {
+        id
+        activated
+        displayStatus
+        executionTasksFull {
+          id
+          activated
+          displayStatus
+        }
+      }
+      taskErrors {
+        taskId
+        reason
+      }
+    }
+}
