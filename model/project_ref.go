@@ -1804,10 +1804,11 @@ type GetProjectTasksOpts struct {
 
 // GetTasksWithOptions will find the matching tasks run in the last number of versions(denoted by Limit) that exist for a given project.
 // This function may also filter on tasks running on a specific build variant, or tasks that come after a specific revision order number.
-func GetTasksWithOptions(ctx context.Context, projectName string, taskName string, opts GetProjectTasksOpts) ([]task.Task, error) {
+// It also returns the start_at value for the next page of older tasks, or 0 if there is no older matching task.
+func GetTasksWithOptions(ctx context.Context, projectName string, taskName string, opts GetProjectTasksOpts) ([]task.Task, int, error) {
 	projectId, err := GetIdForProject(ctx, projectName)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if opts.Limit <= 0 {
 		opts.Limit = defaultVersionLimit
@@ -1830,16 +1831,22 @@ func GetTasksWithOptions(ctx context.Context, projectName string, taskName strin
 	if startingRevision == 0 {
 		repo, err := FindRepository(ctx, projectId)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if repo == nil {
-			return nil, errors.Errorf("finding repository '%s'", projectId)
+			return nil, 0, errors.Errorf("finding repository '%s'", projectId)
 		}
 		startingRevision = repo.RevisionOrderNumber
 	}
+	lowerBound := startingRevision - opts.Limit + 1
+	olderMatch := bson.M{}
+	for k, v := range match {
+		olderMatch[k] = v
+	}
+	olderMatch[task.RevisionOrderNumberKey] = bson.M{"$lt": lowerBound}
 	match["$and"] = []bson.M{
 		{task.RevisionOrderNumberKey: bson.M{"$lte": startingRevision}},
-		{task.RevisionOrderNumberKey: bson.M{"$gte": startingRevision - opts.Limit + 1}},
+		{task.RevisionOrderNumberKey: bson.M{"$gte": lowerBound}},
 	}
 	pipeline := []bson.M{{"$match": match}}
 	pipeline = append(pipeline, bson.M{"$sort": bson.M{task.RevisionOrderNumberKey: -1}})
@@ -1848,9 +1855,19 @@ func GetTasksWithOptions(ctx context.Context, projectName string, taskName strin
 	defer cancel()
 	res := []task.Task{}
 	if err = db.Aggregate(aggregateCtx, task.Collection, pipeline, &res); err != nil {
-		return nil, errors.Wrapf(err, "aggregating tasks")
+		return nil, 0, errors.Wrapf(err, "aggregating tasks")
 	}
-	return res, nil
+
+	// The next page starts at the revision just below this window.
+	nextStartAt := 0
+	older, err := task.FindOne(aggregateCtx, db.Query(olderMatch).WithFields(task.IdKey))
+	if err != nil {
+		return nil, 0, errors.Wrap(err, "checking for older tasks")
+	}
+	if older != nil {
+		nextStartAt = lowerBound - 1
+	}
+	return res, nextStartAt, nil
 }
 
 // FindAnyRestrictedProjectRef returns an unrestricted project to use as a default for contexts.

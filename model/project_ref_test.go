@@ -3481,36 +3481,46 @@ func TestGetProjectTasksWithOptions(t *testing.T) {
 	}
 	opts := GetProjectTasksOpts{}
 
-	tasks, err := GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
+	tasks, _, err := GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
 	assert.NoError(t, err)
 	// Returns 7 tasks because 40 tasks exist within the default version limit,
 	// but 1/2 are undispatched and only 1/3 have a system requester
 	assert.Len(t, tasks, 7)
 
 	opts.Limit = 5
-	tasks, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
+	tasks, nextStartAt, err := GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
 	assert.NoError(t, err)
 	assert.Len(t, tasks, 2)
 	assert.Equal(t, 99, tasks[0].RevisionOrderNumber)
 	assert.Equal(t, 96, tasks[1].RevisionOrderNumber)
+	// The window covers orders 96-100, so the next page starts just below it.
+	assert.Equal(t, 95, nextStartAt)
 
 	opts.Limit = 10
 	opts.StartAt = 80
-	tasks, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
+	tasks, nextStartAt, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
 	assert.NoError(t, err)
 	assert.Len(t, tasks, 3)
 	assert.Equal(t, 78, tasks[0].RevisionOrderNumber)
 	assert.Equal(t, 72, tasks[2].RevisionOrderNumber)
+	assert.Equal(t, 70, nextStartAt)
+
+	// A window reaching past the oldest matching task has no next page.
+	wideOpts := opts
+	wideOpts.Limit = 100
+	_, nextStartAt, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", wideOpts)
+	assert.NoError(t, err)
+	assert.Zero(t, nextStartAt)
 
 	opts.Requesters = []string{evergreen.PatchVersionRequester}
-	tasks, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
+	tasks, _, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
 	assert.NoError(t, err)
 	assert.Len(t, tasks, 7)
 	assert.Equal(t, 80, tasks[0].RevisionOrderNumber)
 	assert.Equal(t, 71, tasks[6].RevisionOrderNumber)
 
 	opts.Requesters = []string{evergreen.RepotrackerVersionRequester}
-	tasks, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
+	tasks, _, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
 	assert.NoError(t, err)
 	assert.Len(t, tasks, 3)
 	assert.Equal(t, 78, tasks[0].RevisionOrderNumber)
@@ -3520,7 +3530,7 @@ func TestGetProjectTasksWithOptions(t *testing.T) {
 	opts.Limit = defaultVersionLimit
 	opts.StartAt = 90
 	opts.BuildVariant = "bv1"
-	tasks, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
+	tasks, _, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", opts)
 	// Returns 7 tasks because 40 tasks exist within the default version limit,
 	// but only 1/6 matches the bv and is not undispatched
 	assert.NoError(t, err)

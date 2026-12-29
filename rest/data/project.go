@@ -169,10 +169,11 @@ func ValidateProjectName(ctx context.Context, name string) error {
 }
 
 // GetProjectTasksWithOptions finds the previous tasks that have run on a project that adhere to the passed in options.
-func GetProjectTasksWithOptions(ctx context.Context, projectName string, taskName string, opts model.GetProjectTasksOpts) ([]restModel.APITask, error) {
-	tasks, err := model.GetTasksWithOptions(ctx, projectName, taskName, opts)
+// It also returns the start_at value for the next page of older tasks, or 0 if there is none.
+func GetProjectTasksWithOptions(ctx context.Context, projectName string, taskName string, opts model.GetProjectTasksOpts) ([]restModel.APITask, int, error) {
+	tasks, nextStartAt, err := model.GetTasksWithOptions(ctx, projectName, taskName, opts)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	res := []restModel.APITask{}
 	for _, t := range tasks {
@@ -181,47 +182,11 @@ func GetProjectTasksWithOptions(ctx context.Context, projectName string, taskNam
 			IncludeProjectIdentifier: true,
 			IncludeAMI:               true,
 		}); err != nil {
-			return nil, errors.Wrap(err, "building API tasks")
+			return nil, 0, errors.Wrap(err, "building API tasks")
 		}
 		res = append(res, apiTask)
 	}
-	return res, nil
-}
-
-// GetProjectTaskHistory finds task history strictly before or after a cursor task, and whether more history remains.
-// It returns a not found error if the cursor task does not exist in the project.
-func GetProjectTaskHistory(ctx context.Context, projectName, taskName, buildVariant, cursorTaskID string, before bool, limit int) ([]restModel.APITask, bool, error) {
-	projectID, err := model.GetIdForProject(ctx, projectName)
-	if err != nil {
-		return nil, false, errors.Wrapf(err, "getting ID for project '%s'", projectName)
-	}
-	tasks, hasMore, err := model.FindTaskHistoryFromCursor(ctx, cursorTaskID, before, model.FindTaskHistoryOptions{
-		TaskName:     taskName,
-		BuildVariant: buildVariant,
-		ProjectId:    projectID,
-		Limit:        &limit,
-	})
-	if errors.Is(err, model.ErrTaskHistoryCursorNotFound) {
-		return nil, false, gimlet.ErrorResponse{
-			StatusCode: http.StatusNotFound,
-			Message:    fmt.Sprintf("task '%s' not found in project '%s'", cursorTaskID, projectName),
-		}
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	res := make([]restModel.APITask, 0, len(tasks))
-	for _, t := range tasks {
-		apiTask := restModel.APITask{}
-		if err = apiTask.BuildFromService(ctx, &t, &restModel.APITaskArgs{
-			IncludeProjectIdentifier: true,
-			IncludeAMI:               true,
-		}); err != nil {
-			return nil, false, errors.Wrap(err, "building API tasks")
-		}
-		res = append(res, apiTask)
-	}
-	return res, hasMore, nil
+	return res, nextStartAt, nil
 }
 
 // FindProjectVarsById returns the variables associated with the project and repo (if given).
