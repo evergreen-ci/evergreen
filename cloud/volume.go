@@ -185,7 +185,7 @@ func CheckVolumeLimitExceeded(ctx context.Context, user string, newSize int, max
 		return errors.Wrapf(err, "counting total volume size for user '%s'", user)
 	}
 	if totalSize+newSize > maxSize {
-		return errors.Errorf("cannot exceed user total volume size limit %d", maxSize)
+		return ValidationError(fmt.Sprintf("cannot exceed user total volume size limit %d", maxSize))
 	}
 	return nil
 }
