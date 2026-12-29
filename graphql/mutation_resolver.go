@@ -453,13 +453,7 @@ func (r *mutationResolver) SchedulePatch(ctx context.Context, patchID string, co
 	}
 	// Changing only the description is always allowed.
 	if p != nil && (p.Version == "" || len(configure.VariantsTasks) > 0) {
-		if err := checkProjectCanDispatch(ctx, p.Project, p.GetRequester()); err != nil {
-			return nil, err
-		}
-	}
-	// A patch with no version hasn't been scheduled yet, so there are no children to check.
-	if p != nil && p.Version == "" {
-		if err := checkTriggerAliasesCanDispatch(ctx, p, patchUpdateReq.PatchTriggerAliases); err != nil {
+		if err := checkProjectEnabled(ctx, p.Project, p.GetRequester()); err != nil {
 			return nil, err
 		}
 	}
@@ -1198,7 +1192,7 @@ func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, faile
 	if evergreen.IsGithubMergeQueueRequester(t.Requester) {
 		return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually restarted.")
 	}
-	if err := checkProjectCanDispatch(ctx, t.Project, t.Requester); err != nil {
+	if err := checkProjectEnabled(ctx, t.Project, t.Requester); err != nil {
 		return nil, err
 	}
 	if err := model.ValidateExecutionTasksToRestart(t, executionTaskIds); err != nil {
@@ -1558,7 +1552,7 @@ func (r *mutationResolver) RestartVersions(ctx context.Context, versionID string
 		if err != nil {
 			return nil, err
 		}
-		if err := checkProjectCanDispatch(ctx, v.Identifier, v.Requester); err != nil {
+		if err := checkProjectEnabled(ctx, v.Identifier, v.Requester); err != nil {
 			return nil, err
 		}
 	}
@@ -1598,7 +1592,7 @@ func (r *mutationResolver) ScheduleUndispatchedBaseTasks(ctx context.Context, ve
 		return nil, err
 	}
 	// Check before the loop below, which updates generator tasks.
-	if err := checkProjectCanDispatch(ctx, v.Identifier, evergreen.RepotrackerVersionRequester); err != nil {
+	if err := checkProjectEnabled(ctx, v.Identifier, evergreen.RepotrackerVersionRequester); err != nil {
 		return nil, err
 	}
 

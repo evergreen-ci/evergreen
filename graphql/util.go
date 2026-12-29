@@ -148,7 +148,7 @@ func setManyTasksScheduled(ctx context.Context, url string, isActive bool, taskI
 			return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually scheduled.")
 		}
 		if isActive {
-			if err := checkProjectCanDispatch(ctx, t.Project, t.Requester); err != nil {
+			if err := checkProjectEnabled(ctx, t.Project, t.Requester); err != nil {
 				return nil, err
 			}
 		}
@@ -405,7 +405,7 @@ func canRestartTask(ctx context.Context, t *task.Task) bool {
 	// earlier tasks in the display task, in which case restarting the entire display task may unblock them.
 	restartable := (t.GetDisplayStatus() == evergreen.TaskStatusBlocked && t.DisplayOnly) ||
 		!slices.Contains(evergreen.TaskUncompletedStatuses, t.Status)
-	return restartable && canProjectDispatch(ctx, t)
+	return restartable && isProjectEnabledForTask(ctx, t)
 }
 
 func canScheduleTask(ctx context.Context, t *task.Task) bool {
@@ -416,63 +416,34 @@ func canScheduleTask(ctx context.Context, t *task.Task) bool {
 	if t.GetDisplayStatus() != evergreen.TaskUnscheduled {
 		return false
 	}
-	return canProjectDispatch(ctx, t)
+	return isProjectEnabledForTask(ctx, t)
 }
 
-func dispatchBlockedReason(ctx context.Context, projectID, requester string) (string, error) {
+// isDisabledForRequester returns whether the project is disabled for tasks with the given requester. Projects that
+// are only paused (dispatching or patching disabled) don't count, since their tasks wait and can still run.
+func isDisabledForRequester(ctx context.Context, projectID, requester string) (bool, error) {
 	// An empty ID would match any project that has no identifier.
 	if projectID == "" {
-		return "", nil
+		return false, nil
 	}
 	pRef, err := loaders.GetProject(ctx, projectID)
 	if err != nil {
-		return "", errors.Wrapf(err, "finding project '%s'", projectID)
+		return false, errors.Wrapf(err, "finding project '%s'", projectID)
 	}
-	if pRef == nil {
-		return "", nil
+	if pRef == nil || pRef.Enabled {
+		return false, nil
 	}
-	if canDispatch, reason := model.ProjectCanDispatchTask(pRef, &task.Task{Requester: requester}); !canDispatch {
-		return reason, nil
-	}
-	return "", nil
+	// Disabled hidden projects can still run GitHub PR tasks.
+	return requester != evergreen.GithubPRRequester || !pRef.IsHidden(), nil
 }
 
-func checkProjectCanDispatch(ctx context.Context, projectID, requester string) error {
-	reason, err := dispatchBlockedReason(ctx, projectID, requester)
+func checkProjectEnabled(ctx context.Context, projectID, requester string) error {
+	disabled, err := isDisabledForRequester(ctx, projectID, requester)
 	if err != nil {
 		return InternalServerError.Send(ctx, err.Error())
 	}
-	if reason != "" {
-		return InputValidationError.Send(ctx, fmt.Sprintf("tasks cannot run because %s", reason))
-	}
-	return nil
-}
-
-func checkTriggerAliasesCanDispatch(ctx context.Context, p *patch.Patch, aliasNames []string) error {
-	if len(aliasNames) == 0 {
-		return nil
-	}
-	// Aliases can be defined in the project's config file, which the project loader doesn't include.
-	pRef, err := model.FindMergedProjectRef(ctx, p.Project, p.Version, true)
-	if err != nil {
-		return InternalServerError.Send(ctx, fmt.Sprintf("finding project '%s': %s", p.Project, err.Error()))
-	}
-	if pRef == nil {
-		return nil
-	}
-	for _, name := range aliasNames {
-		alias, found := pRef.GetPatchTriggerAlias(name)
-		// An alias with a status creates its child patch after the parent finishes, so it doesn't block the parent.
-		if !found || alias.Status != "" {
-			continue
-		}
-		reason, err := dispatchBlockedReason(ctx, alias.ChildProject, p.GetRequester())
-		if err != nil {
-			return InternalServerError.Send(ctx, err.Error())
-		}
-		if reason != "" {
-			return InputValidationError.Send(ctx, fmt.Sprintf("child project '%s' cannot run tasks because %s", alias.ChildProject, reason))
-		}
+	if disabled {
+		return InputValidationError.Send(ctx, "tasks cannot run because the project is disabled")
 	}
 	return nil
 }
@@ -488,16 +459,16 @@ func findVersion(ctx context.Context, versionID string) (*model.Version, error) 
 	return v, nil
 }
 
-func canProjectDispatch(ctx context.Context, t *task.Task) bool {
-	reason, err := dispatchBlockedReason(ctx, t.Project, t.Requester)
+func isProjectEnabledForTask(ctx context.Context, t *task.Task) bool {
+	disabled, err := isDisabledForRequester(ctx, t.Project, t.Requester)
 	if err != nil {
 		grip.Warning(ctx, message.WrapError(err, message.Fields{
-			"message": "could not check whether the project can dispatch the task",
+			"message": "could not check whether the project is disabled",
 			"task_id": t.Id,
 		}))
 		return false
 	}
-	return reason == ""
+	return !disabled
 }
 
 func removeGeneralSubscriptions(usr *user.DBUser, subscriptions []event.Subscription) []string {

@@ -68,7 +68,7 @@ func insertDispatchFixtures(t *testing.T, pRef model.ProjectRef, requester strin
 	return unscheduled, failed
 }
 
-func TestRestartAndScheduleOnProjectsThatCannotDispatch(t *testing.T) {
+func TestRestartAndScheduleOnDisabledProjects(t *testing.T) {
 	disabled := model.ProjectRef{Enabled: false}
 	dispatchingDisabled := model.ProjectRef{Enabled: true, DispatchingDisabled: utility.TruePtr()}
 	patchingDisabled := model.ProjectRef{Enabled: true, PatchingDisabled: utility.TruePtr()}
@@ -77,30 +77,29 @@ func TestRestartAndScheduleOnProjectsThatCannotDispatch(t *testing.T) {
 	for testName, testCase := range map[string]struct {
 		pRef      model.ProjectRef
 		requester string
-		reason    string
+		blocked   bool
 	}{
 		"DisabledProjectIsBlocked": {
 			pRef:      disabled,
 			requester: evergreen.RepotrackerVersionRequester,
-			reason:    "project is disabled",
+			blocked:   true,
 		},
-		"DispatchingDisabledProjectIsBlocked": {
-			pRef:      dispatchingDisabled,
+		"DisabledHiddenProjectBlocksMainlineTasks": {
+			pRef:      hiddenDisabled,
 			requester: evergreen.RepotrackerVersionRequester,
-			reason:    "task dispatching is disabled",
+			blocked:   true,
 		},
-		"PatchingDisabledProjectBlocksPatchTasks": {
-			pRef:      patchingDisabled,
-			requester: evergreen.PatchVersionRequester,
-			reason:    "patch testing is disabled",
-		},
-		"PatchingDisabledProjectAllowsMainlineTasks": {
-			pRef:      patchingDisabled,
-			requester: evergreen.RepotrackerVersionRequester,
-		},
-		"HiddenDisabledProjectAllowsGitHubPRTasks": {
+		"DisabledHiddenProjectAllowsGitHubPRTasks": {
 			pRef:      hiddenDisabled,
 			requester: evergreen.GithubPRRequester,
+		},
+		"DispatchingDisabledProjectIsAllowed": {
+			pRef:      dispatchingDisabled,
+			requester: evergreen.RepotrackerVersionRequester,
+		},
+		"PatchingDisabledProjectIsAllowed": {
+			pRef:      patchingDisabled,
+			requester: evergreen.PatchVersionRequester,
 		},
 		"EnabledProjectIsAllowed": {
 			pRef:      model.ProjectRef{Enabled: true},
@@ -109,10 +108,10 @@ func TestRestartAndScheduleOnProjectsThatCannotDispatch(t *testing.T) {
 	} {
 		t.Run(testName, func(t *testing.T) {
 			check := func(t *testing.T, err error) {
-				if testCase.reason == "" {
-					assert.NoError(t, err)
+				if testCase.blocked {
+					assert.ErrorContains(t, err, "project is disabled")
 				} else {
-					assert.ErrorContains(t, err, testCase.reason)
+					assert.NoError(t, err)
 				}
 			}
 			r := &mutationResolver{}
@@ -120,8 +119,8 @@ func TestRestartAndScheduleOnProjectsThatCannotDispatch(t *testing.T) {
 			t.Run("CanRestartAndCanSchedule", func(t *testing.T) {
 				unscheduled, failed := insertDispatchFixtures(t, testCase.pRef, testCase.requester)
 				ctx := loaders.Inject(t.Context())
-				assert.Equal(t, testCase.reason == "", canScheduleTask(ctx, &unscheduled))
-				assert.Equal(t, testCase.reason == "", canRestartTask(ctx, &failed))
+				assert.Equal(t, !testCase.blocked, canScheduleTask(ctx, &unscheduled))
+				assert.Equal(t, !testCase.blocked, canRestartTask(ctx, &failed))
 			})
 			t.Run("RestartTask", func(t *testing.T) {
 				_, failed := insertDispatchFixtures(t, testCase.pRef, testCase.requester)
@@ -137,13 +136,33 @@ func TestRestartAndScheduleOnProjectsThatCannotDispatch(t *testing.T) {
 				unscheduled, _ := insertDispatchFixtures(t, testCase.pRef, testCase.requester)
 				result, err := r.ScheduleTasksByIds(dispatchTestContext(t), []string{unscheduled.Id})
 				require.NoError(t, err)
-				if testCase.reason == "" {
+				if !testCase.blocked {
 					assert.Empty(t, result.TaskErrors)
 					assert.Len(t, result.ModifiedTasks, 1)
 				} else {
 					require.Len(t, result.TaskErrors, 1)
-					assert.Contains(t, result.TaskErrors[0].Reason, testCase.reason)
+					assert.Equal(t, "project is disabled", result.TaskErrors[0].Reason)
 					assert.Empty(t, result.ModifiedTasks)
+				}
+			})
+			t.Run("ScheduleTasksByFilter", func(t *testing.T) {
+				unscheduled, failed := insertDispatchFixtures(t, testCase.pRef, testCase.requester)
+				result, err := r.ScheduleTasksByFilter(dispatchTestContext(t), dispatchTestVersionID, TaskFilterOptions{})
+				require.NoError(t, err)
+				scheduled := []string{}
+				for _, modified := range result.ModifiedTasks {
+					scheduled = append(scheduled, utility.FromStringPtr(modified.Id))
+				}
+				errorIDs := []string{}
+				for _, taskError := range result.TaskErrors {
+					errorIDs = append(errorIDs, taskError.TaskID)
+				}
+				if testCase.blocked {
+					assert.Empty(t, scheduled)
+					assert.ElementsMatch(t, []string{unscheduled.Id, failed.Id}, errorIDs)
+				} else {
+					assert.Equal(t, []string{unscheduled.Id}, scheduled)
+					assert.Equal(t, []string{failed.Id}, errorIDs)
 				}
 			})
 			t.Run("RestartVersions", func(t *testing.T) {
@@ -156,7 +175,7 @@ func TestRestartAndScheduleOnProjectsThatCannotDispatch(t *testing.T) {
 	}
 }
 
-func TestUnschedulingAndAbortingAreAllowedOnProjectsThatCannotDispatch(t *testing.T) {
+func TestUnschedulingAndAbortingAreAllowedOnDisabledProjects(t *testing.T) {
 	_, failed := insertDispatchFixtures(t, model.ProjectRef{Enabled: false}, evergreen.RepotrackerVersionRequester)
 	scheduled := failed
 	scheduled.Id = "scheduled"
@@ -231,47 +250,4 @@ func TestSchedulePatchOnDisabledProject(t *testing.T) {
 			PatchConfigure{Description: "renamed", VariantsTasks: []*VariantTasks{}})
 		assert.NoError(t, err)
 	})
-}
-
-func TestSchedulePatchWithTriggerAliases(t *testing.T) {
-	for testName, testCase := range map[string]struct {
-		child        model.ProjectRef
-		parentStatus string
-		blocked      bool
-	}{
-		"DispatchingDisabledChildProjectIsBlocked": {
-			child:   model.ProjectRef{Enabled: true, DispatchingDisabled: utility.TruePtr()},
-			blocked: true,
-		},
-		"ChildPatchThatWaitsForTheParentIsAllowed": {
-			child:        model.ProjectRef{Enabled: true, DispatchingDisabled: utility.TruePtr()},
-			parentStatus: evergreen.VersionSucceeded,
-		},
-		"EnabledChildProjectIsAllowed": {
-			child: model.ProjectRef{Enabled: true},
-		},
-	} {
-		t.Run(testName, func(t *testing.T) {
-			insertDispatchFixtures(t, model.ProjectRef{
-				Enabled:             true,
-				PatchTriggerAliases: []patch.PatchTriggerDefinition{{Alias: "alias", ChildProject: "child_project", Status: testCase.parentStatus}},
-			}, evergreen.PatchVersionRequester)
-			testCase.child.Id = "child_project"
-			require.NoError(t, testCase.child.Insert(t.Context()))
-			p := patch.Patch{Id: mgobson.NewObjectId(), Project: dispatchTestProjectID}
-			require.NoError(t, p.Insert(t.Context()))
-
-			_, err := (&mutationResolver{}).SchedulePatch(dispatchTestContext(t), p.Id.Hex(), PatchConfigure{
-				VariantsTasks:       []*VariantTasks{{Variant: "variant", Tasks: []string{"task"}}},
-				PatchTriggerAliases: []string{"alias"},
-			})
-			// The patch has no project configuration, so scheduling fails later even when it isn't blocked.
-			require.Error(t, err)
-			if testCase.blocked {
-				assert.Contains(t, err.Error(), "child project 'child_project' cannot run tasks")
-			} else {
-				assert.NotContains(t, err.Error(), "cannot run")
-			}
-		})
-	}
 }

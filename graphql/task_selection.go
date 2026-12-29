@@ -131,11 +131,14 @@ func scheduleOperation(ctx context.Context, logURL string) bulkTaskOperation {
 			if !t.IsUnscheduled() {
 				return "task is already scheduled or has already run"
 			}
-			reason, err := dispatchBlockedReason(ctx, t.Project, t.Requester)
+			disabled, err := isDisabledForRequester(ctx, t.Project, t.Requester)
 			if err != nil {
 				return err.Error()
 			}
-			return reason
+			if disabled {
+				return "project is disabled"
+			}
+			return ""
 		},
 		apply: func(ctx context.Context, tasks []task.Task) ([]*restModel.APITask, error) {
 			return setTasksScheduled(ctx, logURL, true, tasks)
