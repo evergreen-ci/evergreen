@@ -1125,6 +1125,15 @@ func TestGetProjectTasks(t *testing.T) {
 	assert.Equal("start_at", resp.Pages().Next.KeyQueryParam)
 	assert.Equal("num_versions", resp.Pages().Next.LimitQueryParam)
 	assert.Equal("19", resp.Pages().Next.Key)
+
+	h.opts.Limit = 1
+	h.opts.StartAt = 19
+	h.opts.Direction = serviceModel.ProjectTasksDirectionAfter
+	resp = h.Run(ctx)
+	assert.Equal(http.StatusOK, resp.Status())
+	require.NotNil(t, resp.Pages())
+	require.NotNil(t, resp.Pages().Next)
+	assert.Equal("20", resp.Pages().Next.Key)
 }
 
 func TestGetProjectTasksParse(t *testing.T) {
@@ -1164,6 +1173,28 @@ func TestGetProjectTasksParse(t *testing.T) {
 				StartAt:      20,
 				Requesters:   []string{evergreen.AdHocRequester, evergreen.RepotrackerVersionRequester},
 			}, h.opts)
+		},
+		"AcceptsDirectionAfterWithStartAt": func(t *testing.T) {
+			h := &getProjectTasksHandler{}
+			req, err := http.NewRequest(http.MethodGet, "https://example.com/rest/v2/projects/proj/tasks/task?start_at=20&direction=after", http.NoBody)
+			require.NoError(t, err)
+			req = gimlet.SetURLVars(req, map[string]string{"project_id": "proj", "task_name": "task"})
+			require.NoError(t, h.Parse(ctx, req))
+			assert.Equal(t, serviceModel.ProjectTasksDirectionAfter, h.opts.Direction)
+		},
+		"RejectsDirectionAfterWithoutStartAt": func(t *testing.T) {
+			h := &getProjectTasksHandler{}
+			req, err := http.NewRequest(http.MethodGet, "https://example.com/rest/v2/projects/proj/tasks/task?direction=after", http.NoBody)
+			require.NoError(t, err)
+			req = gimlet.SetURLVars(req, map[string]string{"project_id": "proj", "task_name": "task"})
+			assert.ErrorContains(t, h.Parse(ctx, req), "start_at is required")
+		},
+		"RejectsInvalidDirection": func(t *testing.T) {
+			h := &getProjectTasksHandler{}
+			req, err := http.NewRequest(http.MethodGet, "https://example.com/rest/v2/projects/proj/tasks/task?direction=sideways", http.NoBody)
+			require.NoError(t, err)
+			req = gimlet.SetURLVars(req, map[string]string{"project_id": "proj", "task_name": "task"})
+			assert.ErrorContains(t, h.Parse(ctx, req), "direction must be")
 		},
 		"AcceptsCommaSeparatedRequesters": func(t *testing.T) {
 			h := &getProjectTasksHandler{}

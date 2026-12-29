@@ -3505,6 +3505,22 @@ func TestGetProjectTasksWithOptions(t *testing.T) {
 	assert.Equal(t, 72, tasks[2].RevisionOrderNumber)
 	assert.Equal(t, 70, nextStartAt)
 
+	// Going forward covers orders 80-89 (matching tasks exist at 81-87) and the next page starts at 90.
+	afterOpts := opts
+	afterOpts.Direction = ProjectTasksDirectionAfter
+	tasks, nextStartAt, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", afterOpts)
+	assert.NoError(t, err)
+	require.NotEmpty(t, tasks)
+	assert.Equal(t, 87, tasks[0].RevisionOrderNumber)
+	assert.Equal(t, 81, tasks[len(tasks)-1].RevisionOrderNumber)
+	assert.Equal(t, 90, nextStartAt)
+
+	// Going forward past the newest matching task has no next page.
+	afterOpts.StartAt = 95
+	_, nextStartAt, err = GetTasksWithOptions(t.Context(), "my_ident", "t1", afterOpts)
+	assert.NoError(t, err)
+	assert.Zero(t, nextStartAt)
+
 	// A window reaching past the oldest matching task has no next page.
 	wideOpts := opts
 	wideOpts.Limit = 100

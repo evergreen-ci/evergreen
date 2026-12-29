@@ -1800,11 +1800,19 @@ type GetProjectTasksOpts struct {
 	BuildVariant string   `json:"build_variant"`
 	StartAt      int      `json:"start_at"`
 	Requesters   []string `json:"requesters"`
+	// Direction is the direction the window extends from StartAt: ProjectTasksDirectionBefore (the default)
+	// for older tasks, or ProjectTasksDirectionAfter for newer tasks.
+	Direction string `json:"direction"`
 }
+
+const (
+	ProjectTasksDirectionBefore = "before"
+	ProjectTasksDirectionAfter  = "after"
+)
 
 // GetTasksWithOptions will find the matching tasks run in the last number of versions(denoted by Limit) that exist for a given project.
 // This function may also filter on tasks running on a specific build variant, or tasks that come after a specific revision order number.
-// It also returns the start_at value for the next page of older tasks, or 0 if there is no older matching task.
+// It also returns the start_at value for the next page in the requested direction, or 0 if there is no further matching task.
 func GetTasksWithOptions(ctx context.Context, projectName string, taskName string, opts GetProjectTasksOpts) ([]task.Task, int, error) {
 	projectId, err := GetIdForProject(ctx, projectName)
 	if err != nil {
@@ -1839,13 +1847,24 @@ func GetTasksWithOptions(ctx context.Context, projectName string, taskName strin
 		startingRevision = repo.RevisionOrderNumber
 	}
 	lowerBound := startingRevision - opts.Limit + 1
-	olderMatch := bson.M{}
-	for k, v := range match {
-		olderMatch[k] = v
+	upperBound := startingRevision
+	if opts.Direction == ProjectTasksDirectionAfter {
+		lowerBound = startingRevision
+		upperBound = startingRevision + opts.Limit - 1
 	}
-	olderMatch[task.RevisionOrderNumberKey] = bson.M{"$lt": lowerBound}
+	// The next page starts at the revision just beyond this window.
+	furtherMatch := bson.M{}
+	for k, v := range match {
+		furtherMatch[k] = v
+	}
+	nextStartAtIfFound := lowerBound - 1
+	furtherMatch[task.RevisionOrderNumberKey] = bson.M{"$lt": lowerBound}
+	if opts.Direction == ProjectTasksDirectionAfter {
+		nextStartAtIfFound = upperBound + 1
+		furtherMatch[task.RevisionOrderNumberKey] = bson.M{"$gt": upperBound}
+	}
 	match["$and"] = []bson.M{
-		{task.RevisionOrderNumberKey: bson.M{"$lte": startingRevision}},
+		{task.RevisionOrderNumberKey: bson.M{"$lte": upperBound}},
 		{task.RevisionOrderNumberKey: bson.M{"$gte": lowerBound}},
 	}
 	pipeline := []bson.M{{"$match": match}}
@@ -1858,14 +1877,13 @@ func GetTasksWithOptions(ctx context.Context, projectName string, taskName strin
 		return nil, 0, errors.Wrapf(err, "aggregating tasks")
 	}
 
-	// The next page starts at the revision just below this window.
 	nextStartAt := 0
-	older, err := task.FindOne(aggregateCtx, db.Query(olderMatch).WithFields(task.IdKey))
+	further, err := task.FindOne(aggregateCtx, db.Query(furtherMatch).WithFields(task.IdKey))
 	if err != nil {
-		return nil, 0, errors.Wrap(err, "checking for older tasks")
+		return nil, 0, errors.Wrap(err, "checking for more tasks")
 	}
-	if older != nil {
-		nextStartAt = lowerBound - 1
+	if further != nil {
+		nextStartAt = nextStartAtIfFound
 	}
 	return res, nextStartAt, nil
 }
