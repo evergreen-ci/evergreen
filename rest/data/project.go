@@ -188,26 +188,30 @@ func GetProjectTasksWithOptions(ctx context.Context, projectName string, taskNam
 	return res, nil
 }
 
-// GetProjectTaskHistory finds task history for a project relative to a cursor task. It returns a not found
-// error if the cursor task does not exist in the project.
-func GetProjectTaskHistory(ctx context.Context, projectName string, opts model.TaskHistoryCursorOpts) ([]restModel.APITask, bool, error) {
+// GetProjectTaskHistory finds task history strictly before or after a cursor task, and whether more history remains.
+// It returns a not found error if the cursor task does not exist in the project.
+func GetProjectTaskHistory(ctx context.Context, projectName, taskName, buildVariant, cursorTaskID string, before bool, limit int) ([]restModel.APITask, bool, error) {
 	projectID, err := model.GetIdForProject(ctx, projectName)
 	if err != nil {
 		return nil, false, errors.Wrapf(err, "getting ID for project '%s'", projectName)
 	}
-	opts.ProjectID = projectID
-	page, err := model.FindTaskHistoryPage(ctx, opts)
+	tasks, hasMore, err := model.FindTaskHistoryFromCursor(ctx, cursorTaskID, before, model.FindTaskHistoryOptions{
+		TaskName:     taskName,
+		BuildVariant: buildVariant,
+		ProjectId:    projectID,
+		Limit:        &limit,
+	})
+	if errors.Is(err, model.ErrTaskHistoryCursorNotFound) {
+		return nil, false, gimlet.ErrorResponse{
+			StatusCode: http.StatusNotFound,
+			Message:    fmt.Sprintf("task '%s' not found in project '%s'", cursorTaskID, projectName),
+		}
+	}
 	if err != nil {
 		return nil, false, err
 	}
-	if page == nil {
-		return nil, false, gimlet.ErrorResponse{
-			StatusCode: http.StatusNotFound,
-			Message:    fmt.Sprintf("task '%s' not found in project '%s'", opts.CursorTaskID, projectName),
-		}
-	}
-	res := make([]restModel.APITask, 0, len(page.Tasks))
-	for _, t := range page.Tasks {
+	res := make([]restModel.APITask, 0, len(tasks))
+	for _, t := range tasks {
 		apiTask := restModel.APITask{}
 		if err = apiTask.BuildFromService(ctx, &t, &restModel.APITaskArgs{
 			IncludeProjectIdentifier: true,
@@ -217,7 +221,7 @@ func GetProjectTaskHistory(ctx context.Context, projectName string, opts model.T
 		}
 		res = append(res, apiTask)
 	}
-	return res, page.HasMore, nil
+	return res, hasMore, nil
 }
 
 // FindProjectVarsById returns the variables associated with the project and repo (if given).

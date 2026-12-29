@@ -266,89 +266,40 @@ func GetTaskOrderByDate(ctx context.Context, date time.Time, opts FindTaskHistor
 	return found.RevisionOrderNumber, nil
 }
 
-// TaskHistoryCursorOpts describes a request for task history oriented around a cursor task.
-type TaskHistoryCursorOpts struct {
-	TaskName      string
-	BuildVariant  string
-	ProjectID     string
-	CursorTaskID  string
-	Direction     TaskHistoryDirection
-	IncludeCursor bool
-	Limit         int
-}
+// ErrTaskHistoryCursorNotFound is returned when the cursor task does not exist in the requested project.
+var ErrTaskHistoryCursorNotFound = errors.New("cursor task not found")
 
-// TaskHistoryDirection is the direction to fetch history relative to the cursor task.
-type TaskHistoryDirection string
-
-const (
-	TaskHistoryBefore TaskHistoryDirection = "before"
-	TaskHistoryAfter  TaskHistoryDirection = "after"
-)
-
-// TaskHistoryPage is a page of task history along with the information needed to continue paginating.
-type TaskHistoryPage struct {
-	// Tasks are sorted by revision order, descending.
-	Tasks []task.Task
-	// HasMore is true if there are tasks beyond this page in the requested direction.
-	HasMore bool
-}
-
-// FindTaskHistoryPage finds task history relative to a cursor task, which must belong to the given project.
-// It returns a nil page if the cursor task does not exist or belongs to a different project.
-func FindTaskHistoryPage(ctx context.Context, opts TaskHistoryCursorOpts) (*TaskHistoryPage, error) {
-	cursor, err := task.FindOneId(ctx, opts.CursorTaskID)
+// FindTaskHistoryFromCursor finds task history strictly before or after the cursor task, which must belong to
+// opts.ProjectId. It also returns whether any history remains beyond the returned tasks.
+func FindTaskHistoryFromCursor(ctx context.Context, cursorTaskID string, before bool, opts FindTaskHistoryOptions) ([]task.Task, bool, error) {
+	cursor, err := task.FindOneId(ctx, cursorTaskID)
 	if err != nil {
-		return nil, errors.Wrapf(err, "finding cursor task '%s'", opts.CursorTaskID)
+		return nil, false, errors.Wrapf(err, "finding cursor task '%s'", cursorTaskID)
 	}
-	if cursor == nil || cursor.Project != opts.ProjectID {
-		return nil, nil
+	if cursor == nil || cursor.Project != opts.ProjectId {
+		return nil, false, ErrTaskHistoryCursorNotFound
 	}
-
-	order := cursor.RevisionOrderNumber
-	findOpts := FindTaskHistoryOptions{
-		TaskName:     opts.TaskName,
-		BuildVariant: opts.BuildVariant,
-		ProjectId:    opts.ProjectID,
-		Limit:        utility.ToIntPtr(opts.Limit),
-	}
-	switch opts.Direction {
-	case TaskHistoryBefore:
-		if !opts.IncludeCursor {
-			order--
-		}
-		findOpts.UpperBound = utility.ToIntPtr(order)
-	case TaskHistoryAfter:
-		if !opts.IncludeCursor {
-			order++
-		}
-		findOpts.LowerBound = utility.ToIntPtr(order)
-	default:
-		return nil, errors.Errorf("unrecognized direction '%s'", opts.Direction)
-	}
-
-	tasks, err := FindTasksForHistory(ctx, findOpts)
-	if err != nil {
-		return nil, err
-	}
-	page := &TaskHistoryPage{Tasks: tasks}
-	if len(tasks) == 0 {
-		return page, nil
-	}
-
-	// The end-of-history check is based on the first and last tasks of the page, which are always active
-	// or bracket the active ones, so a single boundary lookup is enough.
-	if opts.Direction == TaskHistoryBefore {
-		oldest, err := GetOldestMainlineTask(ctx, findOpts)
-		if err != nil {
-			return nil, errors.Wrap(err, "finding oldest task")
-		}
-		page.HasMore = tasks[len(tasks)-1].RevisionOrderNumber > oldest.RevisionOrderNumber
+	if before {
+		opts.UpperBound = utility.ToIntPtr(cursor.RevisionOrderNumber - 1)
 	} else {
-		latest, err := GetLatestMainlineTask(ctx, findOpts)
-		if err != nil {
-			return nil, errors.Wrap(err, "finding latest task")
-		}
-		page.HasMore = tasks[0].RevisionOrderNumber < latest.RevisionOrderNumber
+		opts.LowerBound = utility.ToIntPtr(cursor.RevisionOrderNumber + 1)
 	}
-	return page, nil
+	tasks, err := FindTasksForHistory(ctx, opts)
+	if err != nil || len(tasks) == 0 {
+		return tasks, false, err
+	}
+
+	// Tasks are sorted newest first, so history continues past the oldest task when going back and past the
+	// newest task when going forward.
+	filter := getBaseTaskHistoryFilter(opts)
+	if before {
+		filter[task.RevisionOrderNumberKey] = bson.M{"$lt": tasks[len(tasks)-1].RevisionOrderNumber}
+	} else {
+		filter[task.RevisionOrderNumberKey] = bson.M{"$gt": tasks[0].RevisionOrderNumber}
+	}
+	next, err := task.FindOne(ctx, db.Query(filter).WithFields(task.IdKey))
+	if err != nil {
+		return nil, false, errors.Wrap(err, "checking for more task history")
+	}
+	return tasks, next != nil, nil
 }

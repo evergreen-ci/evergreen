@@ -1160,7 +1160,7 @@ func TestGetProjectTasksCursorMode(t *testing.T) {
 		assert.Equal(t, "t3", utility.FromStringPtr(tasks[2].Id))
 		require.NotNil(t, resp.Pages())
 		require.NotNil(t, resp.Pages().Next)
-		assert.Equal(t, "next_task_id", resp.Pages().Next.KeyQueryParam)
+		assert.Equal(t, "task_id", resp.Pages().Next.KeyQueryParam)
 		assert.Equal(t, "t3", resp.Pages().Next.Key)
 	})
 	t.Run("NoLinkWhenHistoryIsExhausted", func(t *testing.T) {
@@ -1169,21 +1169,14 @@ func TestGetProjectTasksCursorMode(t *testing.T) {
 		assert.Len(t, resp.Data(), 2)
 		assert.Nil(t, resp.Pages())
 	})
-	t.Run("AfterCursorWithIncludeCursorReturnsNewerTasks", func(t *testing.T) {
-		resp := makeHandler(t, "task_id=t4&direction=after&include_cursor=true&build_variant=bv").Run(ctx)
+	t.Run("AfterCursorReturnsNewerTasks", func(t *testing.T) {
+		resp := makeHandler(t, "task_id=t3&direction=after&build_variant=bv").Run(ctx)
 		require.Equal(t, http.StatusOK, resp.Status())
 		tasks, ok := resp.Data().([]model.APITask)
 		require.True(t, ok)
 		require.Len(t, tasks, 3)
 		assert.Equal(t, "t6", utility.FromStringPtr(tasks[0].Id))
 		assert.Equal(t, "t4", utility.FromStringPtr(tasks[2].Id))
-	})
-	t.Run("NextTaskIDIsAlwaysExclusive", func(t *testing.T) {
-		resp := makeHandler(t, "task_id=t6&next_task_id=t4&include_cursor=true&direction=before&build_variant=bv").Run(ctx)
-		tasks, ok := resp.Data().([]model.APITask)
-		require.True(t, ok)
-		require.NotEmpty(t, tasks)
-		assert.Equal(t, "t3", utility.FromStringPtr(tasks[0].Id))
 	})
 	t.Run("CursorTaskInAnotherProjectShouldReturnNotFound", func(t *testing.T) {
 		resp := makeHandler(t, "task_id=foreign&direction=before&build_variant=bv").Run(ctx)
@@ -1197,12 +1190,11 @@ func TestGetProjectTasksCursorMode(t *testing.T) {
 
 func TestGetProjectTasksCursorModeParseErrors(t *testing.T) {
 	for name, tc := range map[string]struct{ query, errContains string }{
-		"MissingBuildVariantShouldError":  {"task_id=t&direction=before", "build_variant is required"},
-		"MissingDirectionShouldError":     {"task_id=t&build_variant=bv", "direction must be"},
-		"InvalidDirectionShouldError":     {"task_id=t&build_variant=bv&direction=sideways", "direction must be"},
-		"InvalidIncludeCursorShouldError": {"task_id=t&build_variant=bv&direction=before&include_cursor=x", "include_cursor"},
-		"LimitAboveMaxShouldError":        {"task_id=t&build_variant=bv&direction=before&limit=201", "limit must be between"},
-		"ZeroLimitShouldError":            {"task_id=t&build_variant=bv&direction=before&limit=0", "limit must be between"},
+		"MissingBuildVariantShouldError": {"task_id=t&direction=before", "build_variant is required"},
+		"MissingDirectionShouldError":    {"task_id=t&build_variant=bv", "direction must be"},
+		"InvalidDirectionShouldError":    {"task_id=t&build_variant=bv&direction=sideways", "direction must be"},
+		"LimitAboveMaxShouldError":       {"task_id=t&build_variant=bv&direction=before&limit=201", "limit must be between"},
+		"ZeroLimitShouldError":           {"task_id=t&build_variant=bv&direction=before&limit=0", "limit must be between"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := &getProjectTasksHandler{}
