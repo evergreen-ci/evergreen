@@ -24,7 +24,6 @@ import (
 	"github.com/mongodb/anser/bsonutil"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
-	"github.com/pkg/errors"
 )
 
 // AdminEvents is the resolver for the adminEvents field.
@@ -1157,24 +1156,38 @@ func (r *queryResolver) TaskHistory(ctx context.Context, options TaskHistoryOpts
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching project '%s': %s", options.ProjectIdentifier, err.Error()))
 	}
 
-	direction := model.TaskHistoryBefore
-	if options.CursorParams.Direction == TaskHistoryDirectionAfter {
-		direction = model.TaskHistoryAfter
-	}
-	opts, err := model.TaskHistoryOptionsFromCursor(ctx, model.TaskHistoryCursorOpts{
-		TaskName:      options.TaskName,
-		BuildVariant:  options.BuildVariant,
-		ProjectID:     projectId,
-		CursorTaskID:  options.CursorParams.CursorID,
-		Direction:     direction,
-		IncludeCursor: options.CursorParams.IncludeCursor,
-		Limit:         utility.FromIntPtr(options.Limit),
-	})
-	if errors.Is(err, model.ErrTaskHistoryCursorNotFound) {
-		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("task '%s' not found in project '%s'", options.CursorParams.CursorID, options.ProjectIdentifier))
-	}
+	taskID := options.CursorParams.CursorID
+	includeCursor := options.CursorParams.IncludeCursor
+
+	foundTask, err := task.FindOneId(ctx, taskID)
 	if err != nil {
-		return nil, InternalServerError.Send(ctx, fmt.Sprintf("resolving cursor task '%s': %s", options.CursorParams.CursorID, err.Error()))
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching task '%s': %s", taskID, err.Error()))
+	}
+	if foundTask == nil {
+		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("task '%s' not found", taskID))
+	}
+	taskOrder := foundTask.RevisionOrderNumber
+
+	opts := model.FindTaskHistoryOptions{
+		TaskName:     options.TaskName,
+		BuildVariant: options.BuildVariant,
+		ProjectId:    projectId,
+		Limit:        options.Limit,
+	}
+
+	if options.CursorParams.Direction == TaskHistoryDirectionBefore {
+		if includeCursor {
+			opts.UpperBound = utility.ToIntPtr(taskOrder)
+		} else {
+			opts.UpperBound = utility.ToIntPtr(taskOrder - 1)
+		}
+	}
+	if options.CursorParams.Direction == TaskHistoryDirectionAfter {
+		if includeCursor {
+			opts.LowerBound = utility.ToIntPtr(taskOrder)
+		} else {
+			opts.LowerBound = utility.ToIntPtr(taskOrder + 1)
+		}
 	}
 
 	if options.Date != nil {
@@ -1188,11 +1201,10 @@ func (r *queryResolver) TaskHistory(ctx context.Context, options TaskHistoryOpts
 		}
 	}
 
-	page, err := model.FindTaskHistoryPage(ctx, opts)
+	tasks, err := model.FindTasksForHistory(ctx, opts)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting history for task '%s' in project '%s' and build variant '%s': %s", options.TaskName, options.ProjectIdentifier, options.BuildVariant, err.Error()))
 	}
-	tasks := page.Tasks
 
 	preloadVersions := shouldPreloadTaskHistoryVersions(ctx)
 	apiTasks := []*restModel.APITask{}
@@ -1209,11 +1221,21 @@ func (r *queryResolver) TaskHistory(ctx context.Context, options TaskHistoryOpts
 	}
 	loaders.PreloadVersions(ctx, versionIDs)
 
+	latestTask, err := model.GetLatestMainlineTask(ctx, opts)
+	if err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching latest task for '%s' in project '%s' and build variant '%s': %s", options.TaskName, options.ProjectIdentifier, options.BuildVariant, err.Error()))
+	}
+
+	oldestTask, err := model.GetOldestMainlineTask(ctx, opts)
+	if err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching oldest task for '%s' in project '%s' and build variant '%s': %s", options.TaskName, options.ProjectIdentifier, options.BuildVariant, err.Error()))
+	}
+
 	return &TaskHistory{
 		Tasks: apiTasks,
 		Pagination: &TaskHistoryPagination{
-			MostRecentTaskOrder: page.MostRecentTaskOrder,
-			OldestTaskOrder:     page.OldestTaskOrder,
+			MostRecentTaskOrder: latestTask.RevisionOrderNumber,
+			OldestTaskOrder:     oldestTask.RevisionOrderNumber,
 		},
 	}, nil
 }

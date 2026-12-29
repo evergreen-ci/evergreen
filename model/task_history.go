@@ -285,37 +285,23 @@ const (
 	TaskHistoryAfter  TaskHistoryDirection = "after"
 )
 
-// ErrTaskHistoryCursorNotFound is returned when the cursor task does not exist in the requested project.
-var ErrTaskHistoryCursorNotFound = errors.New("cursor task not found")
-
-// TaskHistoryPage is a page of task history along with the orders of the newest and oldest tasks in the history.
+// TaskHistoryPage is a page of task history along with the information needed to continue paginating.
 type TaskHistoryPage struct {
 	// Tasks are sorted by revision order, descending.
-	Tasks               []task.Task
-	MostRecentTaskOrder int
-	OldestTaskOrder     int
+	Tasks []task.Task
+	// HasMore is true if there are tasks beyond this page in the requested direction.
+	HasMore bool
 }
 
-// HasMore returns true if there is history beyond this page in the given direction.
-func (p *TaskHistoryPage) HasMore(direction TaskHistoryDirection) bool {
-	if len(p.Tasks) == 0 {
-		return false
-	}
-	if direction == TaskHistoryBefore {
-		return p.Tasks[len(p.Tasks)-1].RevisionOrderNumber > p.OldestTaskOrder
-	}
-	return p.Tasks[0].RevisionOrderNumber < p.MostRecentTaskOrder
-}
-
-// TaskHistoryOptionsFromCursor resolves the cursor task into the bounds used to query task history.
-// It returns ErrTaskHistoryCursorNotFound if the cursor task does not exist or belongs to a different project.
-func TaskHistoryOptionsFromCursor(ctx context.Context, opts TaskHistoryCursorOpts) (FindTaskHistoryOptions, error) {
+// FindTaskHistoryPage finds task history relative to a cursor task, which must belong to the given project.
+// It returns a nil page if the cursor task does not exist or belongs to a different project.
+func FindTaskHistoryPage(ctx context.Context, opts TaskHistoryCursorOpts) (*TaskHistoryPage, error) {
 	cursor, err := task.FindOneId(ctx, opts.CursorTaskID)
 	if err != nil {
-		return FindTaskHistoryOptions{}, errors.Wrapf(err, "finding cursor task '%s'", opts.CursorTaskID)
+		return nil, errors.Wrapf(err, "finding cursor task '%s'", opts.CursorTaskID)
 	}
 	if cursor == nil || cursor.Project != opts.ProjectID {
-		return FindTaskHistoryOptions{}, ErrTaskHistoryCursorNotFound
+		return nil, nil
 	}
 
 	order := cursor.RevisionOrderNumber
@@ -337,29 +323,32 @@ func TaskHistoryOptionsFromCursor(ctx context.Context, opts TaskHistoryCursorOpt
 		}
 		findOpts.LowerBound = utility.ToIntPtr(order)
 	default:
-		return FindTaskHistoryOptions{}, errors.Errorf("unrecognized direction '%s'", opts.Direction)
+		return nil, errors.Errorf("unrecognized direction '%s'", opts.Direction)
 	}
-	return findOpts, nil
-}
 
-// FindTaskHistoryPage finds task history for the given bounds along with the orders of the newest and oldest
-// tasks in the full history, which callers use to detect the ends of the history.
-func FindTaskHistoryPage(ctx context.Context, opts FindTaskHistoryOptions) (*TaskHistoryPage, error) {
-	tasks, err := FindTasksForHistory(ctx, opts)
+	tasks, err := FindTasksForHistory(ctx, findOpts)
 	if err != nil {
 		return nil, err
 	}
-	latest, err := GetLatestMainlineTask(ctx, opts)
-	if err != nil {
-		return nil, errors.Wrap(err, "finding latest task")
+	page := &TaskHistoryPage{Tasks: tasks}
+	if len(tasks) == 0 {
+		return page, nil
 	}
-	oldest, err := GetOldestMainlineTask(ctx, opts)
-	if err != nil {
-		return nil, errors.Wrap(err, "finding oldest task")
+
+	// The end-of-history check is based on the first and last tasks of the page, which are always active
+	// or bracket the active ones, so a single boundary lookup is enough.
+	if opts.Direction == TaskHistoryBefore {
+		oldest, err := GetOldestMainlineTask(ctx, findOpts)
+		if err != nil {
+			return nil, errors.Wrap(err, "finding oldest task")
+		}
+		page.HasMore = tasks[len(tasks)-1].RevisionOrderNumber > oldest.RevisionOrderNumber
+	} else {
+		latest, err := GetLatestMainlineTask(ctx, findOpts)
+		if err != nil {
+			return nil, errors.Wrap(err, "finding latest task")
+		}
+		page.HasMore = tasks[0].RevisionOrderNumber < latest.RevisionOrderNumber
 	}
-	return &TaskHistoryPage{
-		Tasks:               tasks,
-		MostRecentTaskOrder: latest.RevisionOrderNumber,
-		OldestTaskOrder:     oldest.RevisionOrderNumber,
-	}, nil
+	return page, nil
 }
