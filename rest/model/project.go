@@ -1006,6 +1006,7 @@ type GetProjectTasksOpts struct {
 	BuildVariant string   `json:"build_variant"`
 	StartAt      int      `json:"start_at"`
 	Requesters   []string `json:"requesters"`
+	Direction    string   `json:"direction"`
 }
 
 // APIArtifactCredentialSettings names the source of a project's artifact AWS

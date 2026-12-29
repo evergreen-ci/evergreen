@@ -1099,6 +1099,7 @@ func (h *modifyProjectVersionsHandler) Run(ctx context.Context) gimlet.Responder
 type getProjectTasksHandler struct {
 	projectName string
 	taskName    string
+	url         string
 
 	opts model.GetProjectTasksOpts
 }
@@ -1109,19 +1110,22 @@ func makeGetProjectTasksHandler() gimlet.RouteHandler {
 
 // Factory creates an instance of the handler.
 //
-//	@Summary		Get tasks for a project
-//	@Description	Returns the last set number of completed tasks that exist for a given project. Parameters can be passed as query parameters or in the JSON body. Query parameters override body parameters. Ensure that a task name rather than a task ID is passed into the URL.
-//	@Tags			tasks
-//	@Router			/projects/{project_id}/tasks/{task_name} [get]
-//	@Security		Api-User || Api-Key
-//	@Param			project_id		path	string						true	"the project ID"
-//	@Param			task_name		path	string						true	"the task name"
-//	@Param			num_versions	query	int							false	"The number of versions to search. Defaults to 5."
-//	@Param			build_variant	query	string						false	"Only return tasks for this build variant."
-//	@Param			start_at		query	int							false	"The revision order number to start at."
-//	@Param			requesters		query	[]string					false	"Only return tasks for these requester types. Can be comma-separated or specified multiple times."	collectionFormat(multi)
-//	@Param			{object}		body	model.GetProjectTasksOpts	false	"parameters"
-//	@Success		200				{array}	model.APITask
+//	@Summary			Get tasks for a project
+//	@Description		Returns the last set number of completed tasks that exist for a given project. Pages cover num_versions revisions from start_at (a revision order number), going back by default or forward with direction=after. Parameters can be passed as query parameters or in the JSON body. Query parameters override body parameters. Ensure that a task name rather than a task ID is passed into the URL.
+//	@Tags				tasks
+//	@Router				/projects/{project_id}/tasks/{task_name} [get]
+//	@Security			Api-User || Api-Key
+//	@Param				project_id		path		string						true	"the project ID"
+//	@Param				task_name		path		string						true	"the task name"
+//	@Param				num_versions	query		int							false	"The number of versions to search. Defaults to 5."
+//	@Param				build_variant	query		string						false	"Only return tasks for this build variant."
+//	@Param				start_at		query		int							false	"The revision order number to start at (inclusive). Required when direction is 'after'."
+//	@Param				direction		query		string						false	"The direction the window of num_versions revisions extends from start_at: 'before' (older, the default) or 'after' (newer). Results are always sorted newest first."	Enums(before, after)
+//	@Param				requesters		query		[]string					false	"Only return tasks for these requester types. Can be comma-separated or specified multiple times."																		collectionFormat(multi)
+//	@Param				{object}		body		model.GetProjectTasksOpts	false	"parameters"
+//	@Success			200				{array}		model.APITask
+//	@Header				200				{string}	Link	"Pagination link (rel=next) to the next page in the requested direction, returned only when further matching tasks exist. The link keeps the query string, so options passed only in the JSON body must be resent. Follow it verbatim."
+//	@x-pagination-type	"revision-order-cursor"
 func (h *getProjectTasksHandler) Factory() gimlet.RouteHandler {
 	return &getProjectTasksHandler{}
 }
@@ -1129,6 +1133,7 @@ func (h *getProjectTasksHandler) Factory() gimlet.RouteHandler {
 func (h *getProjectTasksHandler) Parse(ctx context.Context, r *http.Request) error {
 	h.projectName = gimlet.GetVars(r)["project_id"]
 	h.taskName = gimlet.GetVars(r)["task_name"]
+	h.url = util.HttpsUrl(r.Host)
 	params := r.URL.Query()
 	// body is optional
 	b, _ := io.ReadAll(r.Body)
@@ -1154,6 +1159,9 @@ func (h *getProjectTasksHandler) Parse(ctx context.Context, r *http.Request) err
 		}
 		h.opts.StartAt = startAt
 	}
+	if direction := params.Get("direction"); direction != "" {
+		h.opts.Direction = direction
+	}
 	if requesters, ok := params["requesters"]; ok {
 		h.opts.Requesters = nil
 		for _, requester := range requesters {
@@ -1169,6 +1177,15 @@ func (h *getProjectTasksHandler) Parse(ctx context.Context, r *http.Request) err
 	if h.opts.StartAt < 0 {
 		return errors.New("start must be a non-negative integer")
 	}
+	switch h.opts.Direction {
+	case "", dbModel.ProjectTasksDirectionBefore:
+	case dbModel.ProjectTasksDirectionAfter:
+		if h.opts.StartAt == 0 {
+			return errors.New("start_at is required when direction is 'after'")
+		}
+	default:
+		return errors.Errorf("direction must be '%s' or '%s'", dbModel.ProjectTasksDirectionBefore, dbModel.ProjectTasksDirectionAfter)
+	}
 	for _, requester := range h.opts.Requesters {
 		if !slices.Contains(evergreen.AllRequesterTypes, requester) {
 			return errors.Errorf("'%s' is not a valid requester type", requester)
@@ -1179,17 +1196,36 @@ func (h *getProjectTasksHandler) Parse(ctx context.Context, r *http.Request) err
 }
 
 func (h *getProjectTasksHandler) Run(ctx context.Context) gimlet.Responder {
-	tasks, err := data.GetProjectTasksWithOptions(ctx, h.projectName, h.taskName, dbModel.GetProjectTasksOpts{
+	tasks, nextStartAt, err := data.GetProjectTasksWithOptions(ctx, h.projectName, h.taskName, dbModel.GetProjectTasksOpts{
 		Limit:        h.opts.Limit,
 		BuildVariant: h.opts.BuildVariant,
 		StartAt:      h.opts.StartAt,
 		Requesters:   h.opts.Requesters,
+		Direction:    h.opts.Direction,
 	})
 	if err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting tasks for project '%s' and task '%s'", h.projectName, h.taskName))
 	}
 
-	return gimlet.NewJSONResponse(tasks)
+	resp, err := gimlet.NewBasicResponder(http.StatusOK, gimlet.JSON, tasks)
+	if err != nil {
+		return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "constructing response"))
+	}
+	if nextStartAt > 0 {
+		if err = resp.SetPages(&gimlet.ResponsePages{
+			Next: &gimlet.Page{
+				Relation:        "next",
+				LimitQueryParam: "num_versions",
+				KeyQueryParam:   "start_at",
+				BaseURL:         h.url,
+				Key:             strconv.Itoa(nextStartAt),
+				Limit:           h.opts.Limit,
+			},
+		}); err != nil {
+			return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "paginating response"))
+		}
+	}
+	return resp
 }
 
 ////////////////////////////////////////////////////////////////////////

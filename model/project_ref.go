@@ -1800,14 +1800,23 @@ type GetProjectTasksOpts struct {
 	BuildVariant string   `json:"build_variant"`
 	StartAt      int      `json:"start_at"`
 	Requesters   []string `json:"requesters"`
+	// Direction is the direction the window extends from StartAt: ProjectTasksDirectionBefore (the default)
+	// for older tasks, or ProjectTasksDirectionAfter for newer tasks.
+	Direction string `json:"direction"`
 }
+
+const (
+	ProjectTasksDirectionBefore = "before"
+	ProjectTasksDirectionAfter  = "after"
+)
 
 // GetTasksWithOptions will find the matching tasks run in the last number of versions(denoted by Limit) that exist for a given project.
 // This function may also filter on tasks running on a specific build variant, or tasks that come after a specific revision order number.
-func GetTasksWithOptions(ctx context.Context, projectName string, taskName string, opts GetProjectTasksOpts) ([]task.Task, error) {
+// It also returns the start_at value for the next page in the requested direction, or 0 if there is no further matching task.
+func GetTasksWithOptions(ctx context.Context, projectName string, taskName string, opts GetProjectTasksOpts) ([]task.Task, int, error) {
 	projectId, err := GetIdForProject(ctx, projectName)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if opts.Limit <= 0 {
 		opts.Limit = defaultVersionLimit
@@ -1830,16 +1839,33 @@ func GetTasksWithOptions(ctx context.Context, projectName string, taskName strin
 	if startingRevision == 0 {
 		repo, err := FindRepository(ctx, projectId)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if repo == nil {
-			return nil, errors.Errorf("finding repository '%s'", projectId)
+			return nil, 0, errors.Errorf("finding repository '%s'", projectId)
 		}
 		startingRevision = repo.RevisionOrderNumber
 	}
+	lowerBound := startingRevision - opts.Limit + 1
+	upperBound := startingRevision
+	if opts.Direction == ProjectTasksDirectionAfter {
+		lowerBound = startingRevision
+		upperBound = startingRevision + opts.Limit - 1
+	}
+	// The next page starts at the revision just beyond this window.
+	furtherMatch := bson.M{}
+	for k, v := range match {
+		furtherMatch[k] = v
+	}
+	nextStartAtIfFound := lowerBound - 1
+	furtherMatch[task.RevisionOrderNumberKey] = bson.M{"$lt": lowerBound}
+	if opts.Direction == ProjectTasksDirectionAfter {
+		nextStartAtIfFound = upperBound + 1
+		furtherMatch[task.RevisionOrderNumberKey] = bson.M{"$gt": upperBound}
+	}
 	match["$and"] = []bson.M{
-		{task.RevisionOrderNumberKey: bson.M{"$lte": startingRevision}},
-		{task.RevisionOrderNumberKey: bson.M{"$gte": startingRevision - opts.Limit + 1}},
+		{task.RevisionOrderNumberKey: bson.M{"$lte": upperBound}},
+		{task.RevisionOrderNumberKey: bson.M{"$gte": lowerBound}},
 	}
 	pipeline := []bson.M{{"$match": match}}
 	pipeline = append(pipeline, bson.M{"$sort": bson.M{task.RevisionOrderNumberKey: -1}})
@@ -1848,9 +1874,18 @@ func GetTasksWithOptions(ctx context.Context, projectName string, taskName strin
 	defer cancel()
 	res := []task.Task{}
 	if err = db.Aggregate(aggregateCtx, task.Collection, pipeline, &res); err != nil {
-		return nil, errors.Wrapf(err, "aggregating tasks")
+		return nil, 0, errors.Wrapf(err, "aggregating tasks")
 	}
-	return res, nil
+
+	nextStartAt := 0
+	further, err := task.FindOne(aggregateCtx, db.Query(furtherMatch).WithFields(task.IdKey))
+	if err != nil {
+		return nil, 0, errors.Wrap(err, "checking for more tasks")
+	}
+	if further != nil {
+		nextStartAt = nextStartAtIfFound
+	}
+	return res, nextStartAt, nil
 }
 
 // FindAnyRestrictedProjectRef returns an unrestricted project to use as a default for contexts.
