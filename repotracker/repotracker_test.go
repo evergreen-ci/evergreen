@@ -1801,7 +1801,13 @@ tasks:
 	s.True(parent.DisplayOnly)
 	s.Equal("parent", parent.DisplayName)
 	s.Equal([]string{selected.Id}, parent.ExecutionTasks)
-	s.NoError(model.MarkStart(ctx, selected, &model.StatusChanges{}))
+	s.Require().NoError(selected.MarkAsHostDispatched(ctx, "test-host", s.d.Id, "", time.Now()))
+	s.Require().NoError(model.MarkStart(ctx, selected, &model.StatusChanges{}))
+
+	updatedParent, err := task.FindOneId(ctx, parent.Id)
+	s.Require().NoError(err)
+	s.Require().NotNil(updatedParent)
+	s.Equal(evergreen.TaskStarted, updatedParent.Status)
 }
 
 func (s *CreateVersionFromConfigSuite) TestWithAliasMatchingTaskGroup() {
