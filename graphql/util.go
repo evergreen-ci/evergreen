@@ -381,6 +381,10 @@ func mapHTTPStatusToGqlError(ctx context.Context, httpStatus int, err error) *gq
 	case http.StatusInternalServerError:
 		return InternalServerError.Send(ctx, err.Error())
 	case http.StatusNotFound:
+		var response gimlet.ErrorResponse
+		if errors.As(err, &response) && response.StatusCode == http.StatusNotFound {
+			return ResourceNotFound.Send(ctx, response.Message, err)
+		}
 		return ResourceNotFound.Send(ctx, err.Error())
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return Forbidden.Send(ctx, err.Error())
