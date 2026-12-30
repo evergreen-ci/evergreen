@@ -13,7 +13,7 @@ import (
 func TestShouldLogGraphQLError(t *testing.T) {
 	assert.False(t, shouldLogGraphQLError(nil))
 	assert.False(t, shouldLogGraphQLError(context.Canceled))
-	assert.False(t, shouldLogGraphQLError(Forbidden.Send(t.Context(), "permission denied", gimlet.ErrorResponse{
+	assert.True(t, shouldLogGraphQLError(Forbidden.Send(t.Context(), "permission denied", gimlet.ErrorResponse{
 		StatusCode: http.StatusForbidden,
 		Message:    "permission denied",
 	})))
