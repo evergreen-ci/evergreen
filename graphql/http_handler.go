@@ -150,7 +150,7 @@ func shouldLogGraphQLError(err error) bool {
 	return err != nil && !strings.HasSuffix(err.Error(), context.Canceled.Error()) && !loaders.IsBatchError(err)
 }
 
-// shouldLogErrorAsInfo keeps 400 errors in Splunk at the Info level
+// shouldLogErrorAsInfo keeps client errors in Splunk at the Info level.
 func shouldLogErrorAsInfo(err error) bool {
 	var response gimlet.ErrorResponse
 	return errors.As(err, &response) && response.StatusCode >= http.StatusBadRequest && response.StatusCode < http.StatusInternalServerError

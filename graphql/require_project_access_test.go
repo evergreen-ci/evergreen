@@ -166,14 +166,15 @@ func TestRequireProjectAccessTaskLookupErrors(t *testing.T) {
 		return nil, nil
 	}
 
-	t.Run("MissingTaskReturnsNotFoundWithoutLogging", func(t *testing.T) {
+	t.Run("MissingTaskReturnsNotFoundAtInfoLevel", func(t *testing.T) {
 		res, err := RequireProjectAccess(t.Context(), args, next, ProjectPermissionTasks, AccessLevelView)
 		require.Nil(t, res)
 		var gqlErr *gqlerror.Error
 		require.ErrorAs(t, err, &gqlErr)
 		require.Equal(t, ResourceNotFound, gqlErr.Extensions["code"])
 		require.Equal(t, "finding project for task '"+missingTaskID+"': task not found", gqlErr.Message)
-		require.False(t, shouldLogGraphQLError(err))
+		require.True(t, shouldLogGraphQLError(err))
+		require.True(t, shouldLogErrorAsInfo(err))
 	})
 
 	t.Run("LookupTimeoutReturnsInternalErrorAndLogs", func(t *testing.T) {
