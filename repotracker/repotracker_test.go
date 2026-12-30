@@ -1752,14 +1752,19 @@ buildvariants:
   tasks:
   - name: selected
   - name: sibling
+  - name: unrelated
   display_tasks:
   - name: parent
     execution_tasks:
     - selected
     - sibling
+  - name: other-parent
+    execution_tasks:
+    - unrelated
 tasks:
 - name: selected
 - name: sibling
+- name: unrelated
 `
 	ctx := s.T().Context()
 	project := &model.Project{}
@@ -1790,10 +1795,13 @@ tasks:
 	s.Require().NotNil(version)
 	s.Require().Empty(version.Errors)
 
-	tasks, err := task.Find(ctx, task.ByVersion(version.Id))
+	tasks, err := task.FindAll(ctx, db.Query(task.ByVersion(version.Id)))
 	s.Require().NoError(err)
-	s.Require().Len(tasks, 1)
+	s.Require().Len(tasks, 2)
 	selected := &tasks[0]
+	if selected.DisplayOnly {
+		selected = &tasks[1]
+	}
 	s.Equal("selected", selected.DisplayName)
 	parent, err := selected.GetDisplayTask(ctx)
 	s.Require().NoError(err)

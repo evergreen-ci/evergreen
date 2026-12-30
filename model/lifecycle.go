@@ -936,7 +936,10 @@ func createTasksForBuild(ctx context.Context, creationInfo TaskCreationInfo, opt
 		execTasksThatNeedParentId := []string{}
 		execTaskIds := []string{}
 		displayTaskActivated := false
-		displayTaskAlreadyExists := !createAll && !slices.Contains(creationInfo.DisplayNames, dt.Name)
+		// Alias-filtered builds are new, so their selected execution tasks still need parents.
+		displayTaskAlreadyExists := !createAll &&
+			len(creationInfo.Aliases) == 0 &&
+			!slices.Contains(creationInfo.DisplayNames, dt.Name)
 
 		// get display task activations status and update exec tasks
 		for _, et := range dt.ExecTasks {

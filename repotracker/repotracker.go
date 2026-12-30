@@ -987,13 +987,6 @@ func createVersionItems(ctx context.Context, v *model.Version, metadata model.Ve
 
 	for _, buildvariant := range projectInfo.Project.BuildVariants {
 		taskNames := pairsToCreate.TaskNames(buildvariant.Name)
-		var displayNames []string
-		if len(taskNames) > 0 {
-			// Alias-filtered builds must create display tasks for their selected execution tasks.
-			for _, displayTask := range buildvariant.DisplayTasks {
-				displayNames = append(displayNames, displayTask.Name)
-			}
-		}
 		var aliasesMatchingVariant model.ProjectAliases
 		aliasesMatchingVariant, err = githubCheckAliases.AliasesMatchingVariant(buildvariant.Name, buildvariant.Tags)
 		grip.Error(ctx, message.WrapError(err, message.Fields{
@@ -1010,7 +1003,6 @@ func createVersionItems(ctx context.Context, v *model.Version, metadata model.Ve
 			Version:             v,
 			TaskIDs:             taskIds,
 			TaskNames:           taskNames,
-			DisplayNames:        displayNames,
 			BuildVariantName:    buildvariant.Name,
 			ActivateBuild:       utility.FromBoolPtr(v.Activated),
 			SourceRev:           sourceRev,
