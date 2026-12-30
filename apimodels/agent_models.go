@@ -344,6 +344,9 @@ type AssumeRoleRequest struct {
 	// DurationSeconds is an optional field of the duration of the role session.
 	// It defaults to 15 minutes.
 	DurationSeconds *int32 `json:"duration_seconds"`
+	// TagWorkloadIdentity is an optional field that tags the role session with
+	// the task's workload identity when set to true
+	TagWorkloadIdentity bool `json:"tag_workload_identity"`
 }
 
 // Validate checks that the request has valid values.

@@ -27,6 +27,11 @@ type ec2AssumeRole struct {
 	// Defaults to 900s (15 minutes).
 	DurationSeconds int32 `mapstructure:"duration_seconds"`
 
+	// If true, the role session is tagged with the task's workload identity
+	// so role policies can target it. The role's trust policy must allow sts:TagSession.
+	// Defaults to false.
+	TagWorkloadIdentity bool `mapstructure:"tag_workload_identity"`
+
 	base
 }
 
@@ -59,7 +64,8 @@ func (r *ec2AssumeRole) Execute(ctx context.Context, comm client.Communicator, l
 	}
 
 	request := apimodels.AssumeRoleRequest{
-		RoleARN: r.RoleARN,
+		RoleARN:             r.RoleARN,
+		TagWorkloadIdentity: r.TagWorkloadIdentity,
 	}
 	if r.DurationSeconds > 0 {
 		request.DurationSeconds = utility.ToInt32Ptr(r.DurationSeconds)

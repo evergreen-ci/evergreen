@@ -2335,10 +2335,11 @@ func (h *awsAssumeRole) Run(ctx context.Context) gimlet.Responder {
 	isUserRequest := usr != nil
 
 	creds, err := h.stsManager.AssumeRole(ctx, h.taskID, h.hostID, cloud.AssumeRoleOptions{
-		RoleARN:         h.body.RoleARN,
-		Policy:          h.body.Policy,
-		DurationSeconds: h.body.DurationSeconds,
-		UseDebug:        isUserRequest,
+		RoleARN:             h.body.RoleARN,
+		Policy:              h.body.Policy,
+		DurationSeconds:     h.body.DurationSeconds,
+		TagWorkloadIdentity: h.body.TagWorkloadIdentity,
+		UseDebug:            isUserRequest,
 	})
 	if err != nil {
 		return gimlet.MakeJSONErrorResponder(errors.Wrapf(err, "assuming role for task '%s'", h.taskID))

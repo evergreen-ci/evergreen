@@ -171,7 +171,7 @@ func NewDistro(ctx context.Context, d *distro.Distro, u *user.DBUser) error {
 
 	ec2instancereferenceprice.ApplyReferenceCostDataOrWarn(ctx, d)
 
-	vErrs, err := validator.CheckDistro(ctx, d, settings, true)
+	vErrs, err := validator.CheckDistro(ctx, d, settings, true, !d.IsIaCManaged)
 	if err != nil {
 		return errors.Wrapf(err, "validating distro '%s'", d.Id)
 	}

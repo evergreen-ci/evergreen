@@ -457,6 +457,10 @@ Parameters:
   session policy.
 - `duration_seconds`: int in seconds of how long the returned
   credentials will be valid. (default 900)
+- `tag_workload_identity`: boolean. If true, the role session is tagged
+  with the `version_id`, `task_id` and `build_id` for the running task, so
+  that role policies can target the task's workload identity. The role's
+  trust policy must allow `sts:TagSession`. (default false)
 
 ### AssumeRole AWS Setup
 

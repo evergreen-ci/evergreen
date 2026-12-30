@@ -328,7 +328,7 @@ func (r *mutationResolver) SaveDistro(ctx context.Context, opts SaveDistroInput)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting Evergreen configuration: %s", err.Error()))
 	}
-	validationErrs, err := validator.CheckDistro(ctx, d, settings, false)
+	validationErrs, err := validator.CheckDistro(ctx, d, settings, false, true)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, err.Error())
 	}
