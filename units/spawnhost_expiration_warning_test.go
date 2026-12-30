@@ -2,6 +2,7 @@ package units
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -157,7 +158,7 @@ func (s *spawnHostExpirationSuite) TestDuplicateEventsAreLoggedAfterRenotificati
 	// they're eligible to log again.
 	numHostsToRenotify := 0
 	for _, e := range events {
-		if utility.StringSliceContains([]string{
+		if slices.Contains([]string{
 			event.EventHostTemporaryExemptionExpirationWarningSent,
 			event.EventHostExpirationWarningSent,
 		}, e.EventType) {

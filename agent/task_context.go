@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -64,6 +66,8 @@ type taskContext struct {
 	// backgroundFailingCommand stores metadata from the first background
 	// command whose failure caused the task to fail.
 	backgroundFailingCommand *internal.BackgroundFailure
+	// aborted is set when the agent detects that the task is being aborted.
+	aborted atomic.Bool
 	// taskCleanups and taskGroupCleanups store the cleanup commands for the
 	// task and setup group, respectively.
 	taskCleanups       []internal.CommandCleanup
@@ -303,7 +307,7 @@ func (tc *taskContext) hadTimedOut() bool {
 }
 
 func (tc *taskContext) oomTrackerEnabled(cloudProvider string) bool {
-	return tc.taskConfig.Project.OomTracker && !utility.StringSliceContains(evergreen.ProviderContainer, cloudProvider)
+	return tc.taskConfig.Project.OomTracker && !slices.Contains(evergreen.ProviderContainer, cloudProvider)
 }
 
 func (tc *taskContext) setIdleTimeout(dur time.Duration) {
@@ -437,13 +441,13 @@ func (a *Agent) makeTaskConfig(ctx context.Context, tc *taskContext) (*internal.
 	}
 
 	var confPatch *patch.Patch
-	if evergreen.IsGitHubPatchRequester(taskInfo.task.Requester) {
-		grip.Info(ctx, "Fetching patch document for GitHub PR request.")
+	if evergreen.IsPatchRequester(taskInfo.task.Requester) {
+		grip.Info(ctx, "Fetching patch document.")
 		ctx, getTaskPatchSpan := a.tracer.Start(ctx, "get-task-patch")
 		confPatch, err = a.comm.GetTaskPatch(ctx, tc.task)
 		getTaskPatchSpan.End()
 		if err != nil {
-			return nil, errors.Wrap(err, "fetching patch for GitHub PR request")
+			return nil, errors.Wrap(err, "fetching patch")
 		}
 	}
 
@@ -495,6 +499,13 @@ func (a *Agent) makeTaskConfig(ctx context.Context, tc *taskContext) (*internal.
 		// is additional protection against leaking the secret due to situations
 		// like a bug that unintentionally logs it.
 		taskConfig.InternalRedactions.PutAndRedact(globals.HostSecret, a.opts.HostSecret)
+	}
+
+	// Global git config files can hold credentials that were added outside
+	// any task, so the task's redaction list does not know them; scan the
+	// files and register what they hold.
+	for i, secret := range globalConfigSecrets(a.opts.HomeDirectory) {
+		taskConfig.InternalRedactions.PutAndRedact(fmt.Sprintf("host_global_config_secret_%d", i), secret)
 	}
 
 	return taskConfig, nil

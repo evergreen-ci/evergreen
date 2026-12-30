@@ -240,6 +240,40 @@ func TestFleet(t *testing.T) {
 			assert.Equal(t, "vol-12345", dbHost.Volumes[0].VolumeID)
 			assert.Equal(t, "/dev/sda1", dbHost.Volumes[0].DeviceName)
 		},
+		"GetRunningInstanceIDLooksUpIntentHostByRunningTaggedInstance": func(ctx context.Context, t *testing.T, m *ec2FleetManager, client *awsClientMock, h *host.Host) {
+			h.Id = "evg-12345"
+			h.Distro.Id = "distro_id"
+			client.DescribeInstancesOutput = &ec2.DescribeInstancesOutput{
+				Reservations: []types.Reservation{{Instances: []types.Instance{{InstanceId: aws.String("i-12345")}}}},
+			}
+
+			instanceID, err := m.GetRunningInstanceID(ctx, h)
+			require.NoError(t, err)
+			assert.Equal(t, "i-12345", instanceID)
+
+			require.NotNil(t, client.DescribeInstancesInput)
+			filters := map[string][]string{}
+			for _, f := range client.DescribeInstancesInput.Filters {
+				filters[utility.FromStringPtr(f.Name)] = f.Values
+			}
+			assert.Equal(t, map[string][]string{
+				"tag:" + evergreen.TagName:   {h.Id},
+				"tag:" + evergreen.TagDistro: {h.Distro.Id},
+				"instance-state-name":        {string(types.InstanceStateNameRunning)},
+			}, filters)
+		},
+		"GetRunningInstanceIDErrorsForMultipleInstances": func(ctx context.Context, t *testing.T, m *ec2FleetManager, client *awsClientMock, h *host.Host) {
+			h.Id = "evg-12345"
+			client.DescribeInstancesOutput = &ec2.DescribeInstancesOutput{
+				Reservations: []types.Reservation{
+					{Instances: []types.Instance{{InstanceId: aws.String("i-12345")}}},
+					{Instances: []types.Instance{{InstanceId: aws.String("i-67890")}}},
+				},
+			}
+
+			_, err := m.GetRunningInstanceID(ctx, h)
+			assert.Error(t, err)
+		},
 		"GetInstanceInformation": func(ctx context.Context, t *testing.T, m *ec2FleetManager, client *awsClientMock, h *host.Host) {
 			info, err := m.GetInstanceState(ctx, h)
 			assert.NoError(t, err)
@@ -487,6 +521,25 @@ func TestUploadLaunchTemplate(t *testing.T) {
 		assert.Equal(t, "ami", *mockClient.CreateLaunchTemplateInput.LaunchTemplateData.ImageId)
 		assert.Equal(t, "ht_0", *mockClient.CreateLaunchTemplateInput.LaunchTemplateName)
 		assert.Nil(t, mockClient.CreateLaunchTemplateInput.LaunchTemplateData.CpuOptions)
+		assert.Nil(t, mockClient.CreateLaunchTemplateInput.LaunchTemplateData.Placement)
+	})
+
+	t.Run("TenancySetsPlacement", func(t *testing.T) {
+		m := &ec2FleetManager{
+			EC2FleetManagerOptions: &EC2FleetManagerOptions{
+				client: &awsClientMock{},
+			},
+			settings: &evergreen.Settings{},
+		}
+		ec2Settings := &EC2ProviderSettings{
+			AMI:     "ami",
+			Tenancy: evergreen.EC2TenancyDedicated,
+		}
+		assert.NoError(t, m.uploadLaunchTemplate(t.Context(), &host.Host{Tag: "ht_0"}, ec2Settings))
+
+		mockClient := m.client.(*awsClientMock)
+		require.NotNil(t, mockClient.CreateLaunchTemplateInput.LaunchTemplateData.Placement)
+		assert.Equal(t, types.TenancyDedicated, mockClient.CreateLaunchTemplateInput.LaunchTemplateData.Placement.Tenancy)
 	})
 
 	t.Run("UserDataDoesNotExpandGitHubAppPrivateKey", func(t *testing.T) {

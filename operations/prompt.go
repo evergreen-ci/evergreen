@@ -4,9 +4,8 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
-
-	"github.com/evergreen-ci/utility"
 )
 
 // prompt writes a prompt to the user on stdout, reads a newline-terminated response from stdin,
@@ -37,10 +36,10 @@ func confirm(message string, defaultYes bool) bool {
 
 	for {
 		reply = prompt(message)
-		if utility.StringSliceContains(yes, strings.ToLower(reply)) {
+		if slices.Contains(yes, strings.ToLower(reply)) {
 			return true
 		}
-		if utility.StringSliceContains(no, strings.ToLower(reply)) {
+		if slices.Contains(no, strings.ToLower(reply)) {
 			return false
 		}
 	}

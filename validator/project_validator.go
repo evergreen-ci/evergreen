@@ -5,7 +5,10 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path/filepath"
+	"reflect"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -141,13 +144,12 @@ var projectErrorValidators = []projectValidator{
 	validateDuplicateBVTasks,
 	validateGenerateTasks,
 	validateModuleCloneDepths,
+	checkModulePrefixes,
 }
 
 // Functions used to validate the syntax of project configs representing properties found on the project page.
 var projectConfigErrorValidators = []projectConfigValidator{
 	validateProjectConfigAliases,
-	validateProjectConfigPlugins,
-	validateProjectConfigRedefinedSettings,
 }
 
 // Functions used to validate the project configuration file for warnings.
@@ -185,7 +187,6 @@ var projectSettingsValidators = []projectSettingsValidator{
 	validateTimeoutLimits,
 	validateReferentialIntegrity,
 	validateGitHubAppCheckRuns,
-	validateSourceCacheMode,
 }
 
 func (vr ValidationError) Error() string {
@@ -221,13 +222,13 @@ func getDistrosForProject(ctx context.Context, projectID string) (ids, aliases, 
 		return nil, nil, nil, nil, err
 	}
 	for _, d := range distros {
-		if projectID == "" || len(d.ValidProjects) == 0 || utility.StringSliceContains(d.ValidProjects, projectID) {
+		if projectID == "" || len(d.ValidProjects) == 0 || slices.Contains(d.ValidProjects, projectID) {
 			if d.SingleTaskDistro {
 				singleTaskDistroIDs = append(singleTaskDistroIDs, d.Id)
 			}
 			ids = append(ids, d.Id)
 			for _, alias := range d.Aliases {
-				if !utility.StringSliceContains(aliases, alias) {
+				if !slices.Contains(aliases, alias) {
 					aliases = append(aliases, alias)
 				}
 			}
@@ -251,6 +252,19 @@ func addDistroWarning(distroWarnings map[string]string, distroName, warningNote 
 	distroWarnings[distroName] = fmt.Sprintf("\t%s\n\t%s", distroWarnings[distroName], warningNote)
 }
 
+// WarningsToValidationErrors converts user-facing parse warnings into
+// warning-level validation errors.
+func WarningsToValidationErrors(warnings []string) ValidationErrors {
+	var errs ValidationErrors
+	for _, warning := range warnings {
+		errs = append(errs, ValidationError{
+			Level:   Warning,
+			Message: warning,
+		})
+	}
+	return errs
+}
+
 // CheckProject calls the validating logic for a Project's configuration.
 // That is, ProjectErrors, ProjectWarnings, ProjectConfigErrors,
 // ProjectSettings, and AliasWarnings. If a respective item is nil,
@@ -261,7 +275,7 @@ func addDistroWarning(distroWarnings map[string]string, distroName, warningNote 
 func CheckProject(ctx context.Context, project *model.Project, config *model.ProjectConfig, ref *model.ProjectRef, projectRefId string, projectRefErr error) ValidationErrors {
 	isConfigDefined := config != nil
 	verrs := CheckProjectErrors(ctx, project)
-	verrs = append(verrs, CheckProjectMixedValidations(project)...)
+	verrs = append(verrs, CheckProjectMixedValidations(ctx, project)...)
 	verrs = append(verrs, CheckProjectWarnings(project)...)
 	if config != nil {
 		verrs = append(verrs, CheckProjectConfigErrors(ctx, config)...)
@@ -310,11 +324,13 @@ func CheckProjectWarnings(project *model.Project) ValidationErrors {
 
 // CheckProjectMixedValidations returns validation errors about the project
 // configuration that can be at any validation level.
-func CheckProjectMixedValidations(project *model.Project) ValidationErrors {
+func CheckProjectMixedValidations(ctx context.Context, project *model.Project) ValidationErrors {
 	validationErrs := ValidationErrors{}
 	for _, mixedValidator := range projectMixedValidators {
+		_, span := startValidatorSpan(ctx, mixedValidator)
 		validationErrs = append(validationErrs,
 			mixedValidator(project)...)
+		span.End()
 	}
 	return validationErrs
 }
@@ -335,8 +351,10 @@ func CheckProjectErrors(ctx context.Context, project *model.Project) ValidationE
 	validationErrs := ValidationErrors{}
 
 	for _, projectErrorValidator := range projectErrorValidators {
+		_, span := startValidatorSpan(ctx, projectErrorValidator)
 		validationErrs = append(validationErrs,
 			projectErrorValidator(project)...)
+		span.End()
 	}
 
 	return validationErrs
@@ -365,8 +383,10 @@ func CheckProjectConfigErrors(ctx context.Context, projectConfig *model.ProjectC
 		return validationErrs
 	}
 	for _, projectConfigErrorValidator := range projectConfigErrorValidators {
+		validatorCtx, span := startValidatorSpan(ctx, projectConfigErrorValidator)
 		validationErrs = append(validationErrs,
-			projectConfigErrorValidator(ctx, projectConfig)...)
+			projectConfigErrorValidator(validatorCtx, projectConfig)...)
+		span.End()
 	}
 
 	return validationErrs
@@ -377,22 +397,29 @@ func CheckProjectConfigErrors(ctx context.Context, projectConfig *model.ProjectC
 func CheckProjectSettings(ctx context.Context, settings *evergreen.Settings, p *model.Project, ref *model.ProjectRef, isConfigDefined bool) ValidationErrors {
 	var validationErrs ValidationErrors
 	for _, validateSettings := range projectSettingsValidators {
-		validationErrs = append(validationErrs, validateSettings(ctx, settings, p, ref, isConfigDefined)...)
+		validatorCtx, span := startValidatorSpan(ctx, validateSettings)
+		validationErrs = append(validationErrs, validateSettings(validatorCtx, settings, p, ref, isConfigDefined)...)
+		span.End()
 	}
 
 	return validationErrs
 }
 
+func startValidatorSpan(ctx context.Context, validator any) (context.Context, trace.Span) {
+	name := runtime.FuncForPC(reflect.ValueOf(validator).Pointer()).Name()
+	return tracer.Start(ctx, name[strings.LastIndex(name, ".")+1:])
+}
+
 // CheckProjectConfigurationIsValid checks if the project configuration has errors
 func CheckProjectConfigurationIsValid(ctx context.Context, settings *evergreen.Settings, project *model.Project, pref *model.ProjectRef) error {
-	_, span := tracer.Start(ctx, "check-configuration", trace.WithAttributes(
+	ctx, span := tracer.Start(ctx, "check-configuration", trace.WithAttributes(
 		attribute.String(evergreen.ProjectIDOtelAttribute, pref.Id),
 		attribute.String(evergreen.ProjectIdentifierOtelAttribute, pref.Identifier),
 	))
 	defer span.End()
 	catcher := grip.NewBasicCatcher()
 	projectErrors := CheckProjectErrors(ctx, project)
-	projectErrors = append(projectErrors, CheckProjectMixedValidations(project).AtLevel(Error)...)
+	projectErrors = append(projectErrors, CheckProjectMixedValidations(ctx, project).AtLevel(Error)...)
 	if len(projectErrors) != 0 {
 		if errs := projectErrors.AtLevel(Error); len(errs) != 0 {
 			catcher.Errorf("project contains errors: %s", ValidationErrorsToString(errs))
@@ -458,7 +485,7 @@ func validateProjectConfigAliases(ctx context.Context, pc *model.ProjectConfig) 
 	pc.SetInternalAliases()
 	errs = append(errs, model.ValidateProjectAliases(pc.GitHubPRAliases, "GitHub PR Aliases")...)
 	errs = append(errs, model.ValidateProjectAliases(pc.GitHubChecksAliases, "GitHub Checks Aliases")...)
-	errs = append(errs, model.ValidateProjectAliases(pc.CommitQueueAliases, "Commit Queue Aliases")...)
+	errs = append(errs, model.ValidateProjectAliases(pc.CommitQueueAliases, "Merge Queue Aliases")...)
 	errs = append(errs, model.ValidateProjectAliases(pc.PatchAliases, "Patch Aliases")...)
 	errs = append(errs, model.ValidateProjectAliases(pc.GitTagAliases, "Git Tag Aliases")...)
 
@@ -466,19 +493,6 @@ func validateProjectConfigAliases(ctx context.Context, pc *model.ProjectConfig) 
 	for _, errorMsg := range errs {
 		validationErrs = append(validationErrs, ValidationError{
 			Message: fmt.Sprintf("error validating aliases: %s", errorMsg),
-			Level:   Error,
-		})
-	}
-	return validationErrs
-}
-
-// validateProjectConfigRedefinedSettings errors on version-controlled settings
-// structs that are defined in more than one YAML file across included files.
-func validateProjectConfigRedefinedSettings(ctx context.Context, pc *model.ProjectConfig) ValidationErrors {
-	validationErrs := ValidationErrors{}
-	for _, setting := range pc.RedefinedSettings {
-		validationErrs = append(validationErrs, ValidationError{
-			Message: fmt.Sprintf("'%s' can only be defined in one YAML file", setting),
 			Level:   Error,
 		})
 	}
@@ -650,29 +664,6 @@ func aliasMatchesTaskGroupTask(p *model.Project, alias model.ProjectAlias, tgNam
 	return false, nil
 }
 
-func validateProjectConfigPlugins(ctx context.Context, pc *model.ProjectConfig) ValidationErrors {
-	errs := ValidationErrors{}
-	annotationSettings := pc.TaskAnnotationSettings
-	var webhook *evergreen.WebHook
-	if annotationSettings != nil {
-		webhook = &annotationSettings.FileTicketWebhook
-	}
-	// skip validation if no build baron configuration exists
-	if pc.BuildBaronSettings == nil {
-		return ValidationErrors{}
-	}
-	err := model.ValidateBbProject(ctx, pc.Project, *pc.BuildBaronSettings, webhook)
-	if err != nil {
-		errs = append(errs,
-			ValidationError{
-				Message: errors.Wrap(err, "validating build baron config").Error(),
-				Level:   Error,
-			},
-		)
-	}
-	return errs
-}
-
 func hasValidRunOn(runOn []string) bool {
 	for _, d := range runOn {
 		if d != "" {
@@ -768,7 +759,7 @@ func validateProjectFields(project *model.Project) ValidationErrors {
 	errs := ValidationErrors{}
 
 	if project.CommandType != "" {
-		if !utility.StringSliceContains(evergreen.ValidCommandTypes, project.CommandType) {
+		if !slices.Contains(evergreen.ValidCommandTypes, project.CommandType) {
 			errs = append(errs,
 				ValidationError{
 					Level:   Error,
@@ -858,7 +849,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 			runOnHasDistro := false
 			runOnHasContainer := false
 			for _, name := range task.RunOn {
-				if !utility.StringSliceContains(distroIDs, name) && !utility.StringSliceContains(distroAliases, name) {
+				if !slices.Contains(distroIDs, name) && !slices.Contains(distroAliases, name) {
 					errs = append(errs,
 						ValidationError{
 							Message: fmt.Sprintf("task '%s' in buildvariant '%s' references a nonexistent distro or container named '%s'",
@@ -888,7 +879,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 				}
 				if validateSingleTaskDistros {
 					// Single task distros cannot use generate tasks
-					if utility.StringSliceContains(generateTasks, task.Name) {
+					if slices.Contains(generateTasks, task.Name) {
 						errs = append(errs,
 							ValidationError{
 								Message: fmt.Sprintf("task '%s' in buildvariant '%s' runs on a single task distro '%s' and cannot use the generate tasks command",
@@ -909,7 +900,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 						},
 					)
 				}
-				if utility.StringSliceContains(distroIDs, name) {
+				if slices.Contains(distroIDs, name) {
 					runOnHasDistro = true
 				}
 			}
@@ -931,7 +922,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 		runOnHasDistro := false
 		runOnHasContainer := false
 		for _, name := range buildVariant.RunOn {
-			if !utility.StringSliceContains(distroIDs, name) && !utility.StringSliceContains(distroAliases, name) {
+			if !slices.Contains(distroIDs, name) && !slices.Contains(distroAliases, name) {
 				errs = append(errs,
 					ValidationError{
 						Message: fmt.Sprintf("buildvariant '%s' references a nonexistent distro or container named '%s'",
@@ -960,7 +951,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 			if shouldValidateSingleTaskDistros {
 				// Verify tasks that inherit the bv single task distros do not use generate tasks.
 				for _, task := range buildVariant.Tasks {
-					if task.RunOn == nil && utility.StringSliceContains(generateTasks, task.Name) {
+					if task.RunOn == nil && slices.Contains(generateTasks, task.Name) {
 						errs = append(errs,
 							ValidationError{
 								Message: fmt.Sprintf("task '%s' in buildvariant '%s' runs on a single task distro '%s' and cannot use the generate tasks command",
@@ -982,7 +973,7 @@ func ensureReferentialIntegrity(project *model.Project, distroIDs, distroAliases
 					},
 				)
 			}
-			if utility.StringSliceContains(distroIDs, name) {
+			if slices.Contains(distroIDs, name) {
 				runOnHasDistro = true
 			}
 		}
@@ -1102,16 +1093,6 @@ func validateGitHubAppCheckRuns(ctx context.Context, settings *evergreen.Setting
 	return errs
 }
 
-func validateSourceCacheMode(_ context.Context, _ *evergreen.Settings, _ *model.Project, ref *model.ProjectRef, _ bool) ValidationErrors {
-	if ref.SourceCacheMode != "" && ref.SourceCacheMode != model.SourceCacheModeAll && ref.SourceCacheMode != model.SourceCacheModeWaterfall && ref.SourceCacheMode != model.SourceCacheModeDisabled {
-		return ValidationErrors{{
-			Message: fmt.Sprintf("invalid source_cache_mode '%s'", ref.SourceCacheMode),
-			Level:   Error,
-		}}
-	}
-	return nil
-}
-
 func validateIncludeLimits(_ context.Context, settings *evergreen.Settings, project *model.Project, _ *model.ProjectRef, _ bool) ValidationErrors {
 	errs := ValidationErrors{}
 	if settings.TaskLimits.MaxIncludesPerVersion > 0 && project.NumIncludes > settings.TaskLimits.MaxIncludesPerVersion {
@@ -1124,11 +1105,23 @@ func validateIncludeLimits(_ context.Context, settings *evergreen.Settings, proj
 }
 
 func validateProjectLimits(_ context.Context, settings *evergreen.Settings, project *model.Project, _ *model.ProjectRef, _ bool) ValidationErrors {
-	bvTasks := project.FindAllBuildVariantTasks()
+	// Virtual tasks start inactive, so they don't count toward the limit.
+	virtualTasks := map[string]bool{}
+	for _, t := range project.Tasks {
+		if t.Virtual {
+			virtualTasks[t.Name] = true
+		}
+	}
+	numTasks := 0
+	for _, bvt := range project.FindAllBuildVariantTasks() {
+		if !virtualTasks[bvt.Name] {
+			numTasks++
+		}
+	}
 	errs := ValidationErrors{}
-	if settings.TaskLimits.MaxTasksPerVersion > 0 && len(bvTasks) > settings.TaskLimits.MaxTasksPerVersion {
+	if settings.TaskLimits.MaxTasksPerVersion > 0 && numTasks > settings.TaskLimits.MaxTasksPerVersion {
 		errs = append(errs, ValidationError{
-			Message: fmt.Sprintf("project's total number of tasks (%d) exceeds maximum limit (%d)", len(bvTasks), settings.TaskLimits.MaxTasksPerVersion),
+			Message: fmt.Sprintf("project's total number of non-virtual tasks (%d) exceeds maximum limit (%d)", numTasks, settings.TaskLimits.MaxTasksPerVersion),
 			Level:   Error,
 		})
 	}
@@ -1254,10 +1247,37 @@ func checkModules(project *model.Project) ValidationErrors {
 				Message: fmt.Sprintf("module '%s' should have a set repo", module.Name),
 			})
 		}
-
 	}
 
 	return errs
+}
+
+// checkModulePrefixes rejects module prefixes that could escape the source
+// destination directory when a patch is fetched locally.
+func checkModulePrefixes(project *model.Project) ValidationErrors {
+	errs := ValidationErrors{}
+	for _, module := range project.Modules {
+		if hasPathTraversal(module.Prefix) {
+			errs = append(errs, ValidationError{
+				Level:   Error,
+				Message: fmt.Sprintf("module '%s' prefix '%s' cannot be absolute or contain '..'", module.Name, module.Prefix),
+			})
+		}
+	}
+	return errs
+}
+
+// hasPathTraversal returns true for prefixes that are absolute paths or
+// contain a ".." component, since either could resolve outside the directory
+// a user fetches source into.
+func hasPathTraversal(prefix string) bool {
+	if filepath.IsAbs(prefix) {
+		return true
+	}
+	components := strings.FieldsFunc(prefix, func(r rune) bool {
+		return r == '/' || r == '\\'
+	})
+	return slices.Contains(components, "..")
 }
 
 // Ensures there aren't any duplicate buildvariant names specified in the given
@@ -1524,7 +1544,7 @@ func validateCommands(section, taskName, tgName string, project *model.Project, 
 				errs = append(errs, ValidationError{Message: fmt.Sprintf("%s section%s in %s: %s", section, formattedTaskMsg, commandName, err)})
 			}
 			if cmd.Type != "" {
-				if !utility.StringSliceContains(evergreen.ValidCommandTypes, cmd.Type) {
+				if !slices.Contains(evergreen.ValidCommandTypes, cmd.Type) {
 					msg := fmt.Sprintf("%s section%s in %s: invalid command type: '%s'", section, formattedTaskMsg, commandName, cmd.Type)
 					errs = append(errs, ValidationError{Message: msg})
 				}
@@ -1786,7 +1806,7 @@ func validateStatusesForTaskDependencies(project *model.Project) ValidationError
 	for _, bvtu := range project.FindAllBuildVariantTasks() {
 		for _, d := range bvtu.DependsOn {
 			validDepStatuses := []string{evergreen.TaskSucceeded, evergreen.TaskFailed, model.AllStatuses, ""}
-			if !utility.StringSliceContains(validDepStatuses, d.Status) {
+			if !slices.Contains(validDepStatuses, d.Status) {
 				errs = append(errs,
 					ValidationError{
 						Level:   Error,
@@ -1988,7 +2008,7 @@ func validateTaskGroups(p *model.Project) ValidationErrors {
 		// validate that attach commands aren't used in the teardown_group phase
 		if tg.TeardownGroup != nil {
 			for _, cmd := range tg.TeardownGroup.List() {
-				if utility.StringSliceContains(evergreen.AttachCommands, cmd.Command) {
+				if slices.Contains(evergreen.AttachCommands, cmd.Command) {
 					errs = append(errs, ValidationError{
 						Message: fmt.Sprintf("%s cannot be used in the group teardown stage", cmd.Command),
 						Level:   Error,

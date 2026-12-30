@@ -91,7 +91,7 @@ func (e *encoder) addDoc(v reflect.Value) {
 			v = reflect.ValueOf(getv)
 			continue
 		}
-		if v.Kind() == reflect.Ptr {
+		if v.Kind() == reflect.Pointer {
 			v = v.Elem()
 			continue
 		}
@@ -168,7 +168,7 @@ func isZero(v reflect.Value) bool {
 	switch v.Kind() {
 	case reflect.String:
 		return len(v.String()) == 0
-	case reflect.Ptr, reflect.Interface:
+	case reflect.Pointer, reflect.Interface:
 		return v.IsNil()
 	case reflect.Slice:
 		return v.Len() == 0
@@ -265,7 +265,7 @@ func (e *encoder) addElem(name string, v reflect.Value, minSize bool) {
 	case reflect.Interface:
 		e.addElem(name, v.Elem(), minSize)
 
-	case reflect.Ptr:
+	case reflect.Pointer:
 		e.addElem(name, v.Elem(), minSize)
 
 	case reflect.String:

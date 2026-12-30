@@ -7,6 +7,7 @@ import (
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
+	"github.com/evergreen-ci/gimlet"
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -57,7 +58,7 @@ func SchedulePatch(ctx context.Context, env evergreen.Environment, patchId strin
 	newCxt := context.WithoutCancel(ctx)
 	// Process additional patch trigger aliases added via UI.
 	// Child patches created with the CLI --trigger-alias flag go through a separate flow, so ensure that new child patches are also created before the parent is finalized.
-	if err := processTriggerAliases(ctx, p, projectRef, env, patchUpdateReq.PatchTriggerAliases); err != nil {
+	if err := processTriggerAliases(ctx, p, projectRef, env, patchUpdateReq.PatchTriggerAliases, ""); err != nil {
 		return http.StatusInternalServerError, errors.Wrap(err, "processing patch trigger aliases")
 	}
 	if len(patchUpdateReq.PatchTriggerAliases) > 0 {
@@ -68,7 +69,11 @@ func SchedulePatch(ctx context.Context, env evergreen.Environment, patchId strin
 	}
 	_, err = model.FinalizePatch(newCxt, p, p.GetRequester(), project)
 	if err != nil {
-		return http.StatusInternalServerError, errors.Wrap(err, "finalizing patch")
+		statusCode := http.StatusInternalServerError
+		if errResp, ok := errors.Cause(err).(gimlet.ErrorResponse); ok {
+			statusCode = errResp.StatusCode
+		}
+		return statusCode, errors.Wrap(err, "finalizing patch")
 	}
 
 	if p.IsGithubPRPatch() {

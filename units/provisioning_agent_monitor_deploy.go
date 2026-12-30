@@ -3,6 +3,7 @@ package units
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -207,7 +208,7 @@ func (j *agentMonitorDeployJob) Run(ctx context.Context) {
 
 // hostDown checks if the host is down.
 func (j *agentMonitorDeployJob) hostDown() bool {
-	return utility.StringSliceContains(evergreen.DownHostStatus, j.host.Status)
+	return slices.Contains(evergreen.DownHostStatus, j.host.Status)
 }
 
 // disableHost changes the host so that it is down and enqueues a job to

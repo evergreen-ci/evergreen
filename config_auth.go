@@ -2,8 +2,8 @@ package evergreen
 
 import (
 	"context"
+	"slices"
 
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/anser/bsonutil"
 	"github.com/mongodb/grip"
 	"github.com/pkg/errors"
@@ -155,7 +155,7 @@ func (c *AuthConfig) checkDuplicateUsers() error {
 
 func (c *AuthConfig) ValidateAndDefault() error {
 	catcher := grip.NewSimpleCatcher()
-	catcher.ErrorfWhen(!utility.StringSliceContains([]string{
+	catcher.ErrorfWhen(!slices.Contains([]string{
 		"",
 		AuthOktaKey,
 		AuthNaiveKey,

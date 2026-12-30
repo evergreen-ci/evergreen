@@ -15,7 +15,7 @@ type DBGithubConnector struct{}
 func (gc *DBGithubConnector) GetGitHubPR(ctx context.Context, owner, repo string, prNum int) (*github.PullRequest, error) {
 	ctxWithCancel, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	pr, err := thirdparty.GetGithubPullRequest(ctxWithCancel, owner, repo, prNum)
+	pr, err := thirdparty.GetGithubPullRequest(ctxWithCancel, owner, repo, prNum, nil)
 	if err != nil {
 		return nil, errors.Wrap(err, "getting GitHub PR from GitHub API")
 	}

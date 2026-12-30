@@ -22,6 +22,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model"
 	"github.com/evergreen-ci/evergreen/model/patch"
 	"github.com/evergreen-ci/evergreen/model/task"
+	"github.com/evergreen-ci/evergreen/thirdparty"
 	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
@@ -29,6 +30,7 @@ import (
 	"github.com/mongodb/jasper/mock"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -75,25 +77,62 @@ func TestAgentSuite(t *testing.T) {
 }
 
 func TestBuildTaskEndSpanAttributes(t *testing.T) {
-	t.Run("SystemUnresponsiveIncludesDisplayStatusAndStatusDetails", func(t *testing.T) {
-		detail := &apimodels.TaskEndDetail{
-			Status:      evergreen.TaskFailed,
-			Type:        evergreen.CommandTypeSystem,
-			Description: evergreen.TaskDescriptionHeartbeat,
-			TimedOut:    true,
-		}
+	testCases := []struct {
+		name          string
+		task          *task.Task
+		detail        *apimodels.TaskEndDetail
+		aborted       bool
+		expectedAttrs map[string]string
+	}{
+		{
+			name: "SystemUnresponsiveDisplaysSystemUnresponsive",
+			task: &task.Task{},
+			detail: &apimodels.TaskEndDetail{
+				Status:      evergreen.TaskFailed,
+				Type:        evergreen.CommandTypeSystem,
+				Description: evergreen.TaskDescriptionHeartbeat,
+				TimedOut:    true,
+			},
+			expectedAttrs: map[string]string{
+				evergreen.TaskStatusOtelAttribute:        evergreen.TaskFailed,
+				evergreen.TaskDisplayStatusOtelAttribute: evergreen.TaskSystemUnresponse,
+				evergreen.TaskFailureTypeOtelAttribute:   evergreen.CommandTypeSystem,
+				evergreen.TaskDescriptionOtelAttribute:   evergreen.TaskDescriptionHeartbeat,
+			},
+		},
+		{
+			name: "AbortedDisplaysAborted",
+			task: &task.Task{},
+			detail: &apimodels.TaskEndDetail{
+				Status:      evergreen.TaskFailed,
+				Type:        evergreen.CommandTypeSystem,
+				Description: evergreen.TaskDescriptionHeartbeat,
+				TimedOut:    true,
+			},
+			aborted: true,
+			expectedAttrs: map[string]string{
+				evergreen.TaskStatusOtelAttribute:        evergreen.TaskFailed,
+				evergreen.TaskDisplayStatusOtelAttribute: evergreen.TaskAborted,
+				evergreen.TaskFailureTypeOtelAttribute:   evergreen.CommandTypeSystem,
+				evergreen.TaskDescriptionOtelAttribute:   evergreen.TaskDescriptionHeartbeat,
+			},
+		},
+		{
+			name:          "NilDetailHasNoAttributes",
+			task:          &task.Task{},
+			expectedAttrs: map[string]string{},
+		},
+	}
 
-		attrs := taskEndSpanAttrMap(buildTaskEndSpanAttributes(&task.Task{}, detail))
-
-		assert.Equal(t, evergreen.TaskFailed, attrs[evergreen.TaskStatusOtelAttribute].AsString())
-		assert.Equal(t, evergreen.TaskSystemUnresponse, attrs[evergreen.TaskDisplayStatusOtelAttribute].AsString())
-		assert.Equal(t, evergreen.CommandTypeSystem, attrs[evergreen.TaskFailureTypeOtelAttribute].AsString())
-		assert.Equal(t, evergreen.TaskDescriptionHeartbeat, attrs[evergreen.TaskDescriptionOtelAttribute].AsString())
-	})
-
-	t.Run("NilDetailHasNoAttributes", func(t *testing.T) {
-		assert.Empty(t, buildTaskEndSpanAttributes(&task.Task{}, nil))
-	})
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			attrs := taskEndSpanAttrMap(buildTaskEndSpanAttributes(tc.task, tc.detail, tc.aborted))
+			require.Len(t, attrs, len(tc.expectedAttrs))
+			for key, expected := range tc.expectedAttrs {
+				assert.Equal(t, expected, attrs[key].AsString())
+			}
+		})
+	}
 }
 
 func taskEndSpanAttrMap(attrs []attribute.KeyValue) map[string]attribute.Value {
@@ -224,9 +263,7 @@ func (s *AgentSuite) SetupTest() {
 	}})
 	s.ranCommandCleanupsSetupGroup = 0
 
-	factory, ok := command.GetCommandFactory("setup.initial")
-	s.True(ok)
-	s.tc.setCurrentCommand(ctx, factory())
+	s.tc.setCurrentCommand(ctx, command.NewInitialSetup())
 	sender, err := s.a.GetSender(ctx, globals.LogOutputStdout, "agent", "task_id", 2)
 	s.Require().NoError(err)
 	s.a.SetDefaultLogger(sender)
@@ -1451,9 +1488,6 @@ tasks:
 }
 
 func (s *AgentSuite) TestEndTaskResponse() {
-	factory, ok := command.GetCommandFactory("setup.initial")
-	s.Require().True(ok)
-	s.tc.setCurrentCommand(s.ctx, factory())
 	s.Require().NotNil(s.tc.taskConfig)
 
 	const systemFailureDescription = "failure message"
@@ -1722,6 +1756,7 @@ func (s *AgentSuite) TestFinishPrevTaskAndNextTaskIsInNewTaskGroup() {
 
 	s.True(shouldSetupGroup, "if the next task is in a new task group, shouldSetupGroup should be true")
 	s.Empty(taskDirectory)
+	s.Len(s.mockCommunicator.ReportedS3Usages, 1, "S3 usage should only be reported once by teardown group")
 
 }
 
@@ -1730,6 +1765,7 @@ func (s *AgentSuite) TestFinishPrevTaskWithSameTaskGroupAndAlreadyRanSetupGroup(
 	const versionID = "task_group_version"
 	const buildID = "build_id"
 	tc := &taskContext{
+		task: client.TaskData{ID: "some_task_id"},
 		taskConfig: &internal.TaskConfig{
 			Task: task.Task{
 				Id:             "some_task_id",
@@ -1745,6 +1781,10 @@ func (s *AgentSuite) TestFinishPrevTaskWithSameTaskGroupAndAlreadyRanSetupGroup(
 		ranSetupGroup: true,
 		oomTracker:    &mock.OOMTracker{},
 	}
+	tc.s3Usage.Init()
+	tc.s3Usage.Artifacts.Count = 2
+	tc.s3Usage.Artifacts.PutRequests = 3
+	tc.s3Usage.Artifacts.UploadBytes = 1024
 	nextTask := &apimodels.NextTaskResponse{
 		TaskId:    "another_task_id",
 		TaskGroup: taskGroup,
@@ -1756,6 +1796,12 @@ func (s *AgentSuite) TestFinishPrevTaskWithSameTaskGroupAndAlreadyRanSetupGroup(
 
 	s.False(shouldSetupGroup, "if the next task is in the same group as the previous task and we already ran the setup group, shouldSetupGroup should be false")
 	s.Equal("task_directory", taskDirectory)
+
+	s.Require().Len(s.mockCommunicator.ReportedS3Usages, 1, "previous task group task should report its own S3 usage even though teardown group does not run")
+	reported := s.mockCommunicator.ReportedS3Usages[0]
+	s.Equal(2, reported.Artifacts.Count)
+	s.Equal(3, reported.Artifacts.PutRequests)
+	s.EqualValues(1024, reported.Artifacts.UploadBytes)
 }
 
 func (s *AgentSuite) TestFinishPrevTaskWithSameTaskGroupButDidNotRunSetupGroup() {
@@ -2100,6 +2146,7 @@ func (s *AgentSuite) TestSetupInitialWithTaskDataLoadingErrorResultsInSystemFail
 	s.Zero(taskDir, "should not have created a task working directory")
 
 	s.checkTaskSystemFailed()
+	s.Equal("initial task setup", s.mockCommunicator.EndTaskResult.Detail.FailingCommand)
 }
 
 func (s *AgentSuite) TestSetupInitialWithLoggingSetupErrorResultsInSystemFailure() {
@@ -3080,7 +3127,7 @@ func (s *AgentSuite) TestUpsertCheckRun() {
 	s.NoError(f.Close())
 
 	s.tc.taskConfig.Task.CheckRunPath = utility.ToStringPtr(f.Name())
-	s.tc.taskConfig.Task.Requester = evergreen.GithubPRRequester
+	s.tc.taskConfig.GithubPatchData = thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat"}
 
 	s.tc.taskConfig.Expansions.Put("checkRun_key", "checkRun_value")
 	checkRunOutput, err := buildCheckRun(s.ctx, s.tc)
@@ -3107,9 +3154,13 @@ func (s *AgentSuite) TestUpsertEmptyCheckRun() {
 	defer os.Remove(f.Name())
 
 	s.tc.taskConfig.Task.CheckRunPath = utility.ToStringPtr("")
-	s.tc.taskConfig.Task.Requester = evergreen.GithubPRRequester
 
 	checkRunOutput, err := buildCheckRun(s.ctx, s.tc)
+	s.NoError(err)
+	s.Nil(checkRunOutput, "a task without a PR should not upsert a check run")
+
+	s.tc.taskConfig.GithubPatchData = thirdparty.GithubPatch{PRNumber: 1, HeadOwner: "octocat"}
+	checkRunOutput, err = buildCheckRun(s.ctx, s.tc)
 	s.NoError(err)
 	s.NotNil(checkRunOutput)
 

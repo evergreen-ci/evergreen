@@ -94,7 +94,7 @@ type SharedCommunicator interface {
 	NewPush(context.Context, TaskData, *apimodels.S3CopyRequest) (*model.PushLog, error)
 	UpdatePushStatus(context.Context, TaskData, *model.PushLog) error
 	AttachFiles(context.Context, TaskData, []*artifact.File) error
-	// ReportS3Usage reports the task's accumulated S3 usage to the server. When final is true, the server increments the version cost and emits the OTel span.
+	// ReportS3Usage reports the task's accumulated S3 usage to the server.
 	ReportS3Usage(context.Context, TaskData, s3usage.S3Usage, bool) error
 	// ReportHighExecTimeout reports to the app server that this task
 	// dynamically set an unusually high exec timeout.
@@ -111,13 +111,13 @@ type SharedCommunicator interface {
 	// CompleteVirtualTasks push-completes a batch of virtual tasks.
 	CompleteVirtualTasks(context.Context, TaskData, []apimodels.VirtualTaskCompletion) (*apimodels.CompleteVirtualTasksResponse, error)
 
+	// PrepareVirtualTasks validates and locks a batch of virtual tasks before
+	// their test results are uploaded.
+	PrepareVirtualTasks(context.Context, TaskData, []apimodels.VirtualTaskPreparation) (*apimodels.PrepareVirtualTasksResponse, error)
+
 	// Spawn-hosts for tasks methods
 	CreateHost(context.Context, TaskData, apimodels.CreateHost) ([]string, error)
 	ListHosts(context.Context, TaskData) (restmodel.HostListResults, error)
-
-	// ConcludeMerge reports the status of a commit queue merge back to the server
-	ConcludeMerge(ctx context.Context, patchId, status string, td TaskData) error
-	GetAdditionalPatches(ctx context.Context, patchId string, td TaskData) ([]string, error)
 
 	SetDownstreamParams(ctx context.Context, downstreamParams []patchmodel.Parameter, taskData TaskData) error
 
@@ -128,10 +128,11 @@ type SharedCommunicator interface {
 	// If refresh in true, the function creates a new token and replaces the one the app server has cached.
 	CreateInstallationTokenForClone(ctx context.Context, td TaskData, owner, repo string, refresh bool) (string, error)
 
-	// CreateGitHubDynamicAccessToken creates a dynamic access token using the task's project's GitHub app.
+	// CreateGitHubDynamicAccessToken creates a dynamic access token using the task's project's GitHub app
+	// installation for the given owner.
 	// It intersects the permissions requested with the permissions set in the project settings for the requester
 	// the task is running for.
-	CreateGitHubDynamicAccessToken(ctx context.Context, td TaskData, owner, repo string, permissions *github.InstallationPermissions) (string, *github.InstallationPermissions, error)
+	CreateGitHubDynamicAccessToken(ctx context.Context, td TaskData, owner string, permissions *github.InstallationPermissions) (string, *github.InstallationPermissions, error)
 
 	// RevokeGitHubDynamicAccessToken revokes a dynamic access token.
 	RevokeGitHubDynamicAccessToken(ctx context.Context, td TaskData, token string) error
@@ -148,12 +149,12 @@ type SharedCommunicator interface {
 	// AssumeRole assumes an AWS role and returns the credentials.
 	AssumeRole(ctx context.Context, td TaskData, request apimodels.AssumeRoleRequest) (*apimodels.AWSCredentials, error)
 
-	// S3Credentials returns the S3 credentials for the task when uploading to devprod owned buckets.
-	S3Credentials(ctx context.Context, td TaskData, bucket string) (*apimodels.AWSCredentials, error)
-
 	// SourceCacheCredentials returns source cache credentials scoped by the app
 	// server to the exact restore and save keys for the given clone shape.
 	SourceCacheCredentials(ctx context.Context, td TaskData, request apimodels.SourceCacheCredentialsRequest) (*apimodels.SourceCacheCredentialsResponse, error)
+
+	// ClaimSourceCacheSave claims the right to save the task's source cache artifact without blocking on another task's save.
+	ClaimSourceCacheSave(ctx context.Context, td TaskData, request apimodels.SourceCacheCredentialsRequest) (*apimodels.SourceCacheClaimResponse, error)
 }
 
 // TaskData contains the taskData.ID and taskData.Secret. It must be set for

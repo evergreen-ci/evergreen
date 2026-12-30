@@ -1,8 +1,10 @@
 mutation {
   editAnnotationNote(
-    taskId: "task-1234"
-    execution: 1
-    originalMessage: "my message"
-    newMessage: "my new message"
+    opts: {
+      taskId: "task-1234"
+      execution: 1
+      originalMessage: "my message"
+      newMessage: "my new message"
+    }
   )
 }

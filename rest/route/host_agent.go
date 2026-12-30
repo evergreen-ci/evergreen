@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -214,8 +215,8 @@ func (h *hostAgentNextTask) Run(ctx context.Context) gimlet.Responder {
 	// can tell an expected empty response apart from a dispatch problem.
 	ctx = model.NewDispatchSkipsContext(ctx)
 
-	// Totals across both queues, for logging when no task is assigned.
-	var queueLength, numDepsMet int
+	// Queue lengths for logging when no task is assigned.
+	var queueLength, numDepsMet, secondaryQueueLength, secondaryNumDepsMet int
 
 	// Task selection happens in the in-memory dispatcher, so the route only
 	// needs to know how long the DB queue is, not what's in it.
@@ -248,8 +249,8 @@ func (h *hostAgentNextTask) Run(ctx context.Context) gimlet.Responder {
 			return gimlet.MakeJSONErrorResponder(err)
 		}
 		if secondaryQueueLengths != nil {
-			queueLength += secondaryQueueLengths.Undispatched
-			numDepsMet += secondaryQueueLengths.UndispatchedWithDependenciesMet
+			secondaryQueueLength = secondaryQueueLengths.Undispatched
+			secondaryNumDepsMet = secondaryQueueLengths.UndispatchedWithDependenciesMet
 			nextTask, shouldRunTeardown, err = assignNextAvailableTask(ctx, h.env, secondaryQueueLengths.Undispatched, h.taskAliasDispatcher, h.host, h.details)
 			if err != nil {
 				return gimlet.MakeJSONInternalErrorResponder(err)
@@ -277,13 +278,15 @@ func (h *hostAgentNextTask) Run(ctx context.Context) gimlet.Responder {
 
 			// if the task is empty, still send it with a status ok and check it on the other side
 			grip.Info(ctx, message.Fields{
-				"op":                         "next_task",
-				"message":                    "no task to assign to host",
-				"host_id":                    h.host.Id,
-				"distro":                     h.host.Distro.Id,
-				"queue_length":               queueLength,
-				"queue_length_with_deps_met": numDepsMet,
-				"num_skipped_tasks":          numSkips,
+				"op":                                   "next_task",
+				"message":                              "no task to assign to host",
+				"host_id":                              h.host.Id,
+				"distro":                               h.host.Distro.Id,
+				"queue_length":                         queueLength,
+				"queue_length_with_deps_met":           numDepsMet,
+				"secondary_queue_length":               secondaryQueueLength,
+				"secondary_queue_length_with_deps_met": secondaryNumDepsMet,
+				"num_skipped_tasks":                    numSkips,
 			})
 
 			// Every skip is recorded for a valid reason to return an empty
@@ -292,13 +295,15 @@ func (h *hostAgentNextTask) Run(ctx context.Context) gimlet.Responder {
 			// all, meaning it didn't consider those tasks.
 			if numDepsMet > 0 && numSkips == 0 {
 				grip.WarningWhen(ctx, sometimes.Percent(evergreen.DegradedLoggingPercent), message.Fields{
-					"op":                         "next_task",
-					"message":                    "non-empty queue but no task assigned to host",
-					"host_id":                    h.host.Id,
-					"distro":                     h.host.Distro.Id,
-					"queue_length":               queueLength,
-					"queue_length_with_deps_met": numDepsMet,
-					"agent_task_group":           h.details.TaskGroup,
+					"op":                                   "next_task",
+					"message":                              "non-empty queue but no task assigned to host",
+					"host_id":                              h.host.Id,
+					"distro":                               h.host.Distro.Id,
+					"queue_length":                         queueLength,
+					"queue_length_with_deps_met":           numDepsMet,
+					"secondary_queue_length":               secondaryQueueLength,
+					"secondary_queue_length_with_deps_met": secondaryNumDepsMet,
+					"agent_task_group":                     h.details.TaskGroup,
 				})
 			}
 		}
@@ -595,7 +600,7 @@ func assignNextAvailableTask(ctx context.Context, env evergreen.Environment, num
 					"build_variant":      nextTask.BuildVariant,
 				})
 
-				err = nextTask.MarkSystemFailed(ctx, "Marking disallowed single task distro task as system failed")
+				err = nextTask.MarkSystemFailed(ctx, "Marking disallowed single task distro task as system failed", "task is not in the allowlist for single task distros")
 				if err != nil {
 					errMsg = message.Fields{
 						"message":       "could not mark disallowed single task distro task as system failed",
@@ -956,7 +961,7 @@ func handleReprovisioning(ctx context.Context, env evergreen.Environment, h *hos
 	if h.NeedsReprovision == host.ReprovisionNone {
 		return apimodels.NextTaskResponse{}, nil
 	}
-	if !utility.StringSliceContains([]string{evergreen.HostProvisioning, evergreen.HostRunning}, h.Status) {
+	if !slices.Contains([]string{evergreen.HostProvisioning, evergreen.HostRunning}, h.Status) {
 		return apimodels.NextTaskResponse{}, nil
 	}
 
@@ -1164,22 +1169,18 @@ func sendBackRunningTask(ctx context.Context, env evergreen.Environment, h *host
 	if err != nil {
 		return gimlet.MakeJSONInternalErrorResponder(errors.Wrapf(err, "getting running task '%s' execution '%d'", h.RunningTask, h.RunningTaskExecution))
 	}
-	if t == nil {
-		grip.Notice(ctx, getMessage("clearing host's running task because it does not exist"))
-		// Need to store the running task and execution here because
-		// ClearRunningTask will unset them.
-		runningTask := h.RunningTask
-		runningTaskExec := h.RunningTaskExecution
+	// An archived execution can never run again, so the host must move on.
+	if t == nil || t.Archived {
+		grip.Notice(ctx, getMessage("clearing host's running task because it does not exist or is archived"))
 		if err := h.ClearRunningTask(ctx); err != nil {
-			grip.Error(ctx, message.WrapError(err, getMessage("could not clear host's nonexistent running task")))
+			grip.Error(ctx, message.WrapError(err, getMessage("could not clear host's running task")))
 			return gimlet.MakeJSONInternalErrorResponder(err)
 		}
-		err := errors.Errorf("host's running task '%s' execution '%d' not found", runningTask, runningTaskExec)
-		return gimlet.MakeJSONInternalErrorResponder(err)
+		return gimlet.NewJSONResponse(response)
 	}
 
 	if t.IsStuckTask() {
-		if err := model.ClearAndResetStrandedHostTask(ctx, env.Settings(), h); err != nil {
+		if err := model.ClearAndResetStrandedHostTask(ctx, env.Settings(), h, fmt.Sprintf("agent re-requested the same task %d times", evergreen.MaxTaskDispatchAttempts)); err != nil {
 			grip.Error(ctx, message.WrapError(err, getMessage("ending and resetting system failed task")))
 			return gimlet.MakeJSONInternalErrorResponder(err)
 		}
@@ -1289,6 +1290,8 @@ func (h *hostAgentEndTask) Parse(ctx context.Context, r *http.Request) error {
 		grip.Error(ctx, message)
 		return errors.Wrap(err, message)
 	}
+	// Only the app server may set a system failure reason.
+	h.details.SystemFailureReason = ""
 	return nil
 }
 

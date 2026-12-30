@@ -226,5 +226,13 @@
       },
       "icecream_settings": {}
     }
+  ],
+  "users": [
+    {
+      "_id": "distro_creator",
+      "apikey": "distro_creator_api_key",
+      "only_api": true,
+      "roles": ["superuser"]
+    }
   ]
 }

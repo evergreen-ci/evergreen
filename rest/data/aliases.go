@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"slices"
 
 	"github.com/evergreen-ci/evergreen"
 	"github.com/evergreen-ci/evergreen/model"
@@ -43,7 +44,7 @@ func FindMergedProjectAliases(ctx context.Context, projectId, repoId string, ali
 		}
 	}
 	for _, alias := range aliases {
-		if utility.StringSliceContains(aliasesToDelete, alias.ID.Hex()) {
+		if slices.Contains(aliasesToDelete, alias.ID.Hex()) {
 			continue
 		}
 		aliasModel := restModel.APIProjectAlias{}

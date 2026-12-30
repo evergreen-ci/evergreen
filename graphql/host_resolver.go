@@ -21,13 +21,6 @@ func (r *hostResolver) Ami(ctx context.Context, obj *host.Host) (*string, error)
 	return utility.ToStringPtr(obj.GetAMI()), nil
 }
 
-// Distro is the resolver for the distro field.
-func (r *hostResolver) Distro(ctx context.Context, obj *host.Host) (*restModel.APIDistro, error) {
-	apiDistro := &restModel.APIDistro{}
-	apiDistro.BuildFromService(obj.Distro)
-	return apiDistro, nil
-}
-
 // DistroID is the resolver for the distroId field.
 func (r *hostResolver) DistroID(ctx context.Context, obj *host.Host) (*string, error) {
 	return utility.ToStringPtr(obj.Distro.Id), nil

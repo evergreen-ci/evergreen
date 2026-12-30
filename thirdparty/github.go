@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/cache"
 	"github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/task"
+	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/utility"
 	"github.com/evergreen-ci/utility/ttlcache"
 	"github.com/gonzojive/httpcache"
@@ -45,6 +45,9 @@ const (
 	GithubInvestigation        = "Github API Limit Investigation"
 	PRDiffTooLargeErrorMessage = "the diff exceeded the maximum"
 	GithubStatusDefaultContext = "evergreen"
+	// GithubStatusDownstreamContextPrefix prefixes the status contexts of child
+	// patches.
+	GithubStatusDownstreamContextPrefix = GithubStatusDefaultContext + "/downstream/"
 )
 
 const (
@@ -58,6 +61,17 @@ const (
 	githubCachedAttribute      = "evergreen.github.cached"
 	githubLocalCachedAttribute = "evergreen.github.local_cached"
 	githubAuthMethodAttribute  = "evergreen.github.auth_method"
+
+	githubRateLimitLimitAttribute     = "evergreen.github.rate_limit.limit"
+	githubRateLimitRemainingAttribute = "evergreen.github.rate_limit.remaining"
+	githubRateLimitUsedAttribute      = "evergreen.github.rate_limit.used"
+	githubRateLimitResetAttribute     = "evergreen.github.rate_limit.reset"
+	githubRateLimitResourceAttribute  = "evergreen.github.rate_limit.resource"
+	githubRequestIDAttribute          = "evergreen.github.request_id"
+
+	// GitHub user IDs of GitHub-owned bots that are trusted to trigger CI.
+	GitHubDependabotUserID = 49699333
+	GitHubActionsUserID    = 41898282
 )
 
 var githubWritePermissions = []string{
@@ -178,7 +192,55 @@ type GithubPatch struct {
 	// the patchId to copy the definitions for for the next patch the pr creates
 	RepeatPatchIdNextPatch string   `bson:"repeat_patch_id_next_patch"`
 	Labels                 []string `bson:"labels,omitempty"`
+	// RequiredStatusContexts are the Evergreen status contexts the base branch
+	// requires, always including the default context. It's empty if they
+	// weren't looked up, in which case every variant status is sent.
+	RequiredStatusContexts []string `bson:"required_status_contexts,omitempty"`
+	// TrunkMergeQueuePR is whether this is a Trunk merge queue PR in a project
+	// that has Trunk turned on. It's set when the patch is created.
+	TrunkMergeQueuePR bool `bson:"trunk_merge_queue_pr,omitempty"`
 }
+
+// IsPR returns whether this holds a GitHub PR's data. Use it, rather than the
+// requester, to decide whether a patch checks out a PR head or sends statuses
+// to a PR.
+func (p GithubPatch) IsPR() bool {
+	return p.HeadOwner != ""
+}
+
+// RequiredVariants returns the build variants whose statuses the base branch
+// requires, and whether the required statuses were recorded at all.
+func (p GithubPatch) RequiredVariants() ([]string, bool) {
+	if len(p.RequiredStatusContexts) == 0 {
+		return nil, false
+	}
+	var variants []string
+	for _, statusContext := range p.RequiredStatusContexts {
+		if strings.HasPrefix(statusContext, GithubStatusDownstreamContextPrefix) {
+			continue
+		}
+		if variant, ok := strings.CutPrefix(statusContext, GithubStatusDefaultContext+"/"); ok {
+			variants = append(variants, variant)
+		}
+	}
+	return variants, true
+}
+
+// ShouldSendVariantStatus returns whether a status should be sent to the PR
+// for the given build variant.
+func (p GithubPatch) ShouldSendVariantStatus(variant string) bool {
+	variants, recorded := p.RequiredVariants()
+	return !recorded || slices.Contains(variants, variant)
+}
+
+const (
+	// TrunkGitHubAppLogin is the GitHub login of the Trunk merge queue's
+	// GitHub App.
+	TrunkGitHubAppLogin = "trunk-io[bot]"
+	// TrunkMergeQueueTestBranchPrefix is the head branch prefix of Trunk merge
+	// queue PRs.
+	TrunkMergeQueueTestBranchPrefix = "trunk-merge/"
+)
 
 // GithubMergeGroup stores patch data for patches created from GitHub merge groups
 type GithubMergeGroup struct {
@@ -206,19 +268,25 @@ type GithubMergeGroup struct {
 	// when the PR entered the merge queue.
 	HeadCommitDate time.Time `bson:"head_commit_date,omitempty"`
 
-	// RemovedFromQueueAt is set when GitHub sends a "destroyed" MergeGroupEvent,
+	// RemovedFromQueueAt is set when GitHub sends a "destroyed" MergeGroupEvent
+	// or Evergreen finds the merge group missing from GitHub's merge queue,
 	// indicating the patch is no longer in the merge queue. This is independent
 	// of the patch's test status - a patch may still be running tests but has
 	// already been removed from the queue.
 	RemovedFromQueueAt time.Time `bson:"removed_from_queue_at,omitempty"`
 	// RemovalReason indicates why the patch was removed from the queue.
 	// Possible values: "merged" (successfully merged), "invalidated" (tests failed),
-	// or "dequeued" (manually removed by user).
+	// "dequeued" (manually removed by user), or "recovered" (Evergreen found the
+	// merge group missing from GitHub's merge queue without a removal webhook).
 	RemovalReason string `bson:"removal_reason,omitempty"`
+	// MissingFromQueueAt is when Evergreen first found the merge group missing
+	// from GitHub's merge queue. It's cleared if the merge group shows up again,
+	// and the patch is only marked as removed once a later check still finds it missing.
+	MissingFromQueueAt time.Time `bson:"missing_from_queue_at,omitempty"`
 
 	// GitRefNotFound indicates that a git operation failed because the merge queue
 	// ref was deleted. This can happen for any removal reason (invalidated, dequeued,
-	// or merged) when GitHub deletes the ref before tasks complete.
+	// merged, or recovered) when GitHub deletes the ref before tasks complete.
 	GitRefNotFound bool `bson:"git_ref_not_found,omitempty"`
 
 	// InvalidatedByUpstream indicates this patch was removed from the queue because
@@ -232,16 +300,42 @@ type GithubMergeGroup struct {
 	InvalidatedByUpstream bool `bson:"invalidated_by_upstream,omitempty"`
 }
 
+// IsMergeGroup returns whether this holds a GitHub merge group's data. Use it,
+// rather than the requester, to decide whether a patch checks out a merge
+// group.
+func (g GithubMergeGroup) IsMergeGroup() bool {
+	return g.HeadSHA != ""
+}
+
 const (
 	// GitHub merge queue removal reasons
 	MergeQueueReasonInvalidated = "invalidated" // Status checks failed
 	MergeQueueReasonMerged      = "merged"      // Successfully merged
+	// MergeQueueReasonRecovered marks a patch that Evergreen itself removed from the
+	// merge queue because polling GitHub showed its merge group is no longer queued
+	// and no removal webhook was ever received.
+	MergeQueueReasonRecovered = "recovered"
 
 	// Merge queue status values for metrics
 	MergeQueueStatusSuccess = "success" // Successfully completed/merged
 	MergeQueueStatusFailed  = "failed"  // Failed status checks
 	MergeQueueStatusRemoved = "removed" // Other removal reasons
 )
+
+// GitHub pull request webhook actions.
+const (
+	GithubPRActionOpened         = "opened"
+	GithubPRActionSynchronize    = "synchronize"
+	GithubPRActionReopened       = "reopened"
+	GithubPRActionAutoBaseChange = "automatic_base_change_succeeded"
+	GithubPRActionClosed         = "closed"
+	GithubPRActionLabeled        = "labeled"
+	GithubPRActionUnlabeled      = "unlabeled"
+)
+
+// GithubPRPatchActions are the pull request webhook actions that create a PR
+// patch.
+var GithubPRPatchActions = []string{GithubPRActionOpened, GithubPRActionSynchronize, GithubPRActionReopened, GithubPRActionAutoBaseChange}
 
 // GetMergeQueueStatusFromReason maps a GitHub merge queue removal reason to a status value for metrics.
 func GetMergeQueueStatusFromReason(reason string) string {
@@ -276,13 +370,14 @@ func extractPRNumberFromHeadRef(headRef string) string {
 	return parts[0]
 }
 
-// GetPullRequest fetches the GitHub PR associated with this merge group.
-func (g *GithubMergeGroup) GetPullRequest(ctx context.Context) (*github.PullRequest, error) {
+// GetPullRequest fetches the GitHub PR associated with this merge group using
+// the given GitHub app. If ghAppAuth is nil, it uses Evergreen's app.
+func (g *GithubMergeGroup) GetPullRequest(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth) (*github.PullRequest, error) {
 	prNum, err := strconv.Atoi(extractPRNumberFromHeadRef(g.HeadBranch))
 	if err != nil {
 		return nil, errors.Wrapf(err, "parsing PR number from HeadBranch '%s'", g.HeadBranch)
 	}
-	return GetGithubPullRequest(ctx, g.Org, g.Repo, prNum)
+	return GetGithubPullRequest(ctx, g.Org, g.Repo, prNum, ghAppAuth)
 }
 
 // BuildGithubHeadPRURL constructs the GitHub PR URL for the HEAD PR from a merge queue head ref.
@@ -332,7 +427,11 @@ func (c *retryConfig) shouldIgnoreCode(statusCode int) bool {
 
 func githubShouldRetry(caller string, config retryConfig) utility.HTTPRetryFunction {
 	return func(index int, req *http.Request, resp *http.Response, err error) bool {
-		trace.SpanFromContext(req.Context()).SetAttributes(attribute.Int(githubRetriesAttribute, index))
+		span := trace.SpanFromContext(req.Context())
+		span.SetAttributes(attribute.Int(githubRetriesAttribute, index))
+		if resp != nil {
+			span.SetAttributes(githubResponseAttributes(resp.Header)...)
+		}
 
 		if !(config.retry || config.retry404) {
 			return false
@@ -466,6 +565,15 @@ func getInstallationToken(ctx context.Context, owner, repo string, opts *github.
 	return githubapp.CreateGitHubAppAuth(settings).CreateCachedInstallationToken(ctx, owner, repo, defaultGitHubAPIRequestLifetime, opts, false)
 }
 
+// getInstallationTokenForApp creates an installation token for the given
+// GitHub app. If ghAppAuth is nil, it uses Evergreen's app.
+func getInstallationTokenForApp(ctx context.Context, owner, repo string, ghAppAuth *githubapp.GithubAppAuth) (string, error) {
+	if ghAppAuth == nil {
+		return getInstallationToken(ctx, owner, repo, nil)
+	}
+	return ghAppAuth.CreateCachedInstallationToken(ctx, owner, repo, defaultGitHubAPIRequestLifetime, nil, false)
+}
+
 // RevokeInstallationToken revokes an installation token. Take care to make sure
 // that the token being revoked is not cached - Evergreen sometimes caches
 // tokens for reuse (e.g. for making GitHub API calls), and revoking a cached
@@ -506,9 +614,10 @@ func getInstallationTokenWithDefaultOwnerRepo(ctx context.Context, opts *github.
 	return githubapp.CreateCachedInstallationTokenWithDefaultOwnerRepo(ctx, settings, defaultGitHubAPIRequestLifetime, opts)
 }
 
-// GetGithubCommits returns a slice of GithubCommit objects from
-// the given commitsURL when provided a valid oauth token
-func GetGithubCommits(ctx context.Context, owner, repo string, opts *github.CommitsListOptions) ([]*github.RepositoryCommit, int, error) {
+// GetGithubCommits returns a page of commits from the given repo and the number
+// of the next page. If ghAppAuth is given, it tries that app first and falls
+// back to Evergreen's app if that app is unusable.
+func GetGithubCommits(ctx context.Context, owner, repo string, opts *github.CommitsListOptions, ghAppAuth *githubapp.GithubAppAuth) ([]*github.RepositoryCommit, int, error) {
 	caller := "GetGithubCommits"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -518,28 +627,30 @@ func GetGithubCommits(ctx context.Context, owner, repo string, opts *github.Comm
 	))
 	defer span.End()
 
-	token, err := getInstallationToken(ctx, owner, repo, nil)
-	if err != nil {
-		return nil, 0, errors.Wrap(err, "getting installation token")
-	}
-
-	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
-	defer githubClient.Close()
-
-	commits, resp, err := githubClient.Repositories.ListCommits(ctx, owner, repo, opts)
-	if resp != nil {
+	var commits []*github.RepositoryCommit
+	var nextPage int
+	err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, true, retryConfig{retry: true}, func(ctx context.Context, githubClient *githubapp.GitHubClient) error {
+		var resp *github.Response
+		var err error
+		commits, resp, err = githubClient.Repositories.ListCommits(ctx, owner, repo, opts)
+		if resp == nil {
+			errMsg := fmt.Sprintf("nil response from query for commits in '%s/%s' ref %s : %v", owner, repo, opts.SHA, err)
+			grip.Error(ctx, errMsg)
+			return APIResponseError{errMsg}
+		}
 		defer resp.Body.Close()
 		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
 		if err != nil {
-			return nil, 0, parseGithubErrorResponse(resp)
+			return parseGithubErrorResponse(resp)
 		}
-	} else {
-		errMsg := fmt.Sprintf("nil response from query for commits in '%s/%s' ref %s : %v", owner, repo, opts.SHA, err)
-		grip.Error(ctx, errMsg)
-		return nil, 0, APIResponseError{errMsg}
+		nextPage = resp.NextPage
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
 	}
 
-	return commits, resp.NextPage, nil
+	return commits, nextPage, nil
 }
 
 func parseGithubErrorResponse(resp *github.Response) error {
@@ -620,7 +731,7 @@ func GetGithubFile(ctx context.Context, owner, repo, path, ref string, ghAppAuth
 	defer span.End()
 
 	var outputFile *github.RepositoryContent
-	if err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, true, func(ctx context.Context, githubClient *githubapp.GitHubClient) error {
+	if err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, true, retryConfig{retry: true}, func(ctx context.Context, githubClient *githubapp.GitHubClient) error {
 		var opt *github.RepositoryContentGetOptions
 		if len(ref) != 0 {
 			opt = &github.RepositoryContentGetOptions{
@@ -633,6 +744,12 @@ func GetGithubFile(ctx context.Context, owner, repo, path, ref string, ghAppAuth
 			defer resp.Body.Close()
 			span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
 			if resp.StatusCode == http.StatusNotFound {
+				// GitHub also returns a 404 when the ref doesn't exist, which
+				// is distinguishable only by the error message.
+				var errResp *github.ErrorResponse
+				if errors.As(err, &errResp) && strings.HasPrefix(errResp.Message, "No commit found for the ref") {
+					return RevisionNotFoundError{owner: owner, repo: repo, revision: ref}
+				}
 				return FileNotFoundError{filepath: path}
 			}
 			if err != nil {
@@ -658,29 +775,127 @@ func GetGithubFile(ctx context.Context, owner, repo, path, ref string, ghAppAuth
 	return outputFile, nil
 }
 
+const externalAppUnusableTTL = time.Hour
+
+// resourceNotAccessibleMessage is GitHub's documented error message when a
+// GitHub App's installation lacks a permission that the endpoint needs.
+// https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api.
+const resourceNotAccessibleMessage = "Resource not accessible by integration"
+
+// externalAppMissingPermissionCache holds the operations on repos that a
+// project's GitHub app was recently found to lack a permission for, so
+// operations that can fall back skip the app instead of failing on it every
+// call.
+var externalAppMissingPermissionCache ttlcache.Cache[bool] = ttlcache.NewInMemory[bool]()
+
+func externalAppMissingPermissionKey(ghAppAuth *githubapp.GithubAppAuth, owner, repo, caller string) string {
+	return fmt.Sprintf("%d/%s/%s/%s", ghAppAuth.AppID, owner, repo, caller)
+}
+
+func isExternalAppUnusable(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth, owner, repo, caller string) bool {
+	if ghAppAuth.IsKnownNotInstalled(ctx, owner, repo) {
+		return true
+	}
+	_, ok := externalAppMissingPermissionCache.Get(ctx, externalAppMissingPermissionKey(ghAppAuth, owner, repo, caller), 0)
+	return ok
+}
+
+// rememberIfExternalAppUnusable caches the project's GitHub app as unusable if
+// err shows the app isn't installed for the repo or lacks a permission for the
+// operation. It returns the reason, or an empty string for any other error.
+func rememberIfExternalAppUnusable(ctx context.Context, ghAppAuth *githubapp.GithubAppAuth, owner, repo, caller string, err error) string {
+	if ghAppAuth.RememberIfNotInstalled(ctx, owner, repo, err) {
+		return "not_installed"
+	}
+	if !isMissingPermissionError(err) {
+		return ""
+	}
+	externalAppMissingPermissionCache.Put(ctx, externalAppMissingPermissionKey(ghAppAuth, owner, repo, caller), true, time.Now().Add(externalAppUnusableTTL))
+	return "missing_permission"
+}
+
+// isMissingPermissionError returns whether err is GitHub rejecting a request
+// because the app lacks a permission.
+func isMissingPermissionError(err error) bool {
+	var ghErr *github.ErrorResponse
+	if errors.As(err, &ghErr) {
+		return strings.Contains(ghErr.Message, resourceNotAccessibleMessage)
+	}
+	var apiErr APIRequestError
+	if errors.As(err, &apiErr) {
+		return strings.Contains(apiErr.Message, resourceNotAccessibleMessage)
+	}
+	return false
+}
+
+type externalAppTokenError struct {
+	error
+}
+
+func (e externalAppTokenError) Unwrap() error {
+	return e.error
+}
+
+// isExternalAppError returns whether err from a project's GitHub app may be a
+// problem with the app itself, such as a missing installation or permission or
+// a used up rate limit, so Evergreen's app may succeed. This includes 404s,
+// since GitHub returns 404 for repos the app can't see, such as one removed
+// from the app's selected repos.
+func isExternalAppError(err error) bool {
+	var tokenErr externalAppTokenError
+	var rateLimitErr *github.RateLimitError
+	var abuseRateLimitErr *github.AbuseRateLimitError
+	if errors.As(err, &tokenErr) || errors.As(err, &rateLimitErr) || errors.As(err, &abuseRateLimitErr) {
+		return true
+	}
+
+	var statusCode int
+	var ghErr *github.ErrorResponse
+	var apiErr APIRequestError
+	if errors.As(err, &ghErr) && ghErr.Response != nil {
+		statusCode = ghErr.Response.StatusCode
+	} else if errors.As(err, &apiErr) {
+		statusCode = apiErr.StatusCode
+	}
+	return statusCode == http.StatusUnauthorized ||
+		statusCode == http.StatusForbidden ||
+		statusCode == http.StatusNotFound ||
+		statusCode == http.StatusTooManyRequests ||
+		statusCode >= http.StatusInternalServerError
+}
+
 // runGitHubOp attempts to run the given GitHub operation using the external
 // GitHub app if provided. If the external app fails, it falls back to the
-// internal app when shouldFallback is true (i.e. only for critical operations).
-// If shouldFallback is false, errors from the external app are returned directly without fallback.
-func runGitHubOp(ctx context.Context, owner, repo, caller string, ghAppAuth *githubapp.GithubAppAuth, shouldFallback bool, op func(ctx context.Context, ghClient *githubapp.GitHubClient) error) error {
+// internal app when shouldFallback is true and the error is a problem with the
+// external app, such as a missing installation or permission or a used up rate
+// limit. Read-only operations made on a project's behalf should fall back.
+// If shouldFallback is false, errors from the external app are returned
+// directly without fallback.
+func runGitHubOp(ctx context.Context, owner, repo, caller string, ghAppAuth *githubapp.GithubAppAuth, shouldFallback bool, config retryConfig, op func(ctx context.Context, ghClient *githubapp.GitHubClient) error) error {
+	if ghAppAuth != nil && shouldFallback && isExternalAppUnusable(ctx, ghAppAuth, owner, repo, caller) {
+		ghAppAuth = nil
+	}
 	if ghAppAuth != nil {
-		err := runGitHubOpWithExternalGitHubApp(ctx, owner, repo, caller, ghAppAuth, op)
+		err := runGitHubOpWithExternalGitHubApp(ctx, owner, repo, caller, ghAppAuth, config, op)
 		if err == nil {
 			return nil
 		}
-		grip.Debug(ctx, message.WrapError(err, message.Fields{
-			"message":         "GitHub operation with external GitHub app failed",
+		if !shouldFallback {
+			return errors.Wrap(err, "running GitHub operation with external GitHub app")
+		}
+		if !isExternalAppError(err) {
+			return err
+		}
+		unusableReason := rememberIfExternalAppUnusable(ctx, ghAppAuth, owner, repo, caller, err)
+		grip.Info(ctx, message.WrapError(err, message.Fields{
+			"message":         "GitHub operation with project's GitHub app failed, falling back to Evergreen's app",
 			"caller":          caller,
 			"owner":           owner,
 			"repo":            repo,
 			"project_id":      ghAppAuth.Id,
 			"app_id":          ghAppAuth.AppID,
-			"should_fallback": shouldFallback,
+			"unusable_reason": unusableReason,
 		}))
-		if !shouldFallback {
-			return errors.Wrap(err, "running GitHub operation with external GitHub app")
-		}
-
 	}
 
 	// Fall back to using the internal app if no auth is given or if fallback is configured. This is
@@ -696,7 +911,7 @@ func runGitHubOp(ctx context.Context, owner, repo, caller string, ghAppAuth *git
 		span.RecordError(err)
 		return errors.Wrap(err, "getting installation token")
 	}
-	internalGHClient := getGithubClient(ctx, internalToken, caller, retryConfig{retry: true})
+	internalGHClient := getGithubClient(ctx, internalToken, caller, config)
 	defer internalGHClient.Close()
 
 	err = op(ctx, internalGHClient)
@@ -704,20 +919,21 @@ func runGitHubOp(ctx context.Context, owner, repo, caller string, ghAppAuth *git
 }
 
 // runGitHubOpWithExternalGitHubApp runs the given operation using the external
-// GitHub app. It retries on transient errors but not on 401 auth errors, since
-// a 401 indicates the app lacks the necessary credentials and retrying would
-// be futile.
-func runGitHubOpWithExternalGitHubApp(ctx context.Context, owner, repo, caller string, ghAppAuth *githubapp.GithubAppAuth, op func(ctx context.Context, ghClient *githubapp.GitHubClient) error) error {
+// GitHub app. It never retries 401 auth errors, since a 401 indicates the app
+// lacks the necessary credentials and retrying would be futile.
+func runGitHubOpWithExternalGitHubApp(ctx context.Context, owner, repo, caller string, ghAppAuth *githubapp.GithubAppAuth, config retryConfig, op func(ctx context.Context, ghClient *githubapp.GitHubClient) error) error {
 	token, err := ghAppAuth.CreateCachedInstallationToken(ctx, owner, repo, defaultGitHubAPIRequestLifetime, nil, false)
 	if err != nil {
-		return errors.Wrapf(err, "getting installation token with external GitHub app '%d'", ghAppAuth.AppID)
+		return externalAppTokenError{errors.Wrapf(err, "getting installation token with external GitHub app '%d'", ghAppAuth.AppID)}
 	}
 	ctx, span := tracer.Start(ctx, "github-op-with-external-app", trace.WithAttributes(
 		attribute.String(githubAuthMethodAttribute, "external_app"),
+		attribute.String(githubAppIDAttribute, fmt.Sprint(ghAppAuth.AppID)),
 	))
 	defer span.End()
 
-	ghClient := getGithubClient(ctx, token, caller, retryConfig{retry: true, ignoreCodes: []int{http.StatusUnauthorized}})
+	config.ignoreCodes = append(slices.Clone(config.ignoreCodes), http.StatusUnauthorized)
+	ghClient := getGithubClient(ctx, token, caller, config)
 	defer ghClient.Close()
 
 	return op(ctx, ghClient)
@@ -786,8 +1002,10 @@ func SendPendingStatusToGithub(ctx context.Context, input SendGithubStatusInput,
 }
 
 // GetGithubMergeBaseRevision compares baseRevision and currentCommitHash in a
-// GitHub repo and returns the merge base commit's SHA.
-func GetGithubMergeBaseRevision(ctx context.Context, owner, repo, baseRevision, currentCommitHash string) (string, error) {
+// GitHub repo and returns the merge base commit's SHA. If ghAppAuth is given,
+// it tries that app first and falls back to Evergreen's app if that app is
+// unusable.
+func GetGithubMergeBaseRevision(ctx context.Context, owner, repo, baseRevision, currentCommitHash string, ghAppAuth *githubapp.GithubAppAuth) (string, error) {
 	caller := "GetGithubMergeBaseRevision"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -795,16 +1013,43 @@ func GetGithubMergeBaseRevision(ctx context.Context, owner, repo, baseRevision, 
 		attribute.String(githubRepoAttribute, repo),
 	))
 	defer span.End()
-	compare, err := getCommitComparison(ctx, owner, repo, baseRevision, currentCommitHash, caller)
+	compare, err := getCommitComparison(ctx, owner, repo, baseRevision, currentCommitHash, caller, nil, ghAppAuth)
 	if err != nil {
 		return "", errors.Wrapf(err, "retrieving comparison between commit hashes '%s' and '%s'", baseRevision, currentCommitHash)
 	}
 	return *compare.MergeBaseCommit.SHA, nil
 }
 
+// GetCommitComparisonStatus returns how headRevision compares to baseRevision
+// in a GitHub repo, which is one of "ahead", "behind", "identical", or
+// "diverged". If ghAppAuth is given, it tries that app first and falls back to
+// Evergreen's app if that app is unusable.
+func GetCommitComparisonStatus(ctx context.Context, owner, repo, baseRevision, headRevision string, ghAppAuth *githubapp.GithubAppAuth) (string, error) {
+	caller := "GetCommitComparisonStatus"
+	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
+		attribute.String(githubEndpointAttribute, caller),
+		attribute.String(githubOwnerAttribute, owner),
+		attribute.String(githubRepoAttribute, repo),
+	))
+	defer span.End()
+	// Only the status is needed. Every page includes it, even pages past the
+	// last commit, but only the first page includes the changed files, so
+	// request a later page to skip them.
+	opts := &github.ListOptions{Page: 2, PerPage: 1}
+	compare, err := getCommitComparison(ctx, owner, repo, baseRevision, headRevision, caller, opts, ghAppAuth)
+	if err != nil {
+		return "", errors.Wrapf(err, "comparing commits '%s' and '%s'", baseRevision, headRevision)
+	}
+	if compare.GetStatus() == "" {
+		return "", errors.Errorf("GitHub compare response for commits '%s' and '%s' is missing status", baseRevision, headRevision)
+	}
+	return compare.GetStatus(), nil
+}
+
 // IsMergeBaseAllowed will return true if the input merge base is newer than the oldest allowed merge base
-// configured in the project settings.
-func IsMergeBaseAllowed(ctx context.Context, owner, repo, oldestAllowedMergeBase, mergeBase string) (bool, error) {
+// configured in the project settings. If ghAppAuth is given, it tries that app first and falls back to
+// Evergreen's app if that app is unusable.
+func IsMergeBaseAllowed(ctx context.Context, owner, repo, oldestAllowedMergeBase, mergeBase string, ghAppAuth *githubapp.GithubAppAuth) (bool, error) {
 	caller := "IsMergeBaseAllowed"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -812,7 +1057,7 @@ func IsMergeBaseAllowed(ctx context.Context, owner, repo, oldestAllowedMergeBase
 		attribute.String(githubRepoAttribute, repo),
 	))
 	defer span.End()
-	compare, err := getCommitComparison(ctx, owner, repo, mergeBase, oldestAllowedMergeBase, caller)
+	compare, err := getCommitComparison(ctx, owner, repo, mergeBase, oldestAllowedMergeBase, caller, nil, ghAppAuth)
 	if err != nil {
 		return false, errors.Wrapf(err, "retrieving comparison between commit hashes '%s' and '%s'", oldestAllowedMergeBase, mergeBase)
 	}
@@ -824,36 +1069,36 @@ func IsMergeBaseAllowed(ctx context.Context, owner, repo, oldestAllowedMergeBase
 	return status == "behind" || status == "identical", nil
 }
 
-func getCommitComparison(ctx context.Context, owner, repo, baseRevision, currentCommitHash, caller string) (*github.CommitsComparison, error) {
+func getCommitComparison(ctx context.Context, owner, repo, baseRevision, currentCommitHash, caller string, opts *github.ListOptions, ghAppAuth *githubapp.GithubAppAuth) (*github.CommitsComparison, error) {
 	span := trace.SpanFromContext(ctx)
 
-	token, err := getInstallationToken(ctx, owner, repo, nil)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting installation token")
-	}
-
-	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
-	defer githubClient.Close()
-
-	compare, resp, err := githubClient.Repositories.CompareCommits(ctx,
-		owner, repo, baseRevision, currentCommitHash, nil)
-	if resp != nil {
+	var compare *github.CommitsComparison
+	err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, true, retryConfig{retry: true}, func(ctx context.Context, githubClient *githubapp.GitHubClient) error {
+		var resp *github.Response
+		var err error
+		compare, resp, err = githubClient.Repositories.CompareCommits(ctx,
+			owner, repo, baseRevision, currentCommitHash, opts)
+		if resp == nil {
+			apiErr := errors.Errorf("nil response from merge base commit response for '%s/%s'@%s..%s: %v", owner, repo, baseRevision, currentCommitHash, err)
+			grip.Error(ctx, message.WrapError(apiErr, message.Fields{
+				"message":             "failed to compare commits to determine order of commits",
+				"op":                  "getCommitComparison",
+				"github_error":        fmt.Sprint(err),
+				"repo":                repo,
+				"base_revision":       baseRevision,
+				"current_commit_hash": currentCommitHash,
+			}))
+			return APIResponseError{apiErr.Error()}
+		}
 		defer resp.Body.Close()
 		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
 		if err != nil {
-			return nil, parseGithubErrorResponse(resp)
+			return parseGithubErrorResponse(resp)
 		}
-	} else {
-		apiErr := errors.Errorf("nil response from merge base commit response for '%s/%s'@%s..%s: %v", owner, repo, baseRevision, currentCommitHash, err)
-		grip.Error(ctx, message.WrapError(apiErr, message.Fields{
-			"message":             "failed to compare commits to determine order of commits",
-			"op":                  "getCommitComparison",
-			"github_error":        fmt.Sprint(err),
-			"repo":                repo,
-			"base_revision":       baseRevision,
-			"current_commit_hash": currentCommitHash,
-		}))
-		return nil, APIResponseError{apiErr.Error()}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if compare == nil || compare.MergeBaseCommit == nil || compare.MergeBaseCommit.SHA == nil {
 		return nil, APIRequestError{Message: "missing data from GitHub compare response"}
@@ -865,7 +1110,19 @@ func getCommitComparison(ctx context.Context, owner, repo, baseRevision, current
 // the commit data doesn't change.
 var ghCommitCache = ttlcache.WithOtel(ttlcache.NewWeakInMemory[github.RepositoryCommit](), "github-get-commit-event")
 
-func GetCommitEvent(ctx context.Context, owner, repo, githash string) (*github.RepositoryCommit, error) {
+// GetCommitEvent fetches a commit from GitHub. If ghAppAuth is given, it tries
+// that app first and falls back to Evergreen's app if that app is unusable.
+func GetCommitEvent(ctx context.Context, owner, repo, githash string, ghAppAuth *githubapp.GithubAppAuth) (*github.RepositoryCommit, error) {
+	return getCommitEvent(ctx, owner, repo, githash, ghAppAuth, true)
+}
+
+// GetCommitEventWithApp fetches a commit from GitHub using only the given
+// GitHub app, for callers that must not use Evergreen's app.
+func GetCommitEventWithApp(ctx context.Context, owner, repo, githash string, ghAppAuth *githubapp.GithubAppAuth) (*github.RepositoryCommit, error) {
+	return getCommitEvent(ctx, owner, repo, githash, ghAppAuth, false)
+}
+
+func getCommitEvent(ctx context.Context, owner, repo, githash string, ghAppAuth *githubapp.GithubAppAuth, shouldFallback bool) (*github.RepositoryCommit, error) {
 	caller := "GetCommitEvent"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -882,50 +1139,47 @@ func GetCommitEvent(ctx context.Context, owner, repo, githash string) (*github.R
 		return commit, nil
 	}
 
-	var err error
-	token, err := getInstallationToken(ctx, owner, repo, nil)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting installation token")
-	}
-
-	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
-	defer githubClient.Close()
-
 	grip.Info(ctx, message.Fields{
 		"message": "requesting commit from github",
 		"commit":  githash,
 		"repo":    owner + "/" + repo,
 	})
 
-	commit, resp, err := githubClient.Repositories.GetCommit(ctx, owner, repo, githash, nil)
-	if resp != nil {
+	err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, shouldFallback, retryConfig{retry: true}, func(ctx context.Context, githubClient *githubapp.GitHubClient) error {
+		var resp *github.Response
+		var err error
+		commit, resp, err = githubClient.Repositories.GetCommit(ctx, owner, repo, githash, nil)
+		if resp == nil {
+			err = errors.Wrapf(err, "nil response from repo '%s/%s' for '%s'", owner, repo, githash)
+			grip.Error(ctx, message.WrapError(errors.Cause(err), message.Fields{
+				"commit":  githash,
+				"repo":    owner + "/" + repo,
+				"message": "problem querying repo",
+			}))
+			return APIResponseError{err.Error()}
+		}
 		defer resp.Body.Close()
 		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
 		if err != nil {
-			return nil, parseGithubErrorResponse(resp)
+			return parseGithubErrorResponse(resp)
 		}
-	} else {
-		err = errors.Wrapf(err, "nil response from repo '%s/%s' for '%s'", owner, repo, githash)
-		grip.Error(ctx, message.WrapError(errors.Cause(err), message.Fields{
-			"commit":  githash,
-			"repo":    owner + "/" + repo,
-			"message": "problem querying repo",
-		}))
-		return nil, APIResponseError{err.Error()}
-	}
 
-	msg := message.Fields{
-		"operation": "github api query",
-		"size":      resp.ContentLength,
-		"status":    resp.Status,
-		"query":     githash,
-		"repo":      owner + "/" + repo,
+		msg := message.Fields{
+			"operation": "github api query",
+			"size":      resp.ContentLength,
+			"status":    resp.Status,
+			"query":     githash,
+			"repo":      owner + "/" + repo,
+		}
+		if commit != nil && commit.SHA != nil {
+			msg["commit"] = *commit.SHA
+		}
+		grip.Debug(ctx, msg)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if commit != nil && commit.SHA != nil {
-		msg["commit"] = *commit.SHA
-	}
-	grip.Debug(ctx, msg)
-
 	if commit == nil {
 		return nil, errors.New("commit not found in github")
 	}
@@ -1023,6 +1277,30 @@ func parseGithubRateLimit(h http.Header) github.Rate {
 	}
 
 	return rate
+}
+
+func githubResponseAttributes(h http.Header) []attribute.KeyValue {
+	var attrs []attribute.KeyValue
+	if requestID := h.Get("X-GitHub-Request-Id"); requestID != "" {
+		attrs = append(attrs, attribute.String(githubRequestIDAttribute, requestID))
+	}
+	if h.Get("X-Ratelimit-Limit") == "" {
+		return attrs
+	}
+
+	rate := parseGithubRateLimit(h)
+	attrs = append(attrs,
+		attribute.Int(githubRateLimitLimitAttribute, rate.Limit),
+		attribute.Int(githubRateLimitRemainingAttribute, rate.Remaining),
+		attribute.String(githubRateLimitResourceAttribute, h.Get("X-Ratelimit-Resource")),
+	)
+	if used, err := strconv.Atoi(h.Get("X-Ratelimit-Used")); err == nil {
+		attrs = append(attrs, attribute.Int(githubRateLimitUsedAttribute, used))
+	}
+	if !rate.Reset.IsZero() {
+		attrs = append(attrs, attribute.String(githubRateLimitResetAttribute, rate.Reset.UTC().Format(time.RFC3339)))
+	}
+	return attrs
 }
 
 // GithubAuthenticate does a POST to github with the code that it received, the ClientId, ClientSecret
@@ -1510,7 +1788,7 @@ func AppAuthorizedForOrg(ctx context.Context, requiredOrganization string, userI
 			}
 
 			prPermission := installation.GetPermissions().GetPullRequests()
-			if utility.StringSliceContains(githubWritePermissions, prPermission) {
+			if slices.Contains(githubWritePermissions, prPermission) {
 				return true, nil
 			}
 			return false, errors.Errorf("app ID '%d' is installed but has pull request permission '%s'", installation.GetAppID(), prPermission)
@@ -1542,7 +1820,16 @@ func githubAppSlugForUser(appUser *github.User, userID int, botSuffix string) (s
 // GitHubUserHasWritePermission returns true if the given user has write permission for the repo.
 // Returns an error if the user isn't found or the token isn't authed for this repo.
 func GitHubUserHasWritePermission(ctx context.Context, owner, repo, username string) (bool, error) {
-	caller := "userHasWritePermission"
+	return gitHubUserHasPermission(ctx, "userHasWritePermission", owner, repo, username, githubWritePermissions)
+}
+
+// GitHubUserHasReadPermission returns true if the given user can read the repo.
+// Returns an error if the user isn't found or the token isn't authed for this repo.
+func GitHubUserHasReadPermission(ctx context.Context, owner, repo, username string) (bool, error) {
+	return gitHubUserHasPermission(ctx, "userHasReadPermission", owner, repo, username, allGitHubPermissions)
+}
+
+func gitHubUserHasPermission(ctx context.Context, caller, owner, repo, username string, permissions []string) (bool, error) {
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
 		attribute.String(githubOwnerAttribute, owner),
@@ -1571,12 +1858,48 @@ func GitHubUserHasWritePermission(ctx context.Context, owner, repo, username str
 		return false, errors.Errorf("GitHub returned an invalid response to request for user permissions for '%s'", username)
 	}
 
-	return utility.StringSliceContains(githubWritePermissions, permissionLevel.GetPermission()), nil
+	return slices.Contains(permissions, permissionLevel.GetPermission()), nil
+}
+
+// IsGitHubRepoPublic returns true if the repo is visible to anyone on GitHub.
+func IsGitHubRepoPublic(ctx context.Context, owner, repo string) (bool, error) {
+	caller := "IsGitHubRepoPublic"
+	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
+		attribute.String(githubEndpointAttribute, caller),
+		attribute.String(githubOwnerAttribute, owner),
+		attribute.String(githubRepoAttribute, repo),
+	))
+	defer span.End()
+
+	token, err := getInstallationTokenWithDefaultOwnerRepo(ctx, nil)
+	if err != nil {
+		return false, errors.Wrap(err, "getting installation token")
+	}
+
+	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
+	defer githubClient.Close()
+
+	ghRepo, resp, err := githubClient.Repositories.Get(ctx, owner, repo)
+	if resp != nil {
+		defer resp.Body.Close()
+		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
+		if resp.StatusCode == http.StatusNotFound {
+			return false, nil
+		}
+		if err != nil {
+			return false, parseGithubErrorResponse(resp)
+		}
+	}
+	if err != nil {
+		return false, errors.Wrapf(err, "getting repo '%s/%s'", owner, repo)
+	}
+
+	return !ghRepo.GetPrivate(), nil
 }
 
 // ValidateGitHubPermission checks if the given permission is a valid GitHub permission.
 func ValidateGitHubPermission(permission string) error {
-	if !utility.StringSliceContains(allGitHubPermissions, permission) && permission != "" {
+	if !slices.Contains(allGitHubPermissions, permission) && permission != "" {
 		return errors.Errorf("invalid GitHub permission '%s'", permission)
 	}
 	return nil
@@ -1599,17 +1922,21 @@ func MostRestrictiveGitHubPermission(perm1, perm2 string) string {
 	return ""
 }
 
-// GetPullRequestMergeBase returns the merge base hash for the given PR.
-func GetPullRequestMergeBase(ctx context.Context, pr *github.PullRequest) (string, error) {
+// GetPullRequestMergeBase returns the merge base hash for the given PR. If
+// ghAppAuth is given, it tries that app first and falls back to Evergreen's app
+// if that app is unusable.
+func GetPullRequestMergeBase(ctx context.Context, pr *github.PullRequest, ghAppAuth *githubapp.GithubAppAuth) (string, error) {
 	owner := pr.GetBase().GetRepo().GetOwner().GetLogin()
 	repo := pr.GetBase().GetRepo().GetName()
 	baseSHA := pr.GetBase().GetSHA()
 	headSHA := pr.GetHead().GetSHA()
 
-	return GetGithubMergeBaseRevision(ctx, owner, repo, baseSHA, headSHA)
+	return GetGithubMergeBaseRevision(ctx, owner, repo, baseSHA, headSHA, ghAppAuth)
 }
 
-func GetGithubPullRequest(ctx context.Context, baseOwner, baseRepo string, prNumber int) (*github.PullRequest, error) {
+// GetGithubPullRequest fetches a PR from GitHub using the given GitHub app. If
+// ghAppAuth is nil, it uses Evergreen's app.
+func GetGithubPullRequest(ctx context.Context, baseOwner, baseRepo string, prNumber int, ghAppAuth *githubapp.GithubAppAuth) (*github.PullRequest, error) {
 	caller := "GetGithubPullRequest"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -1618,7 +1945,7 @@ func GetGithubPullRequest(ctx context.Context, baseOwner, baseRepo string, prNum
 	))
 	defer span.End()
 
-	token, err := getInstallationToken(ctx, baseOwner, baseRepo, nil)
+	token, err := getInstallationTokenForApp(ctx, baseOwner, baseRepo, ghAppAuth)
 	if err != nil {
 		return nil, errors.Wrap(err, "getting installation token")
 	}
@@ -1640,8 +1967,9 @@ func GetGithubPullRequest(ctx context.Context, baseOwner, baseRepo string, prNum
 
 // GetGithubPullRequestDiff downloads a raw diff from a Github Pull Request.
 // This can fail if the PR is too large (e.g. greater than 300 files). See
-// GetGitHubPullRequestFiles.
-func GetGithubPullRequestDiff(ctx context.Context, gh GithubPatch) (string, []Summary, error) {
+// GetGitHubPullRequestFiles. If ghAppAuth is given, it tries that app first and
+// falls back to Evergreen's app if that app is unusable.
+func GetGithubPullRequestDiff(ctx context.Context, gh GithubPatch, ghAppAuth *githubapp.GithubAppAuth) (string, []Summary, error) {
 	caller := "GetGithubPullRequestDiff"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -1650,19 +1978,17 @@ func GetGithubPullRequestDiff(ctx context.Context, gh GithubPatch) (string, []Su
 	))
 	defer span.End()
 
-	token, err := getInstallationToken(ctx, gh.BaseOwner, gh.BaseRepo, nil)
-	if err != nil {
-		return "", nil, errors.Wrap(err, "getting installation token")
-	}
-
-	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry404: true})
-	defer githubClient.Close()
-
-	diff, resp, err := githubClient.PullRequests.GetRaw(ctx, gh.BaseOwner, gh.BaseRepo, gh.PRNumber, github.RawOptions{Type: github.Diff})
-	if resp != nil {
-		defer resp.Body.Close()
-		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
-	}
+	var diff string
+	err := runGitHubOp(ctx, gh.BaseOwner, gh.BaseRepo, caller, ghAppAuth, true, retryConfig{retry404: true}, func(ctx context.Context, githubClient *githubapp.GitHubClient) error {
+		var resp *github.Response
+		var err error
+		diff, resp, err = githubClient.PullRequests.GetRaw(ctx, gh.BaseOwner, gh.BaseRepo, gh.PRNumber, github.RawOptions{Type: github.Diff})
+		if resp != nil {
+			defer resp.Body.Close()
+			span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
+		}
+		return err
+	})
 	if err != nil {
 		return "", nil, err
 	}
@@ -1684,8 +2010,9 @@ const MaxGitHubPRFilesListLength = 3000
 // given pull request. Due to GitHub limitations, this can get at most 3000
 // changed files. If it hits the 3000 file retrieval limit, it'll return the
 // first 3000 files and no error; callers are expected to handle that limit
-// appropriately.
-func GetGitHubPullRequestFiles(ctx context.Context, gh GithubPatch) ([]Summary, error) {
+// appropriately. If ghAppAuth is given, it tries that app first and falls back
+// to Evergreen's app if that app is unusable.
+func GetGitHubPullRequestFiles(ctx context.Context, gh GithubPatch, ghAppAuth *githubapp.GithubAppAuth) ([]Summary, error) {
 	owner := gh.BaseOwner
 	repo := gh.BaseRepo
 	caller := "GetGitHubPullRequestFiles"
@@ -1696,37 +2023,36 @@ func GetGitHubPullRequestFiles(ctx context.Context, gh GithubPatch) ([]Summary, 
 	))
 	defer span.End()
 
-	token, err := getInstallationToken(ctx, owner, repo, nil)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting installation token")
-	}
-
-	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
-	defer githubClient.Close()
-
 	// Return the most files possible per request (100) to reduce API calls.
 	const maxFilesPerPage = 100
 	const maxNumRequestsUntilNoFiles = MaxGitHubPRFilesListLength / maxFilesPerPage
 
-	page := 1
 	var allSummaries []Summary
-	for range maxNumRequestsUntilNoFiles {
-		opts := &github.ListOptions{
-			PerPage: maxFilesPerPage,
-			Page:    page,
-		}
+	err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, true, retryConfig{retry: true}, func(ctx context.Context, githubClient *githubapp.GitHubClient) error {
+		allSummaries = nil
+		page := 1
+		for range maxNumRequestsUntilNoFiles {
+			opts := &github.ListOptions{
+				PerPage: maxFilesPerPage,
+				Page:    page,
+			}
 
-		summaries, err := getPullRequestFileSummaries(ctx, githubClient, gh, opts)
-		if err != nil {
-			return nil, err
-		}
-		if len(summaries) == 0 {
-			// No more files or this is the last page of files.
-			break
-		}
+			summaries, err := getPullRequestFileSummaries(ctx, githubClient, gh, opts)
+			if err != nil {
+				return err
+			}
+			if len(summaries) == 0 {
+				// No more files or this is the last page of files.
+				break
+			}
 
-		allSummaries = append(allSummaries, summaries...)
-		page++
+			allSummaries = append(allSummaries, summaries...)
+			page++
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return allSummaries, nil
@@ -1745,8 +2071,9 @@ func getPullRequestFileSummaries(ctx context.Context, ghClient *githubapp.GitHub
 	return getPatchSummariesFromCommitFiles(files), nil
 }
 
-// GetChangedFilesBetweenCommits gets the summary list of the changed files between the given commits
-func GetChangedFilesBetweenCommits(ctx context.Context, owner, repo, base, head string) ([]Summary, error) {
+// GetChangedFilesBetweenCommits gets the summary list of the changed files between the given commits. If
+// ghAppAuth is given, it tries that app first and falls back to Evergreen's app if that app is unusable.
+func GetChangedFilesBetweenCommits(ctx context.Context, owner, repo, base, head string, ghAppAuth *githubapp.GithubAppAuth) ([]Summary, error) {
 	caller := "GetChangedFilesBetweenCommits"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -1754,7 +2081,7 @@ func GetChangedFilesBetweenCommits(ctx context.Context, owner, repo, base, head 
 		attribute.String(githubRepoAttribute, repo),
 	))
 	defer span.End()
-	commits, err := getCommitComparison(ctx, owner, repo, base, head, caller)
+	commits, err := getCommitComparison(ctx, owner, repo, base, head, caller, nil, ghAppAuth)
 	if err != nil {
 		return nil, errors.Wrapf(err, "retrieving comparison between commit hashes '%s' and '%s'", base, head)
 	}
@@ -1816,9 +2143,10 @@ func PostCommentToPullRequest(ctx context.Context, owner, repo string, prNum int
 	return nil
 }
 
-// GetEvergreenBranchProtectionRules gets all Evergreen branch protection checks as a list of strings.
-func GetEvergreenBranchProtectionRules(ctx context.Context, owner, repo, branch string) ([]string, error) {
-	branchProtectionRules, err := GetBranchProtectionRules(ctx, owner, repo, branch)
+// GetEvergreenBranchProtectionRules gets all Evergreen branch protection checks as a list of strings. If
+// ghAppAuth is given, it tries that app first and falls back to Evergreen's app if that app is unusable.
+func GetEvergreenBranchProtectionRules(ctx context.Context, owner, repo, branch string, ghAppAuth *githubapp.GithubAppAuth) ([]string, error) {
+	branchProtectionRules, err := GetBranchProtectionRules(ctx, owner, repo, branch, ghAppAuth)
 	if err != nil {
 		return nil, err
 	}
@@ -1835,8 +2163,10 @@ func getRulesWithEvergreenPrefix(rules []string) []string {
 	return rulesWithEvergreenPrefix
 }
 
-// GetBranchProtectionRules gets all branch protection checks as a list of strings.
-func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string) ([]string, error) {
+// GetBranchProtectionRules gets all branch protection checks as a list of
+// strings. If ghAppAuth is given, it tries that app first and falls back to
+// Evergreen's app if that app is unusable.
+func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string, ghAppAuth *githubapp.GithubAppAuth) ([]string, error) {
 	caller := "GetBranchProtection"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -1846,18 +2176,19 @@ func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string) (
 	))
 	defer span.End()
 
-	token, err := getInstallationToken(ctx, owner, repo, nil)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting installation token")
-	}
-
-	githubClient := getGithubClient(ctx, token, caller, retryConfig{})
-	defer githubClient.Close()
-
-	protection, resp, err := githubClient.Repositories.GetBranchProtection(ctx, owner, repo, branch)
-	if resp != nil {
-		defer resp.Body.Close()
-		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
+	var protection *github.Protection
+	err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, true, retryConfig{}, func(ctx context.Context, githubClient *githubapp.GitHubClient) error {
+		var resp *github.Response
+		var err error
+		protection, resp, err = githubClient.Repositories.GetBranchProtection(ctx, owner, repo, branch)
+		if resp != nil {
+			defer resp.Body.Close()
+			span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
+		}
+		return err
+	})
+	if errors.Is(err, github.ErrBranchNotProtected) {
+		return nil, nil
 	}
 	if err != nil {
 		return nil, errors.Wrap(err, "can't get branch protection rules")
@@ -1875,19 +2206,18 @@ func GetBranchProtectionRules(ctx context.Context, owner, repo, branch string) (
 }
 
 // GetEvergreenRulesetRules gets all Evergreen rules from rulesets as a list of
-// strings. This may return duplicate rules.
-func GetEvergreenRulesetRules(ctx context.Context, owner, repo, branch string) ([]string, error) {
-	rules, err := GetRulesetRules(ctx, owner, repo, branch)
-	if err != nil {
-		return nil, err
-	}
-
-	return getRulesWithEvergreenPrefix(rules), nil
+// strings. This may return duplicate rules. If ghAppAuth is given, it tries
+// that app first and falls back to Evergreen's app if that app is unusable.
+func GetEvergreenRulesetRules(ctx context.Context, owner, repo, branch string, ghAppAuth *githubapp.GithubAppAuth) ([]string, error) {
+	rules, err := GetRulesetRules(ctx, owner, repo, branch, ghAppAuth)
+	return getRulesWithEvergreenPrefix(rules), err
 }
 
 // GetRulesetRules returns all active rules from rulesets that apply to a branch
-// as a list of strings. This may return duplicate rules.
-func GetRulesetRules(ctx context.Context, owner, repo, branch string) ([]string, error) {
+// as a list of strings. This may return duplicate rules. If ghAppAuth is given,
+// it tries that app first and falls back to Evergreen's app if that app is
+// unusable.
+func GetRulesetRules(ctx context.Context, owner, repo, branch string, ghAppAuth *githubapp.GithubAppAuth) ([]string, error) {
 	caller := "GetRulesForBranch"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubEndpointAttribute, caller),
@@ -1897,30 +2227,25 @@ func GetRulesetRules(ctx context.Context, owner, repo, branch string) ([]string,
 	))
 	defer span.End()
 
-	token, err := getInstallationToken(ctx, owner, repo, nil)
-	if err != nil {
-		return nil, errors.Wrap(err, "getting installation token")
-	}
-
-	githubClient := getGithubClient(ctx, token, caller, retryConfig{})
-	defer githubClient.Close()
-
-	rules, resp, err := githubClient.Repositories.GetRulesForBranch(ctx, owner, repo, branch)
-	if resp != nil {
-		defer resp.Body.Close()
-		span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
-	}
+	var rules *github.BranchRules
+	var hasNextPage bool
+	err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, true, retryConfig{}, func(ctx context.Context, githubClient *githubapp.GitHubClient) error {
+		var resp *github.Response
+		var err error
+		rules, resp, err = githubClient.Repositories.GetRulesForBranch(ctx, owner, repo, branch)
+		if resp != nil {
+			defer resp.Body.Close()
+			span.SetAttributes(attribute.Bool(githubCachedAttribute, respFromCache(resp.Response)))
+			hasNextPage = resp.NextPage != 0
+		}
+		return err
+	})
 	if err != nil {
 		return nil, errors.Wrap(err, "getting rules for branch")
 	}
 
-	requiredStatusChecks := rules.RequiredStatusChecks
-	if requiredStatusChecks == nil {
-		return nil, nil
-	}
-
 	checks := []string{}
-	for _, statusCheck := range requiredStatusChecks {
+	for _, statusCheck := range rules.RequiredStatusChecks {
 		if statusCheck == nil {
 			continue
 		}
@@ -1930,6 +2255,11 @@ func GetRulesetRules(ctx context.Context, owner, repo, branch string) ([]string,
 			}
 			checks = append(checks, check.Context)
 		}
+	}
+	// The endpoint is paginated, so rules past the first page are missing.
+	// The partial checks are still returned for callers that can use them.
+	if hasNextPage {
+		return checks, errors.New("rules for branch span more than one page")
 	}
 	return checks, nil
 }
@@ -1947,10 +2277,6 @@ func getCheckRunConclusion(status string) string {
 	default:
 		return githubCheckRunFailure
 	}
-}
-
-func makeTaskLink(uiBase string, taskID string, execution int) string {
-	return fmt.Sprintf("%s/task/%s/%d", uiBase, url.PathEscape(taskID), execution)
 }
 
 func makeCheckRunName(task *task.Task) string {
@@ -1979,11 +2305,11 @@ func CreateCheckRun(ctx context.Context, owner, repo, headSHA, uiBase string, ta
 		CompletedAt: &github.Timestamp{Time: task.FinishTime},
 		Status:      utility.ToStringPtr(githubCheckRunCompleted),
 		Conclusion:  utility.ToStringPtr(getCheckRunConclusion(task.Status)),
-		DetailsURL:  utility.ToStringPtr(makeTaskLink(uiBase, task.Id, task.Execution)),
+		DetailsURL:  utility.ToStringPtr(util.TaskURL(uiBase, task.Id, task.Execution)),
 	}
 
 	var checkRun *github.CheckRun
-	err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, false, func(ctx context.Context, ghClient *githubapp.GitHubClient) error {
+	err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, false, retryConfig{retry: true}, func(ctx context.Context, ghClient *githubapp.GitHubClient) error {
 		var resp *github.Response
 		var opErr error
 		checkRun, resp, opErr = ghClient.Checks.CreateCheckRun(ctx, owner, repo, opts)
@@ -2028,12 +2354,12 @@ func UpdateCheckRun(ctx context.Context, owner, repo, uiBase string, checkRunID 
 		Name:       makeCheckRunName(task),
 		Status:     utility.ToStringPtr(githubCheckRunCompleted),
 		Conclusion: utility.ToStringPtr(getCheckRunConclusion(task.Status)),
-		DetailsURL: utility.ToStringPtr(makeTaskLink(uiBase, task.Id, task.Execution)),
+		DetailsURL: utility.ToStringPtr(util.TaskURL(uiBase, task.Id, task.Execution)),
 		Output:     output,
 	}
 
 	var checkRun *github.CheckRun
-	err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, false, func(ctx context.Context, ghClient *githubapp.GitHubClient) error {
+	err := runGitHubOp(ctx, owner, repo, caller, ghAppAuth, false, retryConfig{retry: true}, func(ctx context.Context, ghClient *githubapp.GitHubClient) error {
 		var resp *github.Response
 		var opErr error
 		checkRun, resp, opErr = ghClient.Checks.UpdateCheckRun(ctx, owner, repo, checkRunID, updateOpts)
@@ -2149,102 +2475,220 @@ func GetCheckRun(ctx context.Context, owner, repo string, checkRunID int64) (*gi
 	return checkRun, nil
 }
 
-type mergeQueueFrontEntryResponse struct {
-	Data struct {
-		Repository struct {
-			MergeQueue struct {
-				Entries struct {
-					Nodes []struct {
-						BaseCommit struct {
-							Oid string `json:"oid"`
-						} `json:"baseCommit"`
-						HeadCommit struct {
-							Oid string `json:"oid"`
-						} `json:"headCommit"`
-						PullRequest struct {
-							Number int `json:"number"`
-						} `json:"pullRequest"`
-					} `json:"nodes"`
-				} `json:"entries"`
-			} `json:"mergeQueue"`
-		} `json:"repository"`
-	} `json:"data"`
-	Errors []struct {
-		Message string `json:"message"`
-	} `json:"errors"`
+// mergeQueueEntriesPageSize is how many merge queue entries to fetch per GraphQL page.
+const mergeQueueEntriesPageSize = 100
+
+// mergeQueueEntriesResponse is one page of merge queue entries from the GraphQL API.
+type mergeQueueEntriesResponse struct {
+	Repository struct {
+		// MergeQueue is null when the branch has no merge queue.
+		MergeQueue *struct {
+			Entries struct {
+				Nodes []struct {
+					BaseCommit struct {
+						Oid string `json:"oid"`
+					} `json:"baseCommit"`
+					HeadCommit struct {
+						Oid string `json:"oid"`
+					} `json:"headCommit"`
+					PullRequest struct {
+						Number int `json:"number"`
+					} `json:"pullRequest"`
+				} `json:"nodes"`
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+			} `json:"entries"`
+		} `json:"mergeQueue"`
+	} `json:"repository"`
 }
 
-// GetMergeQueueFrontEntry returns the head ref and head commit SHA of the merge group at the
-// front of the GitHub merge queue (queue position 1) for the given branch. It returns ok=false if
-// the queue is currently empty. There is no REST API with a notion of queue position, so this
-// queries the GraphQL API's mergeQueue.entries field instead, which is position-ordered.
-func GetMergeQueueFrontEntry(ctx context.Context, owner, repo, baseBranch string) (headRef, headSHA string, ok bool, err error) {
-	caller := "GetMergeQueueFrontEntry"
+// MergeQueueEntry is one merge group in a GitHub merge queue.
+type MergeQueueEntry struct {
+	HeadRef string
+	HeadSHA string
+}
+
+// GetMergeQueueEntries returns the merge groups currently in the GitHub merge queue for the given
+// branch, in position order, so the first entry is the front of the queue. It returns ok=false if
+// the branch has no merge queue. There is no REST API with a notion of queue position, so this
+// queries the GraphQL API's mergeQueue.entries field instead, which is position-ordered. If
+// ghAppAuth is nil, it uses Evergreen's app.
+func GetMergeQueueEntries(ctx context.Context, owner, repo, baseBranch string, ghAppAuth *githubapp.GithubAppAuth) (entries []MergeQueueEntry, ok bool, err error) {
+	caller := "GetMergeQueueEntries"
 	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
 		attribute.String(githubOwnerAttribute, owner),
 		attribute.String(githubRepoAttribute, repo),
 	))
 	defer span.End()
 
-	token, err := getInstallationToken(ctx, owner, repo, nil)
+	token, err := getInstallationTokenForApp(ctx, owner, repo, ghAppAuth)
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "getting installation token")
+		return nil, false, errors.Wrap(err, "getting installation token")
 	}
 
 	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
 	defer githubClient.Close()
 
-	reqBody, err := json.Marshal(map[string]any{
-		"query": `query($owner: String!, $repo: String!, $branch: String!) {
-			repository(owner: $owner, name: $repo) {
-				mergeQueue(branch: $branch) {
-					entries(first: 1) {
-						nodes { baseCommit { oid } headCommit { oid } pullRequest { number } }
-					}
+	query := `query($owner: String!, $repo: String!, $branch: String!, $first: Int!, $after: String) {
+		repository(owner: $owner, name: $repo) {
+			mergeQueue(branch: $branch) {
+				entries(first: $first, after: $after) {
+					nodes { baseCommit { oid } headCommit { oid } pullRequest { number } }
+					pageInfo { hasNextPage endCursor }
 				}
 			}
-		}`,
-		"variables": map[string]string{"owner": owner, "repo": repo, "branch": baseBranch},
-	})
+		}
+	}`
+
+	var after any
+	for {
+		variables := map[string]any{
+			"owner":  owner,
+			"repo":   repo,
+			"branch": baseBranch,
+			"first":  mergeQueueEntriesPageSize,
+			"after":  after,
+		}
+		var parsed mergeQueueEntriesResponse
+		if err := postGitHubGraphQL(ctx, githubClient.Client.Client(), query, variables, &parsed); err != nil {
+			return nil, false, err
+		}
+		if parsed.Repository.MergeQueue == nil {
+			return nil, false, nil
+		}
+		page := parsed.Repository.MergeQueue.Entries
+		for _, node := range page.Nodes {
+			if node.HeadCommit.Oid == "" {
+				continue
+			}
+			entries = append(entries, MergeQueueEntry{
+				// Merge group refs naming scheme.
+				HeadRef: fmt.Sprintf("refs/heads/gh-readonly-queue/%s/pr-%d-%s", baseBranch, node.PullRequest.Number, node.BaseCommit.Oid),
+				HeadSHA: node.HeadCommit.Oid,
+			})
+		}
+		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" {
+			return entries, true, nil
+		}
+		after = page.PageInfo.EndCursor
+	}
+}
+
+// postGitHubGraphQL sends a query to GitHub's GraphQL API and decodes returned data.
+func postGitHubGraphQL(ctx context.Context, client *http.Client, query string, variables map[string]any, data any) error {
+	reqBody, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "marshalling GraphQL request body")
+		return errors.Wrap(err, "marshalling GraphQL request body")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, githubGraphQLURL, bytes.NewReader(reqBody))
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "creating GraphQL request")
+		return errors.Wrap(err, "creating GraphQL request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := githubClient.Client.Client().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "sending GraphQL request")
+		return errors.Wrap(err, "sending GraphQL request")
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", "", false, errors.Wrap(err, "reading GraphQL response body")
+		return errors.Wrap(err, "reading GraphQL response body")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", "", false, errors.Errorf("GraphQL request failed with status %d: %s", resp.StatusCode, body)
+		return errors.Errorf("GraphQL request failed with status %d: %s", resp.StatusCode, body)
 	}
 
-	var parsed mergeQueueFrontEntryResponse
+	var parsed struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "", "", false, errors.Wrap(err, "decoding GraphQL response")
+		return errors.Wrap(err, "decoding GraphQL response")
 	}
 	if len(parsed.Errors) > 0 {
-		return "", "", false, errors.Errorf("GraphQL error: %s", parsed.Errors[0].Message)
+		return errors.Errorf("GraphQL error: %s", parsed.Errors[0].Message)
+	}
+	return errors.Wrap(json.Unmarshal(parsed.Data, data), "decoding GraphQL response data")
+}
+
+// MergeQueueRemovalEvent is a GitHub RemovedFromMergeQueueEvent, which records the specific reason
+// a PR left the merge queue and who removed it.
+type MergeQueueRemovalEvent struct {
+	Reason    string
+	Actor     string
+	CreatedAt time.Time
+}
+
+type mergeQueueRemovalEventResponse struct {
+	Repository struct {
+		PullRequest struct {
+			TimelineItems struct {
+				Nodes []struct {
+					Reason string `json:"reason"`
+					Actor  struct {
+						Login string `json:"login"`
+					} `json:"actor"`
+					CreatedAt time.Time `json:"createdAt"`
+				} `json:"nodes"`
+			} `json:"timelineItems"`
+		} `json:"pullRequest"`
+	} `json:"repository"`
+}
+
+// GetLatestMergeQueueRemovalEvent returns the most recent RemovedFromMergeQueueEvent for the PR
+// that the merge queue head ref belongs to.
+func GetLatestMergeQueueRemovalEvent(ctx context.Context, owner, repo, headRef string) (*MergeQueueRemovalEvent, error) {
+	caller := "GetLatestMergeQueueRemovalEvent"
+	ctx, span := tracer.Start(ctx, caller, trace.WithAttributes(
+		attribute.String(githubEndpointAttribute, caller),
+		attribute.String(githubOwnerAttribute, owner),
+		attribute.String(githubRepoAttribute, repo),
+	))
+	defer span.End()
+
+	prNum, err := strconv.Atoi(extractPRNumberFromHeadRef(headRef))
+	if err != nil {
+		return nil, errors.Wrapf(err, "parsing PR number from head ref '%s'", headRef)
 	}
 
-	nodes := parsed.Data.Repository.MergeQueue.Entries.Nodes
+	token, err := getInstallationToken(ctx, owner, repo, nil)
+	if err != nil {
+		return nil, errors.Wrap(err, "getting installation token")
+	}
+
+	githubClient := getGithubClient(ctx, token, caller, retryConfig{retry: true})
+	defer githubClient.Close()
+
+	query := `query($owner: String!, $repo: String!, $number: Int!) {
+		repository(owner: $owner, name: $repo) {
+			pullRequest(number: $number) {
+				timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: 1) {
+					nodes {
+						... on RemovedFromMergeQueueEvent { reason actor { login } createdAt }
+					}
+				}
+			}
+		}
+	}`
+	var parsed mergeQueueRemovalEventResponse
+	if err := postGitHubGraphQL(ctx, githubClient.Client.Client(), query, map[string]any{"owner": owner, "repo": repo, "number": prNum}, &parsed); err != nil {
+		return nil, err
+	}
+
+	nodes := parsed.Repository.PullRequest.TimelineItems.Nodes
 	if len(nodes) == 0 {
-		return "", "", false, nil
+		return nil, nil
 	}
-
-	node := nodes[0]
-	// Merge group refs follow this naming scheme according to GitHub docs.
-	headRef = fmt.Sprintf("refs/heads/gh-readonly-queue/%s/pr-%d-%s", baseBranch, node.PullRequest.Number, node.BaseCommit.Oid)
-	return headRef, node.HeadCommit.Oid, true, nil
+	return &MergeQueueRemovalEvent{
+		Reason:    nodes[0].Reason,
+		Actor:     nodes[0].Actor.Login,
+		CreatedAt: nodes[0].CreatedAt,
+	}, nil
 }

@@ -2,10 +2,10 @@ package distro
 
 import (
 	"context"
+	"slices"
 	"sort"
 
 	"github.com/evergreen-ci/evergreen"
-	"github.com/evergreen-ci/utility"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -36,10 +36,10 @@ func (ps byPoolSize) Less(i, j int) bool {
 
 	if first.Provider != second.Provider {
 		// always prefer docker hosts
-		if utility.StringSliceContains(evergreen.ProviderContainer, first.Provider) {
+		if slices.Contains(evergreen.ProviderContainer, first.Provider) {
 			return true
 		}
-		if utility.StringSliceContains(evergreen.ProviderContainer, second.Provider) {
+		if slices.Contains(evergreen.ProviderContainer, second.Provider) {
 			return false
 		}
 

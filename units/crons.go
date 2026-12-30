@@ -87,7 +87,7 @@ func hostMonitoringJobs(ctx context.Context, env evergreen.Environment, ts time.
 		"num_hosts": len(hosts),
 	})
 
-	jobs := []amboy.Job{NewStrandedTaskCleanupJob(ts.Format(TSFormat))}
+	jobs := []amboy.Job{NewStrandedTaskCleanupJob(env, ts.Format(TSFormat))}
 	for _, host := range hosts {
 		jobs = append(jobs, NewHostMonitoringCheckJob(env, &host, ts.Format(TSFormat)))
 	}
@@ -201,13 +201,9 @@ func hostTerminationJobs(ctx context.Context, env evergreen.Environment, _ time.
 			})
 			continue
 		}
-		terminationReason := "host is expired, decommissioned, or failed to provision"
-		if h.Distro.SingleTaskDistro && h.LastTask != "" {
-			terminationReason = "single task host finished its task"
-		}
 		jobs = append(jobs, NewHostTerminationJob(env, &h, HostTerminationOptions{
 			TerminateIfBusy:   true,
-			TerminationReason: terminationReason,
+			TerminationReason: getHostTerminationReason(&h, time.Now()),
 		}))
 	}
 
@@ -227,6 +223,42 @@ func hostTerminationJobs(ctx context.Context, env evergreen.Environment, _ time.
 	return jobs, catcher.Resolve()
 }
 
+// getHostTerminationReason returns a human-readable reason for why a host
+// returned by host.FindHostsToTerminate should be terminated.
+func getHostTerminationReason(h *host.Host, now time.Time) string {
+	switch h.Status {
+	case evergreen.HostBuildingFailed:
+		return "host failed to be created in the cloud provider"
+	case evergreen.HostProvisionFailed:
+		return "host failed to provision"
+	case evergreen.HostDecommissioned:
+		decommissioned := "host was decommissioned"
+		if h.DecommissionReason != "" {
+			decommissioned = fmt.Sprintf("host was decommissioned (%s)", h.DecommissionReason)
+		}
+		if h.RunningTask == "" {
+			if h.Distro.SingleTaskDistro && h.LastTask != "" {
+				return "single task host finished its task"
+			}
+			return decommissioned + " and is not running a task"
+		}
+		if utility.IsZeroTime(h.LastCommunicationTime) {
+			return decommissioned + " and has never communicated with Evergreen"
+		}
+		if h.LastCommunicationTime.Before(now.Add(-host.DecommissionedHostUnreachableCutoff)) {
+			return fmt.Sprintf("%s and has not communicated with Evergreen since %s", decommissioned, h.LastCommunicationTime.UTC().Format(time.RFC3339))
+		}
+	}
+
+	if h.StartedBy != evergreen.User && !h.ExpirationTime.After(now) {
+		return "host has passed its expiration time"
+	}
+	if !h.Provisioned || h.Status == evergreen.HostStarting || h.Status == evergreen.HostProvisioning {
+		return "host took too long to provision"
+	}
+	return "host matched termination criteria"
+}
+
 func lastContainerFinishTimeJobs(ctx context.Context, _ evergreen.Environment, ts time.Time) ([]amboy.Job, error) {
 	return []amboy.Job{NewLastContainerFinishTimeJob(ts.Format(TSFormat))}, nil
 }
@@ -234,7 +266,7 @@ func lastContainerFinishTimeJobs(ctx context.Context, _ evergreen.Environment, t
 func parentDecommissionJobs(ctx context.Context, _ evergreen.Environment, ts time.Time) ([]amboy.Job, error) {
 	settings, err := evergreen.GetConfig(ctx)
 	if err != nil {
-		return nil, errors.Wrap(err, "getting admin settings")
+		return nil, fmt.Errorf("getting admin settings: %w", err)
 	}
 	containerPools := settings.ContainerPools.Pools
 
@@ -307,7 +339,7 @@ func hostAllocatorJobs(ctx context.Context, env evergreen.Environment, ts time.T
 func schedulerJobs(ctx context.Context, _ evergreen.Environment, ts time.Time) ([]amboy.Job, error) {
 	config, err := evergreen.GetConfig(ctx)
 	if err != nil {
-		return nil, errors.Wrap(err, "getting admin settings")
+		return nil, fmt.Errorf("getting admin settings: %w", err)
 	}
 
 	if config.ServiceFlags.SchedulerDisabled {
@@ -338,7 +370,7 @@ func schedulerJobs(ctx context.Context, _ evergreen.Environment, ts time.Time) (
 func aliasSchedulerJobs(ctx context.Context, _ evergreen.Environment, ts time.Time) ([]amboy.Job, error) {
 	config, err := evergreen.GetConfig(ctx)
 	if err != nil {
-		return nil, errors.Wrap(err, "getting admin settings")
+		return nil, fmt.Errorf("getting admin settings: %w", err)
 	}
 
 	if config.ServiceFlags.SchedulerDisabled {
@@ -402,7 +434,7 @@ func PopulateCheckUnmarkedBlockedTasks() amboy.QueueOperation {
 
 		config, err := evergreen.GetConfig(ctx)
 		if err != nil {
-			return errors.Wrap(err, "getting admin settings")
+			return fmt.Errorf("getting admin settings: %w", err)
 		}
 
 		catcher := grip.NewBasicCatcher()
@@ -454,7 +486,9 @@ func agentDeployJobs(ctx context.Context, env evergreen.Environment, ts time.Tim
 	// flag to true. This ensures a consistent state in the agent-deploy job. That job
 	// uses setting the NeedsNewAgent field to false to prevent other jobs from running
 	// concurrently.
-	err = host.UpdateAll(ctx, host.NeedsAgentDeploy(time.Now()), bson.M{"$set": bson.M{
+	needsAgentDeploy := host.NeedsAgentDeploy(time.Now())
+	needsAgentDeploy[host.NeedsNewAgentKey] = bson.M{"$ne": true}
+	err = host.UpdateAll(ctx, needsAgentDeploy, bson.M{"$set": bson.M{
 		host.NeedsNewAgentKey: true,
 	}})
 	if err != nil && !adb.ResultsNotFound(err) {
@@ -508,7 +542,9 @@ func agentMonitorDeployJobs(ctx context.Context, env evergreen.Environment, ts t
 	// The agent monitor deploy job will atomically clear the
 	// NeedsNewAgentMonitor field to prevent other jobs from running
 	// concurrently.
-	if err = host.UpdateAll(ctx, host.NeedsAgentMonitorDeploy(time.Now()), bson.M{"$set": bson.M{
+	needsAgentMonitorDeploy := host.NeedsAgentMonitorDeploy(time.Now())
+	needsAgentMonitorDeploy[host.NeedsNewAgentMonitorKey] = bson.M{"$ne": true}
+	if err = host.UpdateAll(ctx, needsAgentMonitorDeploy, bson.M{"$set": bson.M{
 		host.NeedsNewAgentMonitorKey: true,
 	}}); err != nil {
 		grip.Error(ctx, message.WrapError(err, message.Fields{

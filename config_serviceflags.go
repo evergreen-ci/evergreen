@@ -14,7 +14,6 @@ type ServiceFlags struct {
 	TaskDispatchDisabled               bool `bson:"task_dispatch_disabled" json:"task_dispatch_disabled"`
 	HostInitDisabled                   bool `bson:"host_init_disabled" json:"host_init_disabled"`
 	LargeParserProjectsDisabled        bool `bson:"large_parser_projects_disabled" json:"large_parser_projects_disabled"`
-	CrossFileYAMLAnchorsEnabled        bool `bson:"cross_file_yaml_anchors_enabled" json:"cross_file_yaml_anchors_enabled"`
 	MonitorDisabled                    bool `bson:"monitor_disabled" json:"monitor_disabled"`
 	MergeQueueRecoveryEnabled          bool `bson:"merge_queue_recovery_enabled" json:"merge_queue_recovery_enabled"`
 	AlertsDisabled                     bool `bson:"alerts_disabled" json:"alerts_disabled"`
@@ -45,6 +44,15 @@ type ServiceFlags struct {
 	PodDiagnosticsDisabled             bool `bson:"pod_diagnostics_disabled" json:"pod_diagnostics_disabled"`
 	RetryFailedLogMoveEnabled          bool `bson:"retry_failed_log_move_enabled" json:"retry_failed_log_move_enabled"`
 	ProjectTranslationCacheEnabled     bool `bson:"project_translation_cache_enabled" json:"project_translation_cache_enabled"`
+	// GitHubStatusResyncEnabled lets Evergreen resend GitHub statuses that
+	// failed to send.
+	GitHubStatusResyncEnabled bool `bson:"github_status_resync_enabled" json:"github_status_resync_enabled"`
+	// GitHubWebhookRedeliveryEnabled lets Evergreen redeliver PR webhooks
+	// that GitHub failed to deliver.
+	GitHubWebhookRedeliveryEnabled bool `bson:"github_webhook_redelivery_enabled" json:"github_webhook_redelivery_enabled"`
+	// GitHubRequiredStatusesOnlyEnabled makes new PR patches only send
+	// variant statuses that the repo's base branch requires.
+	GitHubRequiredStatusesOnlyEnabled bool `bson:"github_required_statuses_only_enabled" json:"github_required_statuses_only_enabled"`
 	// TaskQueueAutoUnscheduleDisabled stops the scheduler from unscheduling the patch tasks in a
 	// distro queue that has reached set threshold.
 	TaskQueueAutoUnscheduleDisabled bool `bson:"task_queue_auto_unschedule_disabled" json:"task_queue_auto_unschedule_disabled"`
@@ -56,6 +64,9 @@ type ServiceFlags struct {
 	// every distro runs in host mode regardless of its container isolation
 	// configuration.
 	ContainerIsolationEnabled bool `bson:"container_isolation_enabled" json:"container_isolation_enabled"`
+	// SourceCacheAllProjectsEnabled is a fleet-wide flag that turns the source
+	// cache on for all projects.
+	SourceCacheAllProjectsEnabled bool `bson:"source_cache_all_projects_enabled" json:"source_cache_all_projects_enabled"`
 
 	// Notification Flags
 	EventProcessingDisabled      bool `bson:"event_processing_disabled" json:"event_processing_disabled"`
@@ -70,7 +81,8 @@ type ServiceFlags struct {
 	APIRateLimiterDisabled               bool `bson:"api_rate_limiter_disabled" json:"api_rate_limiter_disabled"`
 	GraphQLComplexityLimiterDisabled     bool `bson:"graphql_complexity_limiter_disabled" json:"graphql_complexity_limiter_disabled"`
 	GraphQLComplexityRateLimiterDisabled bool `bson:"graphql_complexity_rate_limiter_disabled" json:"graphql_complexity_rate_limiter_disabled"`
-	VirtualTasksDisabled                 bool `bson:"virtual_tasks_disabled" json:"virtual_tasks_disabled"`
+
+	GitHubTokenReadOnlyEnabled bool `bson:"github_token_read_only_enabled" json:"github_token_read_only_enabled"`
 }
 
 func (c *ServiceFlags) SectionId() string { return "service_flags" }
@@ -85,7 +97,6 @@ func (c *ServiceFlags) Set(ctx context.Context) error {
 			taskDispatchKey:                         c.TaskDispatchDisabled,
 			hostInitKey:                             c.HostInitDisabled,
 			largeParserProjectsDisabledKey:          c.LargeParserProjectsDisabled,
-			crossFileYAMLAnchorsEnabledKey:          c.CrossFileYAMLAnchorsEnabled,
 			monitorKey:                              c.MonitorDisabled,
 			mergeQueueRecoveryEnabledKey:            c.MergeQueueRecoveryEnabled,
 			alertsKey:                               c.AlertsDisabled,
@@ -122,14 +133,18 @@ func (c *ServiceFlags) Set(ctx context.Context) error {
 			podDiagnosticsDisabledKey:               c.PodDiagnosticsDisabled,
 			retryFailedLogMoveEnabledKey:            c.RetryFailedLogMoveEnabled,
 			projectTranslationCacheEnabledKey:       c.ProjectTranslationCacheEnabled,
+			githubStatusResyncEnabledKey:            c.GitHubStatusResyncEnabled,
+			githubWebhookRedeliveryEnabledKey:       c.GitHubWebhookRedeliveryEnabled,
+			githubRequiredStatusesOnlyEnabledKey:    c.GitHubRequiredStatusesOnlyEnabled,
 			secondaryReadsDisabledKey:               c.SecondaryReadsDisabled,
 			apiRateLimiterDisabledKey:               c.APIRateLimiterDisabled,
 			graphqlComplexityLimiterDisabledKey:     c.GraphQLComplexityLimiterDisabled,
 			graphqlComplexityRateLimiterDisabledKey: c.GraphQLComplexityRateLimiterDisabled,
 			containerIsolationEnabledKey:            c.ContainerIsolationEnabled,
+			sourceCacheAllProjectsEnabledKey:        c.SourceCacheAllProjectsEnabled,
 			liveArtifactCredentialsDisabledKey:      c.LiveArtifactCredentialsDisabled,
 			taskQueueAutoUnscheduleDisabledKey:      c.TaskQueueAutoUnscheduleDisabled,
-			virtualTasksDisabledKey:                 c.VirtualTasksDisabled,
+			githubTokenReadOnlyEnabledKey:           c.GitHubTokenReadOnlyEnabled,
 		}}), "updating config section '%s'", c.SectionId(),
 	)
 }

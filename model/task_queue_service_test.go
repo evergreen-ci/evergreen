@@ -16,6 +16,7 @@ import (
 	"github.com/evergreen-ci/evergreen/model/host"
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/utility"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -32,6 +33,42 @@ func (s *taskDAGDispatchServiceSuite) TearDownTest() {
 
 func TestTaskDAGDispatchServiceSuite(t *testing.T) {
 	suite.Run(t, new(taskDAGDispatchServiceSuite))
+}
+
+func TestAliasDispatcherRefreshUsesSecondaryQueue(t *testing.T) {
+	const distroID = "alias-dispatcher-refresh-test"
+	ctx := t.Context()
+	d := distro.Distro{
+		Id: distroID,
+		DispatcherSettings: distro.DispatcherSettings{
+			Version: evergreen.DispatcherVersionRevisedWithDependencies,
+		},
+	}
+	require.NoError(t, d.Insert(ctx))
+	t.Cleanup(func() {
+		require.NoError(t, db.ClearCollections(distro.Collection, task.Collection, TaskQueuesCollection, TaskSecondaryQueuesCollection))
+	})
+
+	primaryItem := TaskQueueItem{Id: "alias-refresh-primary-task", DependenciesMet: true}
+	aliasItem := TaskQueueItem{Id: "alias-refresh-secondary-task", DependenciesMet: true}
+	for _, item := range []TaskQueueItem{primaryItem, aliasItem} {
+		dbTask := task.Task{Id: item.Id, DistroId: distroID}
+		require.NoError(t, dbTask.Insert(ctx))
+	}
+	primary := TaskQueue{Distro: distroID, Queue: []TaskQueueItem{primaryItem}}
+	secondary := TaskQueue{
+		Distro:          distroID,
+		Queue:           []TaskQueueItem{aliasItem},
+		DistroQueueInfo: DistroQueueInfo{SecondaryQueue: true},
+	}
+	require.NoError(t, primary.Save(ctx))
+	require.NoError(t, secondary.Save(ctx))
+
+	dispatcher := NewTaskDispatchAliasService(-time.Second)
+	next, err := dispatcher.RefreshFindNextTask(ctx, distroID, TaskSpec{}, time.Time{})
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	require.Equal(t, aliasItem.Id, next.Id)
 }
 
 func (s *taskDAGDispatchServiceSuite) TestOutsideTasksWithTaskGroupDependencies() {

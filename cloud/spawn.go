@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,7 +19,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/user"
 	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/gimlet"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/mongodb/jasper"
@@ -380,7 +380,7 @@ fi
 }
 
 func CheckInstanceTypeValid(ctx context.Context, d distro.Distro, requestedType string, allowedTypes []string) error {
-	if !utility.StringSliceContains(allowedTypes, requestedType) {
+	if !slices.Contains(allowedTypes, requestedType) {
 		// if it's not in the settings list, check the distro
 		originalInstanceType, ok := d.ProviderSettingsList[0].Lookup("instance_type").StringValueOK()
 		if !ok || originalInstanceType != requestedType {

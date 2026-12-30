@@ -45,6 +45,19 @@ After making changes, run `make lint-<package>` for each affected package and ve
 
 Adding a `ServiceFlags` field requires running `make test-service-graphql`.
 
+CI also runs three "linter"-tagged checks that `make lint-<package>` does not cover. Run them before pushing:
+
+```bash
+make modernize                        # check-modernize-*: gopls modernizers, e.g. strings.Split in a range → strings.SplitSeq
+make swaggo-install swaggo-format     # verify-swaggo-fmt: realigns swagger comment tabs (or check only: bash scripts/verify-swaggo-fmt.sh)
+make test-rest-openapi                # response fields in rest/model that are pointers/slices/maps without omitempty need extensions:"x-nullable" or "!x-nullable"
+```
+
+### Database Indexes
+
+`scripts/indexes.js` isn't the source of truth for prod indexes. Check the indexes that actually exist in prod before
+relying on one for a query.
+
 ### CLI Changes
 
 Whenever modifying the `operations/` package (CLI commands), increment `ClientVersion` in `config.go`.
@@ -56,6 +69,34 @@ are multiple changes on the same day.
 Whenever modifying the `agent/` package, increment `AgentVersion` in `config.go` to trigger agent
 rollover. The format is the calendar date (`YYYY-MM-DD`); append a letter suffix (e.g. `2026-05-20a`)
 if there are multiple changes on the same day.
+
+### GraphQL Changes
+
+Do not suddenly remove or delete GraphQL fields. Fields should be marked for removal by adding a `@deprecated` 
+directive to them. Deprecated fields can be removed once a 14-day grace period has elapsed.
+
+For potentially breaking GraphQL schema changes, run `bash scripts/check-mcp-router-compat.sh` locally. If it reports an
+incompatibility, tell the user what broke and suggest keeping the existing API with `@deprecated` or coordinating the
+change with the router team in [#ask-devprod](https://mongodb.enterprise.slack.com/archives/C69UXN1CP)
+by tagging `@devprod-axis-oncall`.
+
+### Swag Annotations (REST v2)
+
+REST v2 routes are documented with swag annotations; CI verifies formatting (`verify-swaggo-fmt`) and
+the generated spec (`rest/openapi` tests). After editing annotations, run `make swaggo-format` and
+`make swaggo-build`.
+
+* Type references resolve by package FOLDER name, not the Go import alias: write `model.APIPatch`
+  for `rest/model` even when the file imports it as `restModel`. `float` is not a valid `@Param`
+  type; use `number`.
+* `@x-` operation extensions require JSON values, e.g. `@x-pagination-type "time-cursor"`.
+* Paginated routes must document the `Link` response header (`@Header ... Link "Pagination link to
+  the next page (rel=next) when more results exist. Follow it verbatim rather than constructing
+  URLs."`), an `@x-pagination-type` extension naming the pagination style, the cursor parameter's
+  meaning and default, and the limit's default and maximum. Reuse a pagination type listed in
+  `docs/API/REST-V2-Usage.mdx` before inventing a new one.
+* Verify cursor documentation against the code: the parameter name must match what the handler
+  reads and what the emitted Link header uses, and defaults must match what the code actually does.
 
 ### CI Self-Tests
 
@@ -175,6 +216,21 @@ AI-assisted code is welcome, but the author is responsible for the final result.
   the code under test.
 * Check for performance anti-patterns the AI commonly introduces (DB calls inside deep loops, redundant queries).
 
+### Security
+For any change that touches routes, GraphQL resolvers or fields, agent or host endpoints, permissions, shell or git
+commands, host setup scripts, outbound HTTP, file paths, notifications, or secrets, load the `evergreen-secure-coding`
+skill (`.claude/skills/evergreen-secure-coding/SKILL.md`). The non-negotiables:
+* Authorize the exact object being acted on, before acting on it. Routes with an ID in the path need authorization
+  middleware in `Wrap(...)`; `requireUser` only authenticates.
+* Apply every check to all surfaces that reach the same operation (REST v2, `service/`, GraphQL, agent routes) in the
+  same PR.
+* Derive authorization scope from the path-bound object only, never from query strings, GraphQL operation names, or
+  request bodies. Authorize every ID in a list and both ends of a copy or attach.
+* Agent and host routes use the identity from the auth middleware (`MustHaveTask`, `MustHaveHost`), never IDs from the
+  request.
+* Quote shell values with `util.ShellQuote`, never expand admin settings expansions in user-influenced strings, fetch
+  user-influenced URLs only through an SSRF-guarded client, and contain paths built from untrusted data.
+
 ## AI Tooling
 
 Optional local tools — not everyone has them installed. If a tool is missing, fall back to normal search and
@@ -195,4 +251,5 @@ For opening PRs, follow the template in `.github/pull_request_template.md`:
 * Prefix with Jira ticket: `DEVPROD-XXXX: Description of change`
     * Example: `DEVPROD-1234: Add user authentication`
 * Include the Jira ticket in the placeholder on the first line of the description.
+* After opening a PR with DEVPROD-XXXX, make sure to update the description body with the created ticket.
 

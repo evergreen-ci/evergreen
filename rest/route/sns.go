@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
@@ -12,7 +13,6 @@ import (
 	"github.com/evergreen-ci/evergreen/model/host"
 	"github.com/evergreen-ci/evergreen/units"
 	"github.com/evergreen-ci/gimlet"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/amboy"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
@@ -56,7 +56,7 @@ func (bsns *baseSNS) Parse(ctx context.Context, r *http.Request) error {
 	}
 
 	// Validate that the SNS message came from one of Evergreen's own topics.
-	if !utility.StringSliceContains(bsns.env.Settings().Providers.AWS.AllowedSNSTopicARNs, payload.TopicArn) {
+	if !slices.Contains(bsns.env.Settings().Providers.AWS.AllowedSNSTopicARNs, payload.TopicArn) {
 		grip.Warning(ctx, message.Fields{
 			"message":      "rejecting SNS message from disallowed topic",
 			"topic_arn":    payload.TopicArn,
@@ -264,8 +264,8 @@ func (sns *ec2SNS) handleInstanceStopped(ctx context.Context, instanceID string)
 		return nil
 	}
 
-	if utility.StringSliceContains([]string{evergreen.HostStopped, evergreen.HostStopping, evergreen.HostTerminated}, h.Status) {
-		grip.WarningWhen(ctx, utility.StringSliceContains([]string{evergreen.HostStopped, evergreen.HostStopping}, h.Status), message.Fields{
+	if slices.Contains([]string{evergreen.HostStopped, evergreen.HostStopping, evergreen.HostTerminated}, h.Status) {
+		grip.WarningWhen(ctx, slices.Contains([]string{evergreen.HostStopped, evergreen.HostStopping}, h.Status), message.Fields{
 			"message":     "cannot handle unexpected host state: a host running tasks should never be stopped by Evergreen",
 			"host_id":     h.Id,
 			"host_status": h.Status,

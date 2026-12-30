@@ -125,7 +125,8 @@ func TestCacheArchiveRoundTrip(t *testing.T) {
 	archive, err := os.Open(archivePath)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, archive.Close()) })
-	require.NoError(t, extractTarball(ctx, archive, destDir, nil, false))
+	_, err = extractTarball(ctx, archive, destDir, nil, false)
+	require.NoError(t, err)
 
 	top, err := os.ReadFile(filepath.Join(destDir, "top.txt"))
 	require.NoError(t, err)
@@ -154,7 +155,8 @@ func TestCacheArchiveRoundTripPreservesSymlinks(t *testing.T) {
 	archive, err := os.Open(archivePath)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, archive.Close()) })
-	require.NoError(t, extractTarball(ctx, archive, destDir, nil, true))
+	_, err = extractTarball(ctx, archive, destDir, nil, true)
+	require.NoError(t, err)
 
 	info, err := os.Lstat(filepath.Join(destDir, "link.txt"))
 	require.NoError(t, err)

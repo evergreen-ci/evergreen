@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/evergreen-ci/evergreen/model/event"
 	"github.com/evergreen-ci/evergreen/rest/data"
 	"github.com/evergreen-ci/evergreen/util"
 	"github.com/evergreen-ci/gimlet"
@@ -23,6 +22,18 @@ type adminEventsGet struct {
 	url       string
 }
 
+// Factory creates an instance of the handler.
+//
+//	@Summary			Fetch the Evergreen admin event log
+//	@Description		Returns a paginated list of admin events, most recent first. This route is restricted to Evergreen admins.
+//	@Tags				admin
+//	@Router				/admin/events [get]
+//	@Security			Api-User || Api-Key
+//	@Param				ts		query		string	false	"Timestamp (RFC3339) to start at; pages list events that happened before this time. Defaults to now."
+//	@Param				limit	query		int		false	"The number of events to be returned per page of pagination. Defaults to 100"
+//	@Success			200		{array}		model.APIAdminEvent
+//	@Header				200		{string}	Link	"Pagination link to the next page (rel=next) when more results exist. Follow it verbatim rather than constructing URLs."
+//	@x-pagination-type	"time-cursor"
 func (h *adminEventsGet) Factory() gimlet.RouteHandler {
 	return &adminEventsGet{
 		Timestamp: time.Now(),
@@ -87,37 +98,4 @@ func (h *adminEventsGet) Run(ctx context.Context) gimlet.Responder {
 		return gimlet.MakeJSONInternalErrorResponder(catcher.Resolve())
 	}
 	return resp
-}
-
-func makeRevertRouteManager() gimlet.RouteHandler {
-	return &revertHandler{}
-}
-
-type revertHandler struct {
-	GUID string `json:"guid"`
-}
-
-func (h *revertHandler) Factory() gimlet.RouteHandler { return &revertHandler{} }
-
-func (h *revertHandler) Parse(ctx context.Context, r *http.Request) error {
-	if err := gimlet.GetJSON(r.Body, h); err != nil {
-		return errors.WithStack(err)
-	}
-
-	if h.GUID == "" {
-		return gimlet.ErrorResponse{
-			StatusCode: http.StatusBadRequest,
-			Message:    "GUID to revert to must be specified",
-		}
-	}
-	return nil
-}
-
-func (h *revertHandler) Run(ctx context.Context) gimlet.Responder {
-	u := MustHaveUser(ctx)
-	err := event.RevertConfig(ctx, h.GUID, u.Username())
-	if err != nil {
-		return gimlet.MakeJSONInternalErrorResponder(err)
-	}
-	return gimlet.NewJSONResponse(struct{}{})
 }

@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/evergreen-ci/evergreen/model"
@@ -15,45 +16,45 @@ import (
 )
 
 type APIProjectEvent struct {
-	Timestamp *time.Time              `json:"ts"`
-	User      *string                 `json:"user"`
+	Timestamp *time.Time              `json:"ts" extensions:"!x-nullable"`
+	User      *string                 `json:"user" extensions:"!x-nullable"`
 	Before    APIProjectEventSettings `json:"before"`
 	After     APIProjectEventSettings `json:"after"`
 }
 
 // take this from the original place instead of redefinning it here
 type APIProjectEventSettings struct {
-	Id                    *string           `json:"id"`
+	Id                    *string           `json:"id" extensions:"x-nullable"`
 	ProjectRef            APIProjectRef     `json:"proj_ref"`
 	GithubAppAuth         APIGithubAppAuth  `json:"github_app_auth"`
 	GithubWebhooksEnabled bool              `json:"github_webhooks_enabled"`
 	Vars                  APIProjectVars    `json:"vars"`
-	Aliases               []APIProjectAlias `json:"aliases"`
-	Subscriptions         []APISubscription `json:"subscriptions"`
+	Aliases               []APIProjectAlias `json:"aliases" extensions:"!x-nullable"`
+	Subscriptions         []APISubscription `json:"subscriptions" extensions:"!x-nullable"`
 }
 
 type APIProjectSettings struct {
-	Id                    *string           `json:"id"`
+	Id                    *string           `json:"id" extensions:"x-nullable"`
 	ProjectRef            APIProjectRef     `json:"proj_ref"`
 	GithubAppAuth         APIGithubAppAuth  `json:"github_app_auth"`
 	GithubWebhooksEnabled bool              `json:"github_webhooks_enabled"`
 	Vars                  APIProjectVars    `json:"vars"`
-	Aliases               []APIProjectAlias `json:"aliases"`
-	Subscriptions         []APISubscription `json:"subscriptions"`
+	Aliases               []APIProjectAlias `json:"aliases" extensions:"!x-nullable"`
+	Subscriptions         []APISubscription `json:"subscriptions" extensions:"!x-nullable"`
 }
 
 type APIGithubAppAuth struct {
 	AppID      int     `json:"app_id"`
-	PrivateKey *string `json:"private_key"`
+	PrivateKey *string `json:"private_key" extensions:"!x-nullable"`
 }
 
 type APIProjectVars struct {
 	// Regular project variable names and their values.
-	Vars map[string]string `json:"vars"`
+	Vars map[string]string `json:"vars" extensions:"x-nullable"`
 	// Private variable names.
-	PrivateVars map[string]bool `json:"private_vars"`
+	PrivateVars map[string]bool `json:"private_vars" extensions:"x-nullable"`
 	// Admin-only variable names.
-	AdminOnlyVars map[string]bool `json:"admin_only_vars"`
+	AdminOnlyVars map[string]bool `json:"admin_only_vars" extensions:"x-nullable"`
 	// Descriptions for project variables.
 	VarsDescriptions map[string]string `json:"vars_descriptions,omitempty"`
 	// Names of project variables to delete.
@@ -66,17 +67,17 @@ type APIProjectVars struct {
 
 type APIProjectAlias struct {
 	// Name of the alias.
-	Alias *string `json:"alias"`
+	Alias *string `json:"alias" extensions:"!x-nullable"`
 	// Regex for matching git tags to run git tag versions.
-	GitTag *string `json:"git_tag"`
+	GitTag *string `json:"git_tag" extensions:"!x-nullable"`
 	// Regex for build variants to match.
-	Variant *string `json:"variant"`
+	Variant *string `json:"variant" extensions:"!x-nullable"`
 	// Human-friendly description for the alias.
-	Description *string `json:"description"`
+	Description *string `json:"description" extensions:"!x-nullable"`
 	// Regex for tasks to match.
-	Task *string `json:"task"`
+	Task *string `json:"task" extensions:"!x-nullable"`
 	// Path to project config file to use.
-	RemotePath *string `json:"remote_path"`
+	RemotePath *string `json:"remote_path" extensions:"!x-nullable"`
 	// Build variant tags selectors to match.
 	VariantTags []*string `json:"variant_tags,omitempty"`
 	// Task tag selectors to match.
@@ -281,7 +282,7 @@ func (vars *APIProjectVars) IsPrivate(key string) bool {
 	if vars.PrivateVars[key] {
 		return true
 	}
-	return utility.StringSliceContains(vars.PrivateVarsList, key)
+	return slices.Contains(vars.PrivateVarsList, key)
 }
 
 func (g *APIGithubAppAuth) ToService() *githubapp.GithubAppAuth {

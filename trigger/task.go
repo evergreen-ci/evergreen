@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,11 +18,11 @@ import (
 	"github.com/evergreen-ci/evergreen/model/event"
 	"github.com/evergreen-ci/evergreen/model/host"
 	"github.com/evergreen-ci/evergreen/model/notification"
+	"github.com/evergreen-ci/evergreen/util"
 
 	"github.com/evergreen-ci/evergreen/model/task"
 	"github.com/evergreen-ci/evergreen/model/testresult"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
-	"github.com/evergreen-ci/utility"
 	"github.com/mongodb/grip"
 	"github.com/mongodb/grip/message"
 	"github.com/mongodb/grip/sometimes"
@@ -275,7 +276,7 @@ func (t *taskTriggers) makeData(ctx context.Context, sub *event.Subscription, pa
 		DisplayName:     displayName,
 		Object:          "task",
 		Project:         projectRef.Identifier,
-		URL:             taskLink(t.uiConfig.Url, t.task.Id, t.task.Execution),
+		URL:             util.TaskURL(t.uiConfig.Url, t.task.Id, t.task.Execution),
 		PastTenseStatus: status,
 		apiModel:        t.apiTask,
 		Task:            t.task,
@@ -285,7 +286,7 @@ func (t *taskTriggers) makeData(ctx context.Context, sub *event.Subscription, pa
 	slackColor := evergreenFailColor
 
 	if len(t.task.OldTaskId) != 0 {
-		data.URL = taskLink(t.uiConfig.Url, t.task.OldTaskId, t.task.Execution)
+		data.URL = util.TaskURL(t.uiConfig.Url, t.task.OldTaskId, t.task.Execution)
 	}
 
 	if data.PastTenseStatus == evergreen.TaskSystemFailed {
@@ -571,7 +572,7 @@ func (t *taskTriggers) taskRegression(ctx context.Context, sub *event.Subscripti
 }
 
 func isTaskRegression(ctx context.Context, sub *event.Subscription, t *task.Task) (bool, *alertrecord.AlertRecord, error) {
-	if t.Status != evergreen.TaskFailed || !utility.StringSliceContains(evergreen.SystemVersionRequesterTypes, t.Requester) ||
+	if t.Status != evergreen.TaskFailed || !slices.Contains(evergreen.SystemVersionRequesterTypes, t.Requester) ||
 		t.IsUnfinishedSystemUnresponsive() {
 		return false, nil, nil
 	}
@@ -830,7 +831,7 @@ func (t *taskTriggers) taskRegressionByTest(ctx context.Context, sub *event.Subs
 		return nil, errors.Wrap(err, "populating test results for task")
 	}
 
-	if !utility.StringSliceContains(evergreen.SystemVersionRequesterTypes, t.task.Requester) || !isValidFailedTaskStatus(t.task.Status) {
+	if !slices.Contains(evergreen.SystemVersionRequesterTypes, t.task.Requester) || !isValidFailedTaskStatus(t.task.Status) {
 		return nil, nil
 	}
 	if !matchingFailureType(sub.TriggerData[keyFailureType], t.task.Details.Type) {
@@ -1051,7 +1052,7 @@ func (t *taskTriggers) buildBreak(ctx context.Context, sub *event.Subscription) 
 		return nil, nil
 	}
 
-	if t.task.Status != evergreen.TaskFailed || !utility.StringSliceContains(evergreen.SystemVersionRequesterTypes, t.task.Requester) {
+	if t.task.Status != evergreen.TaskFailed || !slices.Contains(evergreen.SystemVersionRequesterTypes, t.task.Requester) {
 		return nil, nil
 	}
 

@@ -15,7 +15,10 @@ import (
 // invoked by end users.
 type initialSetup struct{}
 
-func initialSetupFactory() Command                            { return &initialSetup{} }
+// NewInitialSetup returns the placeholder command for the agent's initial task
+// setup.
+func NewInitialSetup() Command { return &initialSetup{} }
+
 func (*initialSetup) Type() string                            { return evergreen.CommandTypeSystem }
 func (*initialSetup) SetType(s string)                        {}
 func (*initialSetup) FullDisplayName() string                 { return "initial task setup" }

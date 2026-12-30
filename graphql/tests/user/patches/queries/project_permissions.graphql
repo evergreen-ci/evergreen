@@ -1,0 +1,33 @@
+{
+  user(userId: "admin_user") {
+    firstPage: patches(patchesInput: { limit: 1 }) {
+      filteredPatchCount
+      patches {
+        id
+        version {
+          id
+        }
+      }
+    }
+    secondPage: patches(patchesInput: { page: 1, limit: 1 }) {
+      filteredPatchCount
+      patches {
+        id
+        version {
+          id
+        }
+      }
+    }
+  }
+  ownUser: user(userId: "regular_user") {
+    patches(patchesInput: { patchName: "permission fixture" }) {
+      filteredPatchCount
+      patches {
+        id
+        version {
+          id
+        }
+      }
+    }
+  }
+}

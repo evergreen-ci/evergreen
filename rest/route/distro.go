@@ -214,10 +214,27 @@ func (h *distroIDPutHandler) Run(ctx context.Context) gimlet.Responder {
 
 	settings, err := evergreen.GetConfig(ctx)
 	if err != nil {
-		return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "getting admin settings"))
+		return gimlet.NewJSONInternalErrorResponse(fmt.Errorf("getting admin settings: %w", err))
 	}
 	// Existing resource
 	if original != nil {
+		// Replacing an existing distro requires the same edit permission as PATCH.
+		hasPermission, err := user.HasPermissionErr(ctx, gimlet.PermissionOpts{
+			Resource:      h.distroID,
+			ResourceType:  evergreen.DistroResourceType,
+			Permission:    evergreen.PermissionDistroSettings,
+			RequiredLevel: evergreen.DistroSettingsEdit.Value,
+		})
+		if err != nil {
+			return gimlet.MakeJSONInternalErrorResponder(errors.Wrap(err, "checking distro permissions"))
+		}
+		if !hasPermission {
+			return gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
+				StatusCode: http.StatusUnauthorized,
+				Message:    "not authorized",
+			})
+		}
+
 		newDistro, respErr := validateDistro(ctx, apiDistro, h.distroID, settings, false)
 		if respErr != nil {
 			return respErr
@@ -446,7 +463,7 @@ func (h *distroIDPatchHandler) Run(ctx context.Context) gimlet.Responder {
 
 	settings, err := evergreen.GetConfig(ctx)
 	if err != nil {
-		return gimlet.NewJSONInternalErrorResponse(errors.Wrap(err, "getting admin settings"))
+		return gimlet.NewJSONInternalErrorResponse(fmt.Errorf("getting admin settings: %w", err))
 	}
 	d, respErr := validateDistro(ctx, apiDistro, h.distroID, settings, false)
 	if respErr != nil {
@@ -661,7 +678,8 @@ func validateDistro(ctx context.Context, apiDistro *model.APIDistro, resourceID 
 			Message:    fmt.Sprintf("distro name '%s' is immutable so it cannot be renamed to '%s'", id, resourceID),
 		})
 	}
-	vErrors, err := validator.CheckDistro(ctx, d, settings, isNewDistro)
+	// IaC-managed distros may reference an image that hasn't been built yet.
+	vErrors, err := validator.CheckDistro(ctx, d, settings, isNewDistro, !d.IsIaCManaged)
 	if err != nil {
 		return nil, gimlet.MakeJSONErrorResponder(gimlet.ErrorResponse{
 			StatusCode: http.StatusBadRequest,

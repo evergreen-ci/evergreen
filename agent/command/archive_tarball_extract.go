@@ -62,7 +62,7 @@ func (e *tarballExtract) Execute(ctx context.Context,
 		logger.Task().Notice(ctx, errors.Wrapf(archive.Close(), "closing file '%s'", archivePath))
 	}()
 
-	if err := extractTarball(ctx, archive, destinationPath, e.ExcludeFiles, false); err != nil {
+	if _, err := extractTarball(ctx, archive, destinationPath, e.ExcludeFiles, false); err != nil {
 		return errors.Wrapf(err, "extracting file '%s'", archivePath)
 	}
 

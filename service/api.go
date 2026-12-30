@@ -205,7 +205,13 @@ func (as *APIServer) listTasks(w http.ResponseWriter, r *http.Request) {
 func (as *APIServer) listVariants(w http.ResponseWriter, r *http.Request) {
 	project := MustHaveProject(r)
 
-	gimlet.WriteJSON(r.Context(), w, project.BuildVariants)
+	// Only return the names, since generated variants and their tasks can
+	// have private variable values in other fields.
+	variants := make([]model.BuildVariant, 0, len(project.BuildVariants))
+	for _, bv := range project.BuildVariants {
+		variants = append(variants, model.BuildVariant{Name: bv.Name, DisplayName: bv.DisplayName})
+	}
+	gimlet.WriteJSON(r.Context(), w, variants)
 }
 
 // validateProjectConfig returns a slice containing a list of any errors
@@ -231,26 +237,22 @@ func (as *APIServer) validateProjectConfig(w http.ResponseWriter, r *http.Reques
 	project := &model.Project{}
 	var projectConfig *model.ProjectConfig
 	ctx := r.Context()
-	svcFlags, err := evergreen.GetServiceFlags(ctx)
-	if err != nil {
-		gimlet.WriteJSONError(r.Context(), w, errors.Wrap(err, "getting service flags"))
-		return
-	}
 	opts := &model.GetProjectOpts{
-		ReadFileFrom:                model.ReadFromLocal,
-		CrossFileYAMLAnchorsEnabled: svcFlags.CrossFileYAMLAnchorsEnabled,
+		ReadFileFrom: model.ReadFromLocal,
 	}
 	validationErr := validator.ValidationError{}
 	pp, err := model.LoadProjectInto(ctx, input.ProjectYaml, opts, input.ProjectID, project)
+	errs := validator.WarningsToValidationErrors(pp.ParseWarnings())
 	if err != nil {
 		validationErr.Message = err.Error()
-		gimlet.WriteJSONError(r.Context(), w, validator.ValidationErrors{validationErr})
+		errs = append(errs, validationErr)
+		gimlet.WriteJSONError(r.Context(), w, errs)
 		return
 	}
 	projectConfig = pp.MergedProjectConfig("")
 
 	projectRef, err := model.FindMergedProjectRef(r.Context(), input.ProjectID, "", false)
-	errs := validator.CheckProject(ctx, project, projectConfig, projectRef, input.ProjectID, err)
+	errs = append(errs, validator.CheckProject(ctx, project, projectConfig, projectRef, input.ProjectID, err)...)
 
 	if input.Quiet {
 		errs = errs.AtLevel(validator.Error)

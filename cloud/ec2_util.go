@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -560,7 +561,7 @@ func deleteHostPersistentDNSName(ctx context.Context, env evergreen.Environment,
 
 // templateNameInvalidRegex matches any character that may not be included a launch template name.
 // Names may only contain word characters ([a-zA-Z0-9_]) and the following special characters: ( ) . / -
-var templateNameInvalidRegex = regexp.MustCompile("[^\\w()./-]+") //nolint:gosimple
+var templateNameInvalidRegex = regexp.MustCompile(`[^\w()./-]+`)
 
 func cleanLaunchTemplateName(name string) string {
 	return templateNameInvalidRegex.ReplaceAllString(name, "")
@@ -575,7 +576,7 @@ func generateDeviceNameForVolume(opts generateDeviceNameOptions) (string, error)
 	}
 	for _, char := range letters {
 		curName := fmt.Sprintf(pattern, char)
-		if !utility.StringSliceContains(opts.existingDeviceNames, curName) {
+		if !slices.Contains(opts.existingDeviceNames, curName) {
 			return curName, nil
 		}
 	}
@@ -752,7 +753,7 @@ func validateEC2HostModifyOptions(h *host.Host, opts host.HostModifyOptions) err
 
 func ValidVolumeOptions(v *host.Volume, s *evergreen.Settings) error {
 	catcher := grip.NewBasicCatcher()
-	if !utility.StringSliceContains(ValidVolumeTypes, v.Type) {
+	if !slices.Contains(ValidVolumeTypes, v.Type) {
 		catcher.Errorf("invalid volume type '%s', valid EBS volume types are: %s", v.Type, ValidVolumeTypes)
 	}
 

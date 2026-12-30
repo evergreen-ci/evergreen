@@ -310,3 +310,59 @@ func TestHostRsync(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildSSHArgs(t *testing.T) {
+	for testName, testCase := range map[string]struct {
+		user      string
+		url       string
+		key       string
+		extraArgs []string
+		expected  []string
+	}{
+		"NoKey": {
+			user:     "root",
+			url:      "ec2-1-2-3-4.example.com",
+			expected: []string{"ssh", "-tt", "root@ec2-1-2-3-4.example.com"},
+		},
+		"WithKey": {
+			user:     "root",
+			url:      "ec2-1-2-3-4.example.com",
+			key:      "~/.ssh/id_rsa",
+			expected: []string{"ssh", "-tt", "-i", "~/.ssh/id_rsa", "root@ec2-1-2-3-4.example.com"},
+		},
+		"WithExtraArgs": {
+			user:      "root",
+			url:       "ec2-1-2-3-4.example.com",
+			extraArgs: []string{"-vvv", "echo hello world"},
+			expected:  []string{"ssh", "-tt", "root@ec2-1-2-3-4.example.com", "-vvv", "echo hello world"},
+		},
+		"WithKeyAndExtraArgs": {
+			user:      "root",
+			url:       "ec2-1-2-3-4.example.com",
+			key:       "~/.ssh/id_rsa",
+			extraArgs: []string{"-vvv", "echo hello world"},
+			expected:  []string{"ssh", "-tt", "-i", "~/.ssh/id_rsa", "root@ec2-1-2-3-4.example.com", "-vvv", "echo hello world"},
+		},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			assert.Equal(t, testCase.expected, buildSSHArgs(testCase.user, testCase.url, testCase.key, testCase.extraArgs))
+		})
+	}
+}
+
+func TestBuildRsyncCommandLoginUserCannotBeParsedAsOption(t *testing.T) {
+	cmd, err := buildRsyncCommand(rsyncOpts{
+		user:   "-oProxyCommand=pwned",
+		host:   "ec2-1-2-3-4.example.com",
+		local:  "/tmp/local_file",
+		remote: "/remote/path",
+	})
+	require.NoError(t, err)
+	exported, err := cmd.Export()
+	require.NoError(t, err)
+	require.Len(t, exported, 1)
+
+	args := exported[0].Args
+	require.GreaterOrEqual(t, len(args), 3)
+	assert.Equal(t, []string{"--", "/tmp/local_file", "-oProxyCommand=pwned@ec2-1-2-3-4.example.com:/remote/path"}, args[len(args)-3:])
+}

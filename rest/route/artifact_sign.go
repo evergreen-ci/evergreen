@@ -15,7 +15,7 @@ import (
 // artifactSignHandler generates a presigned S3 URL for a signed artifact and
 // redirects the caller to it. Authentication is handled via a token
 // embedded in the URL rather than session auth, making the URLs curl-friendly.
-func artifactSignHandler() http.HandlerFunc {
+func artifactSignHandler(env evergreen.Environment) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, span := tracer.Start(r.Context(), evergreen.ArtifactSignOtelSpanName)
 		defer span.End()
@@ -58,7 +58,7 @@ func artifactSignHandler() http.HandlerFunc {
 			return
 		}
 
-		appSecret := []byte(evergreen.GetEnvironment().Settings().ArtifactSignSecret)
+		appSecret := []byte(env.Settings().ArtifactSignSecret)
 		if len(appSecret) == 0 {
 			writeErr(w, http.StatusInternalServerError, "artifact signing is not configured")
 			return
@@ -95,7 +95,7 @@ func artifactSignHandler() http.HandlerFunc {
 			return
 		}
 
-		presignedURL, err := artifact.PresignFile(ctx, *found, model.NewArtifactCredentialResolver(taskID))
+		presignedURL, err := artifact.PresignFile(ctx, *found, model.NewArtifactCredentialResolver(env, taskID))
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "presigning artifact URL")
 			return

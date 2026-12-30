@@ -86,16 +86,24 @@ func NewTaskLogSender(ctx context.Context, task *Task, senderOpts EvergreenSende
 		return nil, nil
 	}
 
+	return NewTaskLogSenderForOutput(ctx, *task, output.TaskLogs, senderOpts, logType)
+}
+
+// NewTaskLogSenderForOutput returns a new task log sender for the given task
+// run using the provided task log output rather than resolving it from the
+// task. This is analogous to NewTaskLogSender but is meant to write task logs
+// on behalf of a task that has not run (e.g. a virtual task).
+func NewTaskLogSenderForOutput(ctx context.Context, task Task, output TaskLogOutput, senderOpts EvergreenSenderOptions, logType TaskLogType) (send.Sender, error) {
 	if err := logType.Validate(true); err != nil {
 		return nil, err
 	}
 
-	svc, err := getLogService(ctx, output.TaskLogs)
+	svc, err := getLogService(ctx, output)
 	if err != nil {
 		return nil, errors.Wrap(err, "getting log service")
 	}
 
-	logName := getLogName(*task, logType, output.TaskLogs.ID())
+	logName := getLogName(task, logType, output.ID())
 	senderOpts.appendLines = func(ctx context.Context, lines []log.LogLine) (int64, int, error) {
 		return svc.Append(ctx, logName, 0, lines)
 	}
@@ -145,6 +153,13 @@ func getTaskLogs(ctx context.Context, task Task, getOpts TaskLogGetOptions) (log
 	if !ok {
 		// We know there task cannot have task output, likely because
 		// it has not run yet. Return an empty iterator.
+		return log.EmptyIterator(), nil
+	}
+
+	if output.TaskLogs.BucketConfig.Type == "" {
+		// A task that finished without actually running (e.g. a stranded
+		// virtual task) has no task logs, so this avoids hitting an error
+		// below.
 		return log.EmptyIterator(), nil
 	}
 

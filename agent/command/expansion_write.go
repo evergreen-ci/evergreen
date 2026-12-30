@@ -3,11 +3,11 @@ package command
 import (
 	"context"
 	"os"
+	"slices"
 
 	"github.com/evergreen-ci/evergreen/agent/globals"
 	"github.com/evergreen-ci/evergreen/agent/internal"
 	"github.com/evergreen-ci/evergreen/agent/internal/client"
-	"github.com/evergreen-ci/utility"
 	"github.com/mitchellh/mapstructure"
 	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
@@ -55,13 +55,13 @@ func (c *expansionsWriter) Execute(ctx context.Context,
 
 func (c *expansionsWriter) redactExpansion(key string, conf *internal.TaskConfig) bool {
 	// Always redact the global GitHub and AWS expansions.
-	if utility.StringSliceContains(globals.ExpansionsToRedact, key) {
+	if slices.Contains(globals.ExpansionsToRedact, key) {
 		return true
 	}
 
 	// Redact a private variable if the option to include Redacted variables
 	// isn't set to true.
-	if utility.StringSliceContains(conf.Redacted, key) && !c.Redacted {
+	if slices.Contains(conf.Redacted, key) && !c.Redacted {
 		return true
 	}
 
@@ -71,5 +71,5 @@ func (c *expansionsWriter) redactExpansion(key string, conf *internal.TaskConfig
 	}
 
 	// If the expansion is listed to redact when it was added, redact it.
-	return utility.StringSliceContains(redactedKeys, key)
+	return slices.Contains(redactedKeys, key)
 }
