@@ -1165,11 +1165,11 @@ func TestGetTasksByVersionAnnotations(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 3, count)
 	assert.Equal(t, "t1", tasks[0].Id)
-	assert.Equal(t, evergreen.TaskSucceeded, tasks[0].DisplayStatus)
+	assert.Equal(t, evergreen.TaskSucceeded, tasks[0].DisplayStatusCache)
 	assert.Equal(t, "t2", tasks[1].Id)
-	assert.Equal(t, evergreen.TaskKnownIssue, tasks[1].DisplayStatus)
+	assert.Equal(t, evergreen.TaskKnownIssue, tasks[1].DisplayStatusCache)
 	assert.Equal(t, "t3", tasks[2].Id)
-	assert.Equal(t, evergreen.TaskFailed, tasks[2].DisplayStatus)
+	assert.Equal(t, evergreen.TaskFailed, tasks[2].DisplayStatusCache)
 }
 
 func TestGetTasksByVersionBaseTasks(t *testing.T) {
@@ -1239,7 +1239,7 @@ func TestGetTasksByVersionBaseTasks(t *testing.T) {
 	assert.Equal(t, 1, count)
 	assert.Len(t, tasks, 1)
 	assert.Equal(t, "t2", tasks[0].Id)
-	assert.Equal(t, evergreen.TaskFailed, tasks[0].DisplayStatus)
+	assert.Equal(t, evergreen.TaskFailed, tasks[0].DisplayStatusCache)
 	assert.NotNil(t, tasks[0].BaseTask)
 	assert.Equal(t, "t1", tasks[0].BaseTask.Id)
 	assert.Equal(t, t1.Status, tasks[0].BaseTask.Status)
@@ -1253,7 +1253,7 @@ func TestGetTasksByVersionBaseTasks(t *testing.T) {
 	assert.Equal(t, 1, count)
 	assert.Len(t, tasks, 1)
 	assert.Equal(t, "t3", tasks[0].Id)
-	assert.Equal(t, evergreen.TaskFailed, tasks[0].DisplayStatus)
+	assert.Equal(t, evergreen.TaskFailed, tasks[0].DisplayStatusCache)
 	assert.NotNil(t, tasks[0].BaseTask)
 	assert.Equal(t, "t1", tasks[0].BaseTask.Id)
 	assert.Equal(t, t1.Status, tasks[0].BaseTask.Status)
@@ -1269,7 +1269,7 @@ func TestGetTasksByVersionBaseTasks(t *testing.T) {
 	assert.Equal(t, 1, count)
 	assert.Len(t, tasks, 1)
 	assert.Equal(t, "t4", tasks[0].Id)
-	assert.Equal(t, evergreen.TaskWillRun, tasks[0].DisplayStatus)
+	assert.Equal(t, evergreen.TaskWillRun, tasks[0].DisplayStatusCache)
 	assert.NotNil(t, tasks[0].BaseTask)
 	assert.Equal(t, "t1", tasks[0].BaseTask.Id)
 	assert.Equal(t, t1.Status, tasks[0].BaseTask.Status)
@@ -1592,7 +1592,7 @@ func TestGetTasksByVersionSorting(t *testing.T) {
 	// Sort by display status, asc
 	opts = GetTasksByVersionOptions{
 		Sorts: []TasksSortOrder{
-			{Key: DisplayStatusKey, Order: 1},
+			{Key: DisplayStatusCacheKey, Order: 1},
 		},
 	}
 	tasks, count, err = GetTasksByVersion(ctx, "v1", opts)

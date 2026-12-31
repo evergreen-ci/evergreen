@@ -606,7 +606,7 @@ func (at *APITask) ToService() (*task.Task, error) {
 		Execution:               at.Execution,
 		RevisionOrderNumber:     at.Order,
 		Status:                  utility.FromStringPtr(at.Status),
-		DisplayStatus:           utility.FromStringPtr(at.DisplayStatus),
+		DisplayStatusCache:      utility.FromStringPtr(at.DisplayStatus),
 		TimeTaken:               at.TimeTaken.ToDuration(),
 		ExpectedDuration:        at.ExpectedDuration.ToDuration(),
 		GenerateTask:            at.GenerateTask,

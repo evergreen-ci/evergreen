@@ -82,15 +82,28 @@ func TestCanRestartTask(t *testing.T) {
 	assert.False(t, canRestart)
 
 	blockedDisplayTask := &task.Task{
-		Id:             "t4",
-		Status:         evergreen.TaskUndispatched,
-		DisplayStatus:  evergreen.TaskStatusBlocked,
-		DisplayTaskId:  utility.ToStringPtr(""),
-		DisplayOnly:    true,
-		ExecutionTasks: []string{"exec1", "exec2"},
+		Id:                 "t4",
+		Status:             evergreen.TaskUndispatched,
+		DisplayStatusCache: evergreen.TaskStatusBlocked,
+		DisplayTaskId:      utility.ToStringPtr(""),
+		DisplayOnly:        true,
+		ExecutionTasks:     []string{"exec1", "exec2"},
 	}
 	canRestart = canRestartTask(ctx, blockedDisplayTask)
 	assert.True(t, canRestart)
+
+	// The CanRestart resolver receives an API task, which does not say whether
+	// dependencies are unattainable, so blocked has to come from its display
+	// status.
+	convertedTask, err := (&restModel.APITask{
+		Id:            utility.ToStringPtr("t7"),
+		Status:        utility.ToStringPtr(evergreen.TaskUndispatched),
+		DisplayStatus: utility.ToStringPtr(evergreen.TaskStatusBlocked),
+		Activated:     true,
+		DisplayOnly:   true,
+	}).ToService()
+	require.NoError(t, err)
+	assert.True(t, canRestartTask(ctx, convertedTask))
 
 	executionTask := &task.Task{
 		Id:            "t2",
@@ -139,28 +152,28 @@ func TestCanScheduleTask(t *testing.T) {
 	assert.False(t, canSchedule)
 
 	executionTask := &task.Task{
-		Id:            "t2",
-		Status:        evergreen.TaskUndispatched,
-		DisplayStatus: evergreen.TaskUnscheduled,
-		DisplayTaskId: utility.ToStringPtr("display task"),
+		Id:                 "t2",
+		Status:             evergreen.TaskUndispatched,
+		DisplayStatusCache: evergreen.TaskUnscheduled,
+		DisplayTaskId:      utility.ToStringPtr("display task"),
 	}
 	canSchedule = canScheduleTask(ctx, executionTask)
 	assert.False(t, canSchedule)
 
 	finishedTask := &task.Task{
-		Id:            "t4",
-		Status:        evergreen.TaskSucceeded,
-		DisplayStatus: evergreen.TaskSucceeded,
-		DisplayTaskId: utility.ToStringPtr(""),
+		Id:                 "t4",
+		Status:             evergreen.TaskSucceeded,
+		DisplayStatusCache: evergreen.TaskSucceeded,
+		DisplayTaskId:      utility.ToStringPtr(""),
 	}
 	canSchedule = canScheduleTask(ctx, finishedTask)
 	assert.False(t, canSchedule)
 
 	unscheduledTask := &task.Task{
-		Id:            "t3",
-		Status:        evergreen.TaskUndispatched,
-		DisplayStatus: evergreen.TaskUnscheduled,
-		DisplayTaskId: utility.ToStringPtr(""),
+		Id:                 "t3",
+		Status:             evergreen.TaskUndispatched,
+		DisplayStatusCache: evergreen.TaskUnscheduled,
+		DisplayTaskId:      utility.ToStringPtr(""),
 	}
 	canSchedule = canScheduleTask(ctx, unscheduledTask)
 	assert.True(t, canSchedule)
