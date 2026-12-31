@@ -652,74 +652,52 @@ func (s *DistroPutSuite) TestValidateExistingWithoutPermissionErrors() {
 	s.Equal(http.StatusUnauthorized, resp.Status())
 }
 
-func TestValidateDistroRoutePermissions(t *testing.T) {
-	require.NoError(t, db.ClearCollections(distro.Collection, evergreen.RoleCollection, evergreen.ScopeCollection))
-	require.NoError(t, (&distro.Distro{Id: "existing"}).Insert(t.Context()))
-
-	rm := evergreen.GetEnvironment().RoleManager()
-	require.NoError(t, rm.AddScope(t.Context(), gimlet.Scope{
+func (s *DistroPutSuite) TestValidateRoutePermissions() {
+	rm := testutil.NewEnvironment(s.T().Context(), s.T()).RoleManager()
+	s.Require().NoError(rm.AddScope(s.T().Context(), gimlet.Scope{
 		ID:        "superuser_scope",
 		Resources: []string{evergreen.SuperUserPermissionsID},
 		Type:      evergreen.SuperUserResourceType,
 	}))
-	require.NoError(t, rm.UpdateRole(t.Context(), gimlet.Role{
+	s.Require().NoError(rm.UpdateRole(s.T().Context(), gimlet.Role{
 		ID:          "create_role",
 		Scope:       "superuser_scope",
 		Permissions: gimlet.Permissions{evergreen.PermissionDistroCreate: evergreen.DistroCreate.Value},
-	}))
-	require.NoError(t, rm.AddScope(t.Context(), gimlet.Scope{
-		ID:        "existing_scope",
-		Resources: []string{"existing"},
-		Type:      evergreen.DistroResourceType,
-	}))
-	require.NoError(t, rm.UpdateRole(t.Context(), gimlet.Role{
-		ID:          "edit_role",
-		Scope:       "existing_scope",
-		Permissions: gimlet.Permissions{evergreen.PermissionDistroSettings: evergreen.DistroSettingsEdit.Value},
-	}))
-
-	require.NoError(t, rm.AddScope(t.Context(), gimlet.Scope{
-		ID:        "other_scope",
-		Resources: []string{"other"},
-		Type:      evergreen.DistroResourceType,
-	}))
-	require.NoError(t, rm.UpdateRole(t.Context(), gimlet.Role{
-		ID:          "other_edit_role",
-		Scope:       "other_scope",
-		Permissions: gimlet.Permissions{evergreen.PermissionDistroSettings: evergreen.DistroSettingsEdit.Value},
 	}))
 
 	app := gimlet.NewApp()
 	app.AddMiddleware(gimlet.NewAuthenticationHandler(gimlet.NewBasicAuthenticator(nil, nil), nil))
 	AttachHandler(app, HandlerOpts{})
 	handler, err := app.Handler()
-	require.NoError(t, err)
+	s.Require().NoError(err)
 
 	for name, test := range map[string]struct {
 		distroID string
 		roles    []string
 		status   int
 	}{
-		"NewDistroWithoutCreateShouldBeUnauthorized":          {distroID: "new", status: http.StatusUnauthorized},
-		"NewDistroWithCreateShouldSucceed":                    {distroID: "new", roles: []string{"create_role"}, status: http.StatusOK},
-		"ExistingDistroWithOnlyCreateShouldBeRejected":        {distroID: "existing", roles: []string{"create_role"}, status: http.StatusUnauthorized},
-		"ExistingDistroWithOnlyEditShouldBeRejected":          {distroID: "existing", roles: []string{"edit_role"}, status: http.StatusUnauthorized},
-		"ExistingDistroWithEditOnOtherDistroShouldBeRejected": {distroID: "existing", roles: []string{"create_role", "other_edit_role"}, status: http.StatusUnauthorized},
-		"ExistingDistroWithBothShouldSucceed":                 {distroID: "existing", roles: []string{"create_role", "edit_role"}, status: http.StatusOK},
+		"NewDistroWithoutCreateShouldBeUnauthorized":          {distroID: "distro5", status: http.StatusUnauthorized},
+		"NewDistroWithCreateShouldSucceed":                    {distroID: "distro5", roles: []string{"create_role"}, status: http.StatusOK},
+		"ExistingDistroWithOnlyCreateShouldBeRejected":        {distroID: "distro3", roles: []string{"create_role"}, status: http.StatusUnauthorized},
+		"ExistingDistroWithOnlyEditShouldBeRejected":          {distroID: "distro3", roles: []string{"distro_edit_role"}, status: http.StatusUnauthorized},
+		"ExistingDistroWithEditOnOtherDistroShouldBeRejected": {distroID: "distro3", roles: []string{"create_role", "distro1_edit_role"}, status: http.StatusUnauthorized},
+		"ExistingDistroWithBothShouldSucceed":                 {distroID: "distro3", roles: []string{"create_role", "distro_edit_role"}, status: http.StatusOK},
 	} {
-		t.Run(name, func(t *testing.T) {
-			ctx := gimlet.AttachUser(t.Context(), &user.DBUser{Id: "user", SystemRoles: test.roles})
+		s.Run(name, func() {
+			ctx := gimlet.AttachUser(s.T().Context(), &user.DBUser{Id: "user", SystemRoles: test.roles})
 			body := strings.NewReader(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor", "setup": "echo replaced"}`)
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v2/distros/"+test.distroID+"/validate", body)
 			rw := httptest.NewRecorder()
 
 			handler.ServeHTTP(rw, req)
 
-			assert.Equal(t, test.status, rw.Code, rw.Body.String())
-			distros, err := distro.AllDistros(t.Context())
-			require.NoError(t, err)
-			require.Len(t, distros, 1)
-			assert.Empty(t, distros[0].Setup)
+			s.Equal(test.status, rw.Code, rw.Body.String())
+			distros, err := distro.AllDistros(s.T().Context())
+			s.Require().NoError(err)
+			s.Len(distros, 4)
+			for _, d := range distros {
+				s.Empty(d.Setup)
+			}
 		})
 	}
 }
