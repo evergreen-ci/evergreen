@@ -447,13 +447,20 @@ func (r *mutationResolver) SchedulePatch(ctx context.Context, patchID string, co
 	if err != nil && !adb.ResultsNotFound(err) {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching patch '%s': %s", patchID, err.Error()))
 	}
-	p, err := patch.FindOneId(ctx, patchID)
-	if err != nil {
-		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching patch '%s': %s", patchID, err.Error()))
-	}
-	// Changing only the description is always allowed.
-	if p != nil && (p.Version == "" || len(configure.VariantsTasks) > 0) {
-		if err := checkProjectEnabled(ctx, p.Project, p.GetRequester()); err != nil {
+	if version == nil {
+		// A patch that has never been scheduled has no version yet.
+		p, err := patch.FindOneId(ctx, patchID)
+		if err != nil {
+			return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching patch '%s': %s", patchID, err.Error()))
+		}
+		if p != nil {
+			if err := checkProjectEnabled(ctx, p.Project, p.GetRequester()); err != nil {
+				return nil, err
+			}
+		}
+	} else if len(configure.VariantsTasks) > 0 {
+		// Changing only the description is always allowed.
+		if err := checkProjectEnabled(ctx, version.Identifier, version.Requester); err != nil {
 			return nil, err
 		}
 	}
@@ -1547,11 +1554,15 @@ func (r *mutationResolver) RestartVersions(ctx context.Context, versionID string
 	if len(versionsToRestart) == 0 {
 		return nil, InputValidationError.Send(ctx, "No versions provided. You must provide at least one version to restart.")
 	}
+	versionIDs := []string{}
 	for _, vtr := range versionsToRestart {
-		v, err := findVersion(ctx, utility.FromStringPtr(vtr.VersionId))
-		if err != nil {
-			return nil, err
-		}
+		versionIDs = append(versionIDs, utility.FromStringPtr(vtr.VersionId))
+	}
+	versionsBeforeRestart, err := findVersions(ctx, versionIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range versionsBeforeRestart {
 		if err := checkProjectEnabled(ctx, v.Identifier, v.Requester); err != nil {
 			return nil, err
 		}
@@ -1561,36 +1572,21 @@ func (r *mutationResolver) RestartVersions(ctx context.Context, versionID string
 		Abort:             abort,
 		VersionsToRestart: versionsToRestart,
 	}
-	err := modifyVersionHandler(ctx, versionID, modifications)
-	if err != nil {
+	if err := modifyVersionHandler(ctx, versionID, modifications); err != nil {
 		return nil, err
 	}
 
-	versionIDs := []string{}
-	for _, version := range versionsToRestart {
-		versionIDs = append(versionIDs, utility.FromStringPtr(version.VersionId))
-	}
-
-	versions := []*model.Version{}
-	for _, vId := range versionIDs {
-		v, versionErr := model.VersionFindOneId(ctx, vId)
-		if versionErr != nil {
-			return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching version '%s': %s", vId, versionErr.Error()))
-		}
-		if v == nil {
-			return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("version '%s' not found", vId))
-		}
-		versions = append(versions, v)
-	}
-	return versions, nil
+	// Fetch the versions again because restarting changes their status.
+	return findVersions(ctx, versionIDs)
 }
 
 // ScheduleUndispatchedBaseTasks is the resolver for the scheduleUndispatchedBaseTasks field.
 func (r *mutationResolver) ScheduleUndispatchedBaseTasks(ctx context.Context, versionID string) ([]*restModel.APITask, error) {
-	v, err := findVersion(ctx, versionID)
+	versions, err := findVersions(ctx, []string{versionID})
 	if err != nil {
 		return nil, err
 	}
+	v := versions[0]
 	// Check before the loop below, which updates generator tasks.
 	if err := checkProjectEnabled(ctx, v.Identifier, evergreen.RepotrackerVersionRequester); err != nil {
 		return nil, err

@@ -167,9 +167,13 @@ func TestRestartAndScheduleOnDisabledProjects(t *testing.T) {
 			})
 			t.Run("RestartVersions", func(t *testing.T) {
 				_, failed := insertDispatchFixtures(t, testCase.pRef, testCase.requester)
-				_, err := r.RestartVersions(dispatchTestContext(t), dispatchTestVersionID, false,
+				versions, err := r.RestartVersions(dispatchTestContext(t), dispatchTestVersionID, false,
 					[]*model.VersionToRestart{{VersionId: utility.ToStringPtr(dispatchTestVersionID), TaskIds: []string{failed.Id}}})
 				check(t, err)
+				if !testCase.blocked {
+					require.Len(t, versions, 1)
+					assert.Equal(t, evergreen.VersionStarted, versions[0].Status)
+				}
 			})
 		})
 	}
@@ -235,7 +239,10 @@ func TestSchedulePatchOnDisabledProject(t *testing.T) {
 		assert.ErrorContains(t, err, "project is disabled")
 	})
 	t.Run("ReconfigureWithTasksIsBlocked", func(t *testing.T) {
-		insert(t, dispatchTestVersionID)
+		insert(t, patchID.Hex())
+		v := model.Version{Id: patchID.Hex(), Identifier: dispatchTestProjectID, Requester: evergreen.PatchVersionRequester}
+		require.NoError(t, v.Insert(t.Context()))
+
 		_, err := (&mutationResolver{}).SchedulePatch(dispatchTestContext(t), patchID.Hex(), withTasks)
 		assert.ErrorContains(t, err, "project is disabled")
 	})

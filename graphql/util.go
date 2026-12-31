@@ -448,15 +448,26 @@ func checkProjectEnabled(ctx context.Context, projectID, requester string) error
 	return nil
 }
 
-func findVersion(ctx context.Context, versionID string) (*model.Version, error) {
-	v, err := model.VersionFindOneId(ctx, versionID)
+// findVersions returns the versions with the given IDs, in the same order and without their build variants. It
+// returns an error if any version doesn't exist.
+func findVersions(ctx context.Context, versionIDs []string) ([]*model.Version, error) {
+	found, err := model.VersionFind(ctx, model.VersionByIds(versionIDs).WithoutFields(model.VersionBuildVariantsKey))
 	if err != nil {
-		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching version '%s': %s", versionID, err.Error()))
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching versions: %s", err.Error()))
 	}
-	if v == nil {
-		return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("version '%s' not found", versionID))
+	versionsByID := map[string]*model.Version{}
+	for i := range found {
+		versionsByID[found[i].Id] = &found[i]
 	}
-	return v, nil
+	versions := []*model.Version{}
+	for _, versionID := range versionIDs {
+		v, ok := versionsByID[versionID]
+		if !ok {
+			return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("version '%s' not found", versionID))
+		}
+		versions = append(versions, v)
+	}
+	return versions, nil
 }
 
 func isProjectEnabledForTask(ctx context.Context, t *task.Task) bool {
