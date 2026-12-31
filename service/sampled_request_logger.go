@@ -112,8 +112,10 @@ func (l *sampledRequestLogger) ServeHTTP(rw http.ResponseWriter, r *http.Request
 
 	next(rw, r)
 
-	// Log as normal if route failed.
 	status := rw.(negroni.ResponseWriter).Status()
+	if status == 0 {
+		status = http.StatusOK
+	}
 	if status != http.StatusOK {
 		fields := message.Fields{
 			"action": "completed",
@@ -122,13 +124,10 @@ func (l *sampledRequestLogger) ServeHTTP(rw http.ResponseWriter, r *http.Request
 			"remote": r.RemoteAddr,
 			"status": status,
 		}
-		if status == http.StatusConflict && route.suffix == heartbeatRouteSuffix {
-			// A task's secret is expected to no longer match after the task
-			// is aborted and restarted to a new execution, so this is not an
-			// error.
-			grip.Info(r.Context(), fields)
-		} else {
+		if status >= http.StatusInternalServerError {
 			grip.Error(r.Context(), fields)
+		} else {
+			grip.Info(r.Context(), fields)
 		}
 		return
 	}

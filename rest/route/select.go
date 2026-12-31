@@ -73,7 +73,7 @@ func (t *selectTestsHandler) Run(ctx context.Context) gimlet.Responder {
 	// test selection.
 	startAt := time.Now()
 	if err := data.RecordTestSelection(ctx, t.env, t.selectTests, selectedTests); err != nil {
-		grip.Error(ctx, message.WrapError(err, message.Fields{
+		grip.Warning(ctx, message.WrapError(err, message.Fields{
 			"message":       "error recording test selection results",
 			"project_id":    t.selectTests.Project,
 			"requester":     t.selectTests.Requester,
