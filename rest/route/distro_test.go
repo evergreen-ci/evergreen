@@ -678,6 +678,17 @@ func TestValidateDistroRoutePermissions(t *testing.T) {
 		Permissions: gimlet.Permissions{evergreen.PermissionDistroSettings: evergreen.DistroSettingsEdit.Value},
 	}))
 
+	require.NoError(t, rm.AddScope(t.Context(), gimlet.Scope{
+		ID:        "other_scope",
+		Resources: []string{"other"},
+		Type:      evergreen.DistroResourceType,
+	}))
+	require.NoError(t, rm.UpdateRole(t.Context(), gimlet.Role{
+		ID:          "other_edit_role",
+		Scope:       "other_scope",
+		Permissions: gimlet.Permissions{evergreen.PermissionDistroSettings: evergreen.DistroSettingsEdit.Value},
+	}))
+
 	app := gimlet.NewApp()
 	app.AddMiddleware(gimlet.NewAuthenticationHandler(gimlet.NewBasicAuthenticator(nil, nil), nil))
 	AttachHandler(app, HandlerOpts{})
@@ -689,11 +700,12 @@ func TestValidateDistroRoutePermissions(t *testing.T) {
 		roles    []string
 		status   int
 	}{
-		"NewDistroWithoutCreateShouldBeUnauthorized":   {distroID: "new", status: http.StatusUnauthorized},
-		"NewDistroWithCreateShouldSucceed":             {distroID: "new", roles: []string{"create_role"}, status: http.StatusOK},
-		"ExistingDistroWithOnlyCreateShouldBeRejected": {distroID: "existing", roles: []string{"create_role"}, status: http.StatusUnauthorized},
-		"ExistingDistroWithOnlyEditShouldBeRejected":   {distroID: "existing", roles: []string{"edit_role"}, status: http.StatusUnauthorized},
-		"ExistingDistroWithBothShouldSucceed":          {distroID: "existing", roles: []string{"create_role", "edit_role"}, status: http.StatusOK},
+		"NewDistroWithoutCreateShouldBeUnauthorized":          {distroID: "new", status: http.StatusUnauthorized},
+		"NewDistroWithCreateShouldSucceed":                    {distroID: "new", roles: []string{"create_role"}, status: http.StatusOK},
+		"ExistingDistroWithOnlyCreateShouldBeRejected":        {distroID: "existing", roles: []string{"create_role"}, status: http.StatusUnauthorized},
+		"ExistingDistroWithOnlyEditShouldBeRejected":          {distroID: "existing", roles: []string{"edit_role"}, status: http.StatusUnauthorized},
+		"ExistingDistroWithEditOnOtherDistroShouldBeRejected": {distroID: "existing", roles: []string{"create_role", "other_edit_role"}, status: http.StatusUnauthorized},
+		"ExistingDistroWithBothShouldSucceed":                 {distroID: "existing", roles: []string{"create_role", "edit_role"}, status: http.StatusOK},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := gimlet.AttachUser(t.Context(), &user.DBUser{Id: "user", SystemRoles: test.roles})
