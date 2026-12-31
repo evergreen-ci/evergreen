@@ -444,7 +444,7 @@ func (m *ec2FleetManager) CheckInstanceType(ctx context.Context, instanceType st
 		}
 		validTypes = append(validTypes, string(availableType.InstanceType))
 	}
-	return errors.Errorf("available types for region '%s' are: %s", m.region, validTypes)
+	return ValidationError(fmt.Sprintf("available types for region '%s' are: %s", m.region, validTypes))
 }
 
 func (m *ec2FleetManager) TerminateInstance(ctx context.Context, h *host.Host, user, reason string) error {
