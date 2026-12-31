@@ -447,6 +447,23 @@ func (r *mutationResolver) SchedulePatch(ctx context.Context, patchID string, co
 	if err != nil && !adb.ResultsNotFound(err) {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching patch '%s': %s", patchID, err.Error()))
 	}
+	if version == nil {
+		// A patch that has never been scheduled has no version yet.
+		p, err := patch.FindOneId(ctx, patchID)
+		if err != nil {
+			return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching patch '%s': %s", patchID, err.Error()))
+		}
+		if p != nil {
+			if err := checkProjectEnabled(ctx, p.Project, p.GetRequester()); err != nil {
+				return nil, err
+			}
+		}
+	} else if len(configure.VariantsTasks) > 0 {
+		// Changing only the description is always allowed.
+		if err := checkProjectEnabled(ctx, version.Identifier, version.Requester); err != nil {
+			return nil, err
+		}
+	}
 	statusCode, err := units.SchedulePatch(ctx, evergreen.GetEnvironment(), patchID, version, patchUpdateReq, nil)
 	if err != nil {
 		return nil, mapHTTPStatusToGqlError(ctx, statusCode, werrors.Errorf("scheduling patch '%s': %s", patchID, err.Error()))
@@ -1182,6 +1199,9 @@ func (r *mutationResolver) RestartTask(ctx context.Context, taskID string, faile
 	if evergreen.IsGithubMergeQueueRequester(t.Requester) {
 		return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually restarted.")
 	}
+	if err := checkProjectEnabled(ctx, t.Project, t.Requester); err != nil {
+		return nil, err
+	}
 	if err := model.ValidateExecutionTasksToRestart(t, executionTaskIds); err != nil {
 		return nil, InputValidationError.Send(ctx, err.Error())
 	}
@@ -1224,7 +1244,7 @@ func (r *mutationResolver) ScheduleTasks(ctx context.Context, versionID string, 
 	scheduledTasks := []*restModel.APITask{}
 	scheduled, err := setManyTasksScheduled(ctx, logURL, true, taskIds...)
 	if err != nil {
-		return scheduledTasks, InternalServerError.Send(ctx, fmt.Sprintf("scheduling tasks: %s", err.Error()))
+		return scheduledTasks, err
 	}
 	scheduledTasks = append(scheduledTasks, scheduled...)
 	return scheduledTasks, nil
@@ -1534,37 +1554,44 @@ func (r *mutationResolver) RestartVersions(ctx context.Context, versionID string
 	if len(versionsToRestart) == 0 {
 		return nil, InputValidationError.Send(ctx, "No versions provided. You must provide at least one version to restart.")
 	}
+	versionIDs := []string{}
+	for _, vtr := range versionsToRestart {
+		versionIDs = append(versionIDs, utility.FromStringPtr(vtr.VersionId))
+	}
+	versionsBeforeRestart, err := findVersions(ctx, versionIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range versionsBeforeRestart {
+		if err := checkProjectEnabled(ctx, v.Identifier, v.Requester); err != nil {
+			return nil, err
+		}
+	}
 	modifications := model.VersionModification{
 		Action:            evergreen.RestartAction,
 		Abort:             abort,
 		VersionsToRestart: versionsToRestart,
 	}
-	err := modifyVersionHandler(ctx, versionID, modifications)
-	if err != nil {
+	if err := modifyVersionHandler(ctx, versionID, modifications); err != nil {
 		return nil, err
 	}
 
-	versionIDs := []string{}
-	for _, version := range versionsToRestart {
-		versionIDs = append(versionIDs, utility.FromStringPtr(version.VersionId))
-	}
-
-	versions := []*model.Version{}
-	for _, vId := range versionIDs {
-		v, versionErr := model.VersionFindOneId(ctx, vId)
-		if versionErr != nil {
-			return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching version '%s': %s", vId, versionErr.Error()))
-		}
-		if v == nil {
-			return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("version '%s' not found", vId))
-		}
-		versions = append(versions, v)
-	}
-	return versions, nil
+	// Fetch the versions again because restarting changes their status.
+	return findVersions(ctx, versionIDs)
 }
 
 // ScheduleUndispatchedBaseTasks is the resolver for the scheduleUndispatchedBaseTasks field.
 func (r *mutationResolver) ScheduleUndispatchedBaseTasks(ctx context.Context, versionID string) ([]*restModel.APITask, error) {
+	versions, err := findVersions(ctx, []string{versionID})
+	if err != nil {
+		return nil, err
+	}
+	v := versions[0]
+	// Check before the loop below, which updates generator tasks.
+	if err := checkProjectEnabled(ctx, v.Identifier, evergreen.RepotrackerVersionRequester); err != nil {
+		return nil, err
+	}
+
 	opts := task.GetTasksByVersionOptions{
 		Statuses:              evergreen.TaskFailureStatuses,
 		IncludeExecutionTasks: true,

@@ -21,11 +21,13 @@
   "project_ref": [
     {
       "_id": "spruce",
+      "enabled": true,
       "identifier": "spruce",
       "display_name": "spruce"
     },
     {
       "_id": "evergreen",
+      "enabled": true,
       "identifier": "evergreen",
       "display_name": "Evergreen"
     }

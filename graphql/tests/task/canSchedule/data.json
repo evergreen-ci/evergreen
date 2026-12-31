@@ -93,6 +93,7 @@
   "project_ref": [
     {
       "_id": "spruce",
+      "enabled": true,
       "identifier": "spruce"
     }
   ]

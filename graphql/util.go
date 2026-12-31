@@ -147,6 +147,11 @@ func setManyTasksScheduled(ctx context.Context, url string, isActive bool, taskI
 		if evergreen.IsGithubMergeQueueRequester(t.Requester) {
 			return nil, InputValidationError.Send(ctx, "Merge queue tasks cannot be manually scheduled.")
 		}
+		if isActive {
+			if err := checkProjectEnabled(ctx, t.Project, t.Requester); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return setTasksScheduled(ctx, url, isActive, tasks)
 }
@@ -398,8 +403,9 @@ func canRestartTask(ctx context.Context, t *task.Task) bool {
 	}
 	// It is possible to restart blocked display tasks. Later tasks in a display task could be blocked on
 	// earlier tasks in the display task, in which case restarting the entire display task may unblock them.
-	return (t.GetDisplayStatus() == evergreen.TaskStatusBlocked && t.DisplayOnly) ||
+	restartable := (t.GetDisplayStatus() == evergreen.TaskStatusBlocked && t.DisplayOnly) ||
 		!slices.Contains(evergreen.TaskUncompletedStatuses, t.Status)
+	return restartable && isProjectEnabledForTask(ctx, t)
 }
 
 func canScheduleTask(ctx context.Context, t *task.Task) bool {
@@ -410,7 +416,70 @@ func canScheduleTask(ctx context.Context, t *task.Task) bool {
 	if t.GetDisplayStatus() != evergreen.TaskUnscheduled {
 		return false
 	}
-	return true
+	return isProjectEnabledForTask(ctx, t)
+}
+
+// isDisabledForRequester returns whether the project is disabled for tasks with the given requester. Projects that
+// are only paused (dispatching or patching disabled) don't count, since their tasks wait and can still run.
+func isDisabledForRequester(ctx context.Context, projectID, requester string) (bool, error) {
+	// An empty ID would match any project that has no identifier.
+	if projectID == "" {
+		return false, nil
+	}
+	pRef, err := loaders.GetProject(ctx, projectID)
+	if err != nil {
+		return false, errors.Wrapf(err, "finding project '%s'", projectID)
+	}
+	if pRef == nil || pRef.Enabled {
+		return false, nil
+	}
+	// Disabled hidden projects can still run GitHub PR tasks.
+	return requester != evergreen.GithubPRRequester || !pRef.IsHidden(), nil
+}
+
+func checkProjectEnabled(ctx context.Context, projectID, requester string) error {
+	disabled, err := isDisabledForRequester(ctx, projectID, requester)
+	if err != nil {
+		return InternalServerError.Send(ctx, err.Error())
+	}
+	if disabled {
+		return InputValidationError.Send(ctx, "tasks cannot run because the project is disabled")
+	}
+	return nil
+}
+
+// findVersions returns the versions with the given IDs, in the same order and without their build variants. It
+// returns an error if any version doesn't exist.
+func findVersions(ctx context.Context, versionIDs []string) ([]*model.Version, error) {
+	found, err := model.VersionFind(ctx, model.VersionByIds(versionIDs).WithoutFields(model.VersionBuildVariantsKey))
+	if err != nil {
+		return nil, InternalServerError.Send(ctx, fmt.Sprintf("fetching versions: %s", err.Error()))
+	}
+	versionsByID := map[string]*model.Version{}
+	for i := range found {
+		versionsByID[found[i].Id] = &found[i]
+	}
+	versions := []*model.Version{}
+	for _, versionID := range versionIDs {
+		v, ok := versionsByID[versionID]
+		if !ok {
+			return nil, ResourceNotFound.Send(ctx, fmt.Sprintf("version '%s' not found", versionID))
+		}
+		versions = append(versions, v)
+	}
+	return versions, nil
+}
+
+func isProjectEnabledForTask(ctx context.Context, t *task.Task) bool {
+	disabled, err := isDisabledForRequester(ctx, t.Project, t.Requester)
+	if err != nil {
+		grip.Warning(ctx, message.WrapError(err, message.Fields{
+			"message": "could not check whether the project is disabled",
+			"task_id": t.Id,
+		}))
+		return false
+	}
+	return !disabled
 }
 
 func removeGeneralSubscriptions(usr *user.DBUser, subscriptions []event.Subscription) []string {
