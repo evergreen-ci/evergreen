@@ -936,7 +936,7 @@ func createTasksForBuild(ctx context.Context, creationInfo TaskCreationInfo, opt
 		execTasksThatNeedParentId := []string{}
 		execTaskIds := []string{}
 		displayTaskActivated := false
-		// Alias-filtered builds are new, so their selected execution tasks still need parents.
+		// Alias-filtered builds are new, so their selected execution tasks still need their display tasks.
 		displayTaskAlreadyExists := !createAll &&
 			len(creationInfo.Aliases) == 0 &&
 			!slices.Contains(creationInfo.DisplayNames, dt.Name)

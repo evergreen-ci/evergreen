@@ -25,7 +25,7 @@ type TaskCreationInfo struct {
 	ActivationInfo      specificActivationInfo  // Indicates if the task has a specific activation or is a stepback task
 	TasksInBuild        task.Tasks              // Existing tasks in the build, including display tasks
 	TaskNames           []string                // Execution task names. Leave both TaskNames and DisplayNames empty to create all eligible tasks.
-	DisplayNames        []string                // Display task names. Alias-filtered builds infer parents from selected execution tasks.
+	DisplayNames        []string                // Display task names. Alias-filtered builds infer display tasks from selected execution tasks.
 	GeneratedBy         string                  // ID of the task that generated this build
 	SourceRev           string                  // Githash of the revision that triggered this build
 	DefinitionID        string                  // Definition ID of the trigger used to create this build
