@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -595,6 +597,109 @@ func (s *DistroPutSuite) TestRunExistingWithPermissionOnOtherDistro() {
 	s.Require().NoError(err)
 	s.Require().NotZero(dbDistro)
 	s.Empty(dbDistro.Setup)
+}
+
+func (s *DistroPutSuite) TestValidateNewWithValidEntityDoesNotCreate() {
+	ctx := s.ctxWithEditUser()
+	h := makeValidateDistro().Factory().(*distroIDValidateHandler)
+	h.distroID = "distro5"
+	h.body = []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor"}`)
+
+	resp := h.Run(ctx)
+	s.Equal(http.StatusOK, resp.Status())
+
+	dbDistro, err := distro.FindOneId(ctx, h.distroID)
+	s.Require().NoError(err)
+	s.Nil(dbDistro)
+}
+
+func (s *DistroPutSuite) TestValidateNewWithExistingAliasErrors() {
+	ctx := s.ctxWithEditUser()
+	s.Require().NoError((&distro.Distro{Id: "distro6", Aliases: []string{"distro5"}}).Insert(ctx))
+	h := makeValidateDistro().Factory().(*distroIDValidateHandler)
+	h.distroID = "distro5"
+	h.body = []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor"}`)
+
+	resp := h.Run(ctx)
+	s.Equal(http.StatusBadRequest, resp.Status())
+	errResp, ok := resp.Data().(gimlet.ErrorResponse)
+	s.Require().True(ok)
+	s.Contains(errResp.Message, "distro 'distro5' uses an existing alias name")
+}
+
+func (s *DistroPutSuite) TestValidateExistingWithValidEntityDoesNotUpdate() {
+	ctx := s.ctxWithEditUser()
+	h := makeValidateDistro().Factory().(*distroIDValidateHandler)
+	h.distroID = "distro3"
+	h.body = []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor", "setup": "echo replaced"}`)
+
+	resp := h.Run(ctx)
+	s.Equal(http.StatusOK, resp.Status())
+
+	dbDistro, err := distro.FindOneId(ctx, h.distroID)
+	s.Require().NoError(err)
+	s.Require().NotNil(dbDistro)
+	s.Empty(dbDistro.Setup)
+}
+
+func (s *DistroPutSuite) TestValidateExistingWithoutPermissionErrors() {
+	ctx := gimlet.AttachUser(s.T().Context(), &user.DBUser{Id: "unauthorized_user"})
+	h := makeValidateDistro().Factory().(*distroIDValidateHandler)
+	h.distroID = "distro3"
+	h.body = []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor"}`)
+
+	resp := h.Run(ctx)
+	s.Equal(http.StatusUnauthorized, resp.Status())
+}
+
+func (s *DistroPutSuite) TestValidateRoutePermissions() {
+	rm := testutil.NewEnvironment(s.T().Context(), s.T()).RoleManager()
+	s.Require().NoError(rm.AddScope(s.T().Context(), gimlet.Scope{
+		ID:        "superuser_scope",
+		Resources: []string{evergreen.SuperUserPermissionsID},
+		Type:      evergreen.SuperUserResourceType,
+	}))
+	s.Require().NoError(rm.UpdateRole(s.T().Context(), gimlet.Role{
+		ID:          "create_role",
+		Scope:       "superuser_scope",
+		Permissions: gimlet.Permissions{evergreen.PermissionDistroCreate: evergreen.DistroCreate.Value},
+	}))
+
+	app := gimlet.NewApp()
+	app.AddMiddleware(gimlet.NewAuthenticationHandler(gimlet.NewBasicAuthenticator(nil, nil), nil))
+	AttachHandler(app, HandlerOpts{})
+	handler, err := app.Handler()
+	s.Require().NoError(err)
+
+	for name, test := range map[string]struct {
+		distroID string
+		roles    []string
+		status   int
+	}{
+		"NewDistroWithoutCreateShouldBeUnauthorized":          {distroID: "distro5", status: http.StatusUnauthorized},
+		"NewDistroWithCreateShouldSucceed":                    {distroID: "distro5", roles: []string{"create_role"}, status: http.StatusOK},
+		"ExistingDistroWithOnlyCreateShouldBeRejected":        {distroID: "distro3", roles: []string{"create_role"}, status: http.StatusUnauthorized},
+		"ExistingDistroWithOnlyEditShouldBeRejected":          {distroID: "distro3", roles: []string{"distro_edit_role"}, status: http.StatusUnauthorized},
+		"ExistingDistroWithEditOnOtherDistroShouldBeRejected": {distroID: "distro3", roles: []string{"create_role", "distro1_edit_role"}, status: http.StatusUnauthorized},
+		"ExistingDistroWithBothShouldSucceed":                 {distroID: "distro3", roles: []string{"create_role", "distro_edit_role"}, status: http.StatusOK},
+	} {
+		s.Run(name, func() {
+			ctx := gimlet.AttachUser(s.T().Context(), &user.DBUser{Id: "user", SystemRoles: test.roles})
+			body := strings.NewReader(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor", "setup": "echo replaced"}`)
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v2/distros/"+test.distroID+"/validate", body)
+			rw := httptest.NewRecorder()
+
+			handler.ServeHTTP(rw, req)
+
+			s.Equal(test.status, rw.Code, rw.Body.String())
+			distros, err := distro.AllDistros(s.T().Context())
+			s.Require().NoError(err)
+			s.Len(distros, 4)
+			for _, d := range distros {
+				s.Empty(d.Setup)
+			}
+		})
+	}
 }
 
 ////////////////////////////////////////////////////////////////////////
