@@ -39,6 +39,9 @@ func (r *versionResolver) BaseVersion(ctx context.Context, obj *model.Version, r
 
 // BuildVariants is the resolver for the buildVariants field.
 func (r *versionResolver) BuildVariants(ctx context.Context, obj *model.Version, options BuildVariantOptions) ([]*GroupedBuildVariant, error) {
+	if err := checkProjectAccess(ctx, obj.Identifier, ProjectPermissionTasks, AccessLevelView); err != nil {
+		return nil, err
+	}
 	if evergreen.IsPatchRequester(obj.Requester) && !utility.FromBoolPtr(obj.Activated) {
 		return nil, nil
 	}
@@ -52,6 +55,9 @@ func (r *versionResolver) BuildVariants(ctx context.Context, obj *model.Version,
 
 // BuildVariantStats is the resolver for the buildVariantStats field.
 func (r *versionResolver) BuildVariantStats(ctx context.Context, obj *model.Version, options BuildVariantOptions) ([]*task.GroupedTaskStatusCount, error) {
+	if err := checkProjectAccess(ctx, obj.Identifier, ProjectPermissionTasks, AccessLevelView); err != nil {
+		return nil, err
+	}
 	includeNeverActivatedTasks := false
 	if options.IncludeNeverActivatedTasks != nil {
 		includeNeverActivatedTasks = *options.IncludeNeverActivatedTasks
@@ -108,9 +114,14 @@ func (r *versionResolver) ChildVersions(ctx context.Context, obj *model.Version)
 					return nil, InternalServerError.Send(ctx, fmt.Sprintf("child patch '%s' has empty version", cp))
 				}
 			}
-			if cv != nil {
-				childVersions = append(childVersions, cv)
+			if cv == nil {
+				continue
 			}
+			// Only include child versions whose project the caller has permission to view.
+			if err := checkProjectAccess(ctx, cv.Identifier, ProjectPermissionTasks, AccessLevelView); err != nil {
+				continue
+			}
+			childVersions = append(childVersions, cv)
 		}
 		return childVersions, nil
 	}
@@ -291,11 +302,17 @@ func (r *versionResolver) QuarantinedTestsSkippedCount(ctx context.Context, obj 
 
 // Status is the resolver for the status field.
 func (r *versionResolver) Status(ctx context.Context, obj *model.Version) (string, error) {
+	if err := checkProjectAccess(ctx, obj.Identifier, ProjectPermissionTasks, AccessLevelView); err != nil {
+		return "", err
+	}
 	return getDisplayStatus(ctx, obj)
 }
 
 // TaskCount is the resolver for the taskCount field.
 func (r *versionResolver) TaskCount(ctx context.Context, obj *model.Version, options *TaskCountOptions) (*int, error) {
+	if err := checkProjectAccess(ctx, obj.Identifier, ProjectPermissionTasks, AccessLevelView); err != nil {
+		return nil, err
+	}
 	includeNeverActivatedTasks := false
 	if options != nil && options.IncludeNeverActivatedTasks != nil {
 		includeNeverActivatedTasks = *options.IncludeNeverActivatedTasks
@@ -498,6 +515,9 @@ func (r *versionResolver) Tasks(ctx context.Context, obj *model.Version, options
 
 // TaskStatuses is the resolver for the taskStatuses field.
 func (r *versionResolver) TaskStatuses(ctx context.Context, obj *model.Version) ([]string, error) {
+	if err := checkProjectAccess(ctx, obj.Identifier, ProjectPermissionTasks, AccessLevelView); err != nil {
+		return nil, err
+	}
 	statuses, err := task.GetTaskStatusesByVersion(ctx, obj.Id)
 	if err != nil {
 		return nil, InternalServerError.Send(ctx, fmt.Sprintf("getting task statuses for version '%s': %s", obj.Id, err.Error()))
@@ -507,6 +527,9 @@ func (r *versionResolver) TaskStatuses(ctx context.Context, obj *model.Version) 
 
 // TaskStatusStats is the resolver for the taskStatusStats field.
 func (r *versionResolver) TaskStatusStats(ctx context.Context, obj *model.Version) (*task.TaskStats, error) {
+	if err := checkProjectAccess(ctx, obj.Identifier, ProjectPermissionTasks, AccessLevelView); err != nil {
+		return nil, err
+	}
 	includeNeverActivated := !evergreen.IsPatchRequester(obj.Requester)
 	return task.GetTaskStatsByVersion(ctx, obj.Id, includeNeverActivated)
 }

@@ -1,0 +1,38 @@
+{
+  "tests": [
+    {
+      "query_file": "child_versions.graphql",
+      "result": {
+        "data": {
+          "version": {
+            "id": "5e4ff3abe3c3317e352062a1",
+            "childVersions": [{"id": "5e4ff3abe3c3317e352062a2", "author": "restricted.author", "taskCount": 1}]
+          }
+        }
+      }
+    },
+    {
+      "query_file": "direct_access_no_permissions.graphql",
+      "test_user_id": "regular_user",
+      "result": {
+        "data": null,
+        "errors": [
+          {
+            "message": "user 'regular_user' does not have permission to 'view tasks' for the project 'evergreen'",
+            "path": ["version", "versionId"],
+            "extensions": {"code": "FORBIDDEN"}
+          }
+        ]
+      }
+    },
+    {
+      "query_file": "child_versions_no_permissions.graphql",
+      "test_user_id": "regular_user",
+      "result": {
+        "data": {
+          "version": {"id": "5e4ff3abe3c3317e352062a1", "childVersions": []}
+        }
+      }
+    }
+  ]
+}
