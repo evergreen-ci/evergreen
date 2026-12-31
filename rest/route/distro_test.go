@@ -597,6 +597,59 @@ func (s *DistroPutSuite) TestRunExistingWithPermissionOnOtherDistro() {
 	s.Empty(dbDistro.Setup)
 }
 
+func (s *DistroPutSuite) TestValidateNewWithValidEntityDoesNotCreate() {
+	ctx := s.ctxWithEditUser()
+	h := makeValidateDistro().Factory().(*distroIDValidateHandler)
+	h.distroID = "distro5"
+	h.body = []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor"}`)
+
+	resp := h.Run(ctx)
+	s.Equal(http.StatusOK, resp.Status())
+
+	dbDistro, err := distro.FindOneId(ctx, h.distroID)
+	s.Require().NoError(err)
+	s.Nil(dbDistro)
+}
+
+func (s *DistroPutSuite) TestValidateNewWithExistingAliasErrors() {
+	ctx := s.ctxWithEditUser()
+	s.Require().NoError((&distro.Distro{Id: "distro6", Aliases: []string{"distro5"}}).Insert(ctx))
+	h := makeValidateDistro().Factory().(*distroIDValidateHandler)
+	h.distroID = "distro5"
+	h.body = []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor"}`)
+
+	resp := h.Run(ctx)
+	s.Equal(http.StatusBadRequest, resp.Status())
+	errResp, ok := resp.Data().(gimlet.ErrorResponse)
+	s.Require().True(ok)
+	s.Contains(errResp.Message, "distro 'distro5' uses an existing alias name")
+}
+
+func (s *DistroPutSuite) TestValidateExistingWithValidEntityDoesNotUpdate() {
+	ctx := s.ctxWithEditUser()
+	h := makeValidateDistro().Factory().(*distroIDValidateHandler)
+	h.distroID = "distro3"
+	h.body = []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor", "setup": "echo replaced"}`)
+
+	resp := h.Run(ctx)
+	s.Equal(http.StatusOK, resp.Status())
+
+	dbDistro, err := distro.FindOneId(ctx, h.distroID)
+	s.Require().NoError(err)
+	s.Require().NotNil(dbDistro)
+	s.Empty(dbDistro.Setup)
+}
+
+func (s *DistroPutSuite) TestValidateExistingWithoutPermissionErrors() {
+	ctx := gimlet.AttachUser(s.T().Context(), &user.DBUser{Id: "unauthorized_user"})
+	h := makeValidateDistro().Factory().(*distroIDValidateHandler)
+	h.distroID = "distro3"
+	h.body = []byte(`{"arch": "linux_amd64", "work_dir": "/data/mci", "provider": "mock", "user": "tibor"}`)
+
+	resp := h.Run(ctx)
+	s.Equal(http.StatusUnauthorized, resp.Status())
+}
+
 ////////////////////////////////////////////////////////////////////////
 //
 // Tests for DELETE /rest/v2/distros/{distro_id}
