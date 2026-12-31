@@ -161,6 +161,7 @@ func AttachHandler(app *gimlet.APIApp, opts HandlerOpts) {
 	app.AddRoute("/distros/{distro_id}").Version(2).Patch().Wrap(requireUser, editDistroSettings, rateLimit).RouteHandler(makePatchDistroByID())
 	app.AddRoute("/distros/{distro_id}").Version(2).Delete().Wrap(requireUser, removeDistroSettings, rateLimit).RouteHandler(makeDeleteDistroByID())
 	app.AddRoute("/distros/{distro_id}").Version(2).Put().Wrap(requireUser, createDistro, rateLimit).RouteHandler(makePutDistro())
+	app.AddRoute("/distros/{distro_id}/validate").Version(2).Post().Wrap(requireUser, createDistro, rateLimit).RouteHandler(makeValidateDistro())
 	app.AddRoute("/distros/{distro_id}/setup").Version(2).Get().Wrap(requireUser, editDistroSettings, rateLimit).RouteHandler(makeGetDistroSetup())
 	app.AddRoute("/distros/{distro_id}/setup").Version(2).Patch().Wrap(requireUser, editDistroSettings, rateLimit).RouteHandler(makeChangeDistroSetup())
 	app.AddRoute("/distros/{distro_id}/copy/{new_distro_id}").Version(2).Put().Wrap(requireUser, editDistroSettings, rateLimit).RouteHandler(makeCopyDistro())

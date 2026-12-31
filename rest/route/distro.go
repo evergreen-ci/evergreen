@@ -140,8 +140,9 @@ func (h *distroIDChangeSetupHandler) Run(ctx context.Context) gimlet.Responder {
 // PUT /rest/v2/distros/{distro_id}
 
 type distroIDPutHandler struct {
-	distroID string
-	body     []byte
+	distroID     string
+	body         []byte
+	validateOnly bool
 }
 
 func makePutDistro() gimlet.RouteHandler {
@@ -239,6 +240,9 @@ func (h *distroIDPutHandler) Run(ctx context.Context) gimlet.Responder {
 		if respErr != nil {
 			return respErr
 		}
+		if h.validateOnly {
+			return gimlet.NewJSONResponse(struct{}{})
+		}
 
 		if err = data.UpdateDistro(ctx, original, newDistro); err != nil {
 			return gimlet.MakeJSONErrorResponder(errors.Wrapf(err, "updating existing distro '%s'", h.distroID))
@@ -254,6 +258,9 @@ func (h *distroIDPutHandler) Run(ctx context.Context) gimlet.Responder {
 	if respErr != nil {
 		return respErr
 	}
+	if h.validateOnly {
+		return gimlet.NewJSONResponse(struct{}{})
+	}
 
 	responder := gimlet.NewJSONResponse(struct{}{})
 	if err = responder.SetStatus(http.StatusCreated); err != nil {
@@ -265,6 +272,32 @@ func (h *distroIDPutHandler) Run(ctx context.Context) gimlet.Responder {
 	}
 
 	return responder
+}
+
+///////////////////////////////////////////////////////////////////////
+//
+// POST /rest/v2/distros/{distro_id}/validate
+
+type distroIDValidateHandler struct {
+	distroIDPutHandler
+}
+
+func makeValidateDistro() gimlet.RouteHandler {
+	return &distroIDValidateHandler{distroIDPutHandler{validateOnly: true}}
+}
+
+// Factory creates an instance of the handler.
+//
+//	@Summary		Validate a distro without saving it
+//	@Description	Run the same checks as replacing or adding a distro, against the current distros and aliases, without saving anything.
+//	@Tags			distros
+//	@Router			/distros/{distro_id}/validate [post]
+//	@Security		Api-User || Api-Key
+//	@Param			distro_id	path	string			true	"distro ID"
+//	@Param			{object}	body	model.APIDistro	true	"the distro to validate"
+//	@Success		200
+func (h *distroIDValidateHandler) Factory() gimlet.RouteHandler {
+	return makeValidateDistro()
 }
 
 // PUT /rest/v2/distros/{distro_id}/copy/{new_distro_id}
