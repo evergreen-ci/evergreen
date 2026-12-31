@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	ghAppAuthModel "github.com/evergreen-ci/evergreen/model/githubapp"
 	"github.com/evergreen-ci/evergreen/model/user"
 	restModel "github.com/evergreen-ci/evergreen/rest/model"
+	"github.com/evergreen-ci/gimlet"
 	"github.com/evergreen-ci/utility"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -411,7 +413,7 @@ func TestCreateProject(t *testing.T) {
 	ctx := t.Context()
 
 	defer func() {
-		assert.NoError(t, db.ClearCollections(model.ProjectRefCollection, model.ProjectVarsCollection, fakeparameter.Collection, event.EventCollection, user.Collection, evergreen.ScopeCollection))
+		assert.NoError(t, db.ClearCollections(model.ProjectRefCollection, model.RepoRefCollection, model.ProjectVarsCollection, fakeparameter.Collection, event.EventCollection, user.Collection, evergreen.ScopeCollection))
 	}()
 
 	for tName, tCase := range map[string]func(ctx context.Context, t *testing.T, env *mock.Environment, pRef model.ProjectRef, u user.DBUser){
@@ -437,6 +439,35 @@ func TestCreateProject(t *testing.T) {
 			created, err := CreateProject(ctx, env, &pRef, &u)
 			require.Error(t, err)
 			require.False(t, created)
+		},
+		"FailsWithAlreadyExistingRepoRefID": func(ctx context.Context, t *testing.T, env *mock.Environment, pRef model.ProjectRef, u user.DBUser) {
+			repoRef := &model.RepoRef{ProjectRef: model.ProjectRef{
+				Id:    pRef.Id,
+				Owner: "evergreen-ci",
+				Repo:  "treepo",
+			}}
+			require.NoError(t, repoRef.Replace(ctx))
+			created, err := CreateProject(ctx, env, &pRef, &u)
+			require.Error(t, err)
+			require.False(t, created)
+			apiErr, ok := err.(gimlet.ErrorResponse)
+			require.True(t, ok, "expected a gimlet.ErrorResponse, got %T", err)
+			assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+		},
+		"FailsWithRepoRefIDAsIdentifier": func(ctx context.Context, t *testing.T, env *mock.Environment, pRef model.ProjectRef, u user.DBUser) {
+			repoRef := &model.RepoRef{ProjectRef: model.ProjectRef{
+				Id:    "existing_repo_ref",
+				Owner: "evergreen-ci",
+				Repo:  "treepo",
+			}}
+			require.NoError(t, repoRef.Replace(ctx))
+			pRef.Identifier = "existing_repo_ref"
+			created, err := CreateProject(ctx, env, &pRef, &u)
+			require.Error(t, err)
+			require.False(t, created)
+			apiErr, ok := err.(gimlet.ErrorResponse)
+			require.True(t, ok, "expected a gimlet.ErrorResponse, got %T", err)
+			assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 		},
 		"SucceedsWithEmptyID": func(ctx context.Context, t *testing.T, env *mock.Environment, pRef model.ProjectRef, u user.DBUser) {
 			pRef.Id = ""
@@ -514,7 +545,7 @@ func TestCreateProject(t *testing.T) {
 		t.Run(tName, func(t *testing.T) {
 			tctx := t.Context()
 
-			require.NoError(t, db.ClearCollections(model.ProjectRefCollection, model.ProjectVarsCollection, fakeparameter.Collection, event.EventCollection, user.Collection, evergreen.ScopeCollection))
+			require.NoError(t, db.ClearCollections(model.ProjectRefCollection, model.RepoRefCollection, model.ProjectVarsCollection, fakeparameter.Collection, event.EventCollection, user.Collection, evergreen.ScopeCollection))
 
 			env := &mock.Environment{}
 			require.NoError(t, env.Configure(ctx))
