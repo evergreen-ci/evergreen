@@ -226,7 +226,7 @@ var (
 			HasAnnotationsKey,
 		}}
 
-	// This should reflect Task.GetDisplayStatus()
+	// This should reflect Task.DetermineDisplayStatus()
 	DisplayStatusExpression = bson.M{
 		"$switch": bson.M{
 			"branches": []bson.M{
