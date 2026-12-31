@@ -1,0 +1,16 @@
+query {
+  host(hostId: "host-with-restricted-distro") {
+    distro {
+      __typename
+      id
+      bootstrapMethod
+      isVirtualWorkStation
+      isWindows
+      user
+      workDir
+    }
+  }
+  distro(distroId: "restricted-host-distro") {
+    id
+  }
+}

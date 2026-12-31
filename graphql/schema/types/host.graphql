@@ -83,7 +83,7 @@ type Host {
   ami: String
   availabilityZone: String
   displayName: String
-  distro: Distro
+  distro: DistroInfo
   distroId: String @deprecated(reason: "Use distro.id instead")
   elapsed: Time # running task start time
   """
@@ -110,6 +110,18 @@ type Host {
   uptime: Time # host creation time
   user: String
   volumes: [Volume!]!
+}
+
+"""
+DistroInfo is the distro metadata available to users who can view the host.
+"""
+type DistroInfo {
+  id: String!
+  bootstrapMethod: String!
+  isVirtualWorkStation: Boolean!
+  isWindows: Boolean!
+  user: String!
+  workDir: String!
 }
 
 type TaskInfo {

@@ -541,6 +541,15 @@ type ComplexityRoot struct {
 		EventLogEntries func(childComplexity int) int
 	}
 
+	DistroInfo struct {
+		BootstrapMethod      func(childComplexity int) int
+		ID                   func(childComplexity int) int
+		IsVirtualWorkStation func(childComplexity int) int
+		IsWindows            func(childComplexity int) int
+		User                 func(childComplexity int) int
+		WorkDir              func(childComplexity int) int
+	}
+
 	DistroPermissions struct {
 		Admin    func(childComplexity int) int
 		DistroID func(childComplexity int) int
@@ -2592,6 +2601,7 @@ type FinderSettingsResolver interface {
 type HostResolver interface {
 	Ami(ctx context.Context, obj *host.Host) (*string, error)
 
+	Distro(ctx context.Context, obj *host.Host) (*DistroInfo, error)
 	DistroID(ctx context.Context, obj *host.Host) (*string, error)
 	Elapsed(ctx context.Context, obj *host.Host) (*time.Time, error)
 	Events(ctx context.Context, obj *host.Host, opts HostEventsInput) (*HostEvents, error)
@@ -4797,6 +4807,43 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.DistroEventsPayload.EventLogEntries(childComplexity), true
+
+	case "DistroInfo.bootstrapMethod":
+		if e.complexity.DistroInfo.BootstrapMethod == nil {
+			break
+		}
+
+		return e.complexity.DistroInfo.BootstrapMethod(childComplexity), true
+	case "DistroInfo.id":
+		if e.complexity.DistroInfo.ID == nil {
+			break
+		}
+
+		return e.complexity.DistroInfo.ID(childComplexity), true
+	case "DistroInfo.isVirtualWorkStation":
+		if e.complexity.DistroInfo.IsVirtualWorkStation == nil {
+			break
+		}
+
+		return e.complexity.DistroInfo.IsVirtualWorkStation(childComplexity), true
+	case "DistroInfo.isWindows":
+		if e.complexity.DistroInfo.IsWindows == nil {
+			break
+		}
+
+		return e.complexity.DistroInfo.IsWindows(childComplexity), true
+	case "DistroInfo.user":
+		if e.complexity.DistroInfo.User == nil {
+			break
+		}
+
+		return e.complexity.DistroInfo.User(childComplexity), true
+	case "DistroInfo.workDir":
+		if e.complexity.DistroInfo.WorkDir == nil {
+			break
+		}
+
+		return e.complexity.DistroInfo.WorkDir(childComplexity), true
 
 	case "DistroPermissions.admin":
 		if e.complexity.DistroPermissions.Admin == nil {
@@ -28050,6 +28097,180 @@ func (ec *executionContext) fieldContext_DistroEventsPayload_eventLogEntries(_ c
 	return fc, nil
 }
 
+func (ec *executionContext) _DistroInfo_id(ctx context.Context, field graphql.CollectedField, obj *DistroInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_DistroInfo_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_DistroInfo_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "DistroInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _DistroInfo_bootstrapMethod(ctx context.Context, field graphql.CollectedField, obj *DistroInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_DistroInfo_bootstrapMethod,
+		func(ctx context.Context) (any, error) {
+			return obj.BootstrapMethod, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_DistroInfo_bootstrapMethod(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "DistroInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _DistroInfo_isVirtualWorkStation(ctx context.Context, field graphql.CollectedField, obj *DistroInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_DistroInfo_isVirtualWorkStation,
+		func(ctx context.Context) (any, error) {
+			return obj.IsVirtualWorkStation, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_DistroInfo_isVirtualWorkStation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "DistroInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _DistroInfo_isWindows(ctx context.Context, field graphql.CollectedField, obj *DistroInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_DistroInfo_isWindows,
+		func(ctx context.Context) (any, error) {
+			return obj.IsWindows, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_DistroInfo_isWindows(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "DistroInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _DistroInfo_user(ctx context.Context, field graphql.CollectedField, obj *DistroInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_DistroInfo_user,
+		func(ctx context.Context) (any, error) {
+			return obj.User, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_DistroInfo_user(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "DistroInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _DistroInfo_workDir(ctx context.Context, field graphql.CollectedField, obj *DistroInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_DistroInfo_workDir,
+		func(ctx context.Context) (any, error) {
+			return obj.WorkDir, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_DistroInfo_workDir(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "DistroInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _DistroPermissions_distroId(ctx context.Context, field graphql.CollectedField, obj *DistroPermissions) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -31562,10 +31783,10 @@ func (ec *executionContext) _Host_distro(ctx context.Context, field graphql.Coll
 		field,
 		ec.fieldContext_Host_distro,
 		func(ctx context.Context) (any, error) {
-			return obj.Distro, nil
+			return ec.resolvers.Host().Distro(ctx, obj)
 		},
 		nil,
-		ec.marshalODistro2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro,
+		ec.marshalODistroInfo2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐDistroInfo,
 		true,
 		false,
 	)
@@ -31575,94 +31796,24 @@ func (ec *executionContext) fieldContext_Host_distro(_ context.Context, field gr
 	fc = &graphql.FieldContext{
 		Object:     "Host",
 		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
+		IsMethod:   true,
+		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			switch field.Name {
 			case "id":
-				return ec.fieldContext_Distro_id(ctx, field)
-			case "adminOnly":
-				return ec.fieldContext_Distro_adminOnly(ctx, field)
-			case "aliases":
-				return ec.fieldContext_Distro_aliases(ctx, field)
-			case "arch":
-				return ec.fieldContext_Distro_arch(ctx, field)
-			case "authorizedKeysFile":
-				return ec.fieldContext_Distro_authorizedKeysFile(ctx, field)
-			case "availableRegions":
-				return ec.fieldContext_Distro_availableRegions(ctx, field)
+				return ec.fieldContext_DistroInfo_id(ctx, field)
 			case "bootstrapMethod":
-				return ec.fieldContext_Distro_bootstrapMethod(ctx, field)
-			case "bootstrapSettings":
-				return ec.fieldContext_Distro_bootstrapSettings(ctx, field)
-			case "containerPool":
-				return ec.fieldContext_Distro_containerPool(ctx, field)
-			case "disabled":
-				return ec.fieldContext_Distro_disabled(ctx, field)
-			case "disableShallowClone":
-				return ec.fieldContext_Distro_disableShallowClone(ctx, field)
-			case "dispatcherSettings":
-				return ec.fieldContext_Distro_dispatcherSettings(ctx, field)
-			case "execUser":
-				return ec.fieldContext_Distro_execUser(ctx, field)
-			case "expansions":
-				return ec.fieldContext_Distro_expansions(ctx, field)
-			case "finderSettings":
-				return ec.fieldContext_Distro_finderSettings(ctx, field)
-			case "homeVolumeSettings":
-				return ec.fieldContext_Distro_homeVolumeSettings(ctx, field)
-			case "hostAllocatorSettings":
-				return ec.fieldContext_Distro_hostAllocatorSettings(ctx, field)
-			case "iceCreamSettings":
-				return ec.fieldContext_Distro_iceCreamSettings(ctx, field)
-			case "imageId":
-				return ec.fieldContext_Distro_imageId(ctx, field)
-			case "isCluster":
-				return ec.fieldContext_Distro_isCluster(ctx, field)
-			case "isIaCManaged":
-				return ec.fieldContext_Distro_isIaCManaged(ctx, field)
-			case "isWindows":
-				return ec.fieldContext_Distro_isWindows(ctx, field)
+				return ec.fieldContext_DistroInfo_bootstrapMethod(ctx, field)
 			case "isVirtualWorkStation":
-				return ec.fieldContext_Distro_isVirtualWorkStation(ctx, field)
-			case "mountpoints":
-				return ec.fieldContext_Distro_mountpoints(ctx, field)
-			case "name":
-				return ec.fieldContext_Distro_name(ctx, field)
-			case "note":
-				return ec.fieldContext_Distro_note(ctx, field)
-			case "plannerSettings":
-				return ec.fieldContext_Distro_plannerSettings(ctx, field)
-			case "provider":
-				return ec.fieldContext_Distro_provider(ctx, field)
-			case "providerAccount":
-				return ec.fieldContext_Distro_providerAccount(ctx, field)
-			case "providerSettingsList":
-				return ec.fieldContext_Distro_providerSettingsList(ctx, field)
-			case "setup":
-				return ec.fieldContext_Distro_setup(ctx, field)
-			case "setupAsSudo":
-				return ec.fieldContext_Distro_setupAsSudo(ctx, field)
-			case "singleTaskDistro":
-				return ec.fieldContext_Distro_singleTaskDistro(ctx, field)
-			case "sshOptions":
-				return ec.fieldContext_Distro_sshOptions(ctx, field)
-			case "taskHostOverrides":
-				return ec.fieldContext_Distro_taskHostOverrides(ctx, field)
+				return ec.fieldContext_DistroInfo_isVirtualWorkStation(ctx, field)
+			case "isWindows":
+				return ec.fieldContext_DistroInfo_isWindows(ctx, field)
 			case "user":
-				return ec.fieldContext_Distro_user(ctx, field)
-			case "userSpawnAllowed":
-				return ec.fieldContext_Distro_userSpawnAllowed(ctx, field)
-			case "validProjects":
-				return ec.fieldContext_Distro_validProjects(ctx, field)
-			case "warningNote":
-				return ec.fieldContext_Distro_warningNote(ctx, field)
+				return ec.fieldContext_DistroInfo_user(ctx, field)
 			case "workDir":
-				return ec.fieldContext_Distro_workDir(ctx, field)
-			case "costData":
-				return ec.fieldContext_Distro_costData(ctx, field)
+				return ec.fieldContext_DistroInfo_workDir(ctx, field)
 			}
-			return nil, fmt.Errorf("no field named %q was found under type Distro", field.Name)
+			return nil, fmt.Errorf("no field named %q was found under type DistroInfo", field.Name)
 		},
 	}
 	return fc, nil
@@ -98721,6 +98872,70 @@ func (ec *executionContext) _DistroEventsPayload(ctx context.Context, sel ast.Se
 	return out
 }
 
+var distroInfoImplementors = []string{"DistroInfo"}
+
+func (ec *executionContext) _DistroInfo(ctx context.Context, sel ast.SelectionSet, obj *DistroInfo) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, distroInfoImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("DistroInfo")
+		case "id":
+			out.Values[i] = ec._DistroInfo_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "bootstrapMethod":
+			out.Values[i] = ec._DistroInfo_bootstrapMethod(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "isVirtualWorkStation":
+			out.Values[i] = ec._DistroInfo_isVirtualWorkStation(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "isWindows":
+			out.Values[i] = ec._DistroInfo_isWindows(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "user":
+			out.Values[i] = ec._DistroInfo_user(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workDir":
+			out.Values[i] = ec._DistroInfo_workDir(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var distroPermissionsImplementors = []string{"DistroPermissions"}
 
 func (ec *executionContext) _DistroPermissions(ctx context.Context, sel ast.SelectionSet, obj *DistroPermissions) graphql.Marshaler {
@@ -100259,7 +100474,38 @@ func (ec *executionContext) _Host(ctx context.Context, sel ast.SelectionSet, obj
 		case "displayName":
 			out.Values[i] = ec._Host_displayName(ctx, field, obj)
 		case "distro":
-			out.Values[i] = ec._Host_distro(ctx, field, obj)
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Host_distro(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "distroId":
 			field := field
 
@@ -124795,15 +125041,18 @@ func (ec *executionContext) unmarshalODiagnosticsConfigInput2ᚖgithubᚗcomᚋe
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
-func (ec *executionContext) marshalODistro2githubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx context.Context, sel ast.SelectionSet, v distro.Distro) graphql.Marshaler {
-	return ec._Distro(ctx, sel, &v)
-}
-
 func (ec *executionContext) marshalODistro2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋmodelᚋdistroᚐDistro(ctx context.Context, sel ast.SelectionSet, v *distro.Distro) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
 	}
 	return ec._Distro(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalODistroInfo2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋgraphqlᚐDistroInfo(ctx context.Context, sel ast.SelectionSet, v *DistroInfo) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._DistroInfo(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalODockerConfig2ᚖgithubᚗcomᚋevergreenᚑciᚋevergreenᚋrestᚋmodelᚐAPIDockerConfig(ctx context.Context, sel ast.SelectionSet, v *model.APIDockerConfig) graphql.Marshaler {

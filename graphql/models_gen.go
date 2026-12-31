@@ -167,6 +167,16 @@ type DistroEventsPayload struct {
 	EventLogEntries []*DistroEvent `json:"eventLogEntries"`
 }
 
+// DistroInfo is the distro metadata available to users who can view the host.
+type DistroInfo struct {
+	ID                   string `json:"id"`
+	BootstrapMethod      string `json:"bootstrapMethod"`
+	IsVirtualWorkStation bool   `json:"isVirtualWorkStation"`
+	IsWindows            bool   `json:"isWindows"`
+	User                 string `json:"user"`
+	WorkDir              string `json:"workDir"`
+}
+
 type DistroPermissions struct {
 	DistroID string `json:"distroId"`
 	Admin    bool   `json:"admin"`
