@@ -1743,6 +1743,81 @@ tasks:
 	s.Empty(tasks[0].DependsOn, "should not automatically create patch_optional dependency since the task is not created")
 }
 
+func (s *CreateVersionFromConfigSuite) TestAliasCreatesDisplayTaskForSelectedExecutionTask() {
+	const config = `
+buildvariants:
+- name: variant
+  display_name: Variant
+  run_on: d
+  tasks:
+  - name: selected
+  - name: sibling
+  - name: unrelated
+  display_tasks:
+  - name: parent
+    execution_tasks:
+    - selected
+    - sibling
+  - name: other-parent
+    execution_tasks:
+    - unrelated
+tasks:
+- name: selected
+- name: sibling
+- name: unrelated
+`
+	ctx := s.T().Context()
+	project := &model.Project{}
+	parserProject, err := model.LoadProjectInto(ctx, []byte(config), nil, s.ref.Id, project)
+	s.Require().NoError(err)
+
+	alias := model.ProjectAlias{
+		Alias:     "release",
+		ProjectID: s.ref.Id,
+		Task:      "^selected$",
+		Variant:   "^variant$",
+	}
+	s.Require().NoError(alias.Upsert(ctx))
+
+	projectInfo := &model.ProjectInfo{
+		Ref:                 s.ref,
+		IntermediateProject: parserProject,
+		Project:             project,
+	}
+	version, err := CreateVersionFromConfig(ctx, projectInfo, model.VersionMetadata{
+		Revision:        *s.rev,
+		IsAdHoc:         true,
+		Activate:        true,
+		PeriodicBuildID: "release-build",
+		Alias:           alias.Alias,
+	}, false, nil)
+	s.Require().NoError(err)
+	s.Require().NotNil(version)
+	s.Require().Empty(version.Errors)
+
+	tasks, err := task.FindAll(ctx, db.Query(task.ByVersion(version.Id)))
+	s.Require().NoError(err)
+	s.Require().Len(tasks, 2)
+	selected := &tasks[0]
+	if selected.DisplayOnly {
+		selected = &tasks[1]
+	}
+	s.Equal("selected", selected.DisplayName)
+	parent, err := selected.GetDisplayTask(ctx)
+	s.Require().NoError(err)
+	s.Require().NotNil(parent)
+	s.True(parent.DisplayOnly)
+	s.Equal("parent", parent.DisplayName)
+	s.Equal([]string{selected.Id}, parent.ExecutionTasks)
+	s.Require().NoError(selected.MarkAsHostDispatched(ctx, "test-host", s.d.Id, "", time.Now()))
+	s.Require().NoError(model.MarkStart(ctx, selected, &model.StatusChanges{}))
+
+	updatedParent, err := task.FindOneId(ctx, parent.Id)
+	s.Require().NoError(err)
+	s.Require().NotNil(updatedParent)
+	s.Equal(evergreen.TaskStarted, updatedParent.Status)
+}
+
 func (s *CreateVersionFromConfigSuite) TestWithAliasMatchingTaskGroup() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
