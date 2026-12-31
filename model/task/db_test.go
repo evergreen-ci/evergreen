@@ -1592,7 +1592,7 @@ func TestGetTasksByVersionSorting(t *testing.T) {
 	// Sort by display status, asc
 	opts = GetTasksByVersionOptions{
 		Sorts: []TasksSortOrder{
-			{Key: DisplayStatusKey, Order: 1},
+			{Key: DisplayStatusCacheKey, Order: 1},
 		},
 	}
 	tasks, count, err = GetTasksByVersion(ctx, "v1", opts)

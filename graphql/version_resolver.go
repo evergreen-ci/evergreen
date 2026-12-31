@@ -449,7 +449,7 @@ func (r *versionResolver) Tasks(ctx context.Context, obj *model.Version, options
 			case TaskSortCategoryName:
 				key = task.DisplayNameKey
 			case TaskSortCategoryStatus:
-				key = task.DisplayStatusKey
+				key = task.DisplayStatusCacheKey
 			case TaskSortCategoryBaseStatus:
 				key = task.BaseTaskStatusKey
 			case TaskSortCategoryVariant:

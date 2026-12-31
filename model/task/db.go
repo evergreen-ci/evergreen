@@ -136,9 +136,6 @@ var (
 	ExecutionTasksToRestartKey    = bsonutil.MustHaveTag(Task{}, "ExecutionTasksToRestart")
 	NumAutomaticRestartsKey       = bsonutil.MustHaveTag(Task{}, "NumAutomaticRestarts")
 	IsAutomaticRestartKey         = bsonutil.MustHaveTag(Task{}, "IsAutomaticRestart")
-	// DisplayStatusKey is not a stored field. Aggregations use it to hold a
-	// task's display status.
-	DisplayStatusKey              = "display_status"
 	DisplayStatusCacheKey         = bsonutil.MustHaveTag(Task{}, "DisplayStatusCache")
 	BaseTaskKey                   = bsonutil.MustHaveTag(Task{}, "BaseTask")
 	BuildVariantDisplayNameKey    = bsonutil.MustHaveTag(Task{}, "BuildVariantDisplayName")
@@ -1987,7 +1984,7 @@ func GetTasksByVersion(ctx context.Context, versionID string, opts GetTasksByVer
 		sortFields := bson.D{}
 		var hasIDSort bool
 		for _, singleSort := range opts.Sorts {
-			if singleSort.Key == DisplayStatusKey || singleSort.Key == BaseTaskStatusKey {
+			if singleSort.Key == DisplayStatusCacheKey || singleSort.Key == BaseTaskStatusKey {
 				resultsPipeline = append(resultsPipeline, addStatusColorSort(singleSort.Key))
 				sortFields = append(sortFields, bson.E{Key: "__" + singleSort.Key, Value: singleSort.Order})
 			} else if singleSort.Key == TimeTakenKey {
@@ -2099,7 +2096,7 @@ func GetTaskStatusesByVersion(ctx context.Context, versionID string) ([]string, 
 	ctx = utility.ContextWithAttributes(ctx, []attribute.KeyValue{attribute.String(evergreen.AggregationNameOtelAttribute, "GetTaskStatusesByVersion")})
 
 	opts := GetTasksByVersionOptions{
-		FieldsToProject:            []string{DisplayStatusKey},
+		FieldsToProject:            []string{DisplayStatusCacheKey},
 		IncludeNeverActivatedTasks: true,
 		IncludeExecutionTasks:      false,
 	}
@@ -2113,7 +2110,7 @@ func GetTaskStatusesByVersion(ctx context.Context, versionID string) ([]string, 
 		"$group": bson.M{
 			"_id": nil,
 			"statuses": bson.M{
-				"$addToSet": "$" + DisplayStatusKey,
+				"$addToSet": "$" + DisplayStatusCacheKey,
 			},
 		},
 	})
@@ -2209,7 +2206,7 @@ func GetGroupedTaskStatsByVersion(ctx context.Context, versionID string, opts Ge
 	project := bson.M{"$project": bson.M{
 		BuildVariantKey:            "$" + BuildVariantKey,
 		BuildVariantDisplayNameKey: "$" + BuildVariantDisplayNameKey,
-		DisplayStatusKey:           "$" + DisplayStatusKey,
+		DisplayStatusCacheKey:      "$" + DisplayStatusCacheKey,
 	}}
 	pipeline = append(pipeline, project)
 	variantStatusesKey := "variant_statuses"
@@ -2221,7 +2218,7 @@ func GetGroupedTaskStatsByVersion(ctx context.Context, versionID string, opts Ge
 				"_id": "$" + BuildVariantKey,
 				variantStatusesKey: bson.M{
 					"$push": bson.M{
-						DisplayStatusKey:           "$" + DisplayStatusKey,
+						DisplayStatusCacheKey:      "$" + DisplayStatusCacheKey,
 						BuildVariantKey:            "$" + BuildVariantKey,
 						BuildVariantDisplayNameKey: "$" + BuildVariantDisplayNameKey,
 					},
@@ -2244,7 +2241,7 @@ func GetGroupedTaskStatsByVersion(ctx context.Context, versionID string, opts Ge
 		{
 			"$group": bson.M{
 				"_id": bson.M{
-					DisplayStatusKey:           "$" + bsonutil.GetDottedKeyName(variantStatusesKey, DisplayStatusKey),
+					DisplayStatusCacheKey:      "$" + bsonutil.GetDottedKeyName(variantStatusesKey, DisplayStatusCacheKey),
 					BuildVariantKey:            "$" + bsonutil.GetDottedKeyName(variantStatusesKey, BuildVariantKey),
 					BuildVariantDisplayNameKey: "$" + bsonutil.GetDottedKeyName(variantStatusesKey, BuildVariantDisplayNameKey),
 				},
@@ -2254,7 +2251,7 @@ func GetGroupedTaskStatsByVersion(ctx context.Context, versionID string, opts Ge
 		// Sort the values by status so they are sorted before being grouped. This will ensure that they are sorted in the array when they are grouped.
 		{
 			"$sort": bson.M{
-				bsonutil.GetDottedKeyName("_id", DisplayStatusKey): 1,
+				bsonutil.GetDottedKeyName("_id", DisplayStatusCacheKey): 1,
 			},
 		},
 		// Group the elements by build variant and status_counts
@@ -2263,7 +2260,7 @@ func GetGroupedTaskStatsByVersion(ctx context.Context, versionID string, opts Ge
 				"_id": bson.M{BuildVariantKey: "$" + bsonutil.GetDottedKeyName("_id", BuildVariantKey), BuildVariantDisplayNameKey: "$" + bsonutil.GetDottedKeyName("_id", BuildVariantDisplayNameKey)},
 				statusCountsKey: bson.M{
 					"$push": bson.M{
-						"status": "$" + bsonutil.GetDottedKeyName("_id", DisplayStatusKey),
+						"status": "$" + bsonutil.GetDottedKeyName("_id", DisplayStatusCacheKey),
 						"count":  "$count",
 					},
 				},
@@ -2432,14 +2429,6 @@ func getTasksByVersionPipeline(versionID string, opts GetTasksByVersionOptions) 
 		pipeline = append(pipeline, bson.M{"$match": match})
 	}
 
-	// Alias the persisted display_status_cache as display_status so downstream
-	// stages can reference DisplayStatusKey without recomputing via $switch.
-	pipeline = append(pipeline, bson.M{
-		"$addFields": bson.M{
-			DisplayStatusKey: "$" + DisplayStatusCacheKey,
-		},
-	})
-
 	if shouldPopulateBaseTask {
 		// First group by variant and task name to group all tasks and their base tasks together
 		pipeline = append(pipeline, bson.M{
@@ -2517,7 +2506,7 @@ func getTasksByVersionPipeline(versionID string, opts GetTasksByVersionOptions) 
 		// Use display status from the base task as its status
 		pipeline = append(pipeline, bson.M{
 			"$addFields": bson.M{
-				bsonutil.GetDottedKeyName("root_task", BaseTaskStatusKey): "$" + bsonutil.GetDottedKeyName("root_task", BaseTaskKey, DisplayStatusKey),
+				bsonutil.GetDottedKeyName("root_task", BaseTaskStatusKey): "$" + bsonutil.GetDottedKeyName("root_task", BaseTaskKey, DisplayStatusCacheKey),
 			},
 		})
 
@@ -2553,7 +2542,7 @@ func getTasksByVersionPipeline(versionID string, opts GetTasksByVersionOptions) 
 	if len(opts.Statuses) > 0 {
 		pipeline = append(pipeline, bson.M{
 			"$match": bson.M{
-				DisplayStatusKey: bson.M{"$in": opts.Statuses},
+				DisplayStatusCacheKey: bson.M{"$in": opts.Statuses},
 			},
 		})
 	}

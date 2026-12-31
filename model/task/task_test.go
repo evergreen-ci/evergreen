@@ -207,8 +207,8 @@ func TestGetDisplayStatusAndColorSort(t *testing.T) {
 
 	pipeline, err := getTasksByVersionPipeline("v1", GetTasksByVersionOptions{})
 	require.NoError(t, err)
-	sortFields := bson.D{bson.E{Key: "__" + DisplayStatusKey, Value: 1}, bson.E{Key: IdKey, Value: 1}}
-	sortPipeline := []bson.M{addStatusColorSort(DisplayStatusKey), {"$sort": sortFields}}
+	sortFields := bson.D{bson.E{Key: "__" + DisplayStatusCacheKey, Value: 1}, bson.E{Key: IdKey, Value: 1}}
+	sortPipeline := []bson.M{addStatusColorSort(DisplayStatusCacheKey), {"$sort": sortFields}}
 	pipeline = append(pipeline, sortPipeline...)
 
 	taskResults := []Task{}
