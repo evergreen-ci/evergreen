@@ -136,7 +136,9 @@ var (
 	ExecutionTasksToRestartKey    = bsonutil.MustHaveTag(Task{}, "ExecutionTasksToRestart")
 	NumAutomaticRestartsKey       = bsonutil.MustHaveTag(Task{}, "NumAutomaticRestarts")
 	IsAutomaticRestartKey         = bsonutil.MustHaveTag(Task{}, "IsAutomaticRestart")
-	DisplayStatusKey              = bsonutil.MustHaveTag(Task{}, "DisplayStatus")
+	// DisplayStatusKey is not a stored field. Aggregations use it to hold a
+	// task's display status.
+	DisplayStatusKey              = "display_status"
 	DisplayStatusCacheKey         = bsonutil.MustHaveTag(Task{}, "DisplayStatusCache")
 	BaseTaskKey                   = bsonutil.MustHaveTag(Task{}, "BaseTask")
 	BuildVariantDisplayNameKey    = bsonutil.MustHaveTag(Task{}, "BuildVariantDisplayName")

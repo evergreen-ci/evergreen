@@ -1,11 +1,13 @@
 package task
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
 	"strconv"
 	"testing"
+	"text/template"
 	"time"
 
 	"github.com/evergreen-ci/evergreen"
@@ -219,37 +221,37 @@ func TestGetDisplayStatusAndColorSort(t *testing.T) {
 	for _, foundTask := range taskResults {
 		switch foundTask.Id {
 		case t1.Id:
-			assert.Equal(t, evergreen.TaskKnownIssue, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskKnownIssue, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskKnownIssue, t1.GetDisplayStatus())
 		case t2.Id:
-			assert.Equal(t, evergreen.TaskAborted, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskAborted, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskAborted, t2.GetDisplayStatus())
 		case t3.Id:
-			assert.Equal(t, evergreen.TaskSucceeded, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskSucceeded, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskSucceeded, t3.GetDisplayStatus())
 		case t4.Id:
-			assert.Equal(t, evergreen.TaskSetupFailed, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskSetupFailed, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskSetupFailed, t4.GetDisplayStatus())
 		case t5.Id:
-			assert.Equal(t, evergreen.TaskSystemUnresponse, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskSystemUnresponse, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskSystemUnresponse, t5.GetDisplayStatus())
 		case t6.Id:
-			assert.Equal(t, evergreen.TaskSystemTimedOut, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskSystemTimedOut, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskSystemTimedOut, t6.GetDisplayStatus())
 		case t7.Id:
-			assert.Equal(t, evergreen.TaskSystemFailed, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskSystemFailed, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskSystemFailed, t7.GetDisplayStatus())
 		case t8.Id:
-			assert.Equal(t, evergreen.TaskTimedOut, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskTimedOut, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskTimedOut, t8.GetDisplayStatus())
 		case t9.Id:
-			assert.Equal(t, evergreen.TaskUnscheduled, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskUnscheduled, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskUnscheduled, t9.GetDisplayStatus())
 		case t10.Id:
-			assert.Equal(t, evergreen.TaskWillRun, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskWillRun, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskWillRun, t10.GetDisplayStatus())
 		case t11.Id:
-			assert.Equal(t, evergreen.TaskStatusBlocked, foundTask.DisplayStatus)
+			assert.Equal(t, evergreen.TaskStatusBlocked, foundTask.DisplayStatusCache)
 			assert.Equal(t, evergreen.TaskStatusBlocked, t11.GetDisplayStatus())
 		}
 	}
@@ -258,17 +260,17 @@ func TestGetDisplayStatusAndColorSort(t *testing.T) {
 }
 
 func checkPriority(t *testing.T, taskResults []Task) {
-	assert.Equal(t, evergreen.TaskTimedOut, taskResults[0].DisplayStatus)
-	assert.Equal(t, evergreen.TaskKnownIssue, taskResults[1].DisplayStatus)
-	assert.Equal(t, evergreen.TaskSetupFailed, taskResults[2].DisplayStatus)
-	assert.Equal(t, evergreen.TaskSystemUnresponse, taskResults[3].DisplayStatus)
-	assert.Equal(t, evergreen.TaskSystemTimedOut, taskResults[4].DisplayStatus)
-	assert.Equal(t, evergreen.TaskSystemFailed, taskResults[5].DisplayStatus)
-	assert.Equal(t, evergreen.TaskWillRun, taskResults[6].DisplayStatus)
-	assert.Equal(t, evergreen.TaskSucceeded, taskResults[7].DisplayStatus)
-	assert.Equal(t, evergreen.TaskStatusBlocked, taskResults[8].DisplayStatus)
-	assert.Equal(t, evergreen.TaskAborted, taskResults[9].DisplayStatus)
-	assert.Equal(t, evergreen.TaskUnscheduled, taskResults[10].DisplayStatus)
+	assert.Equal(t, evergreen.TaskTimedOut, taskResults[0].DisplayStatusCache)
+	assert.Equal(t, evergreen.TaskKnownIssue, taskResults[1].DisplayStatusCache)
+	assert.Equal(t, evergreen.TaskSetupFailed, taskResults[2].DisplayStatusCache)
+	assert.Equal(t, evergreen.TaskSystemUnresponse, taskResults[3].DisplayStatusCache)
+	assert.Equal(t, evergreen.TaskSystemTimedOut, taskResults[4].DisplayStatusCache)
+	assert.Equal(t, evergreen.TaskSystemFailed, taskResults[5].DisplayStatusCache)
+	assert.Equal(t, evergreen.TaskWillRun, taskResults[6].DisplayStatusCache)
+	assert.Equal(t, evergreen.TaskSucceeded, taskResults[7].DisplayStatusCache)
+	assert.Equal(t, evergreen.TaskStatusBlocked, taskResults[8].DisplayStatusCache)
+	assert.Equal(t, evergreen.TaskAborted, taskResults[9].DisplayStatusCache)
+	assert.Equal(t, evergreen.TaskUnscheduled, taskResults[10].DisplayStatusCache)
 }
 
 func TestDependenciesMet(t *testing.T) {
@@ -4532,22 +4534,22 @@ func (s *TaskConnectorFetchByIdSuite) TestFindByVersion() {
 	t, _, err := GetTasksByVersion(ctx, "version_known", opts)
 	s.NoError(err)
 	// ignore annotation for successful task
-	s.Equal(evergreen.TaskSucceeded, t[0].DisplayStatus)
+	s.Equal(evergreen.TaskSucceeded, t[0].DisplayStatusCache)
 
 	// test with empty issues list
 	t, _, err = GetTasksByVersion(ctx, "version_not_known", opts)
 	s.NoError(err)
-	s.Equal(evergreen.TaskFailed, t[0].DisplayStatus)
+	s.Equal(evergreen.TaskFailed, t[0].DisplayStatusCache)
 
 	// test with no annotation document
 	t, _, err = GetTasksByVersion(ctx, "version_no_annotation", opts)
 	s.NoError(err)
-	s.Equal(evergreen.TaskFailed, t[0].DisplayStatus)
+	s.Equal(evergreen.TaskFailed, t[0].DisplayStatusCache)
 
 	// test with empty issues
 	t, _, err = GetTasksByVersion(ctx, "version_with_empty_issues", opts)
 	s.NoError(err)
-	s.Equal(evergreen.TaskFailed, t[0].DisplayStatus)
+	s.Equal(evergreen.TaskFailed, t[0].DisplayStatusCache)
 }
 
 func (s *TaskConnectorFetchByIdSuite) TestFindOldTasksByIDWithDisplayTasks() {
@@ -6803,4 +6805,24 @@ func TestMarkEndPreservesEngFlowCost(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 4.5, dbTask.TaskCost.AdjustedEngFlowCost)
 	assert.Positive(t, dbTask.TaskCost.AdjustedEC2Cost)
+}
+
+func TestGetDisplayStatusCacheAndTemplates(t *testing.T) {
+	t.Run("CachedValueIsReturned", func(t *testing.T) {
+		tsk := &Task{Status: evergreen.TaskStarted, DisplayStatusCache: evergreen.TaskStatusBlocked}
+		assert.Equal(t, evergreen.TaskStatusBlocked, tsk.GetDisplayStatus())
+	})
+	t.Run("EmptyCacheIsCalculatedWithoutBeingStored", func(t *testing.T) {
+		tsk := &Task{Status: evergreen.TaskStarted}
+		assert.Equal(t, evergreen.TaskStarted, tsk.GetDisplayStatus())
+		assert.Empty(t, tsk.DisplayStatusCache)
+	})
+	t.Run("TemplateCanReferToDisplayStatus", func(t *testing.T) {
+		tmpl, err := template.New("field").Parse("{{.Task.DisplayStatus}}")
+		require.NoError(t, err)
+		buf := &bytes.Buffer{}
+		data := struct{ Task *Task }{Task: &Task{DisplayStatusCache: evergreen.TaskFailed}}
+		require.NoError(t, tmpl.Execute(buf, &data))
+		assert.Equal(t, evergreen.TaskFailed, buf.String())
+	})
 }
