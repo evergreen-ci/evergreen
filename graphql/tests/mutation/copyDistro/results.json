@@ -46,7 +46,7 @@
         "data": null,
         "errors": [
           {
-            "message": "404 (Not Found): distro 'fake-distro' not found",
+            "message": "distro 'fake-distro' not found",
             "path": ["copyDistro"],
             "extensions": {
               "code": "RESOURCE_NOT_FOUND"

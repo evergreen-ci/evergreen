@@ -126,17 +126,32 @@ func Handler(allowMutations bool, env evergreen.Environment) func(w http.Respons
 			args = fieldCtx.Args
 		}
 		args = RedactFieldsInMap(ctx, args, redactedFields)
-		if err != nil && !strings.HasSuffix(err.Error(), context.Canceled.Error()) && !loaders.IsBatchError(err) {
-			grip.Error(ctx, message.WrapError(err, message.Fields{
+		if shouldLogGraphQLError(err) {
+			logMessage := message.WrapError(err, message.Fields{
 				"path":    "/graphql/query",
 				"query":   queryPath,
 				"args":    args,
 				"request": gimlet.GetRequestID(ctx),
-			}))
+			})
+			if shouldLogErrorAsInfo(err) {
+				grip.Info(ctx, logMessage)
+			} else {
+				grip.Error(ctx, logMessage)
+			}
 		}
 		return graphql.DefaultErrorPresenter(ctx, err)
 	})
 
 	// Wrap with dataloader middleware to batch database queries
 	return loaders.Middleware(srv).ServeHTTP
+}
+
+func shouldLogGraphQLError(err error) bool {
+	return err != nil && !strings.HasSuffix(err.Error(), context.Canceled.Error()) && !loaders.IsBatchError(err)
+}
+
+// shouldLogErrorAsInfo keeps client errors in Splunk at the Info level.
+func shouldLogErrorAsInfo(err error) bool {
+	var response gimlet.ErrorResponse
+	return errors.As(err, &response) && response.StatusCode >= http.StatusBadRequest && response.StatusCode < http.StatusInternalServerError
 }

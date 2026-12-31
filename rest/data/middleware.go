@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -77,7 +78,13 @@ func GetProjectIdFromParams(ctx context.Context, paramsMap map[string]string) (s
 		}
 		projectID, err = task.FindProjectForTask(ctx, test.Task)
 		if err != nil {
-			return "", http.StatusNotFound, errors.Wrapf(err, "finding project for task '%s' associated with test log '%s'", test.Task, test.Id)
+			return "", http.StatusInternalServerError, errors.Wrapf(err, "finding project for task '%s' associated with test log '%s'", test.Task, test.Id)
+		}
+		if projectID == "" {
+			return "", http.StatusNotFound, gimlet.ErrorResponse{
+				StatusCode: http.StatusNotFound,
+				Message:    fmt.Sprintf("finding project for task '%s' associated with test log '%s': task not found", test.Task, test.Id),
+			}
 		}
 	}
 
@@ -85,7 +92,13 @@ func GetProjectIdFromParams(ctx context.Context, paramsMap map[string]string) (s
 	if projectID == "" && taskID != "" {
 		projectID, err = task.FindProjectForTask(ctx, taskID)
 		if err != nil {
-			return "", http.StatusNotFound, errors.Wrapf(err, "finding project for task '%s'", taskID)
+			return "", http.StatusInternalServerError, errors.Wrapf(err, "finding project for task '%s'", taskID)
+		}
+		if projectID == "" {
+			return "", http.StatusNotFound, gimlet.ErrorResponse{
+				StatusCode: http.StatusNotFound,
+				Message:    fmt.Sprintf("finding project for task '%s': task not found", taskID),
+			}
 		}
 	}
 

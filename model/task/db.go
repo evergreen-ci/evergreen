@@ -1747,6 +1747,7 @@ func Count(ctx context.Context, query db.Q) (int, error) {
 	return db.CountQ(ctx, Collection, query)
 }
 
+// FindProjectForTask returns an empty project ID and no error when the task or its project ID is missing.
 func FindProjectForTask(ctx context.Context, taskID string) (string, error) {
 	query := db.Query(ById(taskID)).WithFields(ProjectKey)
 	t, err := FindOne(ctx, query)
@@ -1754,7 +1755,7 @@ func FindProjectForTask(ctx context.Context, taskID string) (string, error) {
 		return "", err
 	}
 	if t == nil {
-		return "", errors.New("task not found")
+		return "", nil
 	}
 	return t.Project, nil
 }
