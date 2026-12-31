@@ -217,42 +217,42 @@ func TestGetDisplayStatusAndColorSort(t *testing.T) {
 
 	assert.Len(t, taskResults, 11)
 	// first, assert the correctness of displayStatusExpression and ensure the display
-	// statuses are computed correctly and that it matches GetDisplayStatus
+	// statuses are computed correctly and that it matches DetermineDisplayStatus
 	for _, foundTask := range taskResults {
 		switch foundTask.Id {
 		case t1.Id:
 			assert.Equal(t, evergreen.TaskKnownIssue, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskKnownIssue, t1.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskKnownIssue, t1.DetermineDisplayStatus())
 		case t2.Id:
 			assert.Equal(t, evergreen.TaskAborted, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskAborted, t2.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskAborted, t2.DetermineDisplayStatus())
 		case t3.Id:
 			assert.Equal(t, evergreen.TaskSucceeded, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskSucceeded, t3.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskSucceeded, t3.DetermineDisplayStatus())
 		case t4.Id:
 			assert.Equal(t, evergreen.TaskSetupFailed, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskSetupFailed, t4.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskSetupFailed, t4.DetermineDisplayStatus())
 		case t5.Id:
 			assert.Equal(t, evergreen.TaskSystemUnresponse, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskSystemUnresponse, t5.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskSystemUnresponse, t5.DetermineDisplayStatus())
 		case t6.Id:
 			assert.Equal(t, evergreen.TaskSystemTimedOut, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskSystemTimedOut, t6.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskSystemTimedOut, t6.DetermineDisplayStatus())
 		case t7.Id:
 			assert.Equal(t, evergreen.TaskSystemFailed, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskSystemFailed, t7.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskSystemFailed, t7.DetermineDisplayStatus())
 		case t8.Id:
 			assert.Equal(t, evergreen.TaskTimedOut, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskTimedOut, t8.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskTimedOut, t8.DetermineDisplayStatus())
 		case t9.Id:
 			assert.Equal(t, evergreen.TaskUnscheduled, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskUnscheduled, t9.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskUnscheduled, t9.DetermineDisplayStatus())
 		case t10.Id:
 			assert.Equal(t, evergreen.TaskWillRun, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskWillRun, t10.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskWillRun, t10.DetermineDisplayStatus())
 		case t11.Id:
 			assert.Equal(t, evergreen.TaskStatusBlocked, foundTask.DisplayStatusCache)
-			assert.Equal(t, evergreen.TaskStatusBlocked, t11.GetDisplayStatus())
+			assert.Equal(t, evergreen.TaskStatusBlocked, t11.DetermineDisplayStatus())
 		}
 	}
 	// check correctness of addStatusColorSort
